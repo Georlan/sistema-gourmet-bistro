@@ -149,6 +149,21 @@ test('cardápio online não permite sobrescrever configuração quando a leitura
   expect(writes).toEqual([]);
 });
 
+test('Loja e aparência distingue as ações de logotipo e banner pelo nome acessível', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/cardapio-digital/config', route => route.fulfill({
+    json: { ...profile, logo_url: '/logo-koma.png', banner_url: '/brand/koma-hero-corner.svg' },
+  }));
+  await open(page);
+  await navigate(page, 'Cardápio online');
+
+  const brand = page.locator('#online-menu-brand-section');
+  for (const asset of ['logotipo', 'banner']) {
+    await expect(brand.getByRole('button', { name: `Trocar imagem do ${asset}`, exact: true })).toHaveText('Trocar imagem');
+    await expect(brand.getByRole('button', { name: `Remover ${asset}`, exact: true })).toHaveText('Remover');
+  }
+});
+
 test('upload único valida arquivo e mantém logo e banner independentes', async ({ page }) => {
   await setup(page);
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: profile }));

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Wallet } from 'lucide-react';
+import { AlertTriangle, Wallet } from 'lucide-react';
 import { PagBankConnectionCard } from '../online-menu/PagBankConnectionCard';
 import { MercadoPagoConnectionCard } from '../online-menu/MercadoPagoConnectionCard';
 import { DirectPixSetup } from './DirectPixSetup';
@@ -36,6 +36,7 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
   const [busy, setBusy] = useState<Record<PaymentProvider, boolean>>({ pagbank: false, mercado_pago: false });
   const [refreshKeys, setRefreshKeys] = useState({ pagbank: 0, mercado_pago: 0 });
   const [pendingSummary, setPendingSummary] = useState<FinancialPendingSummary | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [pendingCenterOpen, setPendingCenterOpen] = useState(false);
 
   const authorization = authHeaders.Authorization || authHeaders.authorization || '';
@@ -43,14 +44,19 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
   const loadPendingSummary = useCallback(
     async (signal?: AbortSignal) => {
       if (!authorization) return;
+      setSummaryFailed(false);
       try {
         const res = await fetchPendingReview(apiBaseUrl, authHeaders, {
           includeResolved: false,
           signal,
         });
+        if (!res.summary || !Object.hasOwn(res.summary, 'active_receiver')) throw new Error();
         if (!signal?.aborted) setPendingSummary(res.summary);
       } catch {
-        // Non-fatal here: provider cards remain independently operable.
+        if (!signal?.aborted) {
+          setPendingSummary(null);
+          setSummaryFailed(true);
+        }
       }
     },
     [apiBaseUrl, authorization],
@@ -105,17 +111,25 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
   };
 
   const blockingCount = pendingSummary?.blocking_count ?? 0;
+  const receiver = pendingSummary?.active_receiver;
+  const method = summaryFailed ? 'Não foi possível consultar o método Pix.'
+    : !pendingSummary ? 'Consultando o método Pix…'
+    : (receiver === 'pagbank' || receiver === 'mercado_pago') && !statuses[receiver]?.connected
+      ? 'Recebedor não confirmado. Atualize o status do banco.'
+      : receiver === 'pagbank' && statuses.pagbank?.testOnly ? 'PagBank em teste, sem recebimentos reais.'
+      : activeReceiverLabel(pendingSummary);
 
   return (
     <section aria-labelledby="koma-payments-heading" className="space-y-4">
       <header className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 id="koma-payments-heading" className="text-lg font-bold text-koma-foreground">
+            <h3 id="koma-payments-heading" className="font-display text-lg font-bold text-koma-foreground">
               Pagamentos online
             </h3>
             <p className="mt-1 text-sm text-koma-muted">
-              Apenas um método fica ativo para novos pedidos: PagBank (automático), Mercado Pago (automático) ou Pix com chave própria (confirmação manual).
+              {method}
+              {summaryFailed && <button type="button" onClick={refreshAll} className="ml-2 font-semibold underline">Tentar novamente</button>}
             </p>
           </div>
           <button
@@ -126,17 +140,6 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
             <Wallet className="h-4 w-4 text-koma-accent" aria-hidden="true" />
             Central de pendências{blockingCount > 0 ? ` (${blockingCount})` : ''}
           </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-panel px-4 py-3 text-sm">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-koma-accent" aria-hidden="true" />
-            <span className="font-semibold text-koma-foreground">Método ativo agora:</span>
-            <span className="text-koma-secondary">{activeReceiverLabel(pendingSummary)}</span>
-          </div>
-          <span className="text-xs text-koma-muted">
-            Cobranças antigas mantêm o provedor original para conciliação.
-          </span>
         </div>
 
         {blockingCount > 0 && pendingSummary && (
@@ -163,7 +166,7 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
         )}
       </header>
 
-      <div className="grid items-start gap-4 xl:grid-cols-2">
+      <div className="grid gap-3 lg:grid-cols-2">
         <PagBankConnectionCard
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
@@ -197,7 +200,7 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
       />
 
       <p className="text-xs text-koma-muted">
-        O KÔMA não cobra taxa sobre suas vendas. Consulte as tarifas do banco conectado.
+        Somente um método Pix pode ficar ativo por vez. Cobranças antigas mantêm o provedor original. O KÔMA não cobra taxa sobre suas vendas. Consulte as tarifas do banco conectado.
       </p>
 
       <FinancialPendingCenter

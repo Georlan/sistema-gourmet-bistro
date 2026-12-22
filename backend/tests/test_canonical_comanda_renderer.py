@@ -240,6 +240,38 @@ def test_paid_fulfillment_never_instructs_operator_to_charge_again():
     assert "A COBRAR:" not in ticket
 
 
+@pytest.mark.parametrize(
+    ("balance", "charge_line"),
+    [(8.27, "SALDO A CONFERIR: R$ 8,27"), (0.01, "SALDO A CONFERIR: R$ 0,01"), (0.0, None)],
+)
+def test_approved_online_payment_does_not_hide_current_balance(balance, charge_line):
+    ticket = _render(
+        [PrintItem(codigo="QA-001", nome="PRODUTO TESTE", preco_unit=20.0 + balance)],
+        ComandaVariant(
+            origin_label="CARDÁPIO ONLINE",
+            customer_name="CLIENTE TESTE",
+            payment_method="pix",
+            online_payment_status="approved",
+            payment_required=True,
+            amount_paid=20.0,
+            amount_due=balance,
+            show_financial_breakdown=True,
+        ),
+        order_type="Delivery",
+    )
+
+    assert "VALOR PAGO: R$ 20,00" in ticket
+    if charge_line:
+        assert charge_line in ticket
+        assert "NÃO COBRAR" not in ticket
+        assert "PAGO ONLINE" not in ticket
+        assert "A COBRAR:" not in ticket
+    else:
+        assert "NÃO COBRAR" in ticket
+        assert "PAGO ONLINE" in ticket
+        assert "A COBRAR:" not in ticket
+
+
 def test_waiter_dine_in_does_not_gain_payment_block_by_default():
     ticket = _render(
         [PrintItem(codigo="001", nome="BACON PRIME", preco_unit=29.90)],

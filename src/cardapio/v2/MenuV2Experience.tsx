@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import NumberFlow from "@number-flow/react";
 import {
   ArrowUpRight,
@@ -27,6 +28,7 @@ import {
 } from "../CardapioTypes";
 import type { CustomerProfile } from "../customerSession";
 import { API_BASE_URL } from "../../config/api";
+import { containModalFocus } from "../../utils/modalFocus";
 import { useActivePromotions } from "../useActivePromotions";
 import { fetchPopularProducts } from "../popularProductsClient";
 import {
@@ -162,13 +164,22 @@ export default function MenuV2Experience({
   const [themeMode, setThemeMode] = useState<MenuThemeMode>(readInitialThemeMode);
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const [isCategorySheetOpen, setIsCategorySheetOpen] = useState(false);
   const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const categorySheetRef = useRef<HTMLDivElement>(null);
+  const categoryCloseRef = useRef<HTMLButtonElement>(null);
   const linkCopiedTimerRef = useRef<number | null>(null);
   const manualScrollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const dialog = categorySheetRef.current;
+    if (!isCategorySheetOpen || !dialog) return;
+    return containModalFocus(dialog, () => setIsCategorySheetOpen(false), categoryCloseRef.current ?? dialog);
+  }, [isCategorySheetOpen]);
 
   useEffect(() => () => {
     if (linkCopiedTimerRef.current !== null) window.clearTimeout(linkCopiedTimerRef.current);
@@ -902,7 +913,10 @@ export default function MenuV2Experience({
             <button
               type="button"
               className="km-icon-btn"
-              onClick={() => setIsCategorySheetOpen(true)}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                setIsCategorySheetOpen(true);
+              }}
               aria-label="Ver todas as categorias"
               title="Todas as categorias"
             >
@@ -912,6 +926,7 @@ export default function MenuV2Experience({
             <button
               type="button"
               className="km-icon-btn"
+              ref={searchTriggerRef}
               onClick={() => setIsSearchOpen(true)}
               aria-label="Buscar no cardápio"
             >
@@ -1198,62 +1213,69 @@ export default function MenuV2Experience({
       />
 
       {/* Category Bottom Sheet */}
-      {isCategorySheetOpen && (
-        <div
-          className="km-sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Selecionar categoria"
-          onClick={() => setIsCategorySheetOpen(false)}
-        >
-          <div className="km-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="km-sheet__head">
-              <h2 className="km-sheet__title">Categorias do cardápio</h2>
-              <button
-                type="button"
-                className="km-icon-btn"
-                onClick={() => setIsCategorySheetOpen(false)}
-                aria-label="Fechar categorias"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="km-sheet__list">
-              <button
-                type="button"
-                className={`km-sheet__item ${visibleCategory === "" ? "is-active" : ""}`}
-                onClick={() => {
-                  setIsCategorySheetOpen(false);
-                  handleSelectCat("");
-                }}
-              >
-                <span>Destaques e Promoções</span>
-                <span className="km-sheet__count">Topo</span>
-              </button>
-              {groupedCategories.map(({ category, items }) => (
+      {isCategorySheetOpen && createPortal(
+        <div className="km-root contents">
+          <div
+            ref={categorySheetRef}
+            tabIndex={-1}
+            className="km-sheet-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Selecionar categoria"
+            onClick={() => setIsCategorySheetOpen(false)}
+          >
+            <div className="km-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="km-sheet__head">
+                <h2 className="km-sheet__title">Categorias do cardápio</h2>
                 <button
-                  key={`sheet-${category}`}
                   type="button"
-                  className={`km-sheet__item ${visibleCategory === category ? "is-active" : ""}`}
+                  className="km-icon-btn"
+                  onClick={() => setIsCategorySheetOpen(false)}
+                  ref={categoryCloseRef}
+                  aria-label="Fechar categorias"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="km-sheet__list">
+                <button
+                  type="button"
+                  className={`km-sheet__item ${visibleCategory === "" ? "is-active" : ""}`}
                   onClick={() => {
                     setIsCategorySheetOpen(false);
-                    handleSelectCat(category);
+                    handleSelectCat("");
                   }}
                 >
-                  <span>{category}</span>
-                  <span className="km-sheet__count">
-                    {items.length} {items.length === 1 ? "opção" : "opções"}
-                  </span>
+                  <span>Destaques e Promoções</span>
+                  <span className="km-sheet__count">Topo</span>
                 </button>
-              ))}
+                {groupedCategories.map(({ category, items }) => (
+                  <button
+                    key={`sheet-${category}`}
+                    type="button"
+                    className={`km-sheet__item ${visibleCategory === category ? "is-active" : ""}`}
+                    onClick={() => {
+                      setIsCategorySheetOpen(false);
+                      handleSelectCat(category);
+                    }}
+                  >
+                    <span>{category}</span>
+                    <span className="km-sheet__count">
+                      {items.length} {items.length === 1 ? "opção" : "opções"}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Search Overlay */}
       <MenuSearchOverlay
         open={isSearchOpen}
+        triggerRef={searchTriggerRef}
         query={searchQuery}
         onQueryChange={setSearchQuery}
         onClose={closeSearch}

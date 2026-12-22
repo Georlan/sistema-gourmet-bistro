@@ -260,7 +260,7 @@ export function FinancialPendingCenter({
     setError('');
     setFeedback('');
     try {
-      await confirmDirectPixIntent(apiBaseUrl, authHeaders, item.id, {
+      const result = await confirmDirectPixIntent(apiBaseUrl, authHeaders, item.id, {
         checked_bank_statement: directChecked,
         received_amount: item.amount,
         bank_reference: directBankRef.trim() || undefined,
@@ -268,7 +268,9 @@ export function FinancialPendingCenter({
       setDirectConfirmId(null);
       setDirectBankRef('');
       setDirectChecked(false);
-      setFeedback(`Recebimento Pix do pedido #${item.order_number ?? item.comanda_id.slice(0, 8)} confirmado.`);
+      setFeedback(result.late_receipt
+        ? 'Recebimento tardio registrado. Revise a conciliação ou devolução no banco; pedido e fechamento foram preservados.'
+        : `Recebimento Pix do pedido #${item.order_number ?? item.comanda_id.slice(0, 8)} confirmado.`);
       await loadQueue();
       onResolved?.();
     } catch (err) {

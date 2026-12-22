@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ...models import (
@@ -25,6 +25,7 @@ from ...online_order_control_models import OnlineOrderOperationalAudit
 from ...timezone_utils import to_operational_local_time, to_utc
 from ...websocket_manager import manager
 from ..order_chat_service import queue_order_tracking_refresh
+from .late_receipts import late_receipt_exists
 
 logger = logging.getLogger("koma.online_payments.pending_review")
 
@@ -81,6 +82,10 @@ _SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9._:-]{1,80}\Z")
 
 def _money(value: object) -> Decimal:
     return Decimal(str(value or "0")).quantize(MONEY)
+
+
+def _needs_review():
+    return or_(OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES), late_receipt_exists())
 
 
 def _iso_utc(value: datetime.datetime | None) -> str | None:
@@ -401,6 +406,13 @@ def _build_reason_copy(
     provider_code = parsed["provider_code"]
     provider_param = parsed["provider_parameter"]
 
+    if evidence_code == "late_receipt_confirmed":
+        return (
+            "Recebimento tardio confirmado · revisão necessária",
+            "O recebimento foi registrado uma única vez. Pedido, impressão e fechamento de caixa foram preservados.",
+            f"Confira o recebimento no {provider_label} e regularize a conciliação ou devolução bancária. Não refaça o pedido nem confirme outro pagamento para compensar.",
+        )
+
     if situation == "approved":
         return (
             "Pagamento confirmado",
@@ -477,6 +489,7 @@ def classify_intent(
     webhook_count: int,
     active_payment_count: int,
     review_history: list[dict[str, Any]],
+    late_receipt: bool,
 ) -> dict[str, Any]:
     parsed = parse_intent_error(intent.last_error)
     evidence_code = "none"
@@ -488,10 +501,16 @@ def classify_intent(
     can_direct_pix_cancel = False
     requires_manual_escalation = False
 
-    if intent.status == "approved":
+    if late_receipt:
+        situation = "uncertain"
+        requires_manual_escalation = True
+        evidence_code = "late_receipt_confirmed"
+        evidence_summary = "Recebimento bancário confirmado após encerramento da janela operacional; liquidação ou devolução ainda exige revisão."
+    elif intent.status == "approved":
         situation = "approved"
     elif intent.status in CLOSED_TERMINAL_STATUSES:
         situation = "closed_after_review"
+        can_direct_pix_confirm = intent.provider == "direct_pix" and intent.status in {"cancelled", "expired", "rejected"}
     elif intent.provider == "direct_pix":
         if intent.status == "error":
             situation = "uncertain"
@@ -583,7 +602,7 @@ def classify_intent(
         allowed_actions.append("escalate_manual_review")
 
     recommended_action = allowed_actions[0] if allowed_actions else "none"
-    blocks_disconnect = intent.status in UNRESOLVED_STATUSES
+    blocks_disconnect = late_receipt or intent.status in UNRESOLVED_STATUSES
     order_number = comanda.numero_pedido if comanda is not None else None
 
     return {
@@ -635,6 +654,7 @@ def _classify_intents_batch(
     restaurant_id: int,
     intents: list[OnlinePaymentIntent],
     current_shift_id: int | None,
+    late_receipt_ids: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not intents:
         return []
@@ -678,6 +698,17 @@ def _classify_intents_batch(
     ):
         active_payment_counts[str(comanda_id)] = int(cnt or 0)
 
+    # The history below is intentionally capped, so callers must project the
+    # evidence or load it separately in one tenant-scoped query.
+    if late_receipt_ids is None:
+        late_receipt_ids = {
+            intent_id for (intent_id,) in db.query(OnlinePaymentIntent.id).filter(
+                OnlinePaymentIntent.restaurante_id == restaurant_id,
+                OnlinePaymentIntent.id.in_({intent.id for intent in intents}),
+                late_receipt_exists(),
+            )
+        }
+
     audits = (
         db.query(OnlineOrderOperationalAudit)
         .filter(OnlineOrderOperationalAudit.restaurante_id == restaurant_id)
@@ -714,6 +745,7 @@ def _classify_intents_batch(
             webhook_count=webhook_counts.get(intent.external_payment_id or "", 0),
             active_payment_count=active_payment_counts.get(intent.comanda_id, 0),
             review_history=history_by_intent.get(intent.id, []),
+            late_receipt=intent.id in late_receipt_ids,
         )
         for intent in intents
     ]
@@ -756,7 +788,7 @@ def shift_financial_pending_metrics(
         db.query(OnlinePaymentIntent.turno_id, OnlinePaymentIntent.amount)
         .filter(
             OnlinePaymentIntent.restaurante_id == restaurant_id,
-            OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES),
+            _needs_review(),
         )
         .all()
     )
@@ -803,11 +835,11 @@ def build_pending_review_payload(
     )
     current_shift_id = open_shift.id if open_shift is not None else None
 
-    unresolved_intents = (
-        db.query(OnlinePaymentIntent)
+    unresolved_rows = (
+        db.query(OnlinePaymentIntent, late_receipt_exists().label("late_receipt"))
         .filter(
             OnlinePaymentIntent.restaurante_id == restaurant_id,
-            OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES),
+            _needs_review(),
         )
         .order_by(OnlinePaymentIntent.created_at.desc(), OnlinePaymentIntent.id.asc())
         .limit(200)
@@ -820,18 +852,20 @@ def build_pending_review_payload(
             db.query(OnlinePaymentIntent)
             .filter(
                 OnlinePaymentIntent.restaurante_id == restaurant_id,
-                OnlinePaymentIntent.status.notin_(UNRESOLVED_STATUSES),
+                ~_needs_review(),
             )
             .order_by(OnlinePaymentIntent.updated_at.desc(), OnlinePaymentIntent.id.asc())
             .limit(30)
             .all()
         )
 
+    unresolved_intents = [intent for intent, _ in unresolved_rows]
     all_classified = _classify_intents_batch(
         db,
         restaurant_id=restaurant_id,
         intents=[*unresolved_intents, *resolved_intents],
         current_shift_id=current_shift_id,
+        late_receipt_ids={intent.id for intent, late in unresolved_rows if late},
     )
     unresolved_count = len(unresolved_intents)
     all_unresolved_items = all_classified[:unresolved_count]

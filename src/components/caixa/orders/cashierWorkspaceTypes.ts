@@ -23,6 +23,7 @@ export interface DeliveryOrderView {
   hasSyncDivergence?: boolean;
   outboundStatus?: string | null;
   paymentNeedsReview?: boolean;
+  firstPrintFailed?: boolean;
   paymentReviewReason?: string | null;
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;

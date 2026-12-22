@@ -50,12 +50,13 @@ export function CashierSidebarNavigation({
                     <SidebarMenuButton
                       disabled={paymentLocked}
                       isActive={isActive}
+                      aria-current={isActive ? 'page' : undefined}
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item"
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
                     >
-                      <span className="cashier-nav-icon"><CashierNavigationGlyph kind={item.id} fallback={Icon} /></span>
-                      <span className={clsx("cashier-nav-label", paymentLocked && "line-through")}>{item.label}</span>
+                      <span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
+                      <span className="cashier-nav-label">{item.label}</span>
                       {item.id === 'operacao' && sidebarOrderCount > 0 && (
                         <SidebarMenuBadge>{sidebarOrderCount}</SidebarMenuBadge>
                       )}
@@ -86,10 +87,10 @@ export function CashierSidebarNavigation({
                                   ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                   : 'text-koma-subtle hover:bg-koma-raised hover:text-koma-foreground',
                               )}
-                              aria-current={childActive ? 'page' : undefined}
+                              data-active={childActive}
                             >
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
-                              <span className={clsx("min-w-0 flex-1 truncate", childLocked && "line-through")}>{child.label}</span>
+                              {childLocked ? <Lock aria-hidden="true" size={12} className="shrink-0" /> : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />}
+                              <span className="min-w-0 flex-1 truncate">{child.label}</span>
                               {childCount > 0 && (
                                 <span className="rounded-full bg-koma-raised px-1.5 py-0.5 font-mono text-[8px] text-koma-muted">
                                   {childCount}

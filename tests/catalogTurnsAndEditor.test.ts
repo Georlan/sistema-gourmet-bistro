@@ -6,24 +6,30 @@ const catalogSource = readFileSync(
   new URL('../src/components/caixa/catalog/CashierCatalog.tsx', import.meta.url),
   'utf8',
 );
+const menuSwitcherSource = readFileSync(
+  new URL('../src/components/caixa/catalog/CatalogMenuSwitcher.tsx', import.meta.url),
+  'utf8',
+);
 const productsTabSource = readFileSync(
   new URL('../src/components/cardapio/CardapioProdutosTab.tsx', import.meta.url),
   'utf8',
 );
 
-test('turn selector explicitly separates published menu from currently viewed menu', () => {
-  assert.match(catalogSource, /aria-label="Turnos e publicação do cardápio"/);
-  assert.match(catalogSource, /Publicado agora:/);
-  assert.match(catalogSource, /Visualizando:/);
-  assert.match(catalogSource, /· Não publicado/);
-  assert.match(catalogSource, /· No ar/);
-  assert.doesNotMatch(catalogSource, /transition-all/);
+test('turn selector separates published status from current selection without repeating labels', () => {
+  assert.match(menuSwitcherSource, /aria-label="Turnos e publicação do cardápio"/);
+  assert.match(menuSwitcherSource, /aria-pressed=\{selected\}/);
+  assert.match(menuSwitcherSource, /Não publicado/);
+  assert.match(menuSwitcherSource, />No ar</);
+  assert.doesNotMatch(catalogSource, /Publicado agora:|Visualizando:/);
+  assert.doesNotMatch(menuSwitcherSource, /transition-all/);
 });
 
-test('pending zero-price items live as an actionable filter chip without a duplicate banner region', () => {
-  assert.doesNotMatch(productsTabSource, /aria-label="Pendências de preço"/);
-  assert.match(productsTabSource, /sem preço\$\{currentMenuName|sem preço\{currentMenuName/);
-  assert.match(productsTabSource, /aria-pressed=\{statusFilter === 'SEM_PRECO'\}/);
+test('pending zero-price items are actionable inside filters, without a separate toolbar row', () => {
+  assert.doesNotMatch(productsTabSource, /Filtros rápidos de preço|aria-label="Pendências de preço"/);
+  const filters = productsTabSource.slice(productsTabSource.indexOf('aria-label="Filtros do catálogo"'));
+  assert.match(filters, /aria-label="Revisar preços"/);
+  assert.match(filters, /sem preço\{currentMenuName/);
+  assert.match(filters, /aria-pressed=\{statusFilter === 'SEM_PRECO'\}/);
 });
 
 test('product editor preserves single-SKU reuse, desktop comparison aside and pinned footer', () => {

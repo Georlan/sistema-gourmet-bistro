@@ -1,6 +1,5 @@
 from __future__ import annotations
 import datetime as dt
-import logging
 import re
 from decimal import Decimal
 from typing import Annotated
@@ -15,6 +14,7 @@ from ..security import require_permission
 from ..security import get_current_user
 from ..services.online_payments.direct_pix import normalize_key, merchant_text
 from ..services.online_payments.base import ProviderPayment
+from ..services.online_payments.late_receipts import has_late_receipt
 from ..services.online_payments.account_connection import (
     enable_menu_pix,
     guard_receiver_change,
@@ -28,7 +28,6 @@ from ..online_order_control_models import OnlineOrderOperationalAudit
 from ..services.order_chat_service import queue_order_tracking_refresh
 
 router = APIRouter(prefix='/payments/direct-pix', tags=['Pix direto'])
-logger = logging.getLogger('koma.direct_pix')
 TERMS_VERSION = 'direct-pix-v2-zero-commission'
 
 
@@ -51,14 +50,7 @@ def _advance_explicit_unpaid_release_in_session(
         return False
 
     from ..application.orders.lifecycle import OrderLifecycleCoordinator
-    from ..application.printing import (
-        PrintAction,
-        PrintIntent,
-        PrintSourceType,
-        PrintTrigger,
-        PrintingApplicationService,
-        UniversalPrintingError,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
     target_status = (
         'aceito'
@@ -78,25 +70,9 @@ def _advance_explicit_unpaid_release_in_session(
         return False
 
     if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=restaurant_id,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=order.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by='Liberação manual sem Pix confirmado',
-                    idempotency_key=f'aceite:pedido:{order.id}:producao',
-                ),
-            )
-        except UniversalPrintingError as exc:
-            logger.warning(
-                'Impressão automática falhou após liberação manual sem Pix confirmado do pedido %s: %s',
-                order.id,
-                exc,
-            )
+        try_first_accept_print(
+            db, restaurant_id, order.id, 'Liberação manual sem Pix confirmado', operator_user_id,
+        )
 
     return True
 
@@ -274,8 +250,9 @@ def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = 
     receipt = db.query(DirectPixReceipt).filter(DirectPixReceipt.restaurante_id == rest_id, DirectPixReceipt.intent_id == intent.id).one_or_none()
     if receipt and payload.bank_reference and receipt.bank_reference != payload.bank_reference:
         raise HTTPException(409,'Confirmação anterior tem outra referência bancária.')
-    if intent.status not in {'created','pending','approved'}:
+    if intent.status not in {'created','pending','approved','cancelled','expired','rejected'}:
         raise HTTPException(409,'Cobrança encerrada não pode ser confirmada.')
+    already_confirmed = receipt is not None
     if receipt is None:
         db.add(DirectPixReceipt(intent_id=intent.id,restaurante_id=rest_id,bank_reference=payload.bank_reference,
             confirmed_by=user.id,confirmed_at=dt.datetime.now(dt.timezone.utc),fee=Decimal(str(intent.marketplace_fee))))
@@ -288,10 +265,14 @@ def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = 
         if became_approved:
             queue_order_tracking_refresh(db, rest_id, str(intent.comanda_id))
             manager.queue_committed_broadcast(db, {'event':'tables_updated'},rest_id)
+        late_receipt = not became_approved and has_late_receipt(db, intent)
         db.commit()
     except (IntegrityError,OnlinePaymentConfigurationError,OnlinePaymentValidationError) as exc:
         db.rollback()
         raise HTTPException(409,'Recebimento já usado ou pedido indisponível para confirmação.') from exc
+    if late_receipt:
+        return {'status':'approved','already_confirmed':already_confirmed,
+                'late_receipt':True,'requires_manual_review':True}
     return {'status':'approved','already_confirmed':not became_approved}
 
 
@@ -369,6 +350,10 @@ def cancel_pending(intent_id: str, payload: PendingCancellation, db: Session = D
         raise HTTPException(404,'Cobrança não encontrada.')
     if intent.status == 'approved':
         raise HTTPException(409,'Pix confirmado exige devolução bancária, não cancelamento de cobrança.')
+    if db.query(DirectPixReceipt.intent_id).filter(
+        DirectPixReceipt.restaurante_id == rest_id, DirectPixReceipt.intent_id == intent.id,
+    ).first():
+        raise HTTPException(409,'Recebimento tardio confirmado exige revisão ou devolução bancária.')
     order = db.query(Comanda).filter(Comanda.restaurante_id == rest_id,Comanda.id == intent.comanda_id).with_for_update().one()
     if order.online_payment_status == 'pending_released' and str(order.delivery_status or '').lower() not in {'pendente', 'analise'}:
         raise HTTPException(409, 'Pedido já em produção: regularize pela operação antes de cancelar o Pix.')

@@ -34,6 +34,7 @@ const disconnectedStatus: PaymentAccountStatus = {
 
 export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedReason, refreshKey, onStatusChange, onBusyChange, onConnectionChange, onOpenPendingReview }: Props) {
   const [account, setAccount] = useState<PaymentAccountStatus>(disconnectedStatus);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -62,6 +63,7 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
 
   const loadStatus = useCallback(async () => {
     setIsLoading(true);
+    setStatusFailed(false);
     setBlockDetail(null);
     onStatusChange?.(null);
     try {
@@ -78,7 +80,9 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
         || (payload.connection_blocked !== undefined && typeof payload.connection_blocked !== 'boolean')) {
         throw new Error('Não foi possível consultar o PagBank. Tente novamente.');
       }
-      setFeedback(current => current?.text === 'A conexão PagBank está temporariamente indisponível. Tente atualizar mais tarde.' || current?.text === 'Não foi possível consultar o PagBank. Tente novamente.' ? null : current);
+      const confirmed = payload.configured === true && payload.connected === true
+        && !payload.connection_blocked && (!payload.receiver_provider || payload.receiver_provider === 'pagbank');
+      setFeedback(current => (!confirmed && current?.text.startsWith('PagBank conectado')) || current?.text === 'A conexão PagBank está temporariamente indisponível. Tente atualizar mais tarde.' || current?.text === 'Não foi possível consultar o PagBank. Tente novamente.' ? null : current);
       setAccount({
         provider: 'pagbank',
         configured: payload.configured === true,
@@ -90,8 +94,10 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
         token_expires_at:
           typeof payload.token_expires_at === 'string' ? payload.token_expires_at : null,
       });
-      onStatusChange?.({ connected: payload.connected === true, receiverProvider: typeof payload.receiver_provider === 'string' ? payload.receiver_provider : payload.connected === true ? 'pagbank' : null, connectionBlocked: payload.connection_blocked === true });
+      onStatusChange?.({ connected: payload.connected === true, receiverProvider: typeof payload.receiver_provider === 'string' ? payload.receiver_provider : payload.connected === true ? 'pagbank' : null, connectionBlocked: payload.connection_blocked === true, testOnly: payload.environment !== 'production' });
+      return confirmed ? (payload.environment === 'production' ? 'production' : 'sandbox') : null;
     } catch (error) {
+      setStatusFailed(true);
       setAccount(current => ({ ...current, configured: false, connected: false }));
       setFeedback({
         type: 'error',
@@ -135,18 +141,23 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
           changed = payload.status === 'connected';
           if (payload.status === 'sandbox_evidence_captured') {
             setFeedback({ type: 'success', text: 'OAuth Sandbox validado e evidência registrada. Nenhuma conta foi conectada para receber Pix.' });
-          } else {
-            setFeedback({ type: 'success', text: payload.environment === 'sandbox'
-              ? 'PagBank conectado em ambiente de testes. Pix de teste habilitado no cardápio online.'
-              : 'PagBank conectado. Pix habilitado no cardápio online.' });
+          } else if (!changed) {
+            throw new Error('Não foi possível confirmar a conexão do PagBank. Atualize o status antes de continuar.');
           }
         } catch (error) {
           setFeedback({ type: 'error', text: authRequestErrorMessage(error, 'Não foi possível concluir a conexão PagBank.') });
         } finally {
           forgetPagBankState(state);
+          const confirmed = await loadStatus();
           setConnecting(false);
-          await loadStatus();
-          if (changed) onConnectionChange?.();
+          if (changed && confirmed) {
+            setFeedback({ type: 'success', text: confirmed === 'sandbox'
+              ? 'PagBank conectado em ambiente de testes. Pix de teste habilitado no cardápio online.'
+              : 'PagBank conectado. Pix habilitado no cardápio online.' });
+            onConnectionChange?.();
+          } else if (changed && confirmed === null) {
+            setFeedback({ type: 'error', text: 'Não foi possível confirmar a conexão do PagBank. Atualize o status antes de continuar.' });
+          }
         }
       })();
       return;
@@ -230,11 +241,10 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
   };
 
   return <PaymentConnectionCard name="PagBank" headingId="pagbank-heading" connected={account.connected}
-    loading={isLoading} busy={isConnecting} available={account.configured === true}
+    failed={statusFailed} loading={isLoading} busy={isConnecting} available={account.configured === true} testOnly={account.environment !== 'production'}
     connectBlockedReason={connectBlockedReason}
     onConnect={() => void connect()} onRefresh={() => void loadStatus()} onDisconnect={() => void disconnect()} feedback={feedback}
     blockDetail={blockDetail} onOpenPendingReview={onOpenPendingReview}>
-    {!isLoading && !account.configured && <p className="mt-3 text-xs text-koma-muted">A conexão estará disponível em breve.</p>}
-    {!isLoading && account.configured && account.environment === 'sandbox' && <p className="mt-3 text-xs text-amber-600 dark:text-amber-300">Ambiente de testes: esta conexão não recebe dinheiro real.</p>}
+    {!isLoading && account.configured && account.environment === 'sandbox' && <p className="text-sm text-koma-secondary">Ambiente de testes: esta conexão não recebe dinheiro real.</p>}
   </PaymentConnectionCard>;
 }

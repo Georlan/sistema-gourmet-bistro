@@ -38,6 +38,7 @@ export const EstoqueContagemTab: React.FC<EstoqueContagemTabProps> = ({
         <KomaEmptyState
           icon={ClipboardCheck}
           title="Nenhum inventário realizado"
+          titleAs="p"
           description="Inicie uma contagem física para comparar o saldo do sistema com o estoque real."
           action={{ label: 'Novo inventário', onClick: () => onOpenNovaContagemModal(), icon: Plus }}
         />

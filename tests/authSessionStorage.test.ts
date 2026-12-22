@@ -71,6 +71,17 @@ test('troca de identidade limpa caches de restaurante somente nesta aba',()=>{
   saveOperatorSession('other',user('other',2));assert.equal(sessionStorage.getItem('koma_restaurant_name_v3'),null);
 });
 
+test('trocar de loja ou sair descarta as últimas abas de Estoque e Cardápio online', () => {
+  saveOperatorSession('token-a', user('a', 1));
+  for (const endSession of [() => saveOperatorSession('token-b', user('a', 2)), () => clearOperatorSession()]) {
+    sessionStorage.setItem('koma_estoque_last_subtab', 'inventario');
+    sessionStorage.setItem('koma_cardapio_digital_last_subtab', 'cardapio_qr_links');
+    endSession();
+    assert.equal(sessionStorage.getItem('koma_estoque_last_subtab'), null);
+    assert.equal(sessionStorage.getItem('koma_cardapio_digital_last_subtab'), null);
+  }
+});
+
 test('expiração restaurada respeita vencimento real do JWT',()=>{
   const exp=Math.floor(Date.now()/1000)+600;
   const token='header.'+Buffer.from(JSON.stringify({exp})).toString('base64url')+'.signature';

@@ -225,6 +225,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
     <div className={"space-y-6 text-left animate-fade-in"}>
       <OperationalBanner
         id="reports-overview-heading"
+        screenTitle="Relatórios — Visão geral"
         eyebrow="VISÃO GERAL"
         title="Decisões"
         accent="em uma leitura"

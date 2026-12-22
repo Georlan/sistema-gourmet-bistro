@@ -467,3 +467,250 @@ def test_failed_first_accept_print_is_explicit_but_order_continues(
     assert len(calls) == expected_attempts
     assert _accept().status_code == 200
     assert len(calls) == expected_attempts, "Replay must not print an already accepted order."
+
+
+def _active_print_failure():
+    active = client.get("/comandas/delivery/ativos", headers=_headers())
+    assert active.status_code == 200, active.text
+    [order] = [order for order in active.json() if order["id"] == COMMAND_ID]
+    return order.get("impressao_primeira_via_falhou")
+
+
+def test_first_print_failure_survives_refresh_and_recovery_only_queues_one_original_job(monkeypatch):
+    _pending_pickup(monkeypatch)
+    with monkeypatch.context() as failure:
+        def unavailable(db, intent):
+            raise UniversalPrintingError("QA: falha antes de gravar a via", status_code=500)
+
+        failure.setattr(PrintingApplicationService, "request_print", staticmethod(unavailable))
+        accepted = _accept()
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["impressao_primeira_via_falhou"] is True
+        assert _active_print_failure() is True
+        assert _accept().json()["impressao_primeira_via_falhou"] is True
+        assert _jobs() == []
+        recovery = client.post(
+            f"/comandas/{COMMAND_ID}/imprimir-recibo",
+            params={"recuperar_primeira_via": True}, headers=_headers(),
+        )
+        assert recovery.status_code == 500
+        assert _active_print_failure() is True
+
+    for _ in range(2):
+        recovery = client.post(
+            f"/comandas/{COMMAND_ID}/imprimir-recibo",
+            params={"recuperar_primeira_via": True}, headers=_headers(),
+        )
+        assert recovery.status_code == 200, recovery.text
+        [original_job] = _jobs()
+        assert original_job.status == "pending"
+        assert original_job.idempotency_key == f"aceite:pedido:{COMMAND_ID}:producao:cozinha"
+        assert "REIMPRESSÃO" not in original_job.payload_text
+    assert _active_print_failure() is False
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        assert db.query(Comanda).count() == 1
+        assert db.get(Comanda, COMMAND_ID).delivery_status in {"aceito", "producao"}
+
+
+def test_autoaccept_rolls_back_partial_prints_and_leaves_visible_recovery(monkeypatch):
+    from app.online_order_control_models import OnlineOrderControl
+    from app.services.online_order_control import auto_accept_online_order_if_enabled
+
+    _pending_pickup(monkeypatch)
+    real_print = PrintingApplicationService.request_print
+
+    def write_then_fail(db, intent):
+        assert real_print(db, intent)
+        raise UniversalPrintingError("QA: falha depois de criar a via", status_code=500)
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(write_then_fail))
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        control = OnlineOrderControl(restaurante_id=TENANT_ID, auto_accept=True)
+        assert auto_accept_online_order_if_enabled(db, restaurante_id=TENANT_ID, comanda=order, control=control)
+        db.commit()
+        assert order.delivery_status == "aceito"
+        assert not auto_accept_online_order_if_enabled(db, restaurante_id=TENANT_ID, comanda=order, control=control)
+    assert _jobs() == []
+    assert _active_print_failure() is True
+
+
+def test_plan_without_printing_does_not_show_failure_or_create_recovery_job(monkeypatch):
+    from app.application.printing import PrintIntent, PrintSourceType
+
+    _pending_pickup(monkeypatch)
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        db.get(Restaurante, TENANT_ID).plano = "pocket"
+        db.commit()
+    render_calls = []
+
+    def broken_renderer(**kwargs):
+        render_calls.append(kwargs)
+        raise RuntimeError("QA: renderer indisponível em plano sem impressão")
+
+    monkeypatch.setattr("app.application.printing.service.render_canonical_comanda", broken_renderer)
+    accepted = _accept()
+    assert accepted.status_code == 200, accepted.text
+    assert not render_calls, "Um plano sem impressão não deve entrar no renderer."
+    assert accepted.json()["impressao_primeira_via_falhou"] is False
+    assert _active_print_failure() is False
+    assert _jobs() == []
+    recovery = client.post(
+        f"/comandas/{COMMAND_ID}/imprimir-recibo",
+        params={"recuperar_primeira_via": True}, headers=_headers(),
+    )
+    assert recovery.status_code == 409
+    assert _jobs() == []
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        for item in db.get(Comanda, COMMAND_ID).itens:
+            item.status = "cancelado"
+        assert PrintingApplicationService.request_print(db, PrintIntent(
+            restaurant_id=TENANT_ID, source_type=PrintSourceType.ORDER, source_id=COMMAND_ID,
+        )) == []
+    assert not render_calls
+
+
+def test_existing_canonical_job_does_not_raise_false_failure_or_duplicate(monkeypatch):
+    from app.application.printing import PrintIntent, PrintSourceType
+
+    _pending_pickup(monkeypatch)
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        [job] = PrintingApplicationService.request_print(db, PrintIntent(
+            restaurant_id=TENANT_ID,
+            source_type=PrintSourceType.ORDER,
+            source_id=COMMAND_ID,
+            idempotency_key=f"aceite:pedido:{COMMAND_ID}:producao",
+        ))
+        original_id = job.id
+        db.commit()
+
+    def unavailable(db, intent):
+        raise UniversalPrintingError("QA: falha depois de já haver via canônica", status_code=500)
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(unavailable))
+    accepted = _accept()
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["impressao_primeira_via_falhou"] is False
+    assert _active_print_failure() is False
+    recovered = client.post(
+        f"/comandas/{COMMAND_ID}/imprimir-recibo",
+        params={"recuperar_primeira_via": True}, headers=_headers(),
+    )
+    assert recovered.status_code == 200
+    assert recovered.json()["job_ids"] == [original_id]
+    assert [stored.id for stored in _jobs()] == [original_id]
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="Exige o lock de linha real do PostgreSQL")
+def test_concurrent_recovery_clicks_share_the_same_original_job(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import uuid4
+
+    _pending_pickup(monkeypatch)
+    with monkeypatch.context() as failure:
+        def unavailable(db, intent):
+            raise UniversalPrintingError("QA: primeira via indisponível", status_code=500)
+
+        failure.setattr(PrintingApplicationService, "request_print", staticmethod(unavailable))
+        assert _accept().json()["impressao_primeira_via_falhou"] is True
+
+    ready = Barrier(2, timeout=10)
+
+    def recover(_):
+        ready.wait()
+        return client.post(
+            f"/comandas/{COMMAND_ID}/imprimir-recibo",
+            params={"recuperar_primeira_via": True},
+            headers={**_headers(), "Idempotency-Key": f"print-{uuid4()}"},
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first, second = workers.map(recover, range(2))
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    [original] = _jobs()
+    assert first.json()["job_ids"] == second.json()["job_ids"] == [original.id]
+    assert original.status == "pending"
+    assert _active_print_failure() is False
+
+
+@pytest.mark.parametrize('partial_job', [False, True])
+def test_scheduled_print_failure_preserves_order_and_recovers_original_once(monkeypatch, partial_job):
+    from app.scheduled_models import ScheduledOrder
+    from app.services.scheduled_orders import schedule_order_in_session
+
+    target = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    monkeypatch.setattr('app.services.scheduled_orders.validate_schedule_request', lambda *a, **kw: target)
+    real_print = PrintingApplicationService.request_print
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        order.delivery_status = 'pendente'
+        order.lancamentos[0].status = 'pendente'
+        db.commit()
+
+    def unavailable(db, intent):
+        if partial_job:
+            assert real_print(db, intent)
+        raise UniversalPrintingError('QA: agendado sem impressão', status_code=500)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(PrintingApplicationService, 'request_print', staticmethod(unavailable))
+        with SessionLocal(restaurante_id=TENANT_ID) as db:
+            schedule_order_in_session(db, restaurante_id=TENANT_ID, comanda_id=COMMAND_ID, scheduled_for=target)
+            db.commit()
+            assert db.query(Comanda).filter_by(restaurante_id=TENANT_ID).count() == 1
+            assert db.query(ScheduledOrder).filter_by(restaurante_id=TENANT_ID).count() == 1
+            assert db.get(Comanda, COMMAND_ID).delivery_status == 'pendente'
+    assert _jobs() == []
+    for _ in range(2):
+        recovered = client.post(f'/comandas/{COMMAND_ID}/imprimir-recibo',
+            params={'recuperar_primeira_via': True}, headers=_headers())
+        assert recovered.status_code == 200, recovered.text
+        [job] = _jobs()
+        assert recovered.json()['job_ids'] == [job.id]
+        assert 'PEDIDO AGENDADO' in job.payload_text
+        assert 'REIMPRESSÃO' not in job.payload_text
+
+
+@pytest.mark.parametrize(
+    ("paid", "online_status", "expected", "excluded"),
+    [
+        (0, None, "A COBRAR: R$ 8,27", "NÃO COBRAR"),
+        (3.11, None, "A COBRAR: R$ 5,16", "NÃO COBRAR"),
+        (8.27, None, "NÃO COBRAR", "A COBRAR:"),
+        (3.11, "approved", "SALDO A CONFERIR: R$ 5,16", "NÃO COBRAR"),
+        (8.26, "approved", "SALDO A CONFERIR: R$ 0,01", "NÃO COBRAR"),
+        (8.27, "approved", "NÃO COBRAR", "SALDO A CONFERIR:"),
+    ],
+)
+def test_production_receipt_uses_canonical_balance_in_cents(
+    paid, online_status, expected, excluded,
+):
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        order.tipo = "Delivery"
+        order.delivery_taxa = 4.37
+        order.valor_desconto_cupom = 1.10
+        order.valor_pago = paid
+        if online_status:
+            order.online_payment_status = online_status
+            order.delivery_forma_pagamento = "pix"
+        db.commit()
+    payload = {
+        "source_type": "pedido",
+        "source_id": COMMAND_ID,
+        "action": "imprimir",
+        "idempotency_key": "balance-in-cents",
+    }
+    response = client.post("/impressao", headers=_headers(), json=payload)
+    assert response.status_code == 200, response.text
+    [job] = _jobs()
+    assert expected in job.payload_text
+    assert excluded not in job.payload_text
+    if online_status == "approved":
+        assert "VALOR PAGO:" in job.payload_text
+        assert "A COBRAR:" not in job.payload_text
+    repeated = client.post("/impressao", headers=_headers(), json=payload)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["job_ids"] == response.json()["job_ids"] == [job.id]
+    assert len(_jobs()) == 1

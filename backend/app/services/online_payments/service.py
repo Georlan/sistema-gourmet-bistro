@@ -24,6 +24,7 @@ from ...models import (
 )
 from ..outbox import enqueue_outbox_event_in_session
 from .base import ProviderPayment
+from .late_receipts import closed_comanda_has_late_receipt, has_late_receipt, record_late_receipt
 from .mercado_pago import MercadoPagoError, MercadoPagoProvider
 from .provider_registry import UnsupportedPaymentProviderError, close_provider, provider_for_account
 from .oauth import MercadoPagoOAuthError, refresh_access_token
@@ -507,6 +508,10 @@ class OnlinePaymentService:
         ):
             raise OnlinePaymentValidationError("Pagamento externo divergente da intenção registrada.")
 
+        # Persisted bank evidence wins over subsequent provider snapshots and
+        # over the transient diagnostic stored in last_error.
+        if locked_intent.status != "approved" and has_late_receipt(db, locked_intent):
+            return locked_intent, False
         locked_intent.external_payment_id = payment.external_id
         mapped = _mapped_status(payment.status)
 
@@ -547,16 +552,32 @@ class OnlinePaymentService:
                 # sobrescrever o estado posterior da comanda (ex: pedido já estornado).
                 return locked_intent, False
         if locked_intent.status in UNPAID_TERMINAL_STATUSES:
-            if mapped == "approved":
-                raise OnlinePaymentValidationError(
-                    "Pagamento aprovado após encerramento definitivo da cobrança."
-                )
-            return locked_intent, False
+            if mapped != "approved":
+                return locked_intent, False
 
         comanda = db.query(Comanda).filter(
             Comanda.restaurante_id == account.restaurante_id,
             Comanda.id == locked_intent.comanda_id,
         ).populate_existing().with_for_update().one()
+        if mapped == "approved":
+            shift = db.query(CaixaTurno).filter(
+                CaixaTurno.restaurante_id == account.restaurante_id,
+                CaixaTurno.id == locked_intent.turno_id,
+            ).with_for_update().first()
+            if shift is None:
+                raise OnlinePaymentOriginalShiftError(
+                    "Pagamento aprovado sem o turno de caixa original para conciliação."
+                )
+            # A local QR deadline does not prove bank expiry or when money moved.
+            # Preserve tracking/recovery of an otherwise active, valid payment.
+            if locked_intent.status in UNPAID_TERMINAL_STATUSES or comanda.fechada or shift.status != "aberto":
+                record_late_receipt(
+                    db, intent=locked_intent,
+                    reason="closed_shift" if shift.status != "aberto" else (
+                        "closed_order" if comanda.fechada else "expired_or_cancelled_charge"
+                    ),
+                )
+                return locked_intent, False
         was_released_unpaid = comanda.online_payment_status == "pending_released"
         locked_intent.status = mapped
         locked_intent.last_error = None
@@ -586,19 +607,6 @@ class OnlinePaymentService:
 
         approval_effects_applied = pagamento is None
         if pagamento is None:
-            shift = db.query(CaixaTurno).filter(
-                CaixaTurno.restaurante_id == account.restaurante_id,
-                CaixaTurno.id == locked_intent.turno_id,
-            ).with_for_update().first()
-            if shift is None:
-                raise OnlinePaymentOriginalShiftError(
-                    "Pagamento aprovado sem o turno de caixa original para conciliação."
-                )
-            if shift.status != "aberto":
-                raise OnlinePaymentOriginalShiftError(
-                    "Pagamento aprovado para Pix vinculado a turno já encerrado."
-                )
-
             pagamento = Pagamento(
                 id=str(uuid.uuid4()),
                 restaurante_id=account.restaurante_id,
@@ -1054,7 +1062,9 @@ class OnlinePaymentService:
     ) -> None:
         """Resolve Pix do turno antes de adquirir o lock final de fechamento.
 
-        O fechamento consulta sempre o provedor para intents com payment_id externo.
+        Comandas encerradas com recebimento tardio já comprovado não exigem
+        nova consulta ao provedor nem alteram o turno ou o histórico do pedido.
+        As demais intents com payment_id externo são verificadas no provedor.
         Intents ainda pendentes só podem ser canceladas após a janela operacional
         de fechamento. A validade do QR no provedor permanece independente e
         respeita o mínimo aceito pelo Mercado Pago. Nenhuma intenção é movida
@@ -1068,12 +1078,13 @@ class OnlinePaymentService:
         account: RestaurantPaymentAccount | None = None
 
         for snapshot in intents:
-            intent = db.query(OnlinePaymentIntent).filter(
+            row = db.query(OnlinePaymentIntent, closed_comanda_has_late_receipt()).filter(
                 OnlinePaymentIntent.restaurante_id == restaurant_id,
                 OnlinePaymentIntent.id == snapshot.id,
             ).first()
-            if intent is None:
+            if row is None:
                 continue
+            intent, late_receipt_on_closed_comanda = row
 
             if intent.status == "approved":
                 pagamento = None
@@ -1091,6 +1102,9 @@ class OnlinePaymentService:
                     raise OnlinePaymentConfigurationError(
                         "Pix aprovado sem recebimento íntegro no turno de origem."
                     )
+                continue
+
+            if late_receipt_on_closed_comanda:
                 continue
 
             if intent.status in UNPAID_TERMINAL_STATUSES:
@@ -1122,6 +1136,13 @@ class OnlinePaymentService:
                         "Pix do turno não foi localizado durante a conciliação."
                     )
                 if intent.status == "approved" or intent.status in UNPAID_TERMINAL_STATUSES:
+                    continue
+                # The provider may have just persisted the late receipt. Do not
+                # fall through to cancellation when the original order is closed.
+                if db.query(closed_comanda_has_late_receipt()).select_from(OnlinePaymentIntent).filter(
+                    OnlinePaymentIntent.restaurante_id == restaurant_id,
+                    OnlinePaymentIntent.id == intent.id,
+                ).scalar():
                     continue
 
             created_at = _as_utc(intent.created_at)

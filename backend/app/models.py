@@ -1379,6 +1379,17 @@ class GrupoModificador(Base):
     validar_limites_no_pedido = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
 
+class ModifierGroupCreationReceipt(Base):
+    __tablename__ = "modifier_group_creation_receipts"
+
+    restaurante_id = Column(
+        Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True,
+    )
+    intention_id = Column(String(36), primary_key=True)
+    payload_digest = Column(String(64), nullable=False)
+    response = Column(JSON, nullable=False)
+
+
 class OpcaoModificador(Base):
     __tablename__ = "opcao_modificadores"
     __table_args__ = (UniqueConstraint("restaurante_id", "grupo_id", "opcao_origem_id", name="uq_opcao_grupo_origem"),)
@@ -2382,6 +2393,96 @@ class MarketplaceMerchantBinding(Base):
         ),
     )
 
+
+
+class IfoodOnboardingRequest(Base):
+    """Solicitação de onboarding iFood (pré-tenant ou restaurante existente).
+
+    Pré-cadastro não reserva CNPJ nem merchant: várias solicitações pendentes
+    podem coexistir com o mesmo CNPJ/merchant (unidades diferentes da mesma
+    rede, por exemplo). A exclusividade só nasce no binding ATIVO
+    (``uq_marketplace_bindings_active_merchant``). CNPJ é o documento da loja
+    (só dígitos, sem formatação) e não se confunde com ``merchant_id`` (UUID
+    da loja no iFood). Nunca guardar senha do iFood aqui; o token de
+    retomada pré-tenant é guardado apenas como hash SHA-256 e a senha do
+    admin KÔMA (definida pelo dono) apenas como hash bcrypt em
+    ``admin_password_hash``, limpo após o provisionamento.
+    """
+
+    __tablename__ = "ifood_onboarding_requests"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    # NULL no pré-cadastro (source="new") até o provisionamento; preenchido no
+    # caminho de restaurante existente e após provisionar/vincular.
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    resume_token_hash = Column(String(64), nullable=True)
+    # Hash bcrypt da senha do admin KÔMA definida no pré-cadastro.
+    # Nunca texto puro, nunca exposto na API; limpo após
+    # provisionar (ou em status terminal).
+    admin_password_hash = Column(String(255), nullable=True)
+    source = Column(String(16), nullable=False, default="new", server_default="new")
+    contact_name = Column(String(160), nullable=False)
+    contact_email = Column(String(160), nullable=False)
+    contact_phone = Column(String(32), nullable=False)
+    restaurant_name = Column(String(200), nullable=False)
+    cnpj = Column(String(14), nullable=False)
+    merchant_id = Column(String(128), nullable=True)
+    merchant_name = Column(String(160), nullable=True)
+    status = Column(String(32), nullable=False, default="received", server_default="received")
+    # Trilha de evidências do operador: lista JSON de
+    # {action, actor, evidence, at, from_status, to_status}.
+    evidence = Column(JSON, nullable=True)
+    operator_actor = Column(String(160), nullable=True)
+    requested_at = Column(DateTime(timezone=True), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    provisioned_restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    binding_id = Column(
+        String(64),
+        ForeignKey("marketplace_merchant_bindings.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('existing', 'new')",
+            name="ck_ifood_onboarding_source",
+        ),
+        CheckConstraint(
+            "status IN ('received', 'awaiting_store_approval', 'verifying', "
+            "'verified_ready_for_test', 'operational_released', 'rejected', "
+            "'expired', 'conflict', 'cancelled')",
+            name="ck_ifood_onboarding_status",
+        ),
+        Index(
+            "uq_ifood_onboarding_resume_token_hash",
+            "resume_token_hash",
+            unique=True,
+        ),
+        Index("ix_ifood_onboarding_status_created", "status", "created_at"),
+        Index("ix_ifood_onboarding_restaurante", "restaurante_id", "status"),
+        Index("ix_ifood_onboarding_merchant", "merchant_id", "status"),
+        Index("ix_ifood_onboarding_cnpj", "cnpj"),
+        Index("ix_ifood_onboarding_expires", "expires_at"),
+    )
 
 class MarketplacePaymentMapping(Base):
     """De-para por loja e canal de formas de recebimento externas para internas."""

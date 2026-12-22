@@ -76,8 +76,12 @@ def disconnect_ifood(
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
     rid = require_tenant_id()
-    service.disconnect_ifood_channel(db, restaurant_id=rid)
-    db.commit()
+    try:
+        service.disconnect_ifood_channel(db, restaurant_id=rid)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return service.get_ifood_channel_settings(db, restaurant_id=rid)
 
 

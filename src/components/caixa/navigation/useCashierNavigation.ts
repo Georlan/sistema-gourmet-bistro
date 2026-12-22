@@ -9,7 +9,7 @@ import {
 } from '../../../config/subscriptionPlans';
 import './cashierSetupMode.css';
 import { operationalEntitlementEnabled } from '../../../config/subscriptionPlans';
-import { getOperatorSession } from '../../../utils/authSession';
+import { CASHIER_LAST_SUBTAB_KEYS, getOperatorSession } from '../../../utils/authSession';
 import { hasRequestedDeepLink, readRequestedDeepLink } from '../../../utils/deepLinkStorage';
 import {
   KOMA_NAVIGATE_GO_EVENT,
@@ -262,6 +262,9 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     if (normalized.subTab !== activeSubTab) setActiveSubTab(normalized.subTab);
     sessionStorage.setItem('koma_active_tab', normalized.tab);
     sessionStorage.setItem('koma_active_subtab', normalized.subTab);
+    if (normalized.tab === 'estoque' || normalized.tab === 'cardapio_digital') {
+      sessionStorage.setItem(CASHIER_LAST_SUBTAB_KEYS[normalized.tab], normalized.subTab);
+    }
     if (normalized.tab === 'clientes') {
       sessionStorage.setItem(LAST_RELATIONSHIP_KEY, normalized.subTab);
       if (normalized.subTab === 'fidelidade' || normalized.subTab === 'cupons') {
@@ -294,6 +297,12 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     }
     let rawTarget = getCashierNavigationTarget(navigationId);
     // The parent is an entry point, not a reset button. Preserve the last workspace.
+    if ((navigationId === 'estoque' || navigationId === 'cardapio_digital') && activeTab !== navigationId) {
+      const last = sessionStorage.getItem(CASHIER_LAST_SUBTAB_KEYS[navigationId]);
+      if (last && setupAllowsTarget(navigationId, last)) {
+        rawTarget = normalizeCashierNavigationState(navigationId, last);
+      }
+    }
     if (navigationId === 'clientes' && activeTab !== 'clientes') {
       rawTarget = normalizeCashierNavigationState('clientes', sessionStorage.getItem(LAST_RELATIONSHIP_KEY) || 'oportunidades');
     }

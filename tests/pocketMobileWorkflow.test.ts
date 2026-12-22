@@ -241,14 +241,15 @@ test('mobile orders prioritize actionable controls above the fold', () => {
 });
 
 
-test('mobile catalog prioritizes creation and keeps preview and bulk actions in overflow', () => {
+test('mobile catalog prioritizes creation and preview and keeps bulk actions in overflow', () => {
   const products = readFileSync(new URL('../src/components/cardapio/CardapioProdutosTab.tsx', import.meta.url), 'utf8');
 
   const create = products.indexOf('onClick={onCreateProduct}');
+  const preview = products.indexOf('cardapio-products-preview', create);
   const overflow = products.indexOf('id={actionsId}', create);
-  assert.ok(create >= 0 && overflow > create);
-  assert.match(products, /aria-controls=\{actionsId\}/);
-  assert.match(products.slice(overflow), /cardapio-products-preview/);
+  assert.ok(create >= 0 && preview > create && overflow > preview);
+  assert.match(products.slice(create, overflow), /aria-controls=\{actionsId\}/);
+  assert.doesNotMatch(products.slice(create, overflow), /Selecionar produtos|Importar em massa/);
   assert.match(products.slice(overflow), /Selecionar produtos/);
   assert.match(products.slice(overflow), /Importar em massa/);
 });

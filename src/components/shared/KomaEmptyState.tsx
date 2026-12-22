@@ -5,6 +5,7 @@ import { LucideIcon } from 'lucide-react';
 export interface KomaEmptyStateProps {
   icon?: LucideIcon | React.ReactNode;
   title: string;
+  titleAs?: 'h4' | 'p';
   description?: string;
   action?: React.ReactNode | {
     label: string;
@@ -19,6 +20,7 @@ export interface KomaEmptyStateProps {
 export const KomaEmptyState: React.FC<KomaEmptyStateProps> = ({
   icon,
   title,
+  titleAs: Title = 'h4',
   description,
   action,
   variant = 'panel',
@@ -76,7 +78,7 @@ export const KomaEmptyState: React.FC<KomaEmptyStateProps> = ({
     return <div className={clsx('flex flex-col gap-4 rounded-xl bg-koma-raised p-4 sm:flex-row sm:items-center sm:justify-between', className)}>
       <div className="flex min-w-0 items-center gap-3">
         {Icon ? <Icon size={24} aria-hidden="true" className="shrink-0 text-koma-muted" /> : React.isValidElement(icon) ? icon : null}
-        <div><h4 className="text-sm font-semibold text-koma-foreground">{title}</h4>{description && <p className="mt-1 max-w-prose text-sm text-koma-muted">{description}</p>}</div>
+        <div><Title className="text-sm font-semibold text-koma-foreground">{title}</Title>{description && <p className="mt-1 max-w-prose text-sm text-koma-muted">{description}</p>}</div>
       </div>
       <div className="shrink-0">{renderAction()}</div>
     </div>;
@@ -103,9 +105,9 @@ export const KomaEmptyState: React.FC<KomaEmptyStateProps> = ({
       )}
     >
       {renderIcon()}
-      <h4 className="font-serif font-bold text-sm sm:text-base text-koma-foreground leading-snug">
+      <Title className="font-serif font-bold text-sm sm:text-base text-koma-foreground leading-snug">
         {title}
-      </h4>
+      </Title>
       {description && (
         <p className="text-xs text-koma-muted leading-relaxed max-w-sm font-medium">
           {description}

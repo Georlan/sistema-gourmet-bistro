@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
 test('catalog search, alphabetical daily choices, add and remove preserve a failed edit', async ({ page }, info) => {
-  test.skip(!['desktop-1366', 'mobile-390'].includes(info.project.name));
+  test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
@@ -17,7 +17,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   ] as any[];
   let writes = 0;
   let createdGroups = 0;
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       expect(payload.nome).toBe('Molhos');
@@ -25,7 +25,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
       createdGroups++;
       const group = { ...payload, id: 'sauces', opcoes: payload.opcoes.map((option: any) => ({ ...option, id: 'sauce' })) };
       groups.push(group);
-      return route.fulfill({ json: group });
+      return route.fulfill({ status: 201, json: group });
     }
     return route.fulfill({ json: groups });
   });
@@ -52,10 +52,22 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
     sessionStorage.setItem('koma_active_subtab', 'complementos');
   });
   await page.goto('/?view=caixa');
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
   const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
   await expect(proteins).toBeVisible();
   expect(await proteins.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Acém cozido — Proteínas', 'Costela cozida — Proteínas', 'Frango cozido — Proteínas']);
-  await proteins.getByRole('button', { name: 'Cadastrar / editar' }).click();
+  await page.getByRole('navigation',{name:'Filtrar por grupo'}).getByRole('button',{name:/^Proteínas/}).click();
+  await page.getByLabel('Buscar opção do cardápio diário').fill('acem');
+  await expect(proteins.getByRole('checkbox')).toHaveCount(1);
+  await page.getByRole('dialog', { name: 'Disponibilidade em lote' }).getByRole('button', { name: 'Fechar', exact: true }).click();
+  const proteinGroup = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Proteínas', exact: true }) });
+  await proteinGroup.getByRole('button', {name:'Vincular produtos'}).click();
+  await expect(page.getByRole('dialog',{name:'Atribuir a produtos'})).toBeVisible();
+  await page.getByRole('dialog',{name:'Atribuir a produtos'}).getByRole('button',{name:'Cancelar'}).click();
+  await expect(proteinGroup.getByRole('button',{name:'Vincular produtos'})).toBeFocused();
+  await proteinGroup.getByTitle('Editar', { exact: true }).click();
+  await expect(page.getByPlaceholder('Nome da opção (ex: Bacon Crocante)')).toHaveCount(3);
+  expect(await page.locator('#complement-group-form').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.getByLabel('Sincronizar adicionais com')).not.toBeVisible();
   await page.getByLabel('Nome da nova opção').fill(' acem cozido ');
   await page.getByRole('button', { name: 'Adicionar à lista', exact: true }).click();
@@ -81,15 +93,17 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   await expect(page.getByText('Falha temporária no cadastro.', { exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Nome da opção (ex: Bacon Crocante)').first()).toHaveValue('Porco cozido');
   await page.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
   await expect(proteins.getByRole('checkbox', { name: 'Porco cozido — Proteínas' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'Costela cozida adicional — Adicionais pagos' })).toHaveCount(0);
   expect(writes).toBe(2);
-  await proteins.getByRole('button', { name: 'Cadastrar / editar' }).click();
+  await page.getByRole('dialog', { name: 'Disponibilidade em lote' }).getByRole('button', { name: 'Fechar', exact: true }).click();
+  await proteinGroup.getByTitle('Editar', { exact: true }).click();
   await page.getByLabel('Nome da nova opção').fill('Peixe cozido');
   await page.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
-  await expect(proteins.getByRole('checkbox', { name: 'Peixe cozido — Proteínas' })).toBeVisible();
+  await proteinGroup.getByRole('button', { name: 'Opções (4)' }).click();
+  await expect(proteinGroup.getByText('Peixe cozido', { exact: true })).toBeVisible();
   expect(writes).toBe(3);
-  await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
   await page.getByRole('button', { name: 'Novo Grupo', exact: true }).click();
   await page.getByLabel('Nome da nova opção').fill('Rascunho');
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
@@ -110,9 +124,15 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
     groups.push({ id: 'sides', nome: 'Guarnições', tipo: 'opcional', min_selecoes: 0, max_selecoes: 20, produto_ids: [], opcoes: ['Arroz à grega', 'Arroz colorido', 'Arroz de leite', 'Arroz refogado', 'Baião', 'Cuscuz', 'Cuscuz temperado', 'Farofa', 'Feijão de corda', 'Feijoada', 'Macarrão', 'Purê'].map((nome, index) => ({ id: `side-${index}`, nome, ativo: index % 3 !== 0, preco_adicional: 0 })) });
     groups.push({ id: 'salads', nome: 'Saladas', tipo: 'opcional', min_selecoes: 0, max_selecoes: 20, produto_ids: [], opcoes: ['Batata doce', 'Salada tropical', 'Salada verde', 'Verdura de maionese', 'Vinagrete'].map((nome, index) => ({ id: `salad-${index}`, nome, ativo: index > 0, preco_adicional: 0 })) });
     await page.reload();
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
     await expect(page.getByRole('checkbox')).toHaveCount(35);
     await expect(page.getByRole('article')).toHaveCount(18);
-    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-compactos-${info.project.name}.png`, fullPage: true });
+    const boxes = await page.getByRole('checkbox').evaluateAll(nodes=>nodes.slice(0,2).map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+    expect(boxes[1].x).toBeGreaterThan(boxes[0].x);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));
+    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-compactos-${info.project.name}.png`, fullPage: false });
+    await page.getByRole('dialog', { name: 'Disponibilidade em lote' }).getByRole('button', { name: 'Fechar', exact: true }).click();
+    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-grupos-${info.project.name}.png`, fullPage: false });
   }
 });
 
@@ -124,28 +144,28 @@ test('marmitaria permite cadastrar sabor obrigatório vinculado somente à bebid
   await page.route('**/caixa/configuracoes', route => route.fulfill({ json: { ...cashierConfig, operation_profile: 'marmitaria' } }));
   await page.route('**/produtos/catalogo', route => route.fulfill({ json: { categorias: [{ id: 'drinks', nome: 'Bebidas' }], produtos: [{ id: 'drink', nome: 'Pitchulinha', preco: 1, ativo: true, somente_promocao: true, categoria_id: 'drinks' }] } }));
   const groups: any[] = [];
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       expect(payload).toMatchObject({ nome: 'Sabor da Pitchulinha', tipo: 'obrigatorio', min_selecoes: 1, max_selecoes: 1, produto_ids: ['drink'], categoria_ids: [], grupo_origem_id: null });
       expect(payload.opcoes.map((o: any) => o.nome).sort()).toEqual(['Guaraná', 'Laranja', 'Pepsi']);
       expect(payload.opcoes.every((o: any) => o.preco_adicional === 0 && o.ativo)).toBe(true);
       groups.push({ ...payload, id: 'flavors' });
-      return route.fulfill({ json: groups[0] });
+      return route.fulfill({ status: 201, json: groups[0] });
     }
     return route.fulfill({ json: groups });
   });
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'cardapio'); sessionStorage.setItem('koma_active_subtab', 'complementos'); });
   await page.goto('/?view=caixa');
-  await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
   await page.getByRole('button', { name: 'Novo Grupo', exact: true }).click();
   await expect(page.getByLabel('Mínimo de seleções do grupo')).not.toBeVisible();
-  await page.getByRole('button', { name: 'Limites e produtos vinculados' }).click();
+  await page.getByRole('button', { name: 'Limites de seleção' }).click();
   await page.getByPlaceholder('Ex: Queijos e Cremosos, Molhos, Ponto da Carne').fill('Sabor da Pitchulinha');
   await page.getByLabel('Tipo de seleção do grupo').selectOption('obrigatorio');
   await page.getByLabel('Mínimo de seleções do grupo').fill('1');
   await page.getByLabel('Máximo de seleções do grupo').fill('1');
+  await page.getByText('Vincular produtos (0)',{exact:true}).click();
   await page.getByRole('button', { name: 'Pitchulinha', exact: true }).click();
   for (const flavor of ['Pepsi', 'Guaraná', 'Laranja']) {
     await page.getByLabel('Nome da nova opção').fill(flavor);
@@ -169,7 +189,7 @@ test('o dono diferencia escolhas incluídas de adicionais pagos sem mexer em reg
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   const groups: any[] = [];
   const saved: any[] = [];
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       saved.push(payload);
@@ -192,6 +212,7 @@ test('o dono diferencia escolhas incluídas de adicionais pagos sem mexer em reg
     tipo: 'obrigatorio',
     min_selecoes: 1,
     max_selecoes: 1,
+    validar_limites_no_pedido: true,
     opcoes: [{ nome: 'Mal passado', preco_adicional: 0, ativo: true }],
   });
   await expect(page.getByText('Escolhas incluídas no preço · Seleção obrigatória', { exact: true })).toBeVisible();
@@ -223,13 +244,13 @@ test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', a
     { id: 'bbq', nome: 'Barbecue', preco_adicional: 0, ativo: true },
   ] }];
   let writes = 0;
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() !== 'GET') writes++;
     return route.fulfill({ json: groups });
   });
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   await page.goto('/?view=caixa');
-  const search = page.getByPlaceholder(/^Buscar grupo/);
+  const search = page.getByRole('searchbox', { name: 'Buscar grupo ou opção' });
   const group = page.getByRole('heading', { name: 'Molhos', exact: true });
   await expect(group).toBeVisible();
   await search.fill('Barbecue');
@@ -249,4 +270,51 @@ test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', a
   await page.reload();
   await expect(page.getByText('Nenhum grupo cadastrado', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Limpar busca', exact: true })).toHaveCount(0);
+});
+
+test('revisar limites de um grupo genérico antigo ativa a validação sem mudar cadastros por engano', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'complementos');
+  });
+  await page.route('**/caixa/configuracoes', route => route.fulfill({
+    json: { ...cashierConfig, operation_profile: 'generic' },
+  }));
+  await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
+  let group = {
+    id: 'legacy-group', nome: 'Molhos do lanche', tipo: 'opcional',
+    min_selecoes: 0, max_selecoes: 1, validar_limites_no_pedido: false,
+    produto_ids: [], categoria_ids: [], opcoes: [{ id: 'legacy-molho', nome: 'Alho', ativo: true, preco_adicional: 0 }],
+  };
+  const saved: Array<Record<string, unknown>> = [];
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => route.fulfill({ json: [group] }));
+  await page.route('**/cardapio/modificadores/grupos/legacy-group', route => {
+    expect(route.request().method()).toBe('PUT');
+    const payload = route.request().postDataJSON();
+    saved.push(payload);
+    group = { ...group, ...payload };
+    return route.fulfill({ json: group });
+  });
+  await page.goto('/?view=caixa');
+  const dialog = page.getByRole('dialog', { name: 'Editar Grupo de Complementos' });
+
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dialog.getByLabel('Nome do Grupo').fill('Molhos da casa');
+  await dialog.getByRole('button', { name: 'Atualizar Grupo' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).not.toHaveProperty('validar_limites_no_pedido');
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Obrigatória · escolha uma' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'O pedido vai validar os novos limites deste grupo.' }))
+    .toContainText('opções distintas, sem repetir a mesma opção');
+  await dialog.getByRole('button', { name: 'Atualizar Grupo' }).click();
+  await expect.poll(() => saved.length).toBe(2);
+  expect(saved[1]).toMatchObject({
+    tipo: 'obrigatorio', min_selecoes: 1, max_selecoes: 1, validar_limites_no_pedido: true,
+  });
+  await expect(dialog).toHaveCount(0);
 });

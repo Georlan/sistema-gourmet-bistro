@@ -19,6 +19,7 @@ from app.security import create_access_token, get_current_user
 from app.support_models import SupportOperatorUser, SupportSession
 from app.main import app
 
+OTHER_TENANT = 840_021
 DB_FILE = "./test_print_agents.db"
 SQLALCHEMY_DATABASE_URL = f"sqlite:///{DB_FILE}"
 engine = create_engine(
@@ -138,14 +139,14 @@ def setup_database(monkeypatch):
         "SessionLocal",
         test_session_local,
     )
-    token_var = current_restaurante_id.set(1)
+    token_var = current_restaurante_id.set(OTHER_TENANT)
     try:
         app.dependency_overrides[get_db] = override_get_db
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         db = TestingSessionLocal()
 
-        db.merge(Restaurante(id=1, nome="Print Test Bistro", plano="bistro"))
+        db.merge(Restaurante(id=OTHER_TENANT, nome="Print Test Bistro", plano="bistro"))
         db.merge(Restaurante(id=2, nome="Print Test Bistro 2", plano="bistro"))
         db.flush()
 
@@ -169,13 +170,13 @@ def setup_database(monkeypatch):
         # Agente 1 (principal) e Agente 2 (secundário)
         t1 = hash_token("token_agent_1")
         t2 = hash_token("token_agent_2")
-        db.add(PrintAgentToken(id="a1", restaurante_id=1, agent_id="agent-box-1", token_hash=t1, ativo=True, is_primary=True))
-        db.add(PrintAgentToken(id="a2", restaurante_id=1, agent_id="agent-box-2", token_hash=t2, ativo=True, is_primary=False))
+        db.add(PrintAgentToken(id="a1", restaurante_id=OTHER_TENANT, agent_id="agent-box-1", token_hash=t1, ativo=True, is_primary=True))
+        db.add(PrintAgentToken(id="a2", restaurante_id=OTHER_TENANT, agent_id="agent-box-2", token_hash=t2, ativo=True, is_primary=False))
 
         # Print Job pendente
         db.add(PrintJob(
             id="job-1001",
-            restaurante_id=1,
+            restaurante_id=OTHER_TENANT,
             document_type="ticket_cozinha",
             destination="COZINHA",
             source_type="comanda",
@@ -253,10 +254,10 @@ def mark_agent_printer_ready(agent_id: str) -> None:
 
 def test_print_queue_recovery_probe_is_throttled_per_tenant():
     print_agents_route._clear_print_queue_maintenance_cache()
-    assert print_agents_route._should_run_print_queue_maintenance(1, now_monotonic=100.0) is True
-    assert print_agents_route._should_run_print_queue_maintenance(1, now_monotonic=101.0) is False
+    assert print_agents_route._should_run_print_queue_maintenance(OTHER_TENANT, now_monotonic=100.0) is True
+    assert print_agents_route._should_run_print_queue_maintenance(OTHER_TENANT, now_monotonic=101.0) is False
     assert print_agents_route._should_run_print_queue_maintenance(2, now_monotonic=101.0) is True
-    assert print_agents_route._should_run_print_queue_maintenance(1, now_monotonic=131.0) is True
+    assert print_agents_route._should_run_print_queue_maintenance(OTHER_TENANT, now_monotonic=131.0) is True
 
 
 def test_print_history_maintenance_is_coalesced_per_tenant():
@@ -264,8 +265,8 @@ def test_print_history_maintenance_is_coalesced_per_tenant():
     background = BackgroundTasks()
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    print_agents_route._schedule_print_history_maintenance(background, 1, now)
-    print_agents_route._schedule_print_history_maintenance(background, 1, now)
+    print_agents_route._schedule_print_history_maintenance(background, OTHER_TENANT, now)
+    print_agents_route._schedule_print_history_maintenance(background, OTHER_TENANT, now)
     print_agents_route._schedule_print_history_maintenance(background, 2, now)
 
     assert len(background.tasks) == 2
@@ -332,7 +333,7 @@ def test_preassigned_pending_job_can_only_be_claimed_by_target_agent():
         db.add(
             PrintJob(
                 id="job-target-agent-2",
-                restaurante_id=1,
+                restaurante_id=OTHER_TENANT,
                 document_type="producao",
                 destination="COZINHA",
                 source_type="teste",
@@ -391,7 +392,7 @@ def test_shadow_simulator_feed_starts_now_and_never_claims_jobs():
         db.add(
             PrintJob(
                 id="job-shadow-new",
-                restaurante_id=1,
+                restaurante_id=OTHER_TENANT,
                 document_type="producao",
                 destination="COZINHA",
                 source_type="pedido",
@@ -582,7 +583,7 @@ def test_claim_batch_reserves_fifo_without_duplicate():
             db.add(
                 PrintJob(
                     id=f"job-batch-{index}",
-                    restaurante_id=1,
+                    restaurante_id=OTHER_TENANT,
                     document_type="producao",
                     destination="COZINHA",
                     source_type="comanda",
@@ -705,7 +706,7 @@ def test_stuck_targeted_test_keeps_original_agent_assignment():
         db.add(
             PrintJob(
                 id="job-stuck-targeted",
-                restaurante_id=1,
+                restaurante_id=OTHER_TENANT,
                 document_type="producao",
                 destination="COZINHA",
                 source_type="teste_extremo_cardapio",
@@ -721,7 +722,7 @@ def test_stuck_targeted_test_keeps_original_agent_assignment():
 
         released = print_agents_route._release_stuck_jobs(
             db,
-            1,
+            OTHER_TENANT,
             datetime.datetime.now(datetime.timezone.utc),
         )
         db.commit()
@@ -742,7 +743,7 @@ def test_stuck_job_recovery():
     stuck_time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)
     db.add(PrintJob(
         id="job-stuck-999",
-        restaurante_id=1,
+        restaurante_id=OTHER_TENANT,
         document_type="ticket_caixa",
         destination="FECHAMENTO",
         source_type="comanda",
@@ -1030,7 +1031,7 @@ def test_heartbeat_broadcasts_only_when_presence_or_printer_changes(monkeypatch)
     assert len(events) == 1
     message, _, kwargs = events[0]
     assert message == {"event": "print_monitor_updated"}
-    assert kwargs["restaurante_id"] == 1
+    assert kwargs["restaurante_id"] == OTHER_TENANT
     assert kwargs["target_audience"] == "internal"
 
 
@@ -1186,7 +1187,7 @@ def test_inject_rejects_cross_tenant_override_for_user_id_2():
         "/api/print-agents/jobs/inject",
         headers=headers,
         json={
-            "restaurante_id": 1,
+            "restaurante_id": OTHER_TENANT,
             "payload_text": "tentativa de cruzar tenant",
         },
     )
@@ -1295,7 +1296,7 @@ def test_monitor_manual_reprint_keeps_tenants_destinations_and_changed_payloads_
     source_id = "cmd-2"
     payload = "1x Pedido tenant 2"
     for tenant, job_id, destination, content, key in (
-        (1, "other-tenant-manual-copy", "COZINHA", payload, "reprint:legacy:1"),
+        (OTHER_TENANT, "other-tenant-manual-copy", "COZINHA", payload, "reprint:legacy:1"),
         (2, "other-destination-original", "BAR", payload, "original:bar"),
         (2, "other-content-original", "COZINHA", "2x Pedido tenant 2", "original:changed"),
     ):
@@ -1386,11 +1387,26 @@ def test_historical_tests_are_not_reprinted_as_generic_jobs(source):
     assert retried.json()["retried_job_ids"] == ([original] if source == "teste_impressao" else [])
 
 
-def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
-    now = datetime.datetime.now(datetime.timezone.utc)
+@pytest.mark.parametrize("hour,minute", [(15, 0), (3, 3)])
+def test_print_monitor_reports_tenant_health_delays_and_spooler_state(monkeypatch, hour, minute):
+    from types import SimpleNamespace
+
+    now = datetime.datetime(2026, 12, 22, hour, minute, tzinfo=datetime.timezone.utc)
+
+    class MonitorClock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(print_agents_route, "datetime", SimpleNamespace(
+        datetime=MonitorClock, timedelta=datetime.timedelta, timezone=datetime.timezone,
+        time=datetime.time,
+    ))
     tenant_token = current_restaurante_id.set(2)
     db = TestingSessionLocal()
     try:
+        # O job da fixture também precisa usar o relógio do cenário.
+        db.get(PrintJob, "job-2001").created_at = now
         db.add(PrintAgentToken(
             id="agent-online-2",
             restaurante_id=2,
@@ -1545,8 +1561,13 @@ def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
     assert online_agent["diagnostics_updated_at"] is not None
 
     jobs = {job["id"]: job for job in payload["jobs"]}
+    assert queue_jobs["job-2001"]["delayed"] is False
     assert "job-1001" not in jobs
-    assert jobs["job-delayed-2"]["delayed"] is True
+    # Active queue spans local midnight; the legacy jobs list is day-scoped.
+    assert queue_jobs["job-delayed-2"]["delayed"] is True
+    assert queue_jobs["job-delayed-2"]["status"] == "pending"
+    if hour == 3:
+        assert "job-delayed-2" not in jobs
     assert jobs["job-printed-2"]["display_status"] == "spooler_accepted"
     assert jobs["job-printed-2"]["physical_confirmation"] == "not_available"
     assert jobs["job-printed-2"]["can_reprint"] is True
@@ -1914,7 +1935,7 @@ def test_print_monitor_expires_usb_command_without_agent_heartbeat(
 
 def test_usb_connection_action_is_tenant_scoped_and_rejects_waiter():
     now = datetime.datetime.now(datetime.timezone.utc)
-    tenant_token = current_restaurante_id.set(1)
+    tenant_token = current_restaurante_id.set(OTHER_TENANT)
     db = TestingSessionLocal()
     try:
         agent = db.query(PrintAgentToken).filter_by(id="a1").one()
@@ -2385,7 +2406,7 @@ def test_generic_printer_readiness_across_transports():
     now = datetime.datetime.now(datetime.timezone.utc)
     base_agent = PrintAgentToken(
         id="test-agent-transports",
-        restaurante_id=1,
+        restaurante_id=OTHER_TENANT,
         agent_id="agent-transports",
         ativo=True,
         last_seen_at=now,
@@ -2521,7 +2542,7 @@ def test_generic_printer_readiness_across_transports():
 @pytest.mark.parametrize("platform", ["linux", "android"])
 def test_idle_paired_bluetooth_can_claim_without_being_reported_connected(platform):
     now = datetime.datetime.now(datetime.timezone.utc)
-    tenant_token = current_restaurante_id.set(1)
+    tenant_token = current_restaurante_id.set(OTHER_TENANT)
     db = TestingSessionLocal()
     try:
         agent = db.query(PrintAgentToken).filter_by(id="a1").one()
@@ -2645,7 +2666,7 @@ def test_agent_token_tenant_cache_eliminates_pre_tenant_lookup_and_honors_immedi
         assert statements[0].upper().startswith("SELECT")
 
         # Immediate revocation check: even with warm cache, deactivating the token in DB must reject on next request
-        tenant_token = current_restaurante_id.set(1)
+        tenant_token = current_restaurante_id.set(OTHER_TENANT)
         db = TestingSessionLocal()
         try:
             agent = db.query(PrintAgentToken).filter_by(id="a1").one()
@@ -2752,7 +2773,7 @@ def test_equal_agent_ids_in_different_tenants_do_not_rotate_credentials():
     response = client.post(
         "/api/print-agents/register",
         headers=jwt_headers("2", 2, "admin"),
-        json={"agent_id": "agent-box-1"},  # tenant 1 already uses this ID
+        json={"agent_id": "agent-box-1"},  # the other tenant already uses this ID
     )
     assert response.status_code == 200
     assert response.json()["agent_id"] == "agent-box-1"
@@ -2777,7 +2798,7 @@ def test_tenant_verification_miss_is_temporary_and_does_not_cache_valid_token(mo
             return self
 
         def first(self):
-            return {"id": "a1", "restaurante_id": 1}
+            return {"id": "a1", "restaurante_id": OTHER_TENANT}
 
     class Query:
         def filter(self, *args):
@@ -3008,7 +3029,7 @@ def test_destination_configuration_requires_exact_eligible_tenant_pair_and_cas()
     with TestingSessionLocal() as db:
         for tenant, agent, endpoint in (
             (2, "qa-local", "endpoint-local"), (2, "qa-peer", "endpoint-peer"),
-            (1, "qa-outside", "endpoint-outside"),
+            (OTHER_TENANT, "qa-outside", "endpoint-outside"),
         ):
             db.add(PrintAgentToken(
                 id=agent, restaurante_id=tenant, agent_id=agent,
@@ -3163,7 +3184,7 @@ def test_archived_failures_do_not_hide_work_or_allow_recovery(print_history_noon
             ("old-failure", cutoff - datetime.timedelta(seconds=1), "Cupom", 2),
             ("compacted-failure", now, "", 2),
             ("recent-failure", now, "Cupom", 2),
-            ("other-failure", now, "Cupom", 1),
+            ("other-failure", now, "Cupom", OTHER_TENANT),
         ):
             db.add(PrintJob(
                 id=job_id, restaurante_id=tenant, document_type="producao",

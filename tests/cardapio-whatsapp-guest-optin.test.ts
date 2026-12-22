@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildOrderIntentFingerprint } from '../src/cardapio/orderSubmission';
 
 const checkout = readFileSync(
   new URL('../src/cardapio/components/CardapioDigital.tsx', import.meta.url),
@@ -24,7 +25,13 @@ test('WhatsApp checkbox is optional, unchecked initially and behind a default-of
 test('customer consent is recorded only for the same checkout without adding auth steps', () => {
   assert.match(checkout, /whatsapp_status_opt_in: customerWhatsAppStatusEnabled && deliveryMethod !== "dine_in" && whatsappStatusOptIn/);
   assert.match(checkout, /body: JSON\.stringify\(\{\s*\.\.\.orderRequest,/);
-  assert.match(checkout, /whatsapp_status_opt_in: undefined/);
+  assert.match(checkout, /const fingerprint = buildOrderIntentFingerprint\(orderRequest\)/);
+  const intendedOrder = { restaurante_id: 901 };
+  assert.equal(
+    buildOrderIntentFingerprint({ ...intendedOrder, whatsapp_status_opt_in: true }),
+    buildOrderIntentFingerprint({ ...intendedOrder, whatsapp_status_opt_in: false }),
+  );
+  assert.deepEqual(JSON.parse(buildOrderIntentFingerprint({ ...intendedOrder, whatsapp_status_opt_in: true })), intendedOrder);
   assert.match(checkout, /customerToken\) headers\["X-Koma-Customer-Token"\]/);
   assert.doesNotMatch(checkout, /requestOtp|verifyOtp|sendVerificationCode/);
 });

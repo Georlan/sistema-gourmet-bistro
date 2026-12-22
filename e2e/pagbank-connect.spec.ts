@@ -55,8 +55,10 @@ test('PagBank informa preparação sem oferecer uma conexão falsa', async ({ pa
   } }));
   await page.goto('/?view=caixa&pagbank=cancelled');
   await expect(page.getByRole('heading', { name: 'PagBank', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Conexão em preparação' })).toBeDisabled();
-  await expect(page.getByText('A conexão estará disponível em breve.')).toBeVisible();
+  const card = page.getByRole('region', { name: 'PagBank', exact: true });
+  await expect(card.getByText('Indisponível', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: /Conectar PagBank|Reconectar/ })).toHaveCount(0);
+  await expect(card.getByText(/precisa configurar este banco/)).toBeVisible();
 });
 
 test('PagBank em sandbox comunica teste e rejeita redirecionamento estranho', async ({ page }) => {
@@ -238,4 +240,19 @@ test('autorização expirada abre Integrações e permite nova tentativa sem req
   await expect(page.getByText('PagBank conectado em ambiente de testes.', { exact: false })).toBeVisible();
   expect(starts).toBe(2);
   expect(completions).toBe(1);
+});
+
+test('retorno do banco não confirma Pix quando o status diverge', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_pagbank_oauth_state', 'simulado'));
+  await page.route('**/payments/pagbank/complete', route => route.fulfill({ json: { status: 'connected' } }));
+  await page.route('**/payments/pagbank/status', route => route.fulfill({ json: {
+    configured: true, connected: false, environment: 'production', status: 'disconnected',
+  } }));
+  await page.goto('/?view=caixa&pagbank=authorized&code=simulado&state=simulado');
+  const bank = page.getByRole('region', { name: 'PagBank', exact: true });
+  await expect(bank.getByRole('status')).toContainText('Não foi possível confirmar a conexão do PagBank');
+  await expect(bank.getByText('Não conectado', { exact: true })).toBeVisible();
+  await expect(bank.getByText(/Pix habilitado/)).toHaveCount(0);
 });

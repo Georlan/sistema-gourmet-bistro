@@ -6,7 +6,7 @@ import {
   getRelativeLuminance,
   KOMA_DEFAULT_BRAND_HEX,
 } from '../src/cardapio/theme/komaMenuTheme.ts';
-import { BRAND_COLOR_PRESETS } from '../src/components/cardapio/CardapioDigitalSettingsPanel.tsx';
+import { BRAND_COLOR_PRESETS } from '../src/components/cardapio/storeAppearanceConfig.ts';
 
 const EXPECTED_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Verde KÔMA', hex: '#00b894' },

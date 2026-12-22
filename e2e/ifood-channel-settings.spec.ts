@@ -3,11 +3,13 @@ import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desconexão', async ({ page }, testInfo) => {
   await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
   let pendingQueries = 0;
   let disconnects = 0;
   let selectedRule: unknown;
   const entry = {
-    id: '1',
+    id: 'qa-rule-42',
     provider: 'ifood',
     bucket: 'prepaid',
     effective_bucket: 'prepaid',
@@ -94,7 +96,9 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   await page.locator('.cashier-subnav').getByRole('button', { name: 'Integrações', exact: true }).click();
   await page.getByRole('tab', { name: 'Canais' }).click();
 
-  await expect(page.getByText('iFood homologado em bancada / piloto — não é produção comercial')).toBeVisible();
+  await expect(page.getByText('Ambiente de teste', { exact: true })).toBeVisible();
+  await expect(page.getByText(/O ambiente de teste não recebe pedidos reais/)).toBeVisible();
+  await expect(page.getByText('Conectado', { exact: true })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: 'Configurações do iFood' });
   await expect(nav.getByRole('button', { name: 'Conexão' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/Ambiente de teste · Último evento/)).toBeVisible();
@@ -139,6 +143,8 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
 
 test('separa produção não liberada de produção efetivamente liberada sem CTA falso', async ({ page }) => {
   await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
   await page.route('**/api/integracoes/canais/ifood', route =>
     route.fulfill({
       json: {
@@ -168,6 +174,6 @@ test('separa produção não liberada de produção efetivamente liberada sem CT
   await page.getByRole('tab', { name: 'Canais' }).click();
 
   await expect(page.getByText('Produção NÃO liberada')).toBeVisible();
-  await expect(page.getByText('Ambiente de produção selecionado, mas ainda bloqueado')).toBeVisible();
+  await expect(page.getByText(/Confira as permissões de Eventos e Pedidos/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Ativar produção/i })).toHaveCount(0);
 });

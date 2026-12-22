@@ -27,12 +27,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { clsx } from 'clsx';
 import type { CardapioMenu, Product } from '../../types';
 import { productIsInMenu, type CatalogCategory } from '../../catalog/catalog';
 import { getEffectiveProductPrice, getProductBadgeLabel } from '../../domain/productMerchandising';
 import { smartSearchMatch } from '../../domain';
+import { CatalogProductDescription } from './CatalogProductDescription';
 
 export interface BatchEditPayload {
   reajuste_percentual?: number;
@@ -73,6 +75,7 @@ interface CardapioProdutosTabProps {
   selectedMenuId?: string | null;
   allProducts?: Product[];
   onSelectMenu?: (menuId: string) => void;
+  canIncludeExistingInMenu?: (product: Product) => boolean;
   onIncludeExistingInMenu?: (product: Product, targetMenuId: string) => Promise<void>;
 }
 
@@ -83,7 +86,7 @@ type ViewMode = 'cards' | 'list';
 const VIEW_MODE_STORAGE_KEY = 'koma_catalog_view_mode';
 
 const statusFilterOptions: { value: StatusFilter; label: string }[] = [
-  { value: 'TODOS', label: 'Todos' },
+  { value: 'TODOS', label: 'Qualquer status' },
   { value: 'ATIVOS', label: 'Ativos' },
   { value: 'PAUSADOS', label: 'Pausados' },
   { value: 'DESTAQUES', label: 'Destaques' },
@@ -146,6 +149,19 @@ function parsePriceInput(raw: string): number | null {
   return Math.round(parsed * 100) / 100;
 }
 
+// Reserve space for both lazy images and the fallback.
+function CatalogProductThumbnail({ src }: { src?: string | null }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const hasPhoto = Boolean(src && src !== failedSrc);
+  return (
+    <div data-testid="catalog-product-thumbnail" data-photo-fallback={hasPhoto ? undefined : ''}
+      className="koma-catalog-item-thumb" aria-hidden="true">
+      {hasPhoto ? <img src={src ?? undefined} alt="" width={48} height={48} loading="lazy" decoding="async"
+        onError={() => setFailedSrc(src ?? null)} /> : <CatalogPhotoPlaceholder size={22} />}
+    </div>
+  );
+}
+
 export function CardapioProdutosTab({
   produtos,
   categorias,
@@ -171,6 +187,7 @@ export function CardapioProdutosTab({
   selectedMenuId = null,
   allProducts = [],
   onSelectMenu,
+  canIncludeExistingInMenu,
   onIncludeExistingInMenu,
 }: CardapioProdutosTabProps) {
   const [search, setSearch] = useState('');
@@ -178,10 +195,18 @@ export function CardapioProdutosTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODOS');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('TODAS');
   const [showPhotoFilters, setShowPhotoFilters] = useState(false);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
-  const [showMobileActions, setShowMobileActions] = useState(false);
+  const [toolbarPanel, setToolbarPanel] = useState<'filters' | 'actions' | 'search' | null>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchPopover = useRef<HTMLDivElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const actionsPopover = useRef<HTMLDivElement>(null);
+  const filtersPopover = useRef<HTMLDivElement>(null);
   const allCategoriesButton = useRef<HTMLButtonElement>(null);
   const filtersId = useId();
+  const searchId = useId();
+  const searchActiveId = useId();
   const actionsId = useId();
   const activeFilterCount = Number(statusFilter !== 'TODOS') + Number(mediaFilter !== 'TODAS');
   const hasFilters = Boolean(search.trim()) || categoryFilter !== 'TODAS' || activeFilterCount > 0;
@@ -197,6 +222,9 @@ export function CardapioProdutosTab({
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+  const productAvailabilityPending = useRef(false);
+  const priceUpdatePending = useRef(false);
+  const priceFocusRestore = useRef<string | null>(null);
   const [batchPriceMode, setBatchPriceMode] = useState<'percent' | 'delta' | 'fixed'>('percent');
   const [batchPriceAdjustment, setBatchPriceAdjustment] = useState('');
   const [batchCategoryId, setBatchCategoryId] = useState('');
@@ -205,8 +233,90 @@ export function CardapioProdutosTab({
   const [inlineCategoryName, setInlineCategoryName] = useState('');
   const [inlineCategoryRoute, setInlineCategoryRoute] = useState<'COZINHA' | 'BAR' | 'NENHUM'>('COZINHA');
   const [pendingIncludeProductId, setPendingIncludeProductId] = useState<string | null>(null);
+  const [includeError, setIncludeError] = useState<{ productId: string; menuId: string; message: string } | null>(null);
+  const includePending = useRef(false);
   const pendingMenuZeroPriceIdRef = useRef<string | null>(null);
   const previousMenuIdRef = useRef<string | null>(selectedMenuId);
+
+  useLayoutEffect(() => {
+    if (!toolbarPanel) return;
+    const isFilters = toolbarPanel === 'filters';
+    const isSearch = toolbarPanel === 'search';
+    const trigger = (isSearch ? searchTrigger : isFilters ? filterTrigger : actionsTrigger).current;
+    const panel = (isSearch ? searchPopover : isFilters ? filtersPopover : actionsPopover).current;
+    if (!trigger || !panel) return;
+
+    const position = () => {
+      const viewport = window.visualViewport;
+      const margin = 8;
+      const gap = 6;
+      const leftEdge = (viewport?.offsetLeft ?? 0) + margin;
+      const rightEdge = leftEdge + (viewport?.width ?? window.innerWidth) - margin * 2;
+      const topEdge = (viewport?.offsetTop ?? 0) + margin;
+      const viewportBottom = topEdge + (viewport?.height ?? window.innerHeight) - margin * 2;
+      const dock = document.querySelector('.cashier-mobile-bottom-bar');
+      const dockTop = dock?.getBoundingClientRect().top;
+      const bottomEdge = dock?.getClientRects().length && dockTop !== undefined
+        ? Math.min(viewportBottom, dockTop - margin)
+        : viewportBottom;
+      const rect = trigger.getBoundingClientRect();
+      if (rect.bottom <= topEdge || rect.top >= bottomEdge) {
+        setToolbarPanel(current => current === toolbarPanel ? null : current);
+        return;
+      }
+
+      const width = Math.min(isSearch ? 320 : isFilters ? 328 : 248, rightEdge - leftEdge);
+      panel.style.width = `${width}px`;
+      const naturalHeight = panel.scrollHeight + 2;
+      const below = Math.max(0, bottomEdge - rect.bottom - gap);
+      const above = Math.max(0, rect.top - gap - topEdge);
+      const flip = below < naturalHeight && above > below;
+      const height = Math.min(naturalHeight, flip ? above : below);
+      Object.assign(panel.style, {
+        left: `${Math.max(leftEdge, Math.min(rect.right - width, rightEdge - width))}px`,
+        top: `${flip ? rect.top - gap - height : rect.bottom + gap}px`,
+        maxHeight: `${height}px`,
+      });
+    };
+
+    const closeOnOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !trigger.contains(event.target) && !panel.contains(event.target)) {
+        setToolbarPanel(current => current === toolbarPanel ? null : current);
+      }
+    };
+
+    // The portal sits outside the Caixa shell; use the palette from its trigger.
+    const palette = window.getComputedStyle(trigger);
+    for (const token of [
+      '--koma-surface-card', '--koma-surface-dialog', '--koma-surface-raised', '--koma-surface-input',
+      '--koma-border-default', '--koma-border-strong', '--koma-text-primary',
+      '--koma-text-muted', '--koma-focus-ring', '--kc-chrome-selected', '--kc-chrome-on-selected',
+    ]) {
+      const value = palette.getPropertyValue(token).trim();
+      if (value) panel.style.setProperty(token, value);
+    }
+    position();
+    (isSearch ? searchInput.current : panel.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(position) : null;
+    resizeObserver?.observe(trigger);
+    const contentObserver = new MutationObserver(position);
+    contentObserver.observe(panel, { childList: true, subtree: true });
+    document.addEventListener('pointerdown', closeOnOutside, true);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', position);
+    viewport?.addEventListener('scroll', position);
+    return () => {
+      resizeObserver?.disconnect();
+      contentObserver.disconnect();
+      document.removeEventListener('pointerdown', closeOnOutside, true);
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      viewport?.removeEventListener('resize', position);
+      viewport?.removeEventListener('scroll', position);
+    };
+  }, [toolbarPanel]);
 
   const clearFilters = () => {
     setSearch('');
@@ -214,6 +324,37 @@ export function CardapioProdutosTab({
     setStatusFilter('TODOS');
     setMediaFilter('TODAS');
     allCategoriesButton.current?.focus();
+  };
+
+  const closeToolbarPanel = (returnFocus = false) => {
+    if (returnFocus) {
+      (toolbarPanel === 'search' ? searchTrigger : toolbarPanel === 'filters' ? filterTrigger : actionsTrigger).current?.focus({ preventScroll: true });
+    }
+    setToolbarPanel(null);
+  };
+
+  const handleToolbarPopoverKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0) return;
+
+    if (event.key === 'Tab' && (event.shiftKey ? current === 0 : current === items.length - 1)) {
+      if (event.shiftKey) event.preventDefault();
+      closeToolbarPanel(true);
+      return;
+    }
+    const next = event.key === 'ArrowDown' ? (current + 1) % items.length
+      : event.key === 'ArrowUp' ? (current - 1 + items.length) % items.length
+        : event.key === 'Home' ? 0
+          : event.key === 'End' ? items.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    items[next]?.focus();
+  };
+
+  const runToolbarAction = (action: () => void) => {
+    closeToolbarPanel(true);
+    action();
   };
 
   const handleViewModeChange = (next: ViewMode) => {
@@ -408,9 +549,9 @@ export function CardapioProdutosTab({
       .filter((entry) => entry.count > 0);
   }, [allProducts, menus, selectedMenuId]);
 
-  const crossMenuMatches = useMemo(() => {
+  const outsideMenuMatches = useMemo(() => {
     const normalizedSearch = search.trim();
-    if (!normalizedSearch || menus.length <= 1 || !selectedMenuId || !allProducts.length) return [];
+    if (!normalizedSearch || !selectedMenuId || !menus.some(menu => menu.id === selectedMenuId)) return [];
     return allProducts
       .filter((product) => {
         if (productIsInMenu(product, selectedMenuId)) return false;
@@ -427,9 +568,12 @@ export function CardapioProdutosTab({
       .map((product) => ({
         product,
         productMenus: menus.filter((menu) => productIsInMenu(product, menu.id)),
-      }))
-      .filter((entry) => entry.productMenus.length > 0);
+      }));
   }, [allProducts, categorias, familyLabels, menus, search, selectedMenuId]);
+  const externalResultsTitle = outsideMenuMatches.some(match => match.productMenus.length === 0)
+    ? 'Encontrado fora deste cardápio'
+    : 'Encontrado em outros cardápios';
+  const canSearchOtherProducts = Boolean(currentMenuName && allProducts.length > 0);
   const visibleIds = filteredProducts.map((product) => product.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedProductIds.has(id));
   const selectedCount = selectedProductIds.size;
@@ -536,11 +680,13 @@ export function CardapioProdutosTab({
   };
 
   const handleProductAvailability = async (product: Product) => {
-    if (pendingProductId) return;
+    if (productAvailabilityPending.current) return;
+    productAvailabilityPending.current = true;
     setPendingProductId(product.id);
     try {
       await onToggleProduct(product, product.ativo === false);
     } finally {
+      productAvailabilityPending.current = false;
       setPendingProductId(null);
     }
   };
@@ -556,30 +702,36 @@ export function CardapioProdutosTab({
   };
 
   const startInlinePriceEdit = (product: Product) => {
-    if (!onQuickPriceUpdate || selectionMode) return;
+    if (!onQuickPriceUpdate || selectionMode || priceUpdatePending.current) return;
     setEditingPriceId(product.id);
     const numeric = Number(product.preco || 0);
     setEditingPriceValue(numeric > 0 ? numeric.toFixed(2).replace('.', ',') : '');
   };
 
-  const cancelInlinePriceEdit = () => {
+  const cancelInlinePriceEdit = (productId?: string, restoreFocus = true) => {
+    if (productId && restoreFocus) priceFocusRestore.current = productId;
     setEditingPriceId(null);
     setEditingPriceValue('');
   };
 
   const commitInlinePriceEdit = async (product: Product) => {
-    if (!onQuickPriceUpdate || savingPriceId) return;
+    if (!onQuickPriceUpdate || priceUpdatePending.current) return;
     const parsed = parsePriceInput(editingPriceValue);
     if (parsed === null) return;
     if (Math.abs(parsed - Number(product.preco || 0)) < 0.001) {
-      cancelInlinePriceEdit();
+      cancelInlinePriceEdit(product.id);
       return;
     }
+    priceUpdatePending.current = true;
     setSavingPriceId(product.id);
     try {
       const saved = await onQuickPriceUpdate(product, parsed);
-      if (saved) cancelInlinePriceEdit();
+      const active = document.activeElement;
+      const inPriceForm = active === document.body || Boolean(active?.closest('.koma-catalog-price-form'));
+      if (saved) cancelInlinePriceEdit(product.id, inPriceForm);
+      else if (inPriceForm) priceFocusRestore.current = product.id;
     } finally {
+      priceUpdatePending.current = false;
       setSavingPriceId(null);
     }
   };
@@ -592,8 +744,8 @@ export function CardapioProdutosTab({
 
     if (isEditing && onQuickPriceUpdate) {
       return (
-        <div className="flex items-center gap-1.5">
-          <div className="relative w-28">
+        <div className="koma-catalog-price-form flex items-center gap-1.5" aria-busy={isSaving}>
+          <div className="relative w-28 min-w-0">
             <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-koma-muted">
               R$
             </span>
@@ -601,6 +753,12 @@ export function CardapioProdutosTab({
               type="text"
               inputMode="decimal"
               autoFocus
+              ref={(input) => {
+                if (input && !isSaving && priceFocusRestore.current === product.id) {
+                  priceFocusRestore.current = null;
+                  input.focus({ preventScroll: true });
+                }
+              }}
               value={editingPriceValue}
               disabled={isSaving}
               aria-label={`Novo preço de ${product.nome}`}
@@ -611,7 +769,7 @@ export function CardapioProdutosTab({
                   void commitInlinePriceEdit(product);
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
-                  cancelInlinePriceEdit();
+                  if (!priceUpdatePending.current) cancelInlinePriceEdit(product.id);
                 }
               }}
               className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input pl-8 pr-2 text-sm font-bold text-koma-foreground tabular-nums outline-none"
@@ -633,7 +791,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             disabled={isSaving}
-            onClick={cancelInlinePriceEdit}
+            onClick={() => cancelInlinePriceEdit(product.id)}
             aria-label="Cancelar edição de preço"
             className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition hover:text-koma-foreground disabled:opacity-40"
           >
@@ -657,7 +815,7 @@ export function CardapioProdutosTab({
         <span>Sem preço</span>
       </span>
     ) : priceInfo.hasDiscount && priceInfo.originalPrice != null ? (
-      <span className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
+      <span className="koma-catalog-price-discount flex flex-wrap items-baseline gap-1.5 tabular-nums">
         <span className="text-xs text-koma-muted line-through">
           De {formatBRL(priceInfo.originalPrice)}
         </span>
@@ -679,13 +837,19 @@ export function CardapioProdutosTab({
       <button
         type="button"
         onClick={() => startInlinePriceEdit(product)}
+        ref={(button) => {
+          if (button && priceFocusRestore.current === product.id) {
+            priceFocusRestore.current = null;
+            button.focus({ preventScroll: true });
+          }
+        }}
         title={isMissingPrice ? 'Definir preço rapidamente' : 'Clique para editar o preço rapidamente'}
         aria-label={isMissingPrice ? `Definir preço de ${product.nome}` : `Editar preço de ${product.nome}: ${formatBRL(priceInfo.effectivePrice)}`}
-        className="group inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 -ml-2 text-left transition hover:border-koma-border hover:bg-koma-raised"
+        className="koma-catalog-price group inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 -ml-2 text-left transition hover:border-koma-border hover:bg-koma-raised"
       >
         {priceContent}
         {isMissingPrice ? (
-          <span className="text-xs font-semibold text-koma-secondary underline underline-offset-2">
+          <span className="koma-catalog-define-price text-xs font-semibold text-koma-secondary underline underline-offset-2">
             Definir
           </span>
         ) : (
@@ -697,20 +861,21 @@ export function CardapioProdutosTab({
 
   const renderAvailabilitySwitch = (product: Product) => {
     const isAvailable = product.ativo !== false;
-    const isBusy = pendingProductId === product.id || pendingBatchAction || pendingCategoryAction;
+    const isBusy = Boolean(pendingProductId) || pendingBatchAction || pendingCategoryAction;
     return (
       <button
         type="button"
         role="switch"
         aria-checked={isAvailable}
-        aria-label={`${isAvailable ? 'Pausar' : 'Ativar'} ${product.nome}`}
+        aria-busy={pendingProductId === product.id || undefined}
+        aria-label={`Disponibilidade de ${product.nome}`}
         title={isAvailable ? 'Pausar venda' : 'Voltar a vender'}
-        disabled={isBusy}
-        onClick={() => void handleProductAvailability(product)}
-        className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground transition hover:border-koma-border-strong disabled:opacity-50"
+        aria-disabled={isBusy || undefined}
+        onClick={() => { if (!isBusy) void handleProductAvailability(product); }}
+        className="koma-catalog-availability inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground transition hover:border-koma-border-strong disabled:opacity-50"
       >
         <span
-          className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors"
+          className="koma-catalog-availability__track relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors"
           style={
             isAvailable
               ? { background: 'var(--koma-action-bg)', borderColor: 'var(--koma-action-bg)' }
@@ -720,7 +885,7 @@ export function CardapioProdutosTab({
         >
           <span
             className={clsx(
-              'inline-block h-3.5 w-3.5 rounded-full transition-transform',
+              'koma-catalog-availability__indicator inline-block h-3.5 w-3.5 rounded-full transition-transform',
               isAvailable ? 'translate-x-4' : 'translate-x-0.5',
             )}
             style={{ background: 'var(--koma-surface-card)' }}
@@ -730,7 +895,7 @@ export function CardapioProdutosTab({
           className="text-xs font-semibold"
           style={{ color: isAvailable ? 'var(--koma-success-text)' : 'var(--koma-danger-text)' }}
         >
-          {pendingProductId === product.id ? 'Salvando...' : isAvailable ? 'Ativo' : 'Pausado'}
+          {pendingProductId === product.id ? 'Salvando…' : isAvailable ? 'Ativo' : 'Pausado'}
         </span>
       </button>
     );
@@ -741,9 +906,16 @@ export function CardapioProdutosTab({
     const actionsId = `${productActionsPrefix}-${product.id}`;
     const actionClass = 'inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold transition hover:bg-koma-raised';
     const closeActions = () => setOpenProductActionsId(null);
+    const runAction = (button: HTMLButtonElement, action: () => void) => {
+      // Capture a stable focus target before removing the menu items or opening confirmation.
+      button.closest<HTMLElement>('[data-catalog-product-actions]')?.querySelector('button')?.focus({ preventScroll: true });
+      closeActions();
+      action();
+    };
     return (
       <div
         className="relative shrink-0"
+        data-catalog-product-actions=""
         onBlur={(event) => {
           if (isOpen && !event.currentTarget.contains(event.relatedTarget)) closeActions();
         }}
@@ -776,7 +948,7 @@ export function CardapioProdutosTab({
               type="button"
               aria-label={product.destaque ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
               disabled={pendingHighlightId === product.id}
-              onClick={() => { closeActions(); void handleProductHighlight(product); }}
+              onClick={(event) => runAction(event.currentTarget, () => { void handleProductHighlight(product); })}
               className={`${actionClass} text-koma-foreground`}
             >
               <Star size={15} aria-hidden="true" /> {product.destaque ? 'Tirar destaque' : 'Destacar'}
@@ -785,7 +957,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             aria-label={`Duplicar ${product.nome}`}
-            onClick={() => { closeActions(); onDuplicateProduct(product); }}
+            onClick={(event) => runAction(event.currentTarget, () => onDuplicateProduct(product))}
             className={`${actionClass} text-koma-foreground`}
           >
             <Copy size={15} aria-hidden="true" /> Duplicar
@@ -793,7 +965,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             aria-label={`Excluir ${product.nome}`}
-            onClick={() => { closeActions(); void onRemoveProduct(product); }}
+            onClick={(event) => runAction(event.currentTarget, () => { void onRemoveProduct(product); })}
             className={actionClass}
             style={{ color: 'var(--koma-danger-text)' }}
           >
@@ -811,10 +983,10 @@ export function CardapioProdutosTab({
     const isShared = productMenus.length > 1;
     if (!product.somente_promocao && !product.destaque && !badgeLabel && !priceInfo.hasDiscount && productMenus.length === 0) return null;
     return (
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="koma-catalog-item-tags">
         {productMenus.length > 0 && (
           <span
-            className="inline-flex items-center gap-1 rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs font-semibold text-koma-secondary"
+            className="koma-catalog-item-context"
             title={isShared
               ? `Item compartilhado em ${productMenus.map((menu) => menu.nome).join(', ')}`
               : `Disponível no cardápio ${productMenus[0].nome}`}
@@ -888,329 +1060,280 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-1.5 sm:gap-3">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-1.5 sm:p-2.5">
-        <div className="hidden shrink-0 items-center gap-2 border-r border-koma-border pr-2 pl-1.5 lg:flex">
-          <h2
-            className="text-xs font-bold uppercase tracking-wider text-koma-muted"
-            style={{ fontFamily: 'var(--koma-font-display)' }}
-          >
-            Categorias
-          </h2>
-          <span className="text-xs font-semibold text-koma-muted tabular-nums">
-            {categorias.length}
-          </span>
-        </div>
-
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin] "
-          role="group"
-          aria-label="Categorias do cardápio"
-        >
-          <button
-            type="button"
-            ref={allCategoriesButton}
-            onClick={() => setCategoryFilter('TODAS')}
-            aria-pressed={categoryFilter === 'TODAS'}
-            className={clsx(
-              'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
-              categoryFilter === 'TODAS'
-                ? 'border-transparent font-bold'
-                : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
-            )}
-            style={
-              categoryFilter === 'TODAS'
-                ? {
-                    background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                    color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                  }
-                : undefined
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <PackageOpen size={15} className="shrink-0" aria-hidden="true" />
-              <span className="truncate font-bold">Todos</span>
-            </span>
-            <span className="shrink-0 text-xs font-semibold opacity-80 tabular-nums">
-              {produtos.length}
-            </span>
-          </button>
-
-          {categorias.map((category) => {
-            const stats = categoryStats.get(String(category.id)) ?? { total: 0, available: 0, paused: 0 };
-            const active = categoryFilter === String(category.id);
-            return (
-              <button
-                key={category.id}
-                type="button"
-                onClick={() => setCategoryFilter(String(category.id))}
-                aria-pressed={active}
-                className={clsx(
-                  'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
-                  active
-                    ? 'border-transparent font-bold'
-                    : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
-                )}
-                style={
-                  active
-                    ? {
-                        background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                        color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                      }
-                    : undefined
-                }
-              >
-                <span className="min-w-0 max-w-40 truncate font-semibold lg:max-w-56">
-                  {category.nome}
-                </span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {stats.paused > 0 && (
-                    <span
-                      title={`${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`}
-                      className="inline-flex h-2 w-2 rounded-full"
-                      style={{ background: 'var(--koma-danger-text)' }}
-                    />
-                  )}
-                  <span className="text-xs font-semibold opacity-75 tabular-nums">
-                    {stats.total}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {onCreateCategory && (
-          <div className="shrink-0 lg:pl-1">
-            <button
-              type="button"
-              onClick={onCreateCategory}
-              aria-label="Nova categoria"
-              title="Nova categoria"
-              className="koma-catalog-button koma-catalog-category-create flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 border border-dashed border-koma-border-strong px-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground lg:px-3"
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span className={categorias.length > 0 ? 'hidden lg:inline' : undefined}>Nova categoria</span>
-            </button>
-          </div>
-        )}
-      </aside>
-
+    <div className="cardapio-products-mobile grid grid-cols-1">
       <div className="min-w-0 space-y-1.5 sm:space-y-3">
-        <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-2 sm:p-3 space-y-1.5 sm:space-y-3">
-          <div className="koma-catalog-toolbar-main flex flex-col gap-2">
-            <label className="relative min-w-0 flex-1">
-              <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar produto"
-                aria-label="Buscar produtos"
-                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-11 text-sm text-koma-foreground placeholder:text-koma-muted outline-none transition focus:border-koma-border-strong [&::-webkit-search-cancel-button]:hidden"
-              />
-              {search && (
+        <section
+          aria-label="Ferramentas de produtos"
+          className="cardapio-products-toolbar min-w-0 space-y-1"
+          onBlur={(event) => {
+            if (
+              toolbarPanel && event.relatedTarget &&
+              !event.currentTarget.contains(event.relatedTarget) &&
+              !actionsPopover.current?.contains(event.relatedTarget) &&
+              !filtersPopover.current?.contains(event.relatedTarget) &&
+              !searchPopover.current?.contains(event.relatedTarget)
+            ) closeToolbarPanel();
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !toolbarPanel) return;
+            event.stopPropagation();
+            closeToolbarPanel(true);
+          }}
+        >
+          <div className="koma-catalog-toolbar-main">
+            <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
+              <div
+                className="koma-catalog-category-strip flex min-w-0 items-center overflow-x-auto"
+                role="group"
+                aria-label="Categorias do cardápio"
+              >
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="Limpar busca"
-                  className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-xl text-koma-muted hover:text-koma-foreground"
+                  ref={allCategoriesButton}
+                  onClick={() => setCategoryFilter('TODAS')}
+                  aria-pressed={categoryFilter === 'TODAS'}
+                  aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
+                  className="koma-catalog-button koma-catalog-category"
                 >
-                  <X size={16} />
+                  <span>Todos<span className="hidden sm:inline"> os produtos</span></span>
+                  <span className="koma-catalog-category-count">{produtos.length}</span>
                 </button>
-              )}
-            </label>
 
-            <div className="koma-catalog-toolbar-tools grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:max-w-full md:flex-wrap">
+                {categorias.map((category) => {
+                  const stats = categoryStats.get(String(category.id)) ?? { total: 0, available: 0, paused: 0 };
+                  const active = categoryFilter === String(category.id);
+                  const pausedLabel = `${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`;
+                  return (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => setCategoryFilter(String(category.id))}
+                      aria-pressed={active}
+                      aria-label={`${category.nome}: ${stats.total} ${stats.total === 1 ? 'item' : 'itens'}${stats.paused > 0 ? `, ${pausedLabel}` : ''}`}
+                      title={category.nome}
+                      className="koma-catalog-button koma-catalog-category"
+                    >
+                      <span className="min-w-0 max-w-40 truncate lg:max-w-56">{category.nome}</span>
+                      {stats.paused > 0 && (
+                        <span title={pausedLabel} className="koma-catalog-category-paused flex shrink-0" aria-hidden="true">
+                          <PauseCircle size={13} />
+                        </span>
+                      )}
+                      <span className="koma-catalog-category-count">{stats.total}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onCreateCategory && categorias.length === 0 && (
+                <div className="shrink-0 lg:pl-1">
+                  <button
+                    type="button"
+                    onClick={onCreateCategory}
+                    aria-label="Nova categoria"
+                    title="Nova categoria"
+                    className="koma-catalog-button koma-catalog-category-create flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 border border-dashed border-koma-border-strong px-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground lg:px-3"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Nova categoria</span>
+                  </button>
+                </div>
+              )}
+            </aside>
+
+            <div className="koma-catalog-toolbar-tools flex min-w-0 flex-wrap items-center justify-end gap-1">
               <button
                 type="button"
                 onClick={onCreateProduct}
-                className="cardapio-products-create koma-catalog-button koma-catalog-primary inline-flex min-h-11 min-w-0 items-center justify-center gap-2 px-2.5 text-sm font-bold sm:px-4"
+                aria-label="Novo produto"
+                className="cardapio-products-create koma-catalog-button koma-catalog-primary inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 px-2 text-sm font-bold sm:gap-2 sm:px-3"
               >
-                <Plus size={16} className="shrink-0" aria-hidden="true" /> Novo produto
+                <Plus size={16} className="shrink-0" aria-hidden="true" />
+                <span>Novo<span className="hidden min-[380px]:inline"> produto</span></span>
               </button>
+              {previewUrl && (
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Ver cardápio (nova aba)"
+                  className="koma-catalog-button koma-catalog-quiet cardapio-products-preview inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 px-2 text-xs font-semibold text-koma-secondary hover:text-koma-foreground"
+                >
+                  <Eye size={16} aria-hidden="true" />
+                  <span className="sr-only sm:not-sr-only">Ver cardápio</span>
+                </a>
+              )}
               <button
                 type="button"
+                ref={filterTrigger}
                 aria-controls={filtersId}
-                aria-expanded={showMobileFilters}
-                onClick={() => {
-                  setShowMobileFilters(value => !value);
-                  setShowMobileActions(false);
-                }}
-                className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-sm font-semibold text-koma-foreground md:hidden"
+                aria-expanded={toolbarPanel === 'filters'}
+                onClick={() => setToolbarPanel(value => value === 'filters' ? null : 'filters')}
+                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center justify-center gap-1 border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-foreground"
               >
                 <SlidersHorizontal size={15} aria-hidden="true" />
                 Filtros
-                {activeFilterCount > 0 && <span className="rounded-full bg-koma-raised px-1.5 tabular-nums">{activeFilterCount}</span>}
+                {activeFilterCount > 0 && <span title="Filtros ativos" className="rounded-full bg-koma-raised px-1 tabular-nums">{activeFilterCount}</span>}
               </button>
               <button
                 type="button"
+                ref={actionsTrigger}
                 aria-label="Mais ações"
                 title="Mais ações"
                 aria-controls={actionsId}
-                aria-expanded={showMobileActions}
-                onClick={() => {
-                  setShowMobileActions(value => !value);
-                  setShowMobileFilters(false);
-                }}
-                className="koma-catalog-button koma-catalog-more inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-koma-secondary md:hidden"
+                aria-expanded={toolbarPanel === 'actions'}
+                onClick={() => setToolbarPanel(value => value === 'actions' ? null : 'actions')}
+                className="koma-catalog-button koma-catalog-more grid min-h-[44px] min-w-[44px] place-items-center border border-koma-border bg-koma-card text-koma-secondary"
               >
                 <Ellipsis size={19} aria-hidden="true" />
               </button>
-              <div id={actionsId} className={clsx('col-span-full flex-wrap items-center gap-2 pt-1 md:contents', showMobileActions ? 'flex' : 'hidden')}>
-                <div
-                  role="group"
-                  aria-label="Modo de visualização"
-                  className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-canvas p-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleViewModeChange('cards')}
-                    aria-pressed={viewMode === 'cards'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-semibold',
-                      viewMode === 'cards' ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
-                    )}
-                    style={
-                      viewMode === 'cards'
-                        ? {
-                            background: 'var(--kc-chrome-selected, var(--koma-surface-card))',
-                            color: 'var(--kc-chrome-on-selected, var(--koma-text-primary))',
-                          }
-                        : undefined
-                    }
-                  >
-                    <LayoutGrid size={14} aria-hidden="true" />
-                    <span>Grade</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleViewModeChange('list')}
-                    aria-pressed={viewMode === 'list'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-semibold',
-                      viewMode === 'list' ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
-                    )}
-                    style={
-                      viewMode === 'list'
-                        ? {
-                            background: 'var(--kc-chrome-selected, var(--koma-surface-card))',
-                            color: 'var(--kc-chrome-on-selected, var(--koma-text-primary))',
-                          }
-                        : undefined
-                    }
-                  >
-                    <List size={14} aria-hidden="true" />
-                    <span>Lista</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    cancelInlinePriceEdit();
-                    if (selectionMode) leaveSelectionMode();
-                    else setSelectionMode(true);
-                  }}
-                  aria-pressed={selectionMode}
-                  className="koma-catalog-button cardapio-products-select inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition"
-                  style={
-                    selectionMode
-                      ? {
-                          background: 'var(--koma-surface-raised)',
-                          borderColor: 'var(--koma-border-strong)',
-                          color: 'var(--koma-text-primary)',
-                        }
-                      : {
-                          background: 'var(--koma-surface-card)',
-                          borderColor: 'var(--koma-border-default)',
-                          color: 'var(--koma-text-primary)',
-                        }
-                  }
-                >
-                  {selectionMode ? <X size={15} /> : <ListChecks size={15} />}
-                  {selectionMode ? 'Cancelar seleção' : 'Selecionar produtos'}
-                </button>
-
-                {previewUrl && (
-                  <a
-                    href={previewUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="koma-catalog-button koma-catalog-quiet cardapio-products-preview inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-                  >
-                    <Eye size={15} /> Ver cardápio
-                  </a>
-                )}
-
-                {onOpenImportModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenImportModal}
-                    className="koma-catalog-button koma-catalog-quiet inline-flex min-h-11 items-center justify-center gap-2 px-3.5 text-xs font-semibold text-koma-secondary"
-                  >
-                    <FileSpreadsheet size={15} /> Importar em massa
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                ref={searchTrigger}
+                aria-label="Abrir busca de produtos"
+                aria-controls={searchId}
+                aria-expanded={toolbarPanel === 'search'}
+                aria-describedby={search.trim() ? searchActiveId : undefined}
+                data-search-active={search.trim() ? 'true' : undefined}
+                title={search.trim() ? 'Buscar produtos (busca ativa)' : 'Buscar produtos'}
+                onClick={() => setToolbarPanel(value => value === 'search' ? null : 'search')}
+                className="koma-catalog-button koma-catalog-search-trigger grid min-h-[44px] min-w-[44px] shrink-0 place-items-center border border-koma-border bg-koma-card text-koma-secondary"
+              >
+                <Search size={18} aria-hidden="true" />
+              </button>
+              {search.trim() && <span id={searchActiveId} className="sr-only">Busca ativa: {search}</span>}
             </div>
           </div>
 
-          {!showMobileFilters && (statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:hidden" aria-label="Filtros rápidos de preço">
-              {statusCounts.zeroPrice > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                  aria-pressed={statusFilter === 'SEM_PRECO'}
-                  className="koma-catalog-button inline-flex min-h-11 shrink-0 items-center gap-1.5 border px-2.5 text-xs font-semibold tabular-nums"
-                  style={
-                    statusFilter === 'SEM_PRECO'
-                      ? {
-                          background: 'var(--koma-warning-bg)',
-                          borderColor: 'var(--koma-warning-border)',
-                          color: 'var(--koma-warning-text)',
-                        }
-                      : {
-                          background: 'var(--koma-surface-card)',
-                          borderColor: 'var(--koma-warning-border)',
-                          color: 'var(--koma-warning-text)',
-                        }
-                  }
-                >
-                  <AlertCircle size={13} aria-hidden="true" />
-                  <span>
-                    {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
-                  </span>
-                </button>
-              )}
-              {otherMenusZeroPrice.map(({ menu, count }) => (
-                <button
-                  key={menu.id}
-                  type="button"
-                  onClick={() => {
-                    pendingMenuZeroPriceIdRef.current = menu.id;
-                    setSearch('');
-                    setCategoryFilter('TODAS');
-                    setStatusFilter('SEM_PRECO');
-                    onSelectMenu?.(menu.id);
-                  }}
-                  className="koma-catalog-button inline-flex min-h-11 shrink-0 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground hover:bg-koma-raised tabular-nums"
-                >
-                  <AlertCircle size={13} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
-                  <span>{count} sem preço em {menu.nome}</span>
-                </button>
-              ))}
-            </div>
+          {typeof document !== 'undefined' && createPortal(
+            <div
+              ref={searchPopover}
+              id={searchId}
+              hidden={toolbarPanel !== 'search'}
+              role="search"
+              aria-label="Pesquisa de produtos do catálogo"
+              className="koma-catalog-actions-popover koma-catalog-search-popover"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && event.target === searchInput.current && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  closeToolbarPanel(true);
+                }
+                if (event.key === 'Tab' && (event.shiftKey ? event.target === searchInput.current : !search || event.target !== searchInput.current)) {
+                  if (event.shiftKey) event.preventDefault();
+                  closeToolbarPanel(true);
+                }
+              }}
+            >
+              <div className="koma-catalog-search-field">
+                <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInput}
+                  type="search"
+                  autoComplete="off"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Buscar produto"
+                  aria-label="Buscar produtos"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      searchInput.current?.focus({ preventScroll: true });
+                    }}
+                    aria-label="Limpar busca"
+                    className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>,
+            document.body,
           )}
 
-          <div id={filtersId} className={clsx('space-y-2', !showMobileFilters && 'hidden md:block')}>
-            <div className="flex flex-wrap items-center gap-2 border-t border-koma-border pt-3">
+          {typeof document !== 'undefined' && createPortal(
+            <div
+              ref={actionsPopover}
+              id={actionsId}
+              hidden={toolbarPanel !== 'actions'}
+              role="group"
+              aria-label="Ações do catálogo"
+              className="koma-catalog-actions-popover"
+              onKeyDown={handleToolbarPopoverKeys}
+            >
+              <div role="group" aria-label="Modo de visualização" className="koma-catalog-actions-display">
+                <span className="koma-catalog-actions-label">Exibir como</span>
+                {([
+                  { value: 'cards', label: 'Grade', icon: LayoutGrid },
+                  { value: 'list', label: 'Lista', icon: List },
+                ] as const).map(({ value, label, icon: Icon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => handleViewModeChange(value)}
+                    aria-pressed={viewMode === value}
+                    className="koma-catalog-button koma-catalog-action-option"
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    {label}
+                    {viewMode === value && <Check size={16} className="ml-auto" aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => runToolbarAction(() => {
+                  cancelInlinePriceEdit();
+                  if (selectionMode) leaveSelectionMode();
+                  else setSelectionMode(true);
+                })}
+                aria-pressed={selectionMode}
+                className="koma-catalog-button koma-catalog-action-option"
+              >
+                {selectionMode ? <X size={16} aria-hidden="true" /> : <ListChecks size={16} aria-hidden="true" />}
+                {selectionMode ? 'Cancelar seleção' : 'Selecionar produtos'}
+              </button>
+              {onCreateCategory && categorias.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => runToolbarAction(onCreateCategory)}
+                  className="koma-catalog-button koma-catalog-action-option"
+                >
+                  <Plus size={16} aria-hidden="true" /> Nova categoria
+                </button>
+              )}
+              {onOpenImportModal && (
+                <button
+                  type="button"
+                  onClick={() => runToolbarAction(onOpenImportModal)}
+                  className="koma-catalog-button koma-catalog-action-option"
+                >
+                  <FileSpreadsheet size={16} aria-hidden="true" /> Importar em massa
+                </button>
+              )}
+            </div>,
+            document.body,
+          )}
+
+          {typeof document !== 'undefined' && createPortal(
+            <div
+              ref={filtersPopover}
+              id={filtersId}
+              hidden={toolbarPanel !== 'filters'}
+              role="group"
+              aria-label="Filtros do catálogo"
+              onKeyDown={handleToolbarPopoverKeys}
+              className="koma-catalog-actions-popover koma-catalog-filters-popover"
+            >
+            <div className="koma-catalog-filters-body">
               <div
-                className="flex flex-wrap items-center gap-1 rounded-xl border border-koma-border bg-koma-canvas p-1"
+                className="koma-catalog-filters-options"
                 role="group"
                 aria-label="Filtrar por disponibilidade"
               >
+                <span className="koma-catalog-actions-label">Disponibilidade</span>
                 {statusFilterOptions.map((option) => {
                   const count = option.value === 'TODOS'
                     ? statusCounts.total
@@ -1229,8 +1352,8 @@ export function CardapioProdutosTab({
                       onClick={() => setStatusFilter(option.value)}
                       aria-pressed={isActive}
                       className={clsx(
-                        'koma-catalog-button koma-catalog-segment min-h-11 px-2.5 py-1.5 text-xs font-semibold',
-                        isActive ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
+                        'koma-catalog-button koma-catalog-segment min-h-[44px] px-2 py-1.5 text-xs font-semibold',
+                        isActive ? 'font-bold' : 'koma-catalog-filter-option',
                       )}
                       style={
                         isActive
@@ -1246,34 +1369,6 @@ export function CardapioProdutosTab({
                     </button>
                   );
                 })}
-                {statusCounts.zeroPrice > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                    aria-pressed={statusFilter === 'SEM_PRECO'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 border px-2.5 py-1.5 text-xs tabular-nums',
-                      statusFilter === 'SEM_PRECO' ? 'font-bold' : 'font-semibold',
-                    )}
-                    style={
-                      statusFilter === 'SEM_PRECO'
-                        ? {
-                            background: 'var(--koma-warning-bg)',
-                            borderColor: 'var(--koma-warning-border)',
-                            color: 'var(--koma-warning-text)',
-                          }
-                        : {
-                            borderColor: 'transparent',
-                            color: 'var(--koma-warning-text)',
-                          }
-                    }
-                  >
-                    <AlertCircle size={13} aria-hidden="true" />
-                    <span>
-                      {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
-                    </span>
-                  </button>
-                )}
               </div>
 
               <button
@@ -1281,7 +1376,7 @@ export function CardapioProdutosTab({
                 onClick={() => setShowPhotoFilters((current) => !current)}
                 title={`${mediaCoverage}% dos produtos têm foto`}
                 aria-expanded={showPhotoFilters}
-                className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-secondary"
+                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center gap-1.5 justify-self-start border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-secondary"
               >
                 <ImageIcon size={14} aria-hidden="true" />
                 <span>Fotos</span>
@@ -1290,31 +1385,55 @@ export function CardapioProdutosTab({
                 )}
               </button>
 
-              {otherMenusZeroPrice.map(({ menu, count }) => (
-                <button
-                  key={menu.id}
-                  type="button"
-                  onClick={() => {
-                    pendingMenuZeroPriceIdRef.current = menu.id;
-                    setSearch('');
-                    setCategoryFilter('TODAS');
-                    setStatusFilter('SEM_PRECO');
-                    onSelectMenu?.(menu.id);
-                  }}
-                  className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                >
-                  <AlertCircle size={13} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
-                  <span>{count} sem preço em {menu.nome}</span>
-                </button>
-              ))}
             </div>
+
+            {(statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
+              <div role="group" aria-label="Revisar preços" className="grid gap-1.5">
+                <span className="koma-catalog-actions-label">Revisar preços</span>
+                {statusCounts.zeroPrice > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
+                    aria-pressed={statusFilter === 'SEM_PRECO'}
+                    className="koma-catalog-button koma-catalog-segment inline-flex min-h-11 min-w-0 items-center gap-1.5 border px-2.5 text-left text-xs font-semibold tabular-nums"
+                    style={{
+                      background: statusFilter === 'SEM_PRECO' ? 'var(--koma-warning-bg)' : 'var(--koma-surface-card)',
+                      borderColor: 'var(--koma-warning-border)',
+                      color: 'var(--koma-warning-text)',
+                    }}
+                  >
+                    <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
+                    </span>
+                  </button>
+                )}
+                {otherMenusZeroPrice.map(({ menu, count }) => (
+                  <button
+                    key={menu.id}
+                    type="button"
+                    onClick={() => {
+                      pendingMenuZeroPriceIdRef.current = menu.id;
+                      setSearch('');
+                      setCategoryFilter('TODAS');
+                      setStatusFilter('SEM_PRECO');
+                      onSelectMenu?.(menu.id);
+                    }}
+                    className="koma-catalog-button koma-catalog-filter-option inline-flex min-h-11 min-w-0 items-center gap-1.5 px-2.5 text-left text-xs font-semibold tabular-nums"
+                  >
+                    <AlertCircle size={14} className="shrink-0" style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{count} sem preço em {menu.nome}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {showPhotoFilters && (
               <div
-                className="flex flex-wrap items-center gap-2 rounded-xl border border-koma-border bg-koma-canvas p-2"
+                className="koma-catalog-filters-options koma-catalog-filters-photos"
                 aria-label="Filtrar por fotos do produto"
               >
-                <span className="px-1 text-xs font-bold text-koma-muted">Fotos:</span>
+                <span className="koma-catalog-actions-label">Fotos</span>
                 {mediaOptions.map((option) => {
                   const count = option.value === 'TODAS'
                     ? produtos.length
@@ -1331,8 +1450,8 @@ export function CardapioProdutosTab({
                       onClick={() => setMediaFilter(option.value)}
                       aria-pressed={isActive}
                       className={clsx(
-                        'koma-catalog-button koma-catalog-segment min-h-11 px-3 py-1.5 text-xs font-semibold',
-                        isActive ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
+                        'koma-catalog-button koma-catalog-segment min-h-[44px] px-2.5 py-1.5 text-xs font-semibold',
+                        isActive ? 'font-bold' : 'koma-catalog-filter-option',
                       )}
                       style={
                         isActive
@@ -1349,7 +1468,9 @@ export function CardapioProdutosTab({
                 })}
               </div>
             )}
-          </div>
+            </div>,
+            document.body,
+          )}
         </section>
 
         {selectedCategory && selectedCategoryStats && selectedRoute && SelectedRouteIcon && (
@@ -1645,22 +1766,7 @@ export function CardapioProdutosTab({
         )}
 
         {filteredProducts.length === 0 ? (
-          crossMenuMatches.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-4 py-3 text-sm">
-              <span className="text-koma-secondary">
-                Nenhum produto em <strong className="text-koma-foreground">{currentMenuName || 'este cardápio'}</strong> para “{search.trim()}”.
-              </span>
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center border border-koma-border bg-koma-card px-3.5 text-xs font-semibold text-koma-foreground"
-                >
-                  Limpar filtros
-                </button>
-              )}
-            </div>
-          ) : (
+          outsideMenuMatches.length > 0 ? null : (
             <section className="grid min-h-72 place-items-center rounded-2xl border border-koma-border bg-koma-panel p-8 text-center">
               <div className="max-w-md space-y-2">
                 <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-koma-border bg-koma-raised text-koma-muted">
@@ -1670,13 +1776,31 @@ export function CardapioProdutosTab({
                   className="text-base font-bold text-koma-foreground"
                   style={{ fontFamily: 'var(--koma-font-display)' }}
                 >
-                  {produtos.length === 0 ? 'Nenhum produto cadastrado' : 'Nenhum produto encontrado'}
+                  {produtos.length === 0
+                    ? canSearchOtherProducts ? 'Nenhum produto neste cardápio' : 'Nenhum produto cadastrado'
+                    : 'Nenhum produto encontrado'}
                 </h3>
                 <p className="text-sm text-koma-muted">
                   {produtos.length === 0
-                    ? 'Use “Novo produto” para começar seu cardápio.'
+                    ? canSearchOtherProducts
+                      ? 'Reutilize um cadastro sem duplicar o produto.'
+                      : 'Use “Novo produto” para começar seu cardápio.'
                     : 'Nenhum produto corresponde à busca ou aos filtros.'}
                 </p>
+                {produtos.length === 0 && canSearchOtherProducts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      searchTrigger.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                      setToolbarPanel('search');
+                      searchInput.current?.focus({ preventScroll: true });
+                    }}
+                    className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center gap-2 border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
+                  >
+                    <Search size={16} aria-hidden="true" />
+                    Buscar produto existente
+                  </button>
+                )}
                 {produtos.length > 0 && hasFilters && (
                   <button
                     type="button"
@@ -1715,40 +1839,34 @@ export function CardapioProdutosTab({
                     <article
                       key={`family-${product.familia_id}`}
                       data-family-id={product.familia_id}
-                      className="koma-catalog-product-card flex min-w-0 flex-col gap-3 border border-koma-border p-3.5"
+                      className="koma-catalog-product-card koma-catalog-item koma-catalog-family-card koma-catalog-interactive-card relative flex min-w-0 flex-col gap-2.5 border border-koma-border"
                     >
-                      <div className="flex items-start gap-3">
-                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
-                          {product.imagem ? (
-                            <img src={product.imagem} alt="" width={48} height={48} className="h-full w-full object-cover" />
-                          ) : (
-                            <CatalogPhotoPlaceholder size={23} />
-                          )}
-                        </div>
+                      <div className="koma-catalog-item-head flex min-w-0 items-start gap-2.5">
+                        <CatalogProductThumbnail src={product.imagem} />
                         <div className="min-w-0 flex-1">
                           <h3
-                            className="text-sm font-bold text-koma-foreground"
+                            className="koma-catalog-item-title text-koma-foreground"
                             style={{ fontFamily: 'var(--koma-font-display)' }}
                           >
                             {familyName}
                           </h3>
-                          <p className="mt-0.5 text-xs text-koma-muted tabular-nums">
+                          <p className="koma-catalog-item-meta mt-1 tabular-nums">
                             {members.length} {members.length === 1 ? 'variação' : 'variações'} · {availableMembers.length} à venda
                           </p>
                         </div>
                       </div>
 
-                      <div className="space-y-1.5 rounded-xl border border-koma-border bg-koma-panel p-2.5">
+                      <div className="koma-catalog-family-variants">
                         {members.map((item) => (
-                          <div key={item.id} className="flex items-center justify-between gap-2 text-xs">
+                          <div key={item.id} className="koma-catalog-family-variant flex items-start justify-between gap-3 text-xs">
                             <span
                               className={clsx(
-                                'min-w-0 truncate',
-                                item.ativo === false ? 'text-koma-muted line-through' : 'text-koma-secondary',
+                                'min-w-0 [overflow-wrap:anywhere]',
+                                item.ativo === false ? 'text-koma-muted' : 'text-koma-secondary',
                               )}
                             >
                               {item.variacao_rotulo || item.nome}
-                              {item.ativo === false ? ' · Pausado' : ''}
+                              {item.ativo === false && <span className="koma-catalog-variant-paused"> · Pausado</span>}
                             </span>
                             <span className="shrink-0 font-bold text-koma-foreground tabular-nums">
                               {formatBRL(Number(item.preco))}
@@ -1757,16 +1875,19 @@ export function CardapioProdutosTab({
                         ))}
                       </div>
 
-                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-koma-border pt-3">
-                        <span className="text-sm font-bold tabular-nums" style={{ color: 'var(--koma-success-text)' }}>
+                      <div className="koma-catalog-item-footer mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-koma-border">
+                        <span className="text-sm font-bold text-koma-foreground tabular-nums">
                           {highestPrice > lowestPrice ? 'A partir de ' : ''}
                           {formatBRL(lowestPrice)}
                         </span>
                         <button
                           type="button"
-                          onClick={() => onEditProduct(product)}
+                          onClick={(event) => {
+                            event.currentTarget.focus({ preventScroll: true });
+                            onEditProduct(product);
+                          }}
                           aria-label={`Editar variações de ${familyName}`}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                          className="koma-catalog-open inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
                         >
                           <Edit3 size={14} /> Editar variações
                         </button>
@@ -1785,12 +1906,13 @@ export function CardapioProdutosTab({
                     <article
                       key={product.id}
                       className={clsx(
-                        'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3 md:flex-row md:items-center md:justify-between',
+                        'koma-catalog-product-card koma-catalog-item koma-catalog-list-card relative flex min-w-0 flex-col gap-2.5 border md:flex-row md:items-center md:justify-between',
                         'border-koma-border',
+                        !selectionMode && 'koma-catalog-interactive-card',
                         isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                       )}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="koma-catalog-item-head flex min-w-0 flex-1 items-start gap-2.5">
                         {selectionMode && (
                           <input
                             type="checkbox"
@@ -1800,53 +1922,36 @@ export function CardapioProdutosTab({
                             className="h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                           />
                         )}
-                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
-                          {product.imagem ? (
-                            <img
-                              src={product.imagem}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              width={48}
-                              height={48}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <CatalogPhotoPlaceholder size={23} />
-                          )}
-                        </div>
+                        <CatalogProductThumbnail src={product.imagem} />
                         <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3
-                              className="truncate text-sm font-bold text-koma-foreground"
-                              style={{ fontFamily: 'var(--koma-font-display)' }}
-                            >
-                              {product.nome}
-                            </h3>
+                          <h3 className="koma-catalog-item-title text-koma-foreground"
+                            style={{ fontFamily: 'var(--koma-font-display)' }}>
+                            {product.nome}
+                          </h3>
+                          <div className="koma-catalog-card-caption">
                             {categoryFilter === 'TODAS' && categoryName && (
-                              <span className="truncate rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs text-koma-secondary">
-                                {categoryName}
-                              </span>
+                              <span className="koma-catalog-item-meta truncate">{categoryName}</span>
                             )}
+                            {!selectionMode && <CatalogProductDescription name={product.nome} description={product.descricao || ''} />}
                           </div>
-                          {product.descricao && (
-                            <p className="line-clamp-1 text-xs text-koma-muted">{product.descricao}</p>
-                          )}
                           {renderProductBadges(product)}
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border pt-2.5 md:justify-end md:border-t-0 md:pt-0">
-                        <div className="shrink-0">{renderInlinePrice(product)}</div>
+                      <div className="koma-catalog-list-controls koma-catalog-item-footer flex flex-wrap items-center justify-between gap-1.5 border-t border-koma-border md:justify-end md:border-t-0 md:pt-0">
+                        <div className="koma-catalog-card-price shrink-0">{renderInlinePrice(product)}</div>
                         {!selectionMode && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             {renderAvailabilitySwitch(product)}
                             <button
                               type="button"
-                              onClick={() => onEditProduct(product)}
-                              className="koma-catalog-button koma-catalog-edit-action inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-panel"
+                              onClick={(event) => {
+                                event.currentTarget.focus({ preventScroll: true });
+                                onEditProduct(product);
+                              }}
+                              className="koma-catalog-open koma-catalog-button koma-catalog-list-edit-control inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 border border-koma-border bg-koma-raised px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-panel"
                             >
-                              <Edit3 size={14} /> Editar
+                              <Edit3 size={14} aria-hidden="true" /> <span className="sr-only sm:not-sr-only">Editar</span>
                             </button>
                             {renderProductActions(product)}
                           </div>
@@ -1860,12 +1965,13 @@ export function CardapioProdutosTab({
                   <article
                     key={product.id}
                     className={clsx(
-                      'koma-catalog-product-card flex min-w-0 flex-col gap-2 border p-2.5 sm:gap-3 sm:p-3.5',
-                        'border-koma-border',
+                      'koma-catalog-product-card koma-catalog-item koma-catalog-compact-card relative flex min-w-0 flex-col gap-1.5 border',
+                      'border-koma-border',
+                      !selectionMode && 'koma-catalog-interactive-card',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
                   >
-                    <div className="relative flex items-center gap-3">
+                    <div className="koma-catalog-item-head flex min-w-0 items-start gap-2.5">
                       {selectionMode && (
                         <input
                           type="checkbox"
@@ -1875,60 +1981,46 @@ export function CardapioProdutosTab({
                           className="mt-1 h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                         />
                       )}
-                      <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
-                        {product.imagem ? (
-                          <img
-                            src={product.imagem}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            width={56}
-                            height={56}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <CatalogPhotoPlaceholder size={28} />
-                        )}
-                      </div>
+                      <CatalogProductThumbnail src={product.imagem} />
                       <div className="min-w-0 flex-1 space-y-1">
                         <h3
                           aria-label={product.nome}
-                          className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight text-koma-foreground"
+                          className="koma-catalog-item-title text-koma-foreground"
                           style={{ fontFamily: 'var(--koma-font-display)' }}
                         >
                           {selectionMode ? product.nome : (
                             <button
                               type="button"
                               aria-label={`Editar ${product.nome}`}
-                              onClick={() => onEditProduct(product)}
+                              onClick={(event) => {
+                                event.currentTarget.focus({ preventScroll: true });
+                                onEditProduct(product);
+                              }}
                               className="koma-catalog-open text-left hover:underline underline-offset-2"
                             >
                               {product.nome}
                             </button>
                           )}
                         </h3>
-                        {categoryFilter === 'TODAS' && categoryName && (
-                          <p className="truncate text-xs text-koma-muted">{categoryName}</p>
-                        )}
+                        <div className="koma-catalog-card-caption">
+                          {categoryFilter === 'TODAS' && categoryName && (
+                            <p className="koma-catalog-item-meta truncate">{categoryName}</p>
+                          )}
+                          {!selectionMode && <CatalogProductDescription name={product.nome} description={product.descricao || ''} />}
+                        </div>
                       </div>
-                      {!selectionMode && <ChevronRight size={16} aria-hidden="true" className="ml-auto shrink-0 text-koma-secondary" />}
+                      {!selectionMode && <ChevronRight size={16} aria-hidden="true" className="koma-catalog-item-chevron ml-auto shrink-0 text-koma-secondary" />}
                     </div>
-
-                    {product.descricao && (
-                      <p className="line-clamp-1 text-xs leading-relaxed text-koma-secondary">
-                        {product.descricao}
-                      </p>
-                    )}
 
                     {renderProductBadges(product)}
 
-                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-1.5 sm:pt-2">
-                      {renderInlinePrice(product)}
+                    <div className="koma-catalog-card-actions koma-catalog-item-footer mt-auto border-t border-koma-border">
+                      <div className="koma-catalog-card-price">{renderInlinePrice(product)}</div>
                       {!selectionMode && (
-                        <div className="ml-auto flex items-center gap-1">
+                        <>
                           {renderAvailabilitySwitch(product)}
                           {renderProductActions(product)}
-                        </div>
+                        </>
                       )}
                     </div>
                   </article>
@@ -1938,10 +2030,10 @@ export function CardapioProdutosTab({
           </section>
         )}
 
-        {crossMenuMatches.length > 0 && (
+        {outsideMenuMatches.length > 0 && (
           <section
-            aria-label="Encontrado em outros cardápios"
-            className="rounded-2xl border border-koma-border bg-koma-panel p-3.5 space-y-2.5"
+            aria-label={externalResultsTitle}
+            className="rounded-xl border border-koma-border bg-koma-panel p-2.5 space-y-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1950,31 +2042,30 @@ export function CardapioProdutosTab({
                   className="text-sm font-bold text-koma-foreground"
                   style={{ fontFamily: 'var(--koma-font-display)' }}
                 >
-                  Encontrado em outros cardápios ({crossMenuMatches.length})
+                  {externalResultsTitle} ({outsideMenuMatches.length})
                 </h3>
               </div>
               <p className="text-xs text-koma-muted">
-                Localize no turno de origem ou reutilize aqui sem duplicar SKU.
+                O preço e o status ativo ou pausado são mantidos.
               </p>
             </div>
             <div className="space-y-2">
-              {crossMenuMatches.slice(0, 8).map(({ product, productMenus }) => {
+              {outsideMenuMatches.slice(0, 8).map(({ product, productMenus }) => {
                 const isMissing = !product.somente_promocao && Number(product.preco || 0) <= 0;
                 const canInclude = Boolean(
                   onIncludeExistingInMenu
                   && selectedMenuId
-                  && !product.familia_id
-                  && !product.marmitaria_tamanho,
+                  && canIncludeExistingInMenu?.(product),
                 );
                 const firstMenu = productMenus[0];
                 return (
                   <div
                     key={`cross-${product.id}`}
-                    className="flex flex-col gap-2.5 rounded-xl border border-koma-border bg-koma-card p-3 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 py-2 sm:justify-between"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-sm font-bold text-koma-foreground">{product.nome}</strong>
+                        <strong className="text-sm font-bold text-koma-foreground [overflow-wrap:anywhere]">{product.nome}</strong>
                         <span
                           className="rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums"
                           style={
@@ -1987,47 +2078,66 @@ export function CardapioProdutosTab({
                         </span>
                       </div>
                       <p className="text-xs text-koma-muted">
-                        Disponível em: <span className="font-semibold text-koma-secondary">{productMenus.map((m) => m.nome).join(', ')}</span>
+                        {productMenus.length > 0
+                          ? <>Cadastrado em: <span className="font-semibold text-koma-secondary">{productMenus.map((m) => m.nome).join(', ')}</span></>
+                          : <span className="font-semibold text-koma-secondary">Sem cardápio</span>}
                         {product.ativo === false ? ' · Pausado' : ''}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {onSelectMenu && firstMenu && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectMenu(firstMenu.id)}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised"
-                        >
-                          Ir para {firstMenu.nome}
-                        </button>
-                      )}
                       {canInclude && currentMenuName && (
                         <button
                           type="button"
-                          disabled={pendingIncludeProductId === product.id}
-                          onClick={async () => {
-                            if (!onIncludeExistingInMenu || !selectedMenuId) return;
+                          aria-disabled={pendingIncludeProductId !== null}
+                          aria-label={`Incluir ${product.nome} em ${currentMenuName}`}
+                          onClick={async (event) => {
+                            if (!onIncludeExistingInMenu || !selectedMenuId || includePending.current) return;
+                            const control = event.currentTarget;
+                            includePending.current = true;
                             setPendingIncludeProductId(product.id);
+                            setIncludeError(null);
+                            let included = false;
                             try {
                               await onIncludeExistingInMenu(product, selectedMenuId);
+                              included = true;
+                            } catch (error) {
+                              setIncludeError({
+                                productId: product.id,
+                                menuId: selectedMenuId,
+                                message: error instanceof Error ? error.message : 'Não foi possível incluir agora. Tente novamente.',
+                              });
                             } finally {
+                              includePending.current = false;
                               setPendingIncludeProductId(null);
+                              requestAnimationFrame(() => {
+                                if (document.activeElement !== document.body && document.activeElement !== control) return;
+                                (included || !control.isConnected ? searchTrigger.current : control)?.focus({ preventScroll: true });
+                              });
                             }
                           }}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-50"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold aria-disabled:opacity-50"
                           style={{ background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}
                         >
                           {pendingIncludeProductId === product.id ? 'Incluindo…' : `Incluir em ${currentMenuName}`}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onEditProduct(product)}
-                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-panel"
-                      >
-                        <Edit3 size={14} aria-hidden="true" /> Editar
-                      </button>
+                      {!canInclude && (
+                        firstMenu && onSelectMenu ? (
+                          <button type="button" onClick={() => onSelectMenu(firstMenu.id)}
+                            className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground">
+                            Ir para {firstMenu.nome}
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => onEditProduct(product)}
+                            className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground">
+                            <Edit3 size={14} aria-hidden="true" /> Editar
+                          </button>
+                        )
+                      )}
                     </div>
+                    {includeError?.productId === product.id && includeError.menuId === selectedMenuId && (
+                      <p role="alert" className="basis-full text-xs text-koma-danger-text">{includeError.message}</p>
+                    )}
                   </div>
                 );
               })}

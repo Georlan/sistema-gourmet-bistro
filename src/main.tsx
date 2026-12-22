@@ -179,10 +179,16 @@ const isLegacyOperationalRedirect = redirectLegacyOperationalStaffHost();
 installSupportCodeObserver();
 
 // O cardápio público preserva seu contrato explícito de isolamento do tema
-// operacional. As demais rotas públicas comerciais seguem o mesmo tema escuro,
-// mas em ramo separado para não diluir essa invariante.
+// operacional. Apenas o cadastro acompanha a preferência do dono da loja.
+// O tema precisa estar na raiz para que as cores semânticas sejam herdadas.
 if (isPublicMenuRoute()) {
   document.documentElement.setAttribute("data-koma-theme", "dark");
+} else if (window.location.pathname.startsWith("/comecar")) {
+  try {
+    initializeKomaTheme();
+  } catch {
+    document.documentElement.setAttribute("data-koma-theme", "dark");
+  }
 } else if (isPublicCommercialRoute()) {
   document.documentElement.setAttribute("data-koma-theme", "dark");
 } else {

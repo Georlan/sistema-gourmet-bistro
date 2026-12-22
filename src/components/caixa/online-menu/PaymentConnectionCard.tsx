@@ -1,4 +1,6 @@
-import { CheckCircle2, ExternalLink, Landmark, Loader2, RefreshCw } from 'lucide-react';
+import pagbankLogo from '../../../assets/brand/payments/pagbank.ico';
+import mercadoPagoLogo from '../../../assets/brand/payments/mercado-pago.svg';
+import { ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { formatCurrency } from '../cashierPresentation';
 import type { PaymentBlockError } from '../payments/paymentPendingClient';
@@ -8,6 +10,7 @@ export type ReceiverConnectionStatus = {
   connected: boolean;
   receiverProvider: string | null;
   connectionBlocked: boolean;
+  testOnly?: boolean;
 };
 export type ReceiverCoordinationProps = {
   connectBlockedReason?: string | null;
@@ -19,7 +22,7 @@ export type ReceiverCoordinationProps = {
 };
 
 type Props = {
-  name: string; headingId: string; connected: boolean; loading: boolean; busy: boolean;
+  name: 'PagBank' | 'Mercado Pago'; testOnly?: boolean; failed?: boolean; headingId: string; connected: boolean; loading: boolean; busy: boolean;
   available?: boolean; onConnect: () => void; onRefresh: () => void;
   onDisconnect?: () => void; children?: ReactNode;
   connectBlockedReason?: string | null;
@@ -31,6 +34,8 @@ type Props = {
 /** Shared presentation only: each provider owns its authorization and account state. */
 export function PaymentConnectionCard({
   name,
+  testOnly,
+  failed,
   headingId,
   connected,
   loading,
@@ -45,28 +50,34 @@ export function PaymentConnectionCard({
   blockDetail,
   onOpenPendingReview,
 }: Props) {
-  return <section aria-labelledby={headingId} className={`min-w-0 rounded-2xl border bg-koma-panel p-5 ${connected ? 'border-emerald-500/50' : 'border-koma-border'}`}>
+  const status = loading ? 'Consultando…' : failed ? 'Situação não confirmada'
+    : !available ? 'Indisponível' : connected ? (testOnly ? 'Somente em teste' : 'Conectado') : 'Não conectado';
+  const instruction = loading ? 'Consultando os bancos antes de autorizar.' : failed ? 'Atualize o status para conferir a conta.'
+    : !available ? 'O KÔMA ainda precisa configurar este banco. Consulte o suporte.'
+    : connectBlockedReason || (connected
+      ? testOnly ? 'Use apenas para testes.' : 'Confira os pagamentos na central de pendências.'
+      : 'Autorize a conta do restaurante no banco para confirmar o Pix automaticamente.');
+
+  return <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel p-4">
     <div className="flex items-center gap-3">
-      <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl ${name === 'PagBank' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-sky-500/10 text-sky-500'}`}><Landmark size={24}/></div>
+      <img src={name === 'PagBank' ? pagbankLogo : mercadoPagoLogo} alt="" width="48" height="48"
+        className="h-12 w-12 shrink-0 rounded-lg bg-white object-contain" />
       <div className="min-w-0 flex-1">
-        <h3 id={headingId} className="text-base font-bold text-koma-foreground">{name}</h3>
-        <span className={`mt-1 inline-flex items-center gap-1 text-xs ${connected ? 'text-emerald-600 dark:text-emerald-300' : 'text-koma-muted'}`}>
-          {loading ? <Loader2 size={12} className="animate-spin"/> : connected ? <CheckCircle2 size={12}/> : null}
-          {loading ? 'Consultando' : connected ? 'Conectado' : available ? 'Não conectado' : 'Em preparação'}
-        </span>
+        <h3 id={headingId} className="font-display text-base font-bold text-koma-foreground">{name}</h3>
+        <span className="text-sm font-medium text-koma-secondary">{status}</span>
       </div>
-      <button type="button" onClick={onRefresh} disabled={loading || busy} aria-label={`Atualizar status do ${name}`} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-koma-muted hover:bg-koma-raised disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''}/></button>
+      <button type="button" onClick={onRefresh} disabled={loading || busy} aria-label={`Atualizar status do ${name}`} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-koma-border text-koma-secondary hover:bg-koma-raised"><RefreshCw size={16} aria-hidden="true" className={loading ? 'motion-safe:animate-spin' : ''}/></button>
     </div>
-    <p className="mt-4 text-sm text-koma-muted">Pix direto na sua conta, com confirmação automática.</p>
+    <p className="text-sm text-koma-muted">{instruction}</p>
     {children}
-    <div className="mt-5 flex flex-wrap gap-2 border-t border-koma-border pt-4">
-      <button type="button" onClick={onConnect} disabled={loading || busy || !available || Boolean(connectBlockedReason)} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
-        {busy ? <Loader2 size={16} className="animate-spin"/> : <ExternalLink size={16}/>}
-        {connected ? 'Reconectar' : available ? `Conectar ${name}` : 'Conexão em preparação'}
+    {(available || connected || loading) && <div className="mt-auto flex flex-wrap gap-2">
+      <button type="button" onClick={onConnect} disabled={loading || busy || !available || failed || Boolean(connectBlockedReason)}
+        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-bold text-[var(--koma-action-text)] disabled:cursor-not-allowed disabled:bg-koma-raised disabled:text-koma-muted">
+        {busy ? <Loader2 size={16} className="motion-safe:animate-spin"/> : <ExternalLink aria-hidden="true" size={16}/>}
+        {connected ? 'Reconectar' : `Conectar ${name}`}
       </button>
-      {connected && onDisconnect && <button type="button" onClick={onDisconnect} disabled={busy || loading} className="min-h-11 rounded-xl border border-koma-border px-3 text-sm text-koma-muted disabled:opacity-50">Desconectar</button>}
-    </div>
-    {connectBlockedReason && <p className="mt-3 text-xs text-koma-muted">{connectBlockedReason}</p>}
+      {connected && onDisconnect && <button type="button" onClick={onDisconnect} disabled={busy || loading || failed} className="min-h-11 rounded-xl border border-koma-border px-3 text-sm text-koma-secondary">Desconectar</button>}
+    </div>}
     {feedback && <p role="status" className={`mt-3 rounded-xl px-3 py-2 text-sm ${feedback.type === 'error' ? 'bg-koma-danger-bg text-koma-danger-text' : feedback.type === 'success' ? 'bg-koma-success-bg text-koma-success-text' : 'bg-koma-raised text-koma-muted'}`}>{feedback.text}</p>}
     {blockDetail && blockDetail.blockingCount > 0 && (
       <div className="mt-3 space-y-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-xs text-koma-foreground">

@@ -1,3 +1,4 @@
+import { openCatalogMenuPicker } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -41,9 +42,10 @@ test('the owner adds one existing product to the evening without duplicating or 
   });
 
   await page.goto('/?view=caixa');
-  const menus = page.getByRole('group', { name: 'Cardápio em edição' });
+  const menus = await openCatalogMenuPicker(page);
   const night = menus.getByRole('button', { name: /^Noite/ });
   await night.click();
+  await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
   await page.getByRole('button', { name: 'Adicionar produto existente' }).click();
   const dialog = page.getByRole('dialog', { name: 'Adicionar a Noite' });
   await dialog.getByRole('textbox', { name: 'Buscar produto existente' }).fill('pud');
@@ -54,8 +56,10 @@ test('the owner adds one existing product to the evening without duplicating or 
   await expect(dialog.getByRole('radio', { name: 'Pudim' })).toBeChecked();
   await add.click();
   await expect(dialog).toBeHidden();
+  await openCatalogMenuPicker(page);
   await expect(night).toHaveText(/Noite\s*1/);
   await expect(menus.getByRole('button', { name: /Meio-Dia.*Publicado/ })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByText('Pudim', { exact: true })).toHaveCount(1);
   expect(saves).toBe(2);
 
@@ -71,5 +75,7 @@ test('the owner adds one existing product to the evening without duplicating or 
   allowUnlink = true;
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect.poll(() => updated).toMatchObject({ cardapio_id: 'almoco', cardapios_extras_ids: [], preco: 12.5 });
+  await expect(editor).toBeHidden();
+  await openCatalogMenuPicker(page);
   await expect(night).toHaveText(/Noite\s*0/);
 });

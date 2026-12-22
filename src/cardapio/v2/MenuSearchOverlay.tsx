@@ -7,6 +7,7 @@ import { MenuSearchGlyph } from "./MenuSvgAssets";
 
 interface MenuSearchOverlayProps {
   open: boolean;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   query: string;
   onQueryChange: (value: string) => void;
   onClose: () => void;
@@ -19,6 +20,7 @@ interface MenuSearchOverlayProps {
 
 export default function MenuSearchOverlay({
   open,
+  triggerRef,
   query,
   onQueryChange,
   onClose,
@@ -30,18 +32,25 @@ export default function MenuSearchOverlay({
 }: MenuSearchOverlayProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const dismissSearch = useCallback(() => {
+    onClose();
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [onClose, triggerRef]);
+
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      dismissSearch();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, dismissSearch]);
 
   const results = useMemo(() => {
     if (!open) return [];
@@ -53,6 +62,7 @@ export default function MenuSearchOverlay({
   }, [open, products, query]);
 
   const selectSearchResult = useCallback((product: Product) => {
+    // Details take focus themselves; this is a handoff, not a dismissal.
     onClose();
     onSelectProduct(product);
   }, [onClose, onSelectProduct]);
@@ -65,7 +75,7 @@ export default function MenuSearchOverlay({
         <button
           type="button"
           className="km-icon-btn"
-          onClick={onClose}
+          onClick={dismissSearch}
           aria-label="Voltar ao cardápio"
         >
           <ArrowLeft size={20} aria-hidden="true" />

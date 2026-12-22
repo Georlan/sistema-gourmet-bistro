@@ -1,3 +1,4 @@
+import { catalogMenuTrigger, openCatalogMenuPicker, selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -60,33 +61,27 @@ for (const theme of ['dark', 'light'] as const) {
 
     const turnSection = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
     await expect(turnSection).toBeVisible({ timeout: 15_000 });
-    await expect(turnSection).toContainText('Publicado agora:Meio-Dia');
-    await expect(turnSection).toContainText('Visualizando:Meio-Dia· No ar');
-    const publishedPill = turnSection.getByTestId('published-turn-pill');
-    const viewingPill = turnSection.getByTestId('viewing-turn-pill');
-    for (const pill of [publishedPill, viewingPill]) {
-      expect(await pill.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    }
-
-    // Sem região/banner concorrente de pendências de preço
+    const menuButtons = await openCatalogMenuPicker(page);
+    const morning = menuButtons.getByRole('button', { name: /^Manhã/ });
+    const published = menuButtons.getByRole('button', { name: /Meio-Dia.*Publicado/ });
+    await expect(published).toHaveAttribute('aria-pressed', 'true');
+    await expect(turnSection.getByText('No ar', { exact: true })).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Pendências de preço' })).toHaveCount(0);
 
-    // 1. Alterna para Manhã (não publicado) e valida separação inequívoca vs Meio-Dia publicado
-    const menuButtons = page.getByRole('group', { name: 'Cardápio em edição' });
-    await menuButtons.getByRole('button', { name: /^Manhã/ }).click();
-    await expect(turnSection).toContainText('Publicado agora:Meio-Dia');
-    await expect(turnSection).toContainText('Visualizando:Manhã· Não publicado');
-    expect(await viewingPill.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    const viewingBox = await viewingPill.boundingBox();
-    const viewportWidth = page.viewportSize()?.width ?? 360;
-    expect(viewingBox && viewingBox.x >= 0 && viewingBox.x + viewingBox.width <= viewportWidth).toBe(true);
-    await expect(menuButtons.getByRole('button', { name: /Manhã.*Visualizando/ })).toHaveAttribute('aria-pressed', 'true');
-    await expect(menuButtons.getByRole('button', { name: /Meio-Dia.*Publicado/ })).toHaveAttribute('aria-pressed', 'false');
+    // Seleção não publica; a etiqueta No ar permanece no cardápio publicado.
+    await morning.click();
+    await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Manhã/);
+    await openCatalogMenuPicker(page);
+    await expect(morning).toHaveAttribute('aria-pressed', 'true');
+    await expect(morning).toHaveAccessibleName(/Não publicado/);
+    await expect(published).toHaveAttribute('aria-pressed', 'false');
+    await expect(turnSection.getByText('No ar', { exact: true })).toHaveCount(1);
 
-    // 2. Chip-filtro "2 sem preço em Manhã" atua com 1 toque
+    await page.keyboard.press('Escape');
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     await expect(list.locator('article')).toHaveCount(4);
-    const zeroPriceFilter = page.getByRole('button', { name: '2 sem preço em Manhã' }).first();
+    await page.getByRole('button', { name: /^Filtros/ }).click();
+    const zeroPriceFilter = page.getByRole('button', { name: '2 sem preço em Manhã' });
     await expect(zeroPriceFilter).toBeVisible();
     await zeroPriceFilter.click();
     await expect(zeroPriceFilter).toHaveAttribute('aria-pressed', 'true');
@@ -95,9 +90,10 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(list.getByRole('heading', { name: 'Cuscuz Recheado', exact: true })).toBeVisible();
     await zeroPriceFilter.click();
     await expect(list.locator('article')).toHaveCount(4);
+    await page.keyboard.press('Escape');
 
     // 3. Editor de produto no mobile (1ª dobra) e desktop (comparativo + footer sem sobreposição)
-    await menuButtons.getByRole('button', { name: /^Meio-Dia/ }).click();
+    await selectCatalogMenu(page, /^Meio-Dia/);
     await page.getByRole('button', { name: 'Editar Prato Feito Tradicional', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Editar produto' });
     await expect(editor).toBeVisible();

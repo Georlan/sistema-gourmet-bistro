@@ -336,3 +336,46 @@ def test_group_opt_in_enforces_required_and_maximum_selections_on_checkout():
                 validate(invalid)
         quote = OrderPricingService.calculate_quote(validate(ids[1:]).to_pricing_context())
         assert quote.subtotal == Decimal("62.00")
+
+
+@pytest.mark.parametrize("channel", [OrderChannel.POS, OrderChannel.WEB_CARDAPIO])
+def test_cuscuz_direct_links_prices_and_limits(channel):
+    with SessionLocal() as db, tenant_session_scope(db, TENANT_PIZZA):
+        db.add(Categoria(id="cat-cuscuz", restaurante_id=TENANT_PIZZA, nome="Pratos"))
+        db.flush()
+        for size, price in [("P", 10), ("G", 15)]:
+            db.add(Produto(id=size, restaurante_id=TENANT_PIZZA, nome=f"Cuscuz {size}",
+                           categoria_id="cat-cuscuz", preco=price, ativo=True))
+        db.commit()
+
+    def create(name, minimum, maximum, options, products):
+        url = "/cardapio/modificadores/grupos"
+        res = client.post(url, headers=_admin_headers(), json={
+            "nome": name, "tipo": "obrigatorio" if minimum else "opcional",
+            "min_selecoes": minimum, "max_selecoes": maximum, "validar_limites_no_pedido": True,
+            "opcoes": [{"nome": n, "preco_adicional": price} for n, price in options],
+        })
+        assert res.status_code == 201, res.text
+        group = res.json()
+        linked = client.patch(f"{url}/{group['id']}/produtos", headers=_admin_headers(),
+                              json={"produto_ids": products, "produto_ids_anteriores": []})
+        assert linked.status_code == 200, linked.text
+        return {o["nome"]: o["id"] for o in group["opcoes"]}
+
+    fillings = list(create("Recheios", 1, 3, [(n, 0) for n in ["Ovo", "Frango", "Carne", "Queijo"]], ["P", "G"]).values())
+    sauces = create("Finalização", 0, 1, [("Vinagrete", 0), ("Molho", 2)], ["P", "G"])
+    with SessionLocal() as db, tenant_session_scope(db, TENANT_PIZZA):
+        def order(size, ids):
+            return OrderApplicationService.create_order(db, CreateOrderCommand(
+                restaurant_id=TENANT_PIZZA, channel=channel, fulfillment=FulfillmentType.PICKUP,
+                items=(OrderItemInput(product_id=size, quantity=1, modifier_ids=tuple(ids)),),
+                customer=CustomerInput(name="QA", phone="85999990001"), operator_user_id="admin-pizza-995",
+                idempotency_key=f"cuscuz-{uuid.uuid4().hex}",
+            ))
+        for invalid in ([], fillings, fillings[:1] + list(sauces.values())):
+            with pytest.raises(ModifierSelectionLimitError):
+                order("G", invalid)
+            db.rollback()
+        assert order("P", fillings[:1]).total == Decimal("10.00")
+        assert order("G", fillings[:3] + [sauces["Vinagrete"]]).total == Decimal("15.00")
+        assert order("G", fillings[:3] + [sauces["Molho"]]).total == Decimal("17.00")

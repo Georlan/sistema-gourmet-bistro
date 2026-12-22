@@ -1,6 +1,9 @@
 import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Edit3, Layers, ListChecks, Plus, Search, Trash2, X } from 'lucide-react';
+import { AssignGroup, type AssignmentProduct } from './AssignGroup';
+import { normalizeChoice, reviewGroups } from '../../domain/complementReview';
+import { ReviewGroup } from './ReviewGroup';
 import clsx from 'clsx';
 import { CardapioDiarioEditor } from './CardapioDiarioEditor';
 import { type MeioAMeioPricingRule, meioAMeioPricingRuleLabel, normalizeMeioAMeioPricingRule } from '../../domain/modifierPricing';
@@ -23,6 +26,8 @@ export interface GrupoModificador {
   regra_preco_meio_a_meio?: MeioAMeioPricingRule;
   opcoes: OpcaoModificador[];
   produto_ids: string[];
+  produto_ids_herdados?: string[];
+  validar_limites_no_pedido?: boolean;
   categoria_ids?: string[];
   incluir_subcategorias?: boolean;
   grupo_origem_id?: string | null;
@@ -40,31 +45,73 @@ interface CategoriaHierarquia {
 interface ComplementosTabProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
-  produtos: Array<{ id: string; nome: string; preco: number; categoria_id?: string }>;
+  produtos: AssignmentProduct[];
   onShowNotification?: (msg: string, type?: 'success' | 'error') => void;
   onGroupsChanged?: () => void;
   marmitariaCadastro?: boolean;
+  creationScope?: readonly [number, string];
+  menuContext?: {selected?: string; published: string[]};
 }
 
-export default function ComplementosTab({
+const CREATION_UNAVAILABLE = 'Cadastro ainda indisponível nesta versão. Tente Conferir cadastro mais tarde.';
+
+interface PendingGroupCreation {
+  key: string;
+  body: string;
+  name: string;
+}
+
+function getPendingCreation(storageKey: string | null): PendingGroupCreation | null {
+  if (!storageKey) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+    return typeof saved?.key === 'string' && typeof saved.body === 'string'
+      && typeof saved.name === 'string' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+export default function ComplementosTab(props: ComplementosTabProps) {
+  const storageKey = props.creationScope
+    ? 'koma-group-creation-v1:' + JSON.stringify([props.apiBaseUrl, ...props.creationScope])
+    : null;
+  const authorization = props.authHeaders.Authorization || props.authHeaders.authorization;
+  return <StoreComplements key={JSON.stringify([props.apiBaseUrl, authorization, storageKey])}
+    {...props} creationStorageKey={storageKey} />;
+}
+
+function StoreComplements({
   apiBaseUrl,
   authHeaders,
   produtos,
   onShowNotification,
   onGroupsChanged,
   marmitariaCadastro = false,
-}: ComplementosTabProps) {
+  menuContext,
+  creationStorageKey,
+}: ComplementosTabProps & { creationStorageKey: string | null }) {
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [collapsedSearchMatches, setCollapsedSearchMatches] = useState<Set<string>>(() => new Set());
+  const optionsPanelPrefix = useId();
   const [loading, setLoading] = useState(true);
+  const [matches,setMatches] = useState<ReturnType<typeof reviewGroups>>([]);
+  const confirmed = useRef(false);
+  const [assigning,setAssigning] = useState<GrupoModificador | null>(null);
+  const [groupFilter,setGroupFilter] = useState("all");
+  const [productQuery,setProductQuery] = useState("");
   const [search, setSearch] = useState('');
   const groupSearchRef = useRef<HTMLInputElement>(null);
   const [optionSearch, setOptionSearch] = useState('');
   const [newOptionName, setNewOptionName] = useState('');
   const [newOptionPrice, setNewOptionPrice] = useState('0');
   const [newOptionError, setNewOptionError] = useState('');
-  const [dailyMode, setDailyMode] = useState(true);
+  const [dailyOpen, setDailyOpen] = useState(false);
+  const dailyDialogRef = useRef<HTMLDialogElement>(null);
+  const dailyTitleId = useId();
   const [dailyPending, setDailyPending] = useState(false);
   const [showGroupRules, setShowGroupRules] = useState(false);
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
@@ -72,6 +119,8 @@ export default function ComplementosTab({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const groupNameRef = useRef<HTMLInputElement>(null);
+  const editOptionId = useRef<string | undefined>(undefined);
+  const editOptionNameRef = useRef<HTMLInputElement>(null);
   const dialogTitleId = useId();
   const groupNameId = useId();
   const [editingGrupo, setEditingGrupo] = useState<GrupoModificador | null>(null);
@@ -91,6 +140,20 @@ export default function ComplementosTab({
   const [precoNovoAdicional, setPrecoNovoAdicional] = useState('5');
   const [precoNovoOvo, setPrecoNovoOvo] = useState('2');
   const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
+  const [pendingCreation, setPendingCreation] = useState(() => getPendingCreation(creationStorageKey));
+  const reviewCreationRef = useRef<HTMLButtonElement>(null);
+  const newGroupButtonRef = useRef<HTMLButtonElement>(null);
+  const focusCreationAction = useRef(false);
+
+  useEffect(() => {
+    if (isModalOpen || saving || !focusCreationAction.current) return;
+    const next = pendingCreation ? reviewCreationRef.current : newGroupButtonRef.current;
+    if (next) {
+      focusCreationAction.current = false;
+      next.focus();
+    }
+  }, [isModalOpen, pendingCreation, saving, catalogError]);
   const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -100,7 +163,7 @@ export default function ComplementosTab({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!dialog.open) dialog.showModal();
-    groupNameRef.current?.focus();
+    (editOptionNameRef.current ?? groupNameRef.current)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       document.body.style.overflow = previousOverflow;
@@ -108,16 +171,30 @@ export default function ComplementosTab({
     };
   }, [isModalOpen]);
 
-  const fetchCatalogBindings = async () => {
+  useEffect(() => {
+    const dialog = dailyDialogRef.current;
+    if (!dailyOpen || !dialog) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [dailyOpen]);
+
+  const fetchCatalogBindings = async (showLoading = true) => {
     try {
-      setLoading(true);
+      if (showLoading) setLoading(true);
       setCatalogError(false);
       const [groupsRes, categoriesRes] = await Promise.all([
         fetch(`${apiBaseUrl}/cardapio/modificadores/grupos`, { headers: authHeaders }),
         fetch(`${apiBaseUrl}/cardapio/modificadores/categorias-hierarquia`, { headers: authHeaders }),
       ]);
 
-      if (!groupsRes.ok) {
+      if (!groupsRes.ok || !categoriesRes.ok) {
         throw new Error('Não foi possível carregar os grupos de complementos.');
       }
       const groupsData = await groupsRes.json();
@@ -178,7 +255,8 @@ export default function ComplementosTab({
     return depth;
   };
 
-  const handleOpenModal = (grupo?: GrupoModificador) => {
+  const handleOpenModal = (grupo?: GrupoModificador, optionId?: string) => {
+    editOptionId.current = optionId;
     setShowGroupRules(false);
     // Existing complex group policies must remain visible and unchanged until edited.
     setShowAdvancedRules(Boolean(grupo && (
@@ -186,6 +264,7 @@ export default function ComplementosTab({
       || grupo.min_selecoes > 1
     )));
     setOptionSearch('');
+    setProductQuery('');
     setNewOptionName('');
     setNewOptionPrice('0');
     setNewOptionError('');
@@ -224,7 +303,7 @@ export default function ComplementosTab({
 
   const prepareNewOption = (): OpcaoModificador | null => {
     const optionName = newOptionName.trim();
-    const normalized = (value: string) => value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+    const normalized = normalizeChoice;
     if (!optionName) return null;
     if (opcoes.some(option => normalized(option.nome) === normalized(optionName))) {
       setNewOptionError('Essa opção já está na lista. Use a busca para encontrá-la.');
@@ -280,14 +359,87 @@ export default function ComplementosTab({
     ));
   };
 
+  const visibleProducts = produtos.filter(p => normalizeChoice(p.nome).includes(normalizeChoice(productQuery)));
+  const allVisibleProductsSelected = visibleProducts.length > 0 && visibleProducts.every(p => selectedProductIds.includes(p.id));
   const handleSelectAllProducts = () => {
-    setSelectedProductIds((prev) => (
-      prev.length === produtos.length ? [] : produtos.map((product) => product.id)
-    ));
+    const visibleIds = new Set(visibleProducts.map(p => p.id));
+    setSelectedProductIds(prev => allVisibleProductsSelected
+      ? prev.filter(id => !visibleIds.has(id))
+      : [...new Set([...prev, ...visibleIds])]);
+  };
+
+  const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
+  const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
+  const supportsOrderLimits = tipo !== 'meio_a_meio' && !grupoOrigemId;
+  // Ative somente quando o operador reconfigura limites de um grupo genérico.
+  // Editar cadastro/vínculos não deve mudar a regra de venda de grupos antigos.
+  const revisingLegacyLimits = !!editingGrupo
+    && !editingGrupo.validar_limites_no_pedido
+    && !marmitariaCadastro && supportsOrderLimits
+    && editingGrupo.tipo !== 'meio_a_meio' && !editingGrupo.grupo_origem_id
+    && (min !== editingGrupo.min_selecoes || max !== editingGrupo.max_selecoes);
+
+  const rememberCreation = (intent: PendingGroupCreation | null) => {
+    setPendingCreation(intent);
+    if (!creationStorageKey) return;
+    try {
+      if (intent) sessionStorage.setItem(creationStorageKey, JSON.stringify(intent));
+      else sessionStorage.removeItem(creationStorageKey);
+    } catch {
+      // In-memory recovery still works when browser storage is unavailable.
+    }
+  };
+
+  const sendGroupCreation = async (intent: PendingGroupCreation, retrying = false) => {
+    const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/criacao-confirmada`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(15_000),
+      headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Idempotency-Key': intent.key },
+      body: intent.body,
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      if (response.status === 422 || response.status === 409) {
+        // A definitive rejection from the create route: allow correction.
+        rememberCreation(null);
+        onShowNotification?.(userMessage(errorData.detail, 'Não foi possível criar o grupo.'), 'error');
+        return;
+      }
+      if (response.status === 404 || response.status === 405) {
+        throw new Error(CREATION_UNAVAILABLE);
+      }
+      throw new Error('Não foi possível confirmar o cadastro.');
+    }
+    const receipt = await response.json();
+    if (response.status !== 201 || !receipt?.id) throw new Error('Não foi possível confirmar o cadastro.');
+    rememberCreation(null);
+    onShowNotification?.(retrying ? 'Envio conferido. Veja o estado atual na lista.' : 'Grupo criado com sucesso!', 'success');
+    setIsModalOpen(false);
+    onGroupsChanged?.();
+    await fetchCatalogBindings();
+  };
+
+  const retryGroupCreation = async () => {
+    if (!pendingCreation || saveInFlight.current) return;
+    saveInFlight.current = true;
+    focusCreationAction.current = true;
+    setSaving(true);
+    try {
+      await sendGroupCreation(pendingCreation, true);
+    } catch (err) {
+      onShowNotification?.(err instanceof Error && err.message === CREATION_UNAVAILABLE
+        ? err.message : 'Cadastro ainda sem confirmação. Confira novamente quando a conexão voltar.', 'error');
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
+    }
   };
 
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saveInFlight.current || (!editingGrupo && pendingCreation)) return;
+    const reviewed = confirmed.current;
+    confirmed.current = false;
     if (!nome.trim()) {
       onShowNotification?.('Informe o nome do grupo de complementos.', 'error');
       return;
@@ -301,15 +453,25 @@ export default function ComplementosTab({
       return;
     }
 
-    const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
-    const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
     if (min > max) {
       onShowNotification?.('O mínimo de opções não pode ser maior que o máximo.', 'error');
       return;
     }
 
+    if (!reviewed) {
+      const similar = reviewGroups(grupos, {
+        id: editingGrupo?.id || '', nome, tipo, min_selecoes:min, max_selecoes:max,
+        opcoes:validOptions, produto_ids:selectedProductIds, regra_preco_meio_a_meio:regraMeioAMeio,
+        validar_limites_no_pedido: editingGrupo ? (editingGrupo.validar_limites_no_pedido || revisingLegacyLimits) : supportsOrderLimits,
+        grupo_origem_id:grupoOrigemId || null, preco_novo_adicional:grupoOrigemId?Number(precoNovoAdicional):null,
+        preco_novo_ovo:grupoOrigemId?Number(precoNovoOvo):null,
+      });
+      if(similar.length) {setMatches(similar); return;}
+    }
+    // The disabled button only takes effect after React renders again.
+    saveInFlight.current = true;
+    setSaving(true);
     try {
-      setSaving(true);
       const payload = {
         grupo_origem_id: grupoOrigemId || null,
         preco_novo_adicional: grupoOrigemId ? Number(precoNovoAdicional) : null,
@@ -325,11 +487,25 @@ export default function ComplementosTab({
           preco_adicional: parseFloat(String(option.preco_adicional)) || 0,
         })),
         produto_ids: selectedProductIds,
+        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : {}),
+        ...(!editingGrupo || revisingLegacyLimits ? { validar_limites_no_pedido: supportsOrderLimits } : {}),
         categoria_ids: selectedCategoryIds,
         incluir_subcategorias: includeSubcategories,
         // A complete snapshot prevents a stale cadastro from changing statuses,
         // overwriting prices/names, or removing an option added in another session.
-        ...(editingGrupo ? { opcoes_originais: editingGrupo.opcoes.map((option) => ({
+        ...(editingGrupo ? { configuracao_original: {
+          nome: editingGrupo.nome,
+          tipo: editingGrupo.tipo,
+          min_selecoes: editingGrupo.min_selecoes,
+          max_selecoes: editingGrupo.max_selecoes,
+          validar_limites_no_pedido: Boolean(editingGrupo.validar_limites_no_pedido),
+          regra_preco_meio_a_meio: editingGrupo.regra_preco_meio_a_meio || 'maior_preco',
+          categoria_ids: editingGrupo.categoria_ids || [],
+          incluir_subcategorias: editingGrupo.incluir_subcategorias !== false,
+          grupo_origem_id: editingGrupo.grupo_origem_id || null,
+          preco_novo_adicional: editingGrupo.preco_novo_adicional ?? null,
+          preco_novo_ovo: editingGrupo.preco_novo_ovo ?? null,
+        }, opcoes_originais: editingGrupo.opcoes.map((option) => ({
           id: option.id!,
           nome: option.nome,
           preco_adicional: Number(option.preco_adicional),
@@ -337,11 +513,22 @@ export default function ComplementosTab({
         })) } : {}),
       };
 
-      const url = editingGrupo
-        ? `${apiBaseUrl}/cardapio/modificadores/grupos/${editingGrupo.id}`
-        : `${apiBaseUrl}/cardapio/modificadores/grupos`;
-      const response = await fetch(url, {
-        method: editingGrupo ? 'PUT' : 'POST',
+      if (!editingGrupo) {
+        const intent = { key: crypto.randomUUID(), body: JSON.stringify(payload), name: payload.nome };
+        rememberCreation(intent);
+        try {
+          await sendGroupCreation(intent);
+        } catch (err) {
+          focusCreationAction.current = true;
+          setIsModalOpen(false);
+          onShowNotification?.(err instanceof Error && err.message === CREATION_UNAVAILABLE
+            ? err.message : 'Cadastro sem confirmação. Use Conferir cadastro para retomar o mesmo envio.', 'error');
+        }
+        return;
+      }
+
+      const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${editingGrupo.id}`, {
+        method: 'PUT',
         headers: {
           ...authHeaders,
           'Content-Type': 'application/json',
@@ -354,10 +541,7 @@ export default function ComplementosTab({
         throw new Error(userMessage(errorData.detail, 'Erro ao salvar grupo de complementos'));
       }
 
-      onShowNotification?.(
-        editingGrupo ? 'Grupo atualizado com sucesso!' : 'Grupo criado com sucesso!',
-        'success',
-      );
+      onShowNotification?.('Grupo atualizado com sucesso!', 'success');
       setIsModalOpen(false);
       onGroupsChanged?.();
       await fetchCatalogBindings();
@@ -367,6 +551,7 @@ export default function ComplementosTab({
         'error',
       );
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   };
@@ -404,97 +589,77 @@ export default function ComplementosTab({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || typeof data?.ativo !== 'boolean') {
-        if (response.status === 409) await fetchCatalogBindings();
+        if (response.status === 409) await fetchCatalogBindings(false);
         throw new Error(userMessage(data?.detail, 'Não foi possível atualizar a disponibilidade.'));
       }
-      await fetchCatalogBindings();
+      await fetchCatalogBindings(false);
       onShowNotification?.(data.ativo ? 'Complemento disponível.' : 'Complemento pausado e oculto do cardápio online.', 'success');
     } catch (err) {
       onShowNotification?.(err instanceof Error ? err.message : 'Falha ao atualizar complemento.', 'error');
     } finally { setPendingOptionId(null); }
   };
 
+  const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
+  const groupQuery = normalizeChoice(search);
+  const optionQuery = normalizeChoice(optionSearch);
+  const savedOptionNames = useMemo(() => new Map(
+    editingGrupo?.opcoes.map(option => [option.id, normalizeChoice(option.nome)]),
+  ), [editingGrupo]);
+  const visibleEditorOptions = opcoes.map((option, index) => ({ option, index })).filter(({ option }) => (
+    !optionQuery || !option.nome || normalizeChoice(option.nome).includes(optionQuery)
+    // A opção encontrada pelo nome salvo não desaparece enquanto o operador digita o novo nome.
+    || Boolean(option.id && savedOptionNames.get(option.id)?.includes(optionQuery))
+  ));
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setCollapsedSearchMatches(new Set());
+  };
   const filteredGrupos = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('pt-BR');
-    return [...grupos].filter((group) => group.nome.toLocaleLowerCase('pt-BR').includes(query) || group.opcoes.some(option => option.nome.toLocaleLowerCase('pt-BR').includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
-  }, [grupos, search]);
+    const query = normalizeChoice(search);
+    return [...grupos].filter(group => groupFilter==='all' ||
+      (groupFilter==='included' && group.opcoes.some(o=>Number(o.preco_adicional)===0)) ||
+      (groupFilter==='paid' && group.opcoes.some(o=>Number(o.preco_adicional)>0)) ||
+      (groupFilter==='unlinked' && !group.produto_ids.length && !group.produto_ids_herdados?.length && !group.categoria_ids?.length))
+      .filter((group) => normalizeChoice(group.nome).includes(query) || group.opcoes.some(option => normalizeChoice(option.nome).includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [grupos, search, groupFilter]);
 
   // Reverse-usage lineage computed purely from already-loaded produtos, categorias, and grupos.
   const groupUsageMap = useMemo(() => {
-    const childrenByParent = new Map<string, string[]>();
-    for (const category of categorias) {
-      if (!category.parent_id) continue;
-      const list = childrenByParent.get(category.parent_id) ?? [];
-      list.push(category.id);
-      childrenByParent.set(category.parent_id, list);
-    }
-
-    const productsById = new Map(produtos.map((product) => [String(product.id), product]));
+    const productsById = new Map(produtos.map(p => [p.id,p]));
     const usage = new Map<string, { count: number; names: string[] }>();
-
     for (const group of grupos) {
-      const matchedIds = new Set<string>();
-      for (const productId of group.produto_ids || []) {
-        if (productsById.has(String(productId))) {
-          matchedIds.add(String(productId));
-        }
-      }
-
-      const categoryIds = group.categoria_ids || [];
-      if (categoryIds.length > 0) {
-        const coveredCategories = new Set<string>(categoryIds.map(String));
-        if (group.incluir_subcategorias !== false) {
-          const queue = [...coveredCategories];
-          while (queue.length > 0) {
-            const current = queue.shift()!;
-            for (const childId of childrenByParent.get(current) ?? []) {
-              if (!coveredCategories.has(childId)) {
-                coveredCategories.add(childId);
-                queue.push(childId);
-              }
-            }
-          }
-        }
-        for (const product of produtos) {
-          if (product.categoria_id && coveredCategories.has(String(product.categoria_id))) {
-            matchedIds.add(String(product.id));
-          }
-        }
-      }
-
+      const matchedIds = new Set([...(group.produto_ids || []), ...(group.produto_ids_herdados || [])]);
       const names = Array.from(matchedIds)
         .map((id) => productsById.get(id)?.nome)
         .filter((name): name is string => Boolean(name))
         .sort((a, b) => a.localeCompare(b, 'pt-BR'));
-      usage.set(group.id, { count: names.length, names });
+      usage.set(group.id, { count: matchedIds.size, names });
     }
 
     return usage;
-  }, [categorias, grupos, produtos]);
+  }, [grupos, produtos]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2 min-w-0">
       {actionDialog.dialog}
-      {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
-        <button
-          onClick={() => setDailyMode(true)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors', dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Cardápio do dia
-        </button>
-        <button
-          disabled={dailyPending}
-          onClick={() => setDailyMode(false)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40', !dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={!dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Cadastros
-        </button>
-        {/* Reserve the notice's layout space so the first tap cannot shift
-            unrelated options beneath the pointer on small screens. */}
-        <span className={clsx('text-xs text-koma-muted', !dailyPending && 'invisible')} aria-hidden={!dailyPending}>Salve ou desfaça a seleção antes de abrir Cadastros.</span>
-      </div>}
+      {matches.length>0 && <ReviewGroup matches={matches} editing={!!editingGrupo} close={()=>setMatches([])}
+        reuse={group=>{setMatches([]);setAssigning(group);}}
+        proceed={()=>{
+          setMatches([]);
+          confirmed.current=true;
+          dialogRef.current?.querySelector('form')?.requestSubmit();
+          confirmed.current=false;
+        }} />}
+      {assigning && <AssignGroup group={assigning} products={produtos} categories={categorias} close={()=>setAssigning(null)} save={async ids=>{
+        const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${encodeURIComponent(assigning.id)}/produtos`,{
+          method:'PATCH', headers:{...authHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify({produto_ids:ids,produto_ids_anteriores:assigning.produto_ids}),
+        });
+        if(!response.ok) throw new Error(userMessage((await response.json().catch(()=>({}))).detail,'Não foi possível atribuir. Tente novamente.'));
+        setGrupos(prev=>prev.map(g=>g.id===assigning.id?{...g,produto_ids:ids}:g));
+        onGroupsChanged?.();
+        onShowNotification?.('Vínculos atualizados.', 'success');
+      }} />}
       {catalogError && (
         <div
           role="alert"
@@ -509,52 +674,87 @@ export default function ComplementosTab({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
-      {(!marmitariaCadastro || !dailyMode) && !catalogError && <details open className="space-y-4">
-        <summary className="cursor-pointer font-bold text-koma-foreground">Escolhas do produto e adicionais</summary>
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-koma-panel border border-koma-border p-4 rounded-2xl">
-        <div>
-          <div className="flex items-center gap-2 font-bold text-sm" style={{ color: 'var(--koma-success-text)', fontFamily: 'var(--koma-font-display)' }}>
-            <Layers className="w-5 h-5" />
-            <span>Personalizações dos produtos</span>
+      {dailyOpen && <dialog ref={dailyDialogRef} aria-labelledby={dailyTitleId}
+        onCancel={event => { event.preventDefault(); if (!dailyPending) setDailyOpen(false); }}
+        className="fixed inset-0 m-auto w-[calc(100%_-_1rem)] max-w-[70rem] max-h-[calc(100dvh_-_1rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-xl backdrop:bg-black/60">
+        <div className="flex max-h-[calc(100dvh_-_1rem)] min-w-0 flex-col">
+          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-koma-border px-3 py-2 sm:px-4">
+            <div className="min-w-0">
+              <h3 id={dailyTitleId} className="text-base font-bold" style={{fontFamily:'var(--koma-font-display)'}}>Disponibilidade em lote</h3>
+              <p className="text-xs text-koma-secondary">Para fechar depois de alterar, salve ou desfaça a seleção.</p>
+            </div>
+            <button type="button" disabled={dailyPending} onClick={() => setDailyOpen(false)}
+              className="koma-btn-secondary min-h-11 shrink-0 rounded-xl px-3 text-xs font-bold disabled:opacity-40">Fechar</button>
           </div>
-          <p className="text-xs text-koma-muted mt-1 max-w-2xl">
-            {marmitariaCadastro
-              ? 'Cadastre proteínas e acompanhamentos. Ajuste os limites das quentinhas em Produtos.'
-              : 'Organize escolhas incluídas (R$ 0) e adicionais pagos (+R$). Para tamanhos ou sabores com preço próprio, use Variações dentro do produto.'}
-          </p>
+          <div className="min-h-0 min-w-0 overflow-auto p-3 sm:p-4">
+            {catalogError
+              ? <p role="alert">Não foi possível atualizar os complementos. Feche e tente novamente.</p>
+              : loading ? <p role="status">Carregando complementos…</p>
+                : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
+                    onDirtyChange={setDailyPending} onReload={async () => { setDailyPending(false); await fetchCatalogBindings(); }}
+                    onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(false); }} />}
+          </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-            <input
-              ref={groupSearchRef}
-              type="search"
-              aria-label="Buscar grupo ou opção"
-              placeholder="Buscar grupo ou opção"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="min-h-11 pl-9 pr-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong w-48 sm:w-64"
-            />
+      </dialog>}
+      {!catalogError && <section aria-label="Grupos de complementos" className="min-w-0 space-y-3">
+      <div className="rounded-xl border border-koma-border bg-koma-panel px-3 py-2.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5">
+          <div className="min-w-0">
+            <h3 className="text-lg font-bold leading-tight" style={{ fontFamily: 'var(--koma-font-display)' }}>Complementos</h3>
+            <p className="hidden text-xs text-koma-secondary sm:block">Opções, preços e produtos vinculados</p>
           </div>
-          <button
-            type="button"
-            onClick={() => handleOpenModal()}
-            className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition-colors"
-            style={{
-              background: 'var(--koma-action-bg)',
-              color: 'var(--koma-action-text)',
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            <span>Novo Grupo</span>
+          <button ref={newGroupButtonRef} type="button" disabled={loading || Boolean(pendingCreation)} onClick={() => handleOpenModal()}
+            className="koma-btn-primary inline-flex min-h-11 shrink-0 items-center justify-center justify-self-end gap-1 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40">
+            <Plus size={16} aria-hidden="true" /> Novo Grupo
           </button>
+          <div className="relative min-w-0">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" aria-hidden="true" />
+            <input ref={groupSearchRef} type="search" aria-label="Buscar grupo ou opção"
+              placeholder="Grupo / opção" value={search}
+              onChange={event => changeSearch(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input py-2 pl-9 pr-2 text-sm text-koma-foreground placeholder:text-xs placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong" />
+          </div>
+          <div className="min-w-0">
+            <label className="sr-only" htmlFor="complement-group-filter">Filtrar grupos</label>
+            <select id="complement-group-filter" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground">
+              <option value="all">Todos os grupos</option>
+              <option value="included">Incluídos</option>
+              <option value="paid">Com acréscimo</option>
+              <option value="unlinked">Sem vínculo</option>
+            </select>
+          </div>
+          {pendingCreation && (
+            <div className="col-span-2 min-w-0 border-t border-koma-border pt-2">
+              <p className="break-words text-xs text-koma-secondary" role="status">
+                Cadastro sem confirmação: <strong>{pendingCreation.name}</strong>
+              </p>
+              <button ref={reviewCreationRef} type="button" disabled={saving || loading}
+                onClick={() => void retryGroupCreation()}
+                className="koma-btn-primary min-h-11 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40">
+                {saving ? 'Conferindo…' : 'Conferir cadastro'}
+              </button>
+            </div>
+          )}
+          {marmitariaCadastro && (
+            <div className="col-span-2">
+              <button type="button" disabled={loading} onClick={() => setDailyOpen(true)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40">
+                <ListChecks size={16} aria-hidden="true" /> Disponibilidade em lote
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {loading ? (
-        <div className="py-12 text-center text-xs text-koma-muted">Carregando complementos...</div>
+        <div role="status" className="divide-y divide-koma-border rounded-xl border border-koma-border bg-koma-panel">
+          <span className="sr-only">Carregando complementos...</span>
+          {[0, 1, 2].map(row => <div key={row} aria-hidden="true" className="flex min-h-20 items-center justify-between gap-4 px-3 py-4">
+            <div className="space-y-2"><div className="h-4 w-28 rounded bg-koma-raised" /><div className="h-3 w-20 rounded bg-koma-raised" /></div>
+            <div className="h-9 w-20 rounded-lg bg-koma-raised" />
+          </div>)}
+        </div>
       ) : filteredGrupos.length === 0 ? (
         <div className="rounded-2xl border border-koma-border bg-koma-card px-4 py-8 text-center">
           <Layers aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-koma-muted" />
@@ -565,7 +765,8 @@ export default function ComplementosTab({
             <button
               type="button"
               onClick={() => {
-                setSearch('');
+                changeSearch('');
+                setGroupFilter('all');
                 groupSearchRef.current?.focus();
               }}
               className="mt-2 inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-panel px-4 text-sm font-semibold text-koma-foreground transition hover:bg-koma-raised"
@@ -575,151 +776,112 @@ export default function ComplementosTab({
           )}
         </div>
       ) : (
-        <div className="columns-1 md:columns-2 xl:columns-3 gap-4">
+        <ul className="min-w-0 overflow-hidden rounded-xl border border-koma-border bg-koma-panel">
           {filteredGrupos.map((group) => {
             const usage = groupUsageMap.get(group.id) ?? { count: 0, names: [] };
-            const previewNames = usage.names.slice(0, 3);
+            const previewNames = usage.names.slice(0, 2);
             const extraCount = Math.max(0, usage.count - previewNames.length);
+            const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
+            const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
+            const typeLabel = group.tipo === 'meio_a_meio'
+              ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
+              : hasPaid ? allPaid ? 'Adicionais pagos' : 'Escolhas gratuitas e pagas' : 'Escolhas incluídas no preço';
+            const rule = marmitariaCadastro && !group.validar_limites_no_pedido
+              ? 'Limites por produto quando configurados'
+              : group.min_selecoes === 0 ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
+                : group.min_selecoes === group.max_selecoes ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
+                  : `Escolha de ${group.min_selecoes} a ${group.max_selecoes} opções`;
+            const sourceName = group.grupo_origem_id && grupos.find(item => item.id === group.grupo_origem_id)?.nome;
+            const available = group.opcoes.filter(option => option.ativo !== false).length;
+            const categoryCount = group.categoria_ids?.length ?? 0;
+            const matchesOption = (option: OpcaoModificador) =>
+              Boolean(groupQuery && normalizeChoice(option.nome).includes(groupQuery));
+            const matchedOptionSearch = Boolean(groupQuery && !normalizeChoice(group.nome).includes(groupQuery) && group.opcoes.some(matchesOption));
+            const optionsOpen = matchedOptionSearch ? !collapsedSearchMatches.has(group.id) : expanded.has(group.id);
+            const visibleOptions = optionsOpen ? [...group.opcoes].sort((a, b) => (
+              Number(matchesOption(b)) - Number(matchesOption(a)) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+            )) : [];
+            const optionsPanelId = `${optionsPanelPrefix}-${group.id}`;
             return (
-            <div key={group.id} className="bg-koma-card border border-koma-border rounded-2xl mb-4 break-inside-avoid p-4 flex flex-col justify-between">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    {!marmitariaCadastro && (() => {
-                      const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
-                      const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
-                      const typeLabel = group.tipo === 'meio_a_meio'
-                        ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
-                        : hasPaid
-                          ? allPaid
-                            ? 'Adicionais pagos'
-                            : 'Escolhas gratuitas e pagas'
-                          : 'Escolhas incluídas no preço';
-                      return (
-                        <p
-                          className="inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
-                          style={
-                            hasPaid
-                              ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
-                              : { background: 'var(--koma-info-bg)', borderColor: 'var(--koma-info-border)', color: 'var(--koma-info-text)' }
-                          }
-                        >
-                          {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
-                        </p>
-                      );
-                    })()}
-                    <h4
-                      className="mt-1 font-bold text-sm text-koma-foreground"
-                      style={{ fontFamily: 'var(--koma-font-display)' }}
-                    >
-                      {group.nome}
-                    </h4>
-                    <p className="text-xs text-koma-muted mt-0.5 tabular-nums">
-                      {marmitariaCadastro
-                        ? <>{group.opcoes.length} {group.opcoes.length === 1 ? 'opção cadastrada' : 'opções cadastradas'}</>
-                        : group.min_selecoes === 0
-                          ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
-                          : group.min_selecoes === group.max_selecoes
-                            ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
-                            : `Escolha de ${group.min_selecoes} a ${group.max_selecoes} opções`}
+              <li key={group.id} className="min-w-0 border-b border-koma-border px-3 py-2 last:border-b-0">
+                <div className="grid min-w-0 gap-x-4 gap-y-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
+                  <div className="min-w-0">
+                    <h4 className="break-words text-base font-bold leading-snug text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>{group.nome}</h4>
+                    <p className="break-words text-xs font-semibold leading-snug" style={{ color: hasPaid ? 'var(--koma-warning-text)' : 'var(--koma-info-text)' }}>
+                      {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenModal(group)}
-                      className="grid min-h-11 min-w-11 place-items-center text-koma-muted hover:text-koma-foreground rounded-xl hover:bg-koma-raised transition-colors"
-                      title="Editar"
-                    >
-                      <Edit3 className="w-4 h-4" />
+                  <div className="min-w-0 break-words text-xs leading-snug text-koma-secondary">
+                    <p><strong className="font-semibold tabular-nums text-koma-foreground">{usage.count ? `${usage.count} ${usage.count === 1 ? 'produto' : 'produtos'}` : categoryCount ? `${categoryCount} ${categoryCount === 1 ? 'categoria vinculada' : 'categorias vinculadas'}` : 'Sem vínculo'}</strong>
+                      {previewNames.length > 0 && ` · ${previewNames.join(', ')}${extraCount ? ` +${extraCount}` : ''}`}
+                      {usage.count > 0 && categoryCount > 0 && ` · ${categoryCount} ${categoryCount === 1 ? 'categoria' : 'categorias'}`}
+                    </p>
+                    <p>{rule} · {available}/{group.opcoes.length} disponíveis</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                    <button type="button" aria-expanded={optionsOpen} aria-controls={optionsPanelId}
+                      onClick={() => (matchedOptionSearch ? setCollapsedSearchMatches : setExpanded)(current => {
+                        const next = new Set(current);
+                        if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
+                        return next;
+                      })}
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-bold text-koma-foreground hover:underline focus-visible:outline-2">
+                      Opções ({group.opcoes.length}) <ChevronDown size={14} aria-hidden="true" className={optionsOpen ? 'rotate-180' : undefined} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteGrupo(group.id)}
-                      className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-koma-raised transition-colors"
-                      style={{ color: 'var(--koma-danger-text)' }}
-                      title="Excluir"
-                    >
-                      <Trash2 className="w-4 h-4" />
+                    <button type="button" aria-label="Vincular produtos" onClick={e => { e.currentTarget.focus(); setAssigning(group); }}
+                      className="koma-btn-secondary min-h-11 rounded-xl px-2.5 text-xs font-bold focus-visible:outline-2">
+                      Vincular
+                    </button>
+                    <button type="button" title="Editar" onClick={() => handleOpenModal(group)}
+                      className="koma-btn-secondary inline-flex min-h-11 items-center gap-1 rounded-xl px-2.5 text-xs font-bold focus-visible:outline-2">
+                      <Edit3 size={14} aria-hidden="true" /> Editar
                     </button>
                   </div>
                 </div>
-
-                {group.grupo_origem_id && (
-                  <p className="mt-2 text-xs font-medium" style={{ color: 'var(--koma-success-text)' }}>
-                    Sincronizado com {grupos.find(item => item.id === group.grupo_origem_id)?.nome || 'complementos'}. Altere a disponibilidade na origem.
-                  </p>
-                )}
-                <div className="mt-3 space-y-1.5">
-                  {[...group.opcoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })).map((option) => (
-                    <div key={option.id || option.nome} className="flex items-center justify-between gap-2 text-xs bg-koma-raised px-2.5 py-2 rounded-xl border border-koma-border">
-                      <span className="min-w-0 flex-1 text-koma-foreground font-medium">
-                        {option.nome}
-                        {option.ativo === false && (
-                          <small className="ml-2 text-xs font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
-                            Pausado
-                          </small>
+                <div id={optionsPanelId} hidden={!optionsOpen} className="min-w-0 border-t border-koma-border pt-2">
+                  {optionsOpen && <>
+                  {sourceName && <p className="mb-2 text-xs text-koma-secondary">A disponibilidade dos adicionais automáticos acompanha {sourceName}.</p>}
+                  <div className="grid min-w-0 gap-1 sm:grid-cols-2">
+                    {visibleOptions.map(option => (
+                      <div key={option.id || option.nome} className="flex min-w-0 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-2 py-1 text-xs">
+                        <div className="min-w-0 flex-1 break-words">
+                          {option.id && !option.opcao_origem_id ? (
+                            <button type="button" aria-label={`Editar opção ${option.nome}`}
+                              onClick={event => { event.currentTarget.focus(); handleOpenModal(group, option.id); }}
+                              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md text-left text-xs font-semibold text-koma-foreground hover:underline focus-visible:outline-2">
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{option.nome}</span>
+                              <Edit3 size={13} className="shrink-0 text-koma-secondary" aria-hidden="true" />
+                            </button>
+                          ) : <p className="font-semibold text-koma-foreground">{option.nome}</p>}
+                          <p className={clsx('text-koma-secondary', option.id && !option.opcao_origem_id && '-mt-1 pb-1')}>{option.ativo === false ? 'Pausado' : 'Disponível'}{option.opcao_origem_id ? ' · Automático' : ''}</p>
+                        </div>
+                        <span className="shrink-0 font-semibold tabular-nums text-koma-secondary">
+                          {option.preco_adicional > 0 ? `+ R$ ${Number(option.preco_adicional).toFixed(2).replace('.', ',')}` : 'Incluído'}
+                        </span>
+                        {option.id && !option.opcao_origem_id && (
+                          <button type="button" disabled={pendingOptionId !== null} onClick={() => void toggleOptionAvailability(option)}
+                            aria-label={`${option.ativo === false ? 'Reativar' : 'Pausar'} ${option.nome}`}
+                            className="koma-btn-secondary min-h-11 shrink-0 rounded-lg px-2 text-xs font-bold disabled:opacity-50">
+                            {pendingOptionId === option.id ? 'Salvando…' : option.ativo === false ? 'Reativar' : 'Pausar'}
+                          </button>
                         )}
-                      </span>
-                      <span className="shrink-0 text-koma-muted font-semibold tabular-nums">
-                        {option.preco_adicional > 0 ? `+ R$ ${Number(option.preco_adicional).toFixed(2).replace('.', ',')}` : 'Grátis'}
-                      </span>
-                      {option.id && !option.opcao_origem_id && (
-                        <button
-                          type="button"
-                          disabled={pendingOptionId !== null}
-                          onClick={() => void toggleOptionAvailability(option)}
-                          aria-label={`${option.ativo === false ? 'Reativar' : 'Pausar'} ${option.nome}`}
-                          className="ml-1 shrink-0 rounded-lg border border-koma-border bg-koma-card px-2.5 py-1 text-xs font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50"
-                        >
-                          {pendingOptionId === option.id ? 'Salvando...' : option.ativo === false ? 'Reativar' : 'Pausar'}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
-                {usage.count > 0 ? (
-                  <p className="leading-relaxed">
-                    <strong className="font-semibold text-koma-foreground tabular-nums">
-                      Usado {usage.count} {usage.count === 1 ? 'vez' : 'vezes'}:
-                    </strong>{' '}
-                    <span className="text-koma-secondary">
-                      {previewNames.join(', ')}
-                      {extraCount > 0 ? ` +${extraCount}` : ''}
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-koma-muted">
-                    {marmitariaCadastro
-                      ? 'Confira limites e produtos vinculados em Editar. Nas quentinhas, configure os limites de cada tamanho em Produtos.'
-                      : 'Ainda não vinculado a nenhum produto.'}
-                  </p>
-                )}
-
-                {!marmitariaCadastro && (group.categoria_ids || []).length > 0 && (
-                  <div className="flex justify-between gap-3">
-                    <span>Categorias vinculadas:</span>
-                    <span className="font-semibold text-koma-foreground tabular-nums">
-                      {(group.categoria_ids || []).length}
-                      {group.incluir_subcategorias !== false ? ' + subcategorias' : ''}
-                    </span>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
-            </div>
+                  <button type="button" onClick={() => handleDeleteGrupo(group.id)} className="min-h-11 px-2 text-xs font-bold" style={{color:'var(--koma-danger-text)'}}>Excluir grupo</button>
+                  </>}
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      </details>}
+      </section>}
       {isModalOpen && (
         <dialog ref={dialogRef} aria-modal="true" aria-labelledby={dialogTitleId}
-          onCancel={event => { event.preventDefault(); if (!saving) setIsModalOpen(false); }}
-          onClose={() => { if (!dialogRef.current?.open && !saving) setIsModalOpen(false); }}
+          onCancel={event => { event.preventDefault(); if (!saveInFlight.current) setIsModalOpen(false); }}
+          onClose={() => { if (!dialogRef.current?.open && !saveInFlight.current) setIsModalOpen(false); }}
           onKeyDown={event => {
             if (event.key !== 'Tab') return;
             const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex="0"]'))
@@ -730,10 +892,10 @@ export default function ComplementosTab({
             if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
           }}
-          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-2xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-2xl backdrop:bg-black/60">
-          <div className="p-4 sm:p-6 space-y-5 max-h-[calc(100dvh_-_2rem)] flex flex-col">
+          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-3xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-2xl backdrop:bg-black/60">
+          <div className="p-3 sm:p-4 space-y-3 max-h-[calc(100dvh_-_2rem)] flex flex-col">
             <div className="flex items-center justify-between border-b border-koma-border pb-3 shrink-0">
-              <h3 id={dialogTitleId} className="font-bold text-sm text-koma-foreground flex items-center gap-2" style={{ fontFamily: 'var(--koma-font-display)' }}>
+              <h3 id={dialogTitleId} className="flex items-center gap-2 text-base font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
                 <Layers className="w-4 h-4" style={{ color: 'var(--koma-success-text)' }} />
                 {editingGrupo ? 'Editar Grupo de Complementos' : 'Novo Grupo de Complementos'}
               </h3>
@@ -748,8 +910,9 @@ export default function ComplementosTab({
               </button>
             </div>
 
-            <form id="complement-group-form" onSubmit={handleSaveGrupo} className="min-h-0 overflow-y-auto flex-1 pr-1">
-              <fieldset disabled={saving} className="space-y-4">
+            {editingGrupo && (groupUsageMap.get(editingGrupo.id)?.count || 0)>1 && <p role="status" className="p-2 text-sm font-bold">Alterações neste grupo afetam {groupUsageMap.get(editingGrupo.id)?.count} produtos.</p>}
+            <form id="complement-group-form" onSubmit={handleSaveGrupo} className="min-h-0 min-w-0 overflow-y-auto flex-1 pr-1">
+              <fieldset disabled={saving} className="min-w-0 space-y-4">
               <div>
                 <label htmlFor={groupNameId} className="block text-xs font-bold text-koma-muted mb-1">Nome do Grupo</label>
                 <input
@@ -764,23 +927,178 @@ export default function ComplementosTab({
                 />
               </div>
 
+              {marmitariaCadastro && <div
+                className="space-y-2 rounded-xl border border-koma-border p-2"
+                style={{
+                  background: 'var(--koma-success-bg)',
+                  borderColor: 'var(--koma-success-border)',
+                }}
+              >
+                <div className="grid grid-cols-[minmax(0,1fr)_5rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
+                <label className="block min-w-0 text-xs text-koma-muted">Nome da nova opção
+                  <input aria-label="Nome da nova opção" placeholder="Ex.: Costela cozida" value={newOptionName} disabled={saving} onChange={event => { setNewOptionName(event.target.value); setNewOptionError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleAddOpcao(); } }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+                </label>
+                  <label className="min-w-0 text-xs text-koma-muted">Preço (R$)
+                    <input aria-label="Valor da nova opção" type="number" min="0" step="0.01" value={newOptionPrice} disabled={saving} onChange={event => { setNewOptionPrice(event.target.value); setNewOptionError(''); }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground tabular-nums" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddOpcao}
+                    disabled={saving || !newOptionName.trim()}
+                    className="min-h-11 shrink-0 rounded-xl px-2.5 py-2 text-xs font-bold disabled:opacity-50"
+                    style={{
+                      background: 'var(--koma-action-bg)',
+                      color: 'var(--koma-action-text)',
+                    }}
+                  >
+                    <Plus size={18}/><span className="sr-only">Adicionar à lista</span>
+                  </button>
+                </div>
+                <p className="text-xs text-koma-muted">R$ 0 = incluído.</p>
+                {editingGrupo && grupos.some(group => group.grupo_origem_id === editingGrupo.id) && <p className="text-xs text-koma-muted">O adicional pago será criado automaticamente com o preço configurado no grupo de adicionais.</p>}
+                {newOptionError && <p role="alert" className="text-xs font-semibold" style={{ color: 'var(--koma-danger-text)' }}>{newOptionError}</p>}
+              </div>}
+              <div className="space-y-2 pt-2 border-t border-koma-border">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-koma-foreground">Opções e preços</h4>
+                  {!marmitariaCadastro && <button
+                    type="button"
+                    onClick={handleAddOpcao}
+                    className="inline-flex min-h-11 items-center gap-1 px-1.5 text-xs font-bold"
+                    style={{ color: 'var(--koma-success-text)' }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar Opção</span>
+                  </button>}
+                </div>
+                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input type="search" aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
+
+                <div className="space-y-2">
+                  {optionQuery && !visibleEditorOptions.length && (
+                    <p role="status" className="text-xs text-koma-secondary">Nenhuma opção encontrada.</p>
+                  )}
+                  {visibleEditorOptions.map(({ option, index }) => (
+                    <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
+                      <input
+                        type="text"
+                        ref={option.id && option.id === editOptionId.current ? editOptionNameRef : undefined}
+                        autoFocus={!option.id && !option.nome}
+                        disabled={Boolean(grupoOrigemId && option.opcao_origem_id)}
+                        aria-label={`Nome da opção ${index + 1}`}
+                        placeholder="Nome da opção (ex: Bacon Crocante)"
+                        value={option.nome}
+                        onChange={(event) => handleOpcaoChange(index, 'nome', event.target.value)}
+                        className="min-h-10 min-w-0 flex-1 px-2.5 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"
+                        required
+                      />
+                      <div className="relative w-[4.75rem] shrink-0 sm:w-24">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-koma-muted">R$</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          aria-label={`Preço da opção ${index + 1} em reais`}
+                          value={option.preco_adicional}
+                          onChange={(event) => handleOpcaoChange(index, 'preco_adicional', event.target.value)}
+                          className="min-h-10 w-full pl-8 pr-2 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground tabular-nums focus:outline-none focus:border-koma-border-strong"
+                        />
+                      </div>
+                      {!option.opcao_origem_id && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOpcao(index)}
+                          className="grid min-h-10 min-w-10 place-items-center rounded-lg hover:bg-koma-raised"
+                          style={{ color: 'var(--koma-danger-text)', minWidth: 44, minHeight: 44 }}
+                          aria-label="Remover opção"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <details className="space-y-2 rounded-xl border border-koma-border px-3">
+                <summary className="min-h-11 py-3 cursor-pointer text-sm font-bold">Vincular produtos ({selectedProductIds.length})</summary>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label className="text-sm font-bold text-koma-foreground">Produtos ({selectedProductIds.length} selecionados)</label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllProducts}
+                    disabled={!visibleProducts.length}
+                    className="text-xs font-bold text-koma-muted hover:text-koma-foreground shrink-0"
+                  >
+                    {allVisibleProductsSelected ? 'Desmarcar visíveis' : 'Selecionar visíveis'}
+                  </button>
+                </div>
+
+                <input type="search" aria-label="Buscar produto para vincular" placeholder="Buscar produto" value={productQuery} onChange={e=>setProductQuery(e.target.value)} className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm"/>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-44 overflow-y-auto p-1 bg-koma-card border border-koma-border rounded-xl">
+                  {visibleProducts.map((product) => {
+                    const selected = selectedProductIds.includes(product.id);
+                    return (
+                      <button
+                        key={product.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleProductSelection(product.id)}
+                        className={clsx(
+                          'flex min-h-10 items-center gap-2 p-2 rounded-lg text-left text-xs transition border',
+                          selected
+                            ? 'font-bold'
+                            : 'bg-koma-raised border-transparent text-koma-muted hover:text-koma-foreground',
+                        )}
+                        style={
+                          selected
+                            ? {
+                                background: 'var(--koma-success-bg)',
+                                borderColor: 'var(--koma-success-border)',
+                                color: 'var(--koma-success-text)',
+                              }
+                            : undefined
+                        }
+                      >
+                        <span
+                          className="w-4 h-4 rounded flex items-center justify-center border shrink-0"
+                          style={
+                            selected
+                              ? {
+                                  background: 'var(--koma-action-bg)',
+                                  borderColor: 'var(--koma-action-bg)',
+                                  color: 'var(--koma-action-text)',
+                                }
+                              : { borderColor: 'var(--koma-border-strong)' }
+                          }
+                        >
+                          {selected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        <span className="truncate">{product.nome}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+
               {marmitariaCadastro && (
                 <button
                   type="button"
                   aria-expanded={showGroupRules}
                   onClick={() => setShowGroupRules(value => !value)}
-                  className="text-xs font-bold underline"
+                  className="min-h-11 rounded-xl border border-koma-border px-3 text-xs font-bold"
                   style={{ color: 'var(--koma-success-text)' }}
                 >
-                  Limites e produtos vinculados
+                  Limites de seleção
                 </button>
               )}
-              {marmitariaCadastro && showGroupRules && <p className="text-xs text-koma-muted">Para sabores e escolhas de outros produtos, defina os limites e vincule somente os produtos correspondentes. Nas quentinhas, os limites definidos em Produtos continuam valendo.</p>}
+              {marmitariaCadastro && showGroupRules && <p className="text-xs text-koma-muted">Quentinhas usam os limites de Produtos. Para outros itens, escolha os limites abaixo.</p>}
               {!marmitariaCadastro && (
                 <div className="rounded-xl border border-koma-border bg-koma-card p-3 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-koma-foreground">Como o cliente escolhe?</p>
-                    <p className="mt-1 text-xs text-koma-muted">Escolhas sem cobrança e adicionais pagos usam o mesmo cadastro. O preço de cada opção define se há acréscimo; a obrigatoriedade é outra regra.</p>
+                    <p className="mt-1 text-xs text-koma-muted">R$ 0 = incluído. Outros valores = adicional pago.</p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
@@ -802,6 +1120,9 @@ export default function ComplementosTab({
                       Obrigatória · escolha uma
                     </button>
                   </div>
+                  {revisingLegacyLimits && <p role="status" className="text-xs font-semibold text-koma-secondary">
+                    O pedido vai validar os novos limites deste grupo. Conte opções distintas, sem repetir a mesma opção.
+                  </p>}
                   <button type="button" className="text-xs font-semibold text-koma-secondary underline" aria-expanded={showAdvancedRules} onClick={() => setShowAdvancedRules(value => !value)}>
                     {showAdvancedRules ? 'Ocultar regras avançadas' : 'Permitir múltiplas escolhas (avançado)'}
                   </button>
@@ -866,104 +1187,16 @@ export default function ComplementosTab({
 
               {marmitariaCadastro && !showGroupRules && (
                 <div
-                  className="rounded-xl border p-3 text-xs"
+                  className="text-xs text-koma-secondary"
                   style={{
                     background: 'var(--koma-success-bg)',
                     borderColor: 'var(--koma-success-border)',
                     color: 'var(--koma-text-secondary)',
                   }}
                 >
-                  Para quentinhas, configure o mínimo e o máximo em cada tamanho na aba Produtos. Para outros produtos, abra Limites e produtos vinculados.
+                  Para quentinhas, configure o mínimo e o máximo em cada tamanho na aba Produtos.
                 </div>
               )}
-              {marmitariaCadastro && <div
-                className="space-y-3 rounded-xl border p-3"
-                style={{
-                  background: 'var(--koma-success-bg)',
-                  borderColor: 'var(--koma-success-border)',
-                }}
-              >
-                <h4 className="text-sm font-bold text-koma-foreground">Adicionar em {nome || 'novo grupo'}</h4>
-                <label className="block text-xs text-koma-muted">Nome da nova opção
-                  <input aria-label="Nome da nova opção" placeholder="Ex.: Costela cozida" value={newOptionName} disabled={saving} onChange={event => { setNewOptionName(event.target.value); setNewOptionError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleAddOpcao(); } }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
-                </label>
-                <div className="flex items-end gap-3">
-                  <label className="min-w-0 flex-1 text-xs text-koma-muted">Valor desta opção (R$)
-                    <input aria-label="Valor da nova opção" type="number" min="0" step="0.01" value={newOptionPrice} disabled={saving} onChange={event => { setNewOptionPrice(event.target.value); setNewOptionError(''); }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground tabular-nums" />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleAddOpcao}
-                    disabled={saving || !newOptionName.trim()}
-                    className="min-h-11 shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-50"
-                    style={{
-                      background: 'var(--koma-action-bg)',
-                      color: 'var(--koma-action-text)',
-                    }}
-                  >
-                    Adicionar à lista
-                  </button>
-                </div>
-                <p className="text-xs text-koma-muted">Zero significa sem cobrança nesta opção. As alterações só entram no cardápio ao salvar o grupo.</p>
-                {editingGrupo && grupos.some(group => group.grupo_origem_id === editingGrupo.id) && <p className="text-xs text-koma-muted">O adicional pago será criado automaticamente com o preço configurado no grupo de adicionais.</p>}
-                {newOptionError && <p role="alert" className="text-xs font-semibold" style={{ color: 'var(--koma-danger-text)' }}>{newOptionError}</p>}
-              </div>}
-              <div className="space-y-2 pt-2 border-t border-koma-border">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-koma-muted">Opções que o cliente poderá escolher</label>
-                  {!marmitariaCadastro && <button
-                    type="button"
-                    onClick={handleAddOpcao}
-                    className="text-xs font-bold inline-flex items-center gap-1"
-                    style={{ color: 'var(--koma-success-text)' }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar Opção</span>
-                  </button>}
-                </div>
-                <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>
-                <p className="text-xs text-koma-muted">R$ 0 = escolha incluída no preço (como mal passado). Um valor maior que zero = adicional cobrado. Remover preserva pedidos antigos.</p>
-                <div className="space-y-2">
-                  {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
-                    <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
-                      <input
-                        type="text"
-                        autoFocus={!option.id && !option.nome}
-                        disabled={Boolean(grupoOrigemId && option.opcao_origem_id)}
-                        aria-label={`Nome da opção ${index + 1}`}
-                        placeholder="Nome da opção (ex: Bacon Crocante)"
-                        value={option.nome}
-                        onChange={(event) => handleOpcaoChange(index, 'nome', event.target.value)}
-                        className="min-h-10 min-w-0 flex-1 px-2.5 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"
-                        required
-                      />
-                      <div className="w-24 shrink-0 relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-koma-muted">R$</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={option.preco_adicional}
-                          onChange={(event) => handleOpcaoChange(index, 'preco_adicional', event.target.value)}
-                          className="min-h-10 w-full pl-8 pr-2 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground tabular-nums focus:outline-none focus:border-koma-border-strong"
-                        />
-                      </div>
-                      {!option.opcao_origem_id && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOpcao(index)}
-                          className="grid min-h-10 min-w-10 place-items-center rounded-lg hover:bg-koma-raised"
-                          style={{ color: 'var(--koma-danger-text)', minWidth: 44, minHeight: 44 }}
-                          aria-label="Remover opção"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
               {marmitariaCadastro && (
                 <details className="space-y-2 rounded-xl border border-koma-border p-3">
                   <summary className="cursor-pointer text-xs font-bold text-koma-foreground">Configuração dos adicionais pagos</summary>
@@ -983,11 +1216,11 @@ export default function ComplementosTab({
                 </details>
               )}
 
-              <div className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
+              <details className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
+                <summary className="min-h-11 py-3 cursor-pointer font-bold text-sm">Categorias ({selectedCategoryIds.length})</summary>
                 <div>
-                  <label className="text-xs font-bold text-koma-muted">Vincular por Categoria</label>
                   <p className="text-xs text-koma-subtle mt-0.5">
-                    É a opção recomendada: um vínculo em “Hambúrgueres” pode valer para Bovinos, Suínos e Frango.
+                    Inclui todos os produtos da categoria.
                   </p>
                 </div>
 
@@ -1053,72 +1286,15 @@ export default function ComplementosTab({
                   />
                   <span>Incluir automaticamente todas as subcategorias atuais e futuras</span>
                 </label>
-              </div>
+              </details>
 
-              <div className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-koma-muted">Produtos específicos</label>
-                    <p className="text-xs text-koma-subtle mt-0.5">Use para exceções, sem substituir o vínculo por categoria.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSelectAllProducts}
-                    className="text-xs font-bold text-koma-muted hover:text-koma-foreground shrink-0"
-                  >
-                    {selectedProductIds.length === produtos.length && produtos.length > 0 ? 'Desmarcar todos' : 'Selecionar todos'}
-                  </button>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1 bg-koma-card border border-koma-border rounded-xl">
-                  {produtos.map((product) => {
-                    const selected = selectedProductIds.includes(product.id);
-                    return (
-                      <button
-                        key={product.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => toggleProductSelection(product.id)}
-                        className={clsx(
-                          'flex min-h-10 items-center gap-2 p-2 rounded-lg text-left text-xs transition border',
-                          selected
-                            ? 'font-bold'
-                            : 'bg-koma-raised border-transparent text-koma-muted hover:text-koma-foreground',
-                        )}
-                        style={
-                          selected
-                            ? {
-                                background: 'var(--koma-success-bg)',
-                                borderColor: 'var(--koma-success-border)',
-                                color: 'var(--koma-success-text)',
-                              }
-                            : undefined
-                        }
-                      >
-                        <span
-                          className="w-4 h-4 rounded flex items-center justify-center border shrink-0"
-                          style={
-                            selected
-                              ? {
-                                  background: 'var(--koma-action-bg)',
-                                  borderColor: 'var(--koma-action-bg)',
-                                  color: 'var(--koma-action-text)',
-                                }
-                              : { borderColor: 'var(--koma-border-strong)' }
-                          }
-                        >
-                          {selected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </span>
-                        <span className="truncate">{product.nome}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
+              {new Set(validOptionsForReview).size < validOptionsForReview.length && <p role="status">Há opções com o mesmo nome neste grupo. Confira os preços antes de salvar.</p>}
               </fieldset>
             </form>
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-koma-border shrink-0">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-koma-border shrink-0">
+
                 <button
                   type="button"
                   disabled={saving}

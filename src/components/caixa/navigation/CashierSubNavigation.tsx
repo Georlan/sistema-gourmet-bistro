@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
 import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
@@ -28,6 +28,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
   const [edges, setEdges] = useState({ left: false, right: false });
   const itemKey = items.map(item => item.id).join('|');
   const isCatalog = activeTab === 'cardapio';
+  const isOnlineMenu = activeTab === 'cardapio_digital';
   const isPdvContext = activeTab === 'operacao' && activeSubTab === 'balcao';
 
   useEffect(() => {
@@ -47,6 +48,22 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
       if (frame) return;
       frame = requestAnimationFrame(() => { frame = 0; update(); });
     };
+    const revealButton = (button: HTMLElement) => {
+      // The positioned scroller is the button offset parent. Use local
+      // coordinates so reserved arrow gutters do not cut the focused label.
+      const start = button.offsetLeft;
+      const end = start + button.offsetWidth;
+      if (start < scroller.scrollLeft) scroller.scrollLeft = start;
+      else if (end > scroller.scrollLeft + scroller.clientWidth) {
+        scroller.scrollLeft = end - scroller.clientWidth;
+      }
+    };
+    const revealFocusedOnlineTab = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLElement) || !event.target.matches('button[data-navigation-id]')) return;
+      revealButton(event.target);
+      position.current.userPositioned = true;
+      scheduleUpdate();
+    };
     const revealSelected = () => {
       // On phones, entering Novo pedido must start at Pedidos on the left;
       // automatically revealing its second tab after a prior swipe can open
@@ -58,13 +75,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
         return;
       }
       const selected = scroller.querySelector<HTMLElement>('[aria-current="page"]');
-      if (selected) {
-        // The positioned scroller is the button offset parent. Its own
-        // offset in the nav must not be subtracted from this local coordinate.
-        const start = selected.offsetLeft;
-        if (start < scroller.scrollLeft) scroller.scrollLeft = start;
-        else if (start + selected.offsetWidth > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = start + selected.offsetWidth - scroller.clientWidth;
-      }
+      if (selected) revealButton(selected);
       position.current.revealed = scroller.scrollLeft;
       update();
     };
@@ -88,16 +99,18 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
     // Text scaling changes child widths even when the viewport is unchanged.
     for (const child of scroller.children) observer.observe(child);
     scroller.addEventListener('scroll', onScroll, { passive: true });
+    if (isOnlineMenu) scroller.addEventListener('focusin', revealFocusedOnlineTab);
     scroller.addEventListener('pointerdown', preserveUserPosition, { passive: true });
     scroller.addEventListener('wheel', preserveUserPosition, { passive: true });
     return () => {
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', onScroll);
+      if (isOnlineMenu) scroller.removeEventListener('focusin', revealFocusedOnlineTab);
       scroller.removeEventListener('pointerdown', preserveUserPosition);
       scroller.removeEventListener('wheel', preserveUserPosition);
     };
-  }, [activeTab, activeSubTab, itemKey, isPdvContext]);
+  }, [activeTab, activeSubTab, itemKey, isOnlineMenu, isPdvContext]);
 
   if (!items.length) return null;
   return (
@@ -113,7 +126,8 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
                 <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>
                 <span className="koma-menu-tab-full">{item.label}</span>
               </>
-            ) : <span className={locked ? 'line-through' : undefined}>{item.label}</span>}
+            ) : <span>{item.label}</span>}
+            {locked && <Lock aria-hidden="true" size={12} className="ml-1.5 shrink-0" />}
             {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 opacity-70' : 'ml-2 opacity-70'}>{counts[item.id]}</span>}
           </button>;
         })}

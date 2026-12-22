@@ -691,3 +691,107 @@ def test_protein_toggle_does_not_touch_unrelated_sides_or_salads():
     assert next(o for o in result[extras['id']]['opcoes'] if o['opcao_origem_id'] == chicken_id)['ativo'] is False
     assert {o['id']: o['ativo'] for o in result[sides['id']]['opcoes']} == side_ids
     assert {o['id']: o['ativo'] for o in result[salads['id']]['opcoes']} == salad_ids
+
+
+def test_assign_only_direct_products_with_snapshot():
+    url = "/cardapio/modificadores/grupos"
+    headers = _auth_headers()
+    group = client.post(url, headers=headers, json={
+        "nome": "Molhos", "min_selecoes": 0, "max_selecoes": 1, "tipo": "opcional",
+        "opcoes": [{"nome": "Vinagrete", "preco_adicional": 2, "ativo": True}], "produto_ids": [],
+    }).json()
+    path = f"{url}/{group['id']}/produtos"
+    data = {"produto_ids": ["prod-burger-1"], "produto_ids_anteriores": []}
+    assert client.patch(path, headers=headers, json={**data, "produto_ids": ["alien"]}).status_code == 422
+    assert client.patch(path, headers=headers, json=data).status_code == 200
+    assert client.patch(path, headers=headers, json=data).status_code == 409
+    assert client.patch(path, headers=headers, json={
+        "produto_ids": [], "produto_ids_anteriores": data["produto_ids"],
+    }).status_code == 200
+    after = next(g for g in client.get(url, headers=headers).json() if g["id"] == group["id"])
+    assert after["opcoes"] == group["opcoes"]
+    assert after["produto_ids"] == []
+
+
+_CONFIG_SNAPSHOT_FIELDS = (
+    'nome', 'tipo', 'min_selecoes', 'max_selecoes',
+    'validar_limites_no_pedido', 'regra_preco_meio_a_meio',
+    'categoria_ids', 'incluir_subcategorias', 'grupo_origem_id',
+    'preco_novo_adicional', 'preco_novo_ovo',
+)
+
+
+@pytest.mark.parametrize('first_change', [
+    {'nome': 'Novo nome conferido'},
+    {'min_selecoes': 1, 'max_selecoes': 2},
+    {'categoria_ids': ['cat-burgers'], 'incluir_subcategorias': False},
+])
+def test_stale_group_configuration_cannot_overwrite_another_editor(first_change):
+    headers = _auth_headers()
+    created = client.post('/cardapio/modificadores/grupos', headers=headers, json={
+        'nome': 'Configuração concorrente', 'min_selecoes': 0, 'max_selecoes': 2,
+        'validar_limites_no_pedido': True,
+        'opcoes': [{'nome': 'Molho', 'preco_adicional': 2, 'ativo': True}],
+    })
+    assert created.status_code == 201, created.text
+    original = created.json()
+    url = f"/cardapio/modificadores/grupos/{original['id']}"
+    snapshot = {key: original[key] for key in _CONFIG_SNAPSHOT_FIELDS}
+    options = [
+        {key: option[key] for key in ('id', 'nome', 'preco_adicional', 'ativo')}
+        for option in original['opcoes']
+    ]
+    first = client.put(url, headers=headers, json={
+        **original, **first_change, 'configuracao_original': snapshot,
+        'opcoes_originais': options,
+    })
+    assert first.status_code == 200, first.text
+    stale = client.put(url, headers=headers, json={
+        **original, 'nome': 'Rascunho antigo', 'configuracao_original': snapshot,
+        'opcoes_originais': options,
+    })
+    assert stale.status_code == 409, stale.text
+    saved = next(g for g in client.get('/cardapio/modificadores/grupos', headers=headers).json()
+                 if g['id'] == original['id'])
+    for key in _CONFIG_SNAPSHOT_FIELDS:
+        assert saved[key] == first.json()[key]
+    # A fresh review can save; old callers that omit the snapshot keep compatibility.
+    current_snapshot = {key: saved[key] for key in _CONFIG_SNAPSHOT_FIELDS}
+    assert client.put(url, headers=headers, json={
+        **saved, 'nome': 'Revisão atual', 'configuracao_original': current_snapshot,
+        'opcoes_originais': options,
+    }).status_code == 200
+
+
+@pytest.mark.skipif(__import__('os').getenv('KOMA_PYTEST_USE_EXTERNAL_DATABASE') != 'true',
+                    reason='Concorrência real exige PostgreSQL isolado.')
+def test_simultaneous_group_edit_keeps_exactly_one_configuration():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    headers = _auth_headers()
+    created = client.post('/cardapio/modificadores/grupos', headers=headers, json={
+        'nome': 'Duas edições', 'max_selecoes': 3,
+        'opcoes': [{'nome': 'Bacon', 'preco_adicional': 3, 'ativo': True}],
+    })
+    assert created.status_code == 201, created.text
+    original = created.json()
+    snapshot = {key: original[key] for key in _CONFIG_SNAPSHOT_FIELDS}
+    barrier = Barrier(2)
+
+    def edit(name):
+        barrier.wait(timeout=5)
+        return client.put(f"/cardapio/modificadores/grupos/{original['id']}", headers=headers, json={
+            **original, 'nome': name, 'configuracao_original': snapshot,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(edit, ['Editor A', 'Editor B']))
+    assert sorted(response.status_code for response in results) == [200, 409]
+    winner = next(response.json() for response in results if response.status_code == 200)
+    saved = next(g for g in client.get('/cardapio/modificadores/grupos', headers=headers).json()
+                 if g['id'] == original['id'])
+    assert saved['nome'] == winner['nome']
+    assert saved['max_selecoes'] == 3
+    assert saved['validar_limites_no_pedido'] is False
+    assert len(saved['opcoes']) == 1

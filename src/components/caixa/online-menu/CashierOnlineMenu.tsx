@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { usePublicMenuSlug } from './usePublicMenuSlug';
+import { usePublicMenuIdentity } from './usePublicMenuSlug';
 import { ArrowRight, ChevronDown, Gift, Lock } from 'lucide-react';
 import { CardapioDigitalSettingsPanel } from '../../cardapio/CardapioDigitalSettingsPanel';
 import type { CashierTab } from '../cashierContracts';
@@ -12,11 +12,13 @@ import { OnlineOrderCapacitySettings } from './OnlineOrderCapacitySettings';
 import { OnlineOrderCustomerBlocks } from './OnlineOrderCustomerBlocks';
 
 interface Props {
+  headerHost?: HTMLElement | null;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
   setActiveTab: (tab: CashierTab) => void;
+  onOpenPromotions: () => void;
   hasOnlineMenu: boolean;
   hasLoyalty: boolean;
   hasCoupons: boolean;
@@ -54,11 +56,11 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, hasOnlineMenu, hasLoyalty, hasCoupons,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, headerHost, hasOnlineMenu, hasLoyalty, hasCoupons,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
-  const configuredSlug = usePublicMenuSlug(apiBaseUrl, authorization, restaurantId, hasOnlineMenu);
+  const { slug: configuredSlug, pending: publicMenuIdentityPending } = usePublicMenuIdentity(apiBaseUrl, authorization, restaurantId, hasOnlineMenu);
 
   const activeSection = sectionBySubTab[activeSubTab as keyof typeof sectionBySubTab] ?? 'perfil';
   const activeKey: OnlineMenuSection = activeSection === 'marca'
@@ -118,6 +120,7 @@ export default function CashierOnlineMenu({
     : resolvedHost.kind === 'tenant' && resolvedHost.tenantSlug
     ? getTenantPublicMenuUrl(resolvedHost.tenantSlug)
     : null;
+  const publicMenuUrlPending = publicMenuIdentityPending && !publicMenuUrl;
   const contents: Partial<Record<OnlineMenuSection, ReactNode>> = {};
 
   contents.pedidos = (
@@ -204,7 +207,7 @@ export default function CashierOnlineMenu({
         }}
       />
   );
-  contents.qr_links = <OnlineMenuQrLinks publicMenuUrl={publicMenuUrl} />;
+  contents.qr_links = <OnlineMenuQrLinks publicMenuUrl={publicMenuUrl} publicMenuUrlPending={publicMenuUrlPending} />;
 
   contents.perfil = (
       <>
@@ -213,6 +216,8 @@ export default function CashierOnlineMenu({
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
+          publicMenuUrlPending={publicMenuUrlPending}
+          headerHost={activeKey === 'perfil' ? headerHost : null}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
           onSectionChange={(section) => {
             setActiveSubTab(
@@ -252,10 +257,7 @@ export default function CashierOnlineMenu({
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('cardapio');
-                  setActiveSubTab('promocoes');
-                }}
+                onClick={onOpenPromotions}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-xs font-semibold transition"
                 style={{
                   background: 'var(--koma-action-bg)',

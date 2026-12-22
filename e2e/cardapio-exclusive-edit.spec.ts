@@ -1,3 +1,4 @@
+import { catalogMenuOptions, catalogMenuTrigger, openCatalogMenuPicker, selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
@@ -19,6 +20,7 @@ test('editar produto exclusivo preserva o uso somente em promoções', async ({p
   const card = page.locator('article').filter({has:page.getByRole('heading',{name:'Bebida do conjunto',exact:true})});
   await expect(card).toContainText('Só em promoções');
   await card.getByRole('button',{name:'Editar Bebida do conjunto',exact:true}).click();
+  await page.getByRole('tab', { name: 'Venda', exact: true }).click();
   await expect(page.getByRole('checkbox',{name:'Vender somente em promoções'})).toBeChecked();
   const saved=page.waitForRequest(r=>r.method()==='PUT' && r.url().endsWith('/produtos/exclusive'));
   await page.getByRole('button',{name:'Salvar alterações',exact:true}).click();
@@ -209,7 +211,7 @@ test('edição em abas preserva o rascunho sem salvar ao navegar', async ({ page
   await dialog.locator('#variant-price-0').fill('700');
   await dialog.getByRole('tab', { name: 'Adicionais' }).click();
   await expect(dialog.getByText('O cliente pode personalizar?')).toHaveCount(0);
-  await expect(dialog.getByText('Personalizações compartilhadas')).toBeVisible();
+  await expect(dialog.getByText(/^Vale para todas as variações\./)).toBeVisible();
   await dialog.getByRole('tab', { name: 'Produto' }).click();
   await expect(dialog.locator('#product-name')).toHaveValue('Pastel Médio');
   await dialog.getByRole('tab', { name: 'Variações' }).click();
@@ -281,6 +283,7 @@ test('Produtos mantém a busca curta e a vitrine na navegação do Cardápio', a
     sessionStorage.setItem('koma_active_subtab', 'produtos');
   });
   await page.goto('/?view=caixa');
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await expect(search).toHaveAttribute('placeholder', 'Buscar produto');
   expect(await search.evaluate((field: HTMLInputElement) => {
@@ -329,17 +332,17 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const toolbar = page.locator('.cardapio-products-toolbar');
   const list = page.getByRole('region', { name: 'Lista de produtos' });
   const firstProduct = list.getByRole('heading', { name: 'Risoto da casa', exact: true });
-  const menus = page.getByRole('group', { name: 'Cardápio em edição' });
+  const menus = catalogMenuOptions(page);
   const published = menus.getByRole('button', { name: /Meio-Dia.*Publicado/ });
   const morning = menus.getByRole('button', { name: /^Manhã/ });
-  await expect(published).toHaveAttribute('aria-pressed', 'true');
+  await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
   await expect(page.getByText('Meio-Dia está ativo', { exact: true })).toHaveCount(0);
-  await expect(menus.getByText('Publicado', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Gerenciar cardápio/ })).toContainText('1 no ar');
   await expect(firstProduct).toBeVisible();
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
     await page.screenshot({ path: info.outputPath(`Cardapios-${info.project.name}.png`), animations: 'disabled' });
   }
-  await expect(toolbar.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
+  await expect(toolbar.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(toolbar.getByRole('button', { name: 'Novo produto', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(firstProduct).toBeInViewport({ ratio: 1 });
   await expect(list.getByRole('button', { name: /Editar preço de Risoto/ })).toBeInViewport({ ratio: 1 });
@@ -366,7 +369,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const editTarget = risotoCard.getByRole('button', { name: 'Editar Risoto da casa', exact: true });
   await expect(editTarget).toBeVisible();
   // Open from the thumbnail area, not from the price or availability controls.
-  const cover = await risotoCard.locator('.relative').first().boundingBox();
+  const cover = await risotoCard.getByTestId('catalog-product-thumbnail').boundingBox();
   expect(cover).not.toBeNull();
   await page.mouse.click(cover!.x + 18, cover!.y + 22);
   const productEditor = page.getByRole('dialog', { name: 'Editar produto' });
@@ -407,22 +410,26 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await expect(firstProduct).toHaveCount(0);
   await categories.getByRole('button', { name: /^Todos/ }).click();
   await expect(firstProduct).toBeVisible();
+  await openCatalogMenuPicker(page);
   await expect(published).toHaveAttribute('aria-pressed', 'true');
 
   await morning.click();
+  await openCatalogMenuPicker(page);
   await expect(published).toHaveAttribute('aria-pressed', 'false');
   await expect(morning).toHaveAttribute('aria-pressed', 'true');
   await expect(list.getByRole('heading', { name: 'Cuscuz', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Publicar Manhã', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ativar Manhã junto', exact: true })).toBeVisible();
-  await published.click();
+  await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
+  await expect(page.getByRole('button', { name: 'Publicar só Manhã', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Ações do cardápio' }).getByRole('checkbox', { name: /^Manhã/ })).not.toBeChecked();
+  await page.getByRole('dialog', { name: 'Cardápios no ar' }).getByRole('button', { name: 'Cancelar' }).click();
+  await selectCatalogMenu(page, /^Meio-Dia/);
   await expect(firstProduct).toBeVisible();
   if (!mobile) return;
 
   const filters = toolbar.getByRole('button', { name: /^Filtros/ });
   await expect(filters).toHaveAttribute('aria-expanded', 'false');
   await filters.click();
-  const status = toolbar.getByRole('group', { name: 'Filtrar por disponibilidade' });
+  const status = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
   await status.getByRole('button', { name: /^Pausados/ }).click();
   await filters.click();
   await expect(filters).toHaveText(/Filtros.*1/);
@@ -432,10 +439,11 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
 
   const more = toolbar.getByRole('button', { name: 'Mais ações', exact: true });
   await more.click();
-  await expect(toolbar.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeVisible();
-  await expect(toolbar.getByRole('button', { name: 'Lista', exact: true })).toBeVisible();
+  const actions = page.getByRole('group', { name: 'Ações do catálogo' });
+  await expect(actions.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeVisible();
+  await expect(actions.getByRole('button', { name: 'Lista', exact: true })).toBeVisible();
   await more.click();
-  await expect(toolbar.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeHidden();
+  await expect(actions).toBeHidden();
 });
 
 test('cadastro direciona a correção para o campo e preserva o rascunho nas cinco abas', async ({page}, info) => {

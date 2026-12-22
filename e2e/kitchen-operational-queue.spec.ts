@@ -30,7 +30,20 @@ test('cozinha mostra identidade de cada lançamento e mantém FIFO e conclusão 
   await expect(second).toContainText('Sem cebola');
   expect(await first.evaluate(el => el.getBoundingClientRect().top)).toBeLessThanOrEqual(await second.evaluate(el => el.getBoundingClientRect().top));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: '../kitchen-preview-' + test.info().project.name + '.png', fullPage: true });
+  if ((page.viewportSize()?.width ?? 0) >= 1024) {
+    const filters = page.getByRole('group', { name: 'Filtrar tickets da cozinha' });
+    const multiTicketWidth = (await first.boundingBox())!.width;
+    expect((await filters.boundingBox())!.width).toBeLessThanOrEqual(448);
+    expect((await second.boundingBox())!.x).toBeGreaterThan((await first.boundingBox())!.x);
+    await page.getByRole('button', { name: 'Buscar pedido, mesa ou item' }).click();
+    const search = page.getByRole('searchbox', { name: 'Buscar tickets da cozinha' });
+    await search.fill('Arroz anterior');
+    await expect(second).toHaveCount(0);
+    expect((await first.boundingBox())!.width).toBeGreaterThan(multiTicketWidth + 24);
+    await search.fill('');
+    await expect(second).toBeVisible();
+  }
+  await page.screenshot({ path: test.info().outputPath('cozinha.png'), fullPage: true });
   let finished = false;
   let kanbanOptIn = false;
   await page.route('**/comandas/itens/new-rice/status?*', async route => {

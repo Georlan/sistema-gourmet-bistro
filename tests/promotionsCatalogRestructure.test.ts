@@ -7,7 +7,7 @@ import {
   getCashierNavigationTarget,
   normalizeCashierNavigationState,
 } from '../src/components/caixa/navigation/cashierNavigation';
-import { buildSectionPersistedPayload, type RestaurantConfigSnapshot } from '../src/components/cardapio/CardapioDigitalSettingsPanel';
+import { buildSectionPersistedPayload, type RestaurantConfigSnapshot } from '../src/components/cardapio/storeAppearanceConfig';
 import {
   getEffectiveProductPrice,
   getProductBadgeLabel,

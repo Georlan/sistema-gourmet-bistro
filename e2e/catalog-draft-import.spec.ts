@@ -1,3 +1,4 @@
+import { selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -33,7 +34,7 @@ test('previews a paused import and saves only after confirmation', async ({ page
     return route.fulfill({ json: { ...plan, produtos_criados_ids: ['sopa'] } });
   });
   await page.goto('/?view=caixa');
-  await page.getByRole('group', { name: 'Cardápio em edição' }).getByRole('button', { name: /^Noite/ }).click();
+  await selectCatalogMenu(page, /^Noite/);
   const more = page.getByRole('button', { name: /Mais ações/ });
   if (await more.isVisible() && await more.getAttribute('aria-expanded') === 'false') await more.click();
   await page.getByRole('button', { name: 'Importar em massa', exact: true }).click();

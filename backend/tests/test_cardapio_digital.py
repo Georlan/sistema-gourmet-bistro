@@ -904,3 +904,46 @@ def test_cross_tenant_bucket_reference_rejected_in_config_and_product_import(tes
     assert bad_import.status_code == 400
     assert "outro restaurante" in bad_import.json()["detail"]
 
+
+
+@pytest.mark.parametrize('color', ['red', '#abcd', '#12345g', '', 'rgb(1,2,3)', '#12345678'])
+def test_brand_colors_reject_invalid_values_without_changing_profile(color, test_setup):
+    headers = {'Authorization': f"Bearer {test_setup['token']}"}
+    before = client.get('/api/cardapio-digital/config', headers=headers).json()
+    response = client.put('/api/cardapio-digital/config', headers=headers, json={
+        'nome': 'Nome não deve vazar', 'cor_primaria': color,
+    })
+    assert response.status_code == 422, response.text
+    after = client.get('/api/cardapio-digital/config', headers=headers).json()
+    assert after['nome'] == before['nome']
+    assert after['cor_primaria'] == before['cor_primaria']
+
+
+def test_brand_colors_normalize_explicit_hex_and_leave_existing_values_alone(test_setup):
+    headers = {'Authorization': f"Bearer {test_setup['token']}"}
+    response = client.put('/api/cardapio-digital/config', headers=headers, json={
+        'cor_primaria': '  #AbC  ', 'cor_fundo': '#0F1234',
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()['cor_primaria'] == '#aabbcc'
+    assert response.json()['cor_fundo'] == '#0f1234'
+    # Legacy records are not migrated or validated by an unrelated edit.
+    with SessionLocal() as db:
+        rest = db.query(Restaurante).filter_by(id=999).one()
+        rest.cor_primaria = 'legacy-custom'
+        db.commit()
+    response = client.put('/api/cardapio-digital/config', headers=headers, json={
+        'subtitulo': 'Perfil preservado', 'cor_primaria': None,
+    })
+    assert response.status_code == 200
+    assert response.json()['cor_primaria'] == 'legacy-custom'
+    assert response.json()['cor_fundo'] == '#0f1234'
+    same_legacy = client.put('/api/cardapio-digital/config', headers=headers, json={
+        'nome': 'Loja preservada', 'cor_primaria': 'legacy-custom',
+    })
+    assert same_legacy.status_code == 200, same_legacy.text
+    assert same_legacy.json()['cor_primaria'] == 'legacy-custom'
+    changed_invalid = client.put('/api/cardapio-digital/config', headers=headers, json={
+        'cor_primaria': 'different-invalid',
+    })
+    assert changed_invalid.status_code == 422
