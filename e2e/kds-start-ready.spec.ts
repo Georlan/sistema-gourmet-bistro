@@ -45,7 +45,7 @@ test('Salão confirma o lote e refaz apenas uma leitura; evento de outro termina
   const state = await openOperationalScenario(page, {
     subtab: 'pedidos', sameLaunch: true, statuses: ['preparando', 'preparando'],
   });
-  const ready = page.getByRole('button', { name: 'Pronto', exact: true });
+  const ready = page.getByRole('button', { name: 'Pronto para servir', exact: true });
   let started = false;
   let releaseResponse!: () => void;
   const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
