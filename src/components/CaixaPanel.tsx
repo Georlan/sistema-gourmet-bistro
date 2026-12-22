@@ -442,6 +442,7 @@ export function CaixaPanel({
   });
   const hasCatalogHeader = activeTab === 'cardapio' && activeSubTab === 'produtos'
     && Boolean(catalog.cardapios?.length);
+  const hasOnlineMenuHeader = activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital';
   const { apiProdutos, apiCategorias, dynamicMenu, suggestedProductCode, fetchProdutos, fetchCategorias } =
     catalog;
   const [hasOpenedCheckout, setHasOpenedCheckout] = useState(false);
@@ -887,6 +888,7 @@ export function CaixaPanel({
           <header
             className="cashier-topbar h-14 border-b border-koma-border bg-koma-panel px-4 sm:px-6 flex items-center justify-between shrink-0"
             data-catalog-header={hasCatalogHeader}
+            data-online-menu-header={hasOnlineMenuHeader}
           >
             <div className={"cashier-topbar__identity flex items-center gap-2"}>
               <button
@@ -915,7 +917,7 @@ export function CaixaPanel({
                 {(activeTab === 'permissoes_cargos' || (activeTab === 'configuracoes' && activeSubTab === 'equipe')) && 'Equipe'}
                 {(activeTab === 'impressao_salao' || (activeTab === 'configuracoes' && activeSubTab === 'impressoras')) && 'Configurações'}
                 {(activeTab === 'assinatura_pix' || (activeTab === 'configuracoes' && activeSubTab === 'planos')) && 'Conta & assinatura'}
-                {(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && 'Cardápio online'}
+                {hasOnlineMenuHeader && 'Cardápio online'}
               </h2>
               {hasCatalogHeader && <div ref={catalogHeaderRef} className="cashier-topbar__catalog-slot" />}
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
@@ -930,7 +932,11 @@ export function CaixaPanel({
 
             <div className={"cashier-topbar__actions flex items-center gap-2 shrink-0"}>
               <div ref={billingToolbarRef} className="contents" />
-              <CashierHeaderTools key={String(hasCatalogHeader)} compact={hasCatalogHeader} unread={chatUnreadCount}>
+              <CashierHeaderTools
+                key={hasCatalogHeader ? 'catalog' : hasOnlineMenuHeader ? 'online-menu' : 'default'}
+                compact={hasCatalogHeader || hasOnlineMenuHeader}
+                unread={chatUnreadCount}
+              >
                 <CashierThemeToggle theme={theme} />
                 <CashierTextSizeToggle size={fontSize} onChange={changeFontSize} />
                 <button
