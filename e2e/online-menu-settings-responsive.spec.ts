@@ -174,9 +174,10 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByLabel('Valor por km da entrega')).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
 
-      await navigateHorizontal(page, 'Pagamentos');
-      await expect(page.getByRole('heading', { name: 'Pagamentos', exact: true })).toBeVisible();
-      await expect(page.getByText('Formas aceitas', { exact: true })).toBeVisible();
+      await navigateHorizontal(page, 'Recebimento');
+      await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 3, name: 'Cardápio online', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 3, name: 'Balcão e mesa', exact: true })).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Divulgação');
@@ -203,7 +204,7 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   const subnav = page.locator('.cashier-subnav');
   await expect(subnav).toBeVisible();
 
-  for (const label of ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Pagamentos', 'Divulgação']) {
+  for (const label of ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação']) {
     await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible();
     await expect(subnav.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
@@ -388,7 +389,7 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await expect(active).toHaveText('Divulgação');
   await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toBeVisible();
 
-  for (const label of ['Fornecedores', 'Pagamentos']) {
+  for (const label of ['Fornecedores', 'Recebimento']) {
     const sidebar = page.locator('.cashier-sidebar:visible');
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     const search = sidebar.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
@@ -399,7 +400,7 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await navigate(page, 'Estoque & compras');
   await expect(active).toHaveText('Fornecedores');
   await navigate(page, 'Cardápio online');
-  await expect(active).toHaveText('Pagamentos');
+  await expect(active).toHaveText('Recebimento');
 });
 
 for (const { width, height, theme } of [
