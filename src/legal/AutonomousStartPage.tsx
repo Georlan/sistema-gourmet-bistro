@@ -1,3 +1,4 @@
+import './autonomousStart.css';
 import React, { FormEvent, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -251,9 +252,9 @@ export function AutonomousStartPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-koma-page font-sans text-koma-foreground [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)]">
+    <div className="min-h-dvh bg-koma-page font-sans text-koma-foreground autonomous-start-focus">
       <header className="border-b border-koma-border bg-koma-shell">
-        <div className="mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:min-h-16">
+        <div className="mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-3 px-4 autonomous-start-header">
           <a href="/" aria-label="Voltar para o KÔMA" className="flex min-h-11 items-center">
             <img width="100" src={theme === 'light' ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
           </a>
@@ -263,7 +264,7 @@ export function AutonomousStartPage() {
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-5xl items-start gap-4 px-4 py-5 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-10 lg:py-10">
+      <main className="mx-auto grid w-full max-w-5xl items-start gap-4 px-4 py-5 autonomous-start-grid">
         <div>
           <h1 className="font-display text-2xl font-bold leading-tight sm:text-3xl">
             {path === 'ifood' ? 'Solicite a conexão com o iFood' : 'Prepare seu restaurante'}
@@ -279,7 +280,7 @@ export function AutonomousStartPage() {
                 id={`start-tab-${entry}`} aria-controls="start-panel" tabIndex={path === entry ? 0 : -1}
                 disabled={isSubmitting}
                 onClick={() => { setPath(entry); setError(null); }}
-                className="flex min-h-12 items-center justify-center gap-1 rounded-xl border border-koma-border bg-koma-panel px-2 py-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised aria-selected:border-[var(--koma-accent-border)] aria-selected:bg-[var(--koma-accent-soft)] aria-selected:text-[var(--koma-accent-text)] lg:justify-between lg:px-4">
+                className="flex min-h-12 items-center justify-center gap-1 rounded-xl border border-koma-border bg-koma-panel px-2 py-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised autonomous-start-tab lg:justify-between lg:px-4">
                 {entry === 'zero' ? 'Começando do zero' : 'Já vendo no iFood'}
                 {path === entry && <Check size={18} aria-hidden="true" className="hidden lg:block" />}
               </button>

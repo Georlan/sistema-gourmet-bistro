@@ -1,3 +1,4 @@
+import './superAdminIfoodOnboarding.css';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import {
@@ -150,7 +151,7 @@ export function SuperAdminIfoodOnboardingTab() {
   };
 
   return (
-    <section aria-label="Onboarding iFood" className="space-y-3 [overflow-wrap:anywhere] [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)]">
+    <section aria-label="Onboarding iFood" className="space-y-3 [overflow-wrap:anywhere] admin-ifood-focus">
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Filtrar por status" disabled={submitting || Boolean(pending)}
           value={statusFilter} onChange={event => {

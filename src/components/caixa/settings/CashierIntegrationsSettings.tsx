@@ -1,3 +1,4 @@
+import './cashierIntegrations.css';
 import { handleTabNavigation } from '../../shared/handleTabNavigation';
 import { useMemo, useState } from 'react';
 import { KomaPaymentsSettings } from './KomaPaymentsSettings';
@@ -32,7 +33,7 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
       {section === 'fiscal' ? (
         <CashierFiscalSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
       ) : (
-        <div className="max-w-6xl space-y-3 [overflow-wrap:anywhere] [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)] [&_button]:min-h-[44px]">
+        <div className="max-w-6xl space-y-3 [overflow-wrap:anywhere] cashier-integrations-focus cashier-integrations-targets">
           <div className="flex gap-1.5 sm:gap-2" role="tablist" aria-label="Tipos de integração" onKeyDown={handleTabNavigation}>
             {([['payments', 'Pagamentos'], ['channels', 'Canais iFood'], ['whatsapp', 'WhatsApp']] as const).map(([id, name]) => (
               <button
@@ -43,7 +44,7 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
                 aria-controls="integration-panel"
                 tabIndex={activeIntegration === id ? 0 : -1}
                 onClick={() => setActiveIntegration(id)}
-                className="min-w-0 flex-1 rounded-xl border border-koma-border bg-koma-panel px-1 py-2 text-xs font-bold text-koma-secondary hover:bg-koma-raised aria-selected:border-transparent aria-selected:bg-[var(--koma-action-bg)] aria-selected:text-[var(--koma-action-text)] sm:flex-none sm:px-4 sm:text-sm"
+                className="min-w-0 flex-1 rounded-xl border border-koma-border bg-koma-panel px-1 py-2 text-xs font-bold text-koma-secondary hover:bg-koma-raised cashier-integrations-selected sm:flex-none sm:px-4 sm:text-sm"
               >
                 {name}
               </button>

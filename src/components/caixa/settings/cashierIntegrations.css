@@ -1,0 +1,14 @@
+@reference "../../../index.css";
+
+/* Styles for this route only; keep them out of the public menu bundle. */
+.cashier-integrations-focus {
+  @apply [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)];
+}
+
+.cashier-integrations-targets {
+  @apply [&_button]:min-h-[44px];
+}
+
+.cashier-integrations-selected {
+  @apply aria-selected:border-transparent aria-selected:bg-[var(--koma-action-bg)] aria-selected:text-[var(--koma-action-text)];
+}

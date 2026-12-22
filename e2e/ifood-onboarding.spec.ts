@@ -345,7 +345,8 @@ test('canal e solicitação carregam juntos em paralelo, com falha recuperável 
   await expect(action).toHaveCount(0);
   failure = false;
   const started = performance.now();
-  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await page.getByRole('region', { name: 'Resumo operacional iFood' })
+    .getByRole('button', { name: 'Tentar novamente', exact: true }).click();
   await expect(action).toBeEnabled();
   await expect(page.getByLabel('CNPJ da loja')).toHaveValue('11.222.333/0001-81');
   info.annotations.push({ type: 'Tempo até solicitar depois de tentar novamente', description: Math.round(performance.now() - started) + ' ms' });

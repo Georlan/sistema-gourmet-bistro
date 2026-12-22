@@ -1,3 +1,4 @@
+import './cashierIfoodChannel.css';
 import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -575,7 +576,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   return (
     <div className="space-y-3" aria-busy={loading}>
       <section className="flex items-center gap-3" aria-label="Resumo operacional iFood">
-        <img src={ifoodLogo} alt="" width="56" height="48" className="h-12 w-14 shrink-0 rounded-xl bg-[#ea1d2c] object-contain p-2" />
+        <img src={ifoodLogo} alt="" width="56" height="48" className="h-12 w-14 shrink-0 rounded-xl cashier-ifood-brand object-contain p-2" />
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-lg font-bold text-koma-foreground">iFood</h2>
           <p className="text-sm font-medium text-koma-secondary" role="status">{channelStatus}</p>
@@ -655,7 +656,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       {data && (!ambiguous || section === 'sync') && <fieldset disabled={blocked} className="min-w-0">
       {section === 'connection' && (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,21rem)] lg:gap-8">
+          <div className="grid items-start gap-4 cashier-ifood-grid cashier-ifood-gap">
             <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
               <h3 className="font-display text-base font-bold text-koma-foreground">
                 {hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
@@ -683,13 +684,13 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                   </label>
                   <button type="submit" disabled={blocked || !onboardingCnpj.trim() ||
                     (pending && onboardingCnpj === formatCnpj(onboarding?.cnpj) && onboardingMerchantId.trim() === (onboarding?.merchant_id || ''))}
-                    className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)] disabled:bg-koma-raised disabled:text-koma-muted sm:justify-self-start">
+                    className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)] disabled:bg-koma-raised disabled:text-koma-muted cashier-ifood-align">
                     {onboardingSaving ? 'Enviando…' : pending ? 'Salvar alterações' : 'Solicitar conexão iFood'}
                   </button>
                 </form>
               )}
             </div>
-            <aside className="space-y-2 border-t border-koma-border pt-3 text-sm leading-relaxed text-koma-secondary lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+            <aside className="space-y-2 border-t border-koma-border pt-3 text-sm leading-relaxed text-koma-secondary cashier-ifood-border-top cashier-ifood-border-left cashier-ifood-padding-top cashier-ifood-padding-left">
               {!hasLegacy && (
                 <p>O responsável aprova no Portal do Parceiro. Nunca informe sua senha do iFood. A solicitação não ativa pedidos.</p>
               )}
