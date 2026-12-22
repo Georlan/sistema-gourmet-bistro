@@ -71,14 +71,36 @@ export function caretIndexForDigitCount(formatted: string, digitCount: number): 
 }
 
 /**
+ * Returns true when the user explicitly entered a non-Brazil international prefix
+ * (starts with '+' and is not '+55 <digits/separator>').
+ */
+export function isExplicitNonBrazilInternational(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed.startsWith('+')) return false;
+  // Treat '+55' followed by a digit or separator (e.g. '+55 85...', '+5585...') as Brazil paste/input.
+  if (/^\+\s*55(?=\D|\d)/.test(trimmed)) return false;
+  return true;
+}
+
+/**
  * Formats a WhatsApp input change while preserving logical caret position across edits,
- * deletions in the middle, and +55 pastes.
+ * deletions in the middle, +55 pastes, and explicit non-Brazil international numbers.
  */
 export function applyWhatsAppInputChange(
   rawValue: string,
   selectionStart: number | null,
 ): { formatted: string; caret: number; digits: string } {
   const safeCursor = selectionStart ?? rawValue.length;
+
+  // Preserve explicit non-Brazil international numbers (e.g. +351912345678) without BR masking/truncation.
+  if (isExplicitNonBrazilInternational(rawValue)) {
+    const digitsOnly = rawValue.replace(/\D/g, '').slice(0, 15);
+    const formatted = `+${digitsOnly}`;
+    const digitsBeforeCaret = rawValue.slice(0, safeCursor).replace(/\D/g, '').length;
+    const caret = Math.min(formatted.length, 1 + digitsBeforeCaret);
+    return { formatted, caret, digits: formatted };
+  }
+
   const trimmed = rawValue.trim();
   const hasPlus55 = /^\+\s*55(?=\D|\d)/.test(trimmed);
   const allDigits = rawValue.replace(/\D/g, '');
@@ -106,6 +128,7 @@ export function applyWhatsAppBackspaceAt(
   selectionStart: number,
   selectionEnd: number,
 ): { formatted: string; caret: number; digits: string } | null {
+  if (isExplicitNonBrazilInternational(value)) return null;
   if (selectionStart !== selectionEnd || selectionStart <= 0) return null;
   const charBefore = value[selectionStart - 1];
   if (/\d/.test(charBefore)) return null;
@@ -161,14 +184,21 @@ export function normalizeWhatsAppForSave(
     return { value: options.originalSaved, error: null };
   }
 
+  // Allow valid international numbers when explicitly entered with '+' (non-Brazil DDI)
+  if (isExplicitNonBrazilInternational(trimmed)) {
+    const intlNormalized = `+${trimmed.replace(/\D/g, '').slice(0, 15)}`;
+    if (buildWhatsAppContactUrl(intlNormalized) || /^\+\d{11,15}$/.test(intlNormalized)) {
+      return { value: intlNormalized, error: null };
+    }
+    return {
+      value: trimmed,
+      error: 'Informe um WhatsApp internacional válido com DDI, ex.: +351912345678.',
+    };
+  }
+
   const digits = extractBrazilWhatsAppDigits(trimmed);
   if (digits.length === 10 || digits.length === 11) {
     return { value: digits, error: null };
-  }
-
-  // Allow valid international numbers if explicitly entered with '+'
-  if (trimmed.startsWith('+') && buildWhatsAppContactUrl(trimmed)) {
-    return { value: trimmed, error: null };
   }
 
   return {
@@ -234,11 +264,13 @@ export function parseInstagramInput(rawInput: unknown): InstagramParseResult {
     return { handle: null, url: null, display: '', error: null };
   }
 
-  // Detect URL-like input (protocol, domain with slash, or hostname with dot + slash)
+  // Detect explicit URL/domain input without misclassifying dotted handles like `bistro.solar`.
   const looksLikeUrl =
     /^https?:\/\//i.test(raw)
+    || /^www\./i.test(raw)
     || raw.includes('/')
-    || /\.[a-z]{2,}(?:$|[/?#])/i.test(raw.replace(/^@/, ''));
+    || (!raw.startsWith('@') && /(?:^|\.)instagram\./i.test(raw))
+    || (!raw.startsWith('@') && /\.(?:com|net|org|br|io|co|app|dev|xyz|site|online|info|biz|gov|edu)(?:\.[a-z]{2,})?$/i.test(raw));
 
   if (looksLikeUrl && !raw.startsWith('@')) {
     const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;

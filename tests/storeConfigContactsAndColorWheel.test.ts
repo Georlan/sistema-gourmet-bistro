@@ -81,6 +81,14 @@ test('WhatsApp preserves valid legacy numbers when untouched and validates edite
   // Incomplete edited value produces clear error
   const editedShort = normalizeWhatsAppForSave('(85) 9987', { touched: true });
   assert.ok(editedShort.error);
+
+  // Explicit non-Brazil international number (e.g. Portugal +351912345678) preserves '+' and is not BR-truncated
+  const intlInput = applyWhatsAppInputChange('+351912345678', 13);
+  assert.equal(intlInput.formatted, '+351912345678');
+  assert.equal(intlInput.digits, '+351912345678');
+  assert.equal(intlInput.caret, 13);
+  const intlSaved = normalizeWhatsAppForSave(intlInput.formatted, { touched: true });
+  assert.deepEqual(intlSaved, { value: '+351912345678', error: null });
 });
 
 test('Instagram parser accepts handle, @handle, and valid profile URLs while normalizing to profile URL', () => {
@@ -101,6 +109,13 @@ test('Instagram parser accepts handle, @handle, and valid profile URLs while nor
 
   assert.equal(formatInstagramForDisplay('https://instagram.com/bistro.solar/'), '@bistro.solar');
   assert.equal(getValidInstagramProfileUrl('https://instagram.com/bistro.solar'), 'https://instagram.com/bistro.solar');
+
+  // Dotted handle without leading '@' must be accepted as a valid profile handle (not misclassified as URL)
+  const dotted = parseInstagramInput('bistro.solar');
+  assert.equal(dotted.error, null);
+  assert.equal(dotted.handle, 'bistro.solar');
+  assert.equal(dotted.display, '@bistro.solar');
+  assert.equal(dotted.url, 'https://instagram.com/bistro.solar');
 });
 
 test('Instagram parser rejects posts, Reels, stories, explore, and lookalike domains', () => {
@@ -112,6 +127,8 @@ test('Instagram parser rejects posts, Reels, stories, explore, and lookalike dom
     'https://instagram.com/explore/',
     'https://instagram.com.evil.com/bistro_solar',
     'https://fakeinstagram.com/bistro_solar',
+    'instagram.com.evil.com',
+    'fakeinstagram.com',
     'https://facebook.com/bistro_solar',
     'https://instagram.com/bistro_solar/followers',
     '@bistro..solar',
