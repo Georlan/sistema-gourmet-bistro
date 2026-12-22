@@ -1963,6 +1963,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         )}
         <React.Suspense fallback={<OperationalSnapshotLoading error={fetchError} />}>
           <MemoizedCaixaPanel
+            catalogOperatorId={activeWaiterId}
             initialDigitalSnapshot={digitalBootstrap.data}
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
             orders={orders}
@@ -2115,6 +2116,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         ) : isManagementRole(activeRole) ? (
           <React.Suspense fallback={<CashierLoading />}>
             <MemoizedCaixaPanel
+              catalogOperatorId={activeWaiterId}
               initialDigitalSnapshot={digitalBootstrap.data}
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
               orders={orders}

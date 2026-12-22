@@ -1379,6 +1379,17 @@ class GrupoModificador(Base):
     validar_limites_no_pedido = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
 
+class ModifierGroupCreationReceipt(Base):
+    __tablename__ = "modifier_group_creation_receipts"
+
+    restaurante_id = Column(
+        Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True,
+    )
+    intention_id = Column(String(36), primary_key=True)
+    payload_digest = Column(String(64), nullable=False)
+    response = Column(JSON, nullable=False)
+
+
 class OpcaoModificador(Base):
     __tablename__ = "opcao_modificadores"
     __table_args__ = (UniqueConstraint("restaurante_id", "grupo_id", "opcao_origem_id", name="uq_opcao_grupo_origem"),)

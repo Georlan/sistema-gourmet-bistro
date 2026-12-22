@@ -49,11 +49,36 @@ interface ComplementosTabProps {
   onShowNotification?: (msg: string, type?: 'success' | 'error') => void;
   onGroupsChanged?: () => void;
   marmitariaCadastro?: boolean;
+  creationScope?: readonly [number, string];
   menuContext?: {selected?: string; published: string[]};
 }
 
+const CREATION_UNAVAILABLE = 'Cadastro ainda indisponível nesta versão. Tente Conferir cadastro mais tarde.';
+
+interface PendingGroupCreation {
+  key: string;
+  body: string;
+  name: string;
+}
+
+function getPendingCreation(storageKey: string | null): PendingGroupCreation | null {
+  if (!storageKey) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+    return typeof saved?.key === 'string' && typeof saved.body === 'string'
+      && typeof saved.name === 'string' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ComplementosTab(props: ComplementosTabProps) {
-  return <StoreComplements key={props.apiBaseUrl + props.authHeaders.Authorization} {...props} />;
+  const storageKey = props.creationScope
+    ? 'koma-group-creation-v1:' + JSON.stringify([props.apiBaseUrl, ...props.creationScope])
+    : null;
+  const authorization = props.authHeaders.Authorization || props.authHeaders.authorization;
+  return <StoreComplements key={JSON.stringify([props.apiBaseUrl, authorization, storageKey])}
+    {...props} creationStorageKey={storageKey} />;
 }
 
 function StoreComplements({
@@ -64,7 +89,8 @@ function StoreComplements({
   onGroupsChanged,
   marmitariaCadastro = false,
   menuContext,
-}: ComplementosTabProps) {
+  creationStorageKey,
+}: ComplementosTabProps & { creationStorageKey: string | null }) {
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
@@ -115,6 +141,19 @@ function StoreComplements({
   const [precoNovoOvo, setPrecoNovoOvo] = useState('2');
   const [saving, setSaving] = useState(false);
   const saveInFlight = useRef(false);
+  const [pendingCreation, setPendingCreation] = useState(() => getPendingCreation(creationStorageKey));
+  const reviewCreationRef = useRef<HTMLButtonElement>(null);
+  const newGroupButtonRef = useRef<HTMLButtonElement>(null);
+  const focusCreationAction = useRef(false);
+
+  useEffect(() => {
+    if (isModalOpen || saving || !focusCreationAction.current) return;
+    const next = pendingCreation ? reviewCreationRef.current : newGroupButtonRef.current;
+    if (next) {
+      focusCreationAction.current = false;
+      next.focus();
+    }
+  }, [isModalOpen, pendingCreation, saving, catalogError]);
   const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -340,9 +379,65 @@ function StoreComplements({
     && editingGrupo.tipo !== 'meio_a_meio' && !editingGrupo.grupo_origem_id
     && (min !== editingGrupo.min_selecoes || max !== editingGrupo.max_selecoes);
 
+  const rememberCreation = (intent: PendingGroupCreation | null) => {
+    setPendingCreation(intent);
+    if (!creationStorageKey) return;
+    try {
+      if (intent) sessionStorage.setItem(creationStorageKey, JSON.stringify(intent));
+      else sessionStorage.removeItem(creationStorageKey);
+    } catch {
+      // In-memory recovery still works when browser storage is unavailable.
+    }
+  };
+
+  const sendGroupCreation = async (intent: PendingGroupCreation, retrying = false) => {
+    const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/criacao-confirmada`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(15_000),
+      headers: { ...authHeaders, 'Content-Type': 'application/json', 'X-Idempotency-Key': intent.key },
+      body: intent.body,
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      if (response.status === 422 || response.status === 409) {
+        // A definitive rejection from the create route: allow correction.
+        rememberCreation(null);
+        onShowNotification?.(userMessage(errorData.detail, 'Não foi possível criar o grupo.'), 'error');
+        return;
+      }
+      if (response.status === 404 || response.status === 405) {
+        throw new Error(CREATION_UNAVAILABLE);
+      }
+      throw new Error('Não foi possível confirmar o cadastro.');
+    }
+    const receipt = await response.json();
+    if (response.status !== 201 || !receipt?.id) throw new Error('Não foi possível confirmar o cadastro.');
+    rememberCreation(null);
+    onShowNotification?.(retrying ? 'Envio conferido. Veja o estado atual na lista.' : 'Grupo criado com sucesso!', 'success');
+    setIsModalOpen(false);
+    onGroupsChanged?.();
+    await fetchCatalogBindings();
+  };
+
+  const retryGroupCreation = async () => {
+    if (!pendingCreation || saveInFlight.current) return;
+    saveInFlight.current = true;
+    focusCreationAction.current = true;
+    setSaving(true);
+    try {
+      await sendGroupCreation(pendingCreation, true);
+    } catch (err) {
+      onShowNotification?.(err instanceof Error && err.message === CREATION_UNAVAILABLE
+        ? err.message : 'Cadastro ainda sem confirmação. Confira novamente quando a conexão voltar.', 'error');
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (saveInFlight.current) return;
+    if (saveInFlight.current || (!editingGrupo && pendingCreation)) return;
     const reviewed = confirmed.current;
     confirmed.current = false;
     if (!nome.trim()) {
@@ -418,11 +513,22 @@ function StoreComplements({
         })) } : {}),
       };
 
-      const url = editingGrupo
-        ? `${apiBaseUrl}/cardapio/modificadores/grupos/${editingGrupo.id}`
-        : `${apiBaseUrl}/cardapio/modificadores/grupos`;
-      const response = await fetch(url, {
-        method: editingGrupo ? 'PUT' : 'POST',
+      if (!editingGrupo) {
+        const intent = { key: crypto.randomUUID(), body: JSON.stringify(payload), name: payload.nome };
+        rememberCreation(intent);
+        try {
+          await sendGroupCreation(intent);
+        } catch (err) {
+          focusCreationAction.current = true;
+          setIsModalOpen(false);
+          onShowNotification?.(err instanceof Error && err.message === CREATION_UNAVAILABLE
+            ? err.message : 'Cadastro sem confirmação. Use Conferir cadastro para retomar o mesmo envio.', 'error');
+        }
+        return;
+      }
+
+      const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${editingGrupo.id}`, {
+        method: 'PUT',
         headers: {
           ...authHeaders,
           'Content-Type': 'application/json',
@@ -435,10 +541,7 @@ function StoreComplements({
         throw new Error(userMessage(errorData.detail, 'Erro ao salvar grupo de complementos'));
       }
 
-      onShowNotification?.(
-        editingGrupo ? 'Grupo atualizado com sucesso!' : 'Grupo criado com sucesso!',
-        'success',
-      );
+      onShowNotification?.('Grupo atualizado com sucesso!', 'success');
       setIsModalOpen(false);
       onGroupsChanged?.();
       await fetchCatalogBindings();
@@ -600,7 +703,7 @@ function StoreComplements({
             <h3 className="text-lg font-bold leading-tight" style={{ fontFamily: 'var(--koma-font-display)' }}>Complementos</h3>
             <p className="hidden text-xs text-koma-secondary sm:block">Opções, preços e produtos vinculados</p>
           </div>
-          <button type="button" disabled={loading} onClick={() => handleOpenModal()}
+          <button ref={newGroupButtonRef} type="button" disabled={loading || Boolean(pendingCreation)} onClick={() => handleOpenModal()}
             className="koma-btn-primary inline-flex min-h-11 shrink-0 items-center justify-center justify-self-end gap-1 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40">
             <Plus size={16} aria-hidden="true" /> Novo Grupo
           </button>
@@ -621,6 +724,18 @@ function StoreComplements({
               <option value="unlinked">Sem vínculo</option>
             </select>
           </div>
+          {pendingCreation && (
+            <div className="col-span-2 min-w-0 border-t border-koma-border pt-2">
+              <p className="break-words text-xs text-koma-secondary" role="status">
+                Cadastro sem confirmação: <strong>{pendingCreation.name}</strong>
+              </p>
+              <button ref={reviewCreationRef} type="button" disabled={saving || loading}
+                onClick={() => void retryGroupCreation()}
+                className="koma-btn-primary min-h-11 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40">
+                {saving ? 'Conferindo…' : 'Conferir cadastro'}
+              </button>
+            </div>
+          )}
           {marmitariaCadastro && (
             <div className="col-span-2">
               <button type="button" disabled={loading} onClick={() => setDailyOpen(true)}

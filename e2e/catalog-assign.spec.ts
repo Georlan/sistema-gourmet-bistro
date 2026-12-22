@@ -13,7 +13,7 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
   const produtos = ['P','G'].map((size,i)=>({id:'sku-'+size,nome:'Cuscuz '+size,preco:10+i*5,ativo:true,categoria_id:'cat'}));
   await page.route('**/produtos/catalogo',r=>r.fulfill({json:{produtos,categorias:[{id:'cat',nome:'Pratos'}]}}));
   const group = {id:'g',nome:'Recheios',min_selecoes:0,max_selecoes:3,tipo:'opcional',produto_ids:['sku-P'],produto_ids_herdados:['sku-P'],opcoes:['Ovo','Frango','Carne','Queijo'].map(nome=>({id:nome,nome,preco_adicional:0,ativo:true}))};
-  await page.route('**/cardapio/modificadores/grupos',r=>r.fulfill({json:[group]}));
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/,r=>r.fulfill({json:[group]}));
   await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[{id:'cat',nome:'Pratos'}]}));
   await page.goto('/?view=caixa');
   const heading=page.getByRole('heading',{name:'Recheios',exact:true});
@@ -72,7 +72,7 @@ test('revisão não grava nem substitui ao abrir reutilização', async ({page})
   const group={id:'g',nome:'Molhos',tipo:'opcional',min_selecoes:0,max_selecoes:1,validar_limites_no_pedido:true,produto_ids:[],opcoes:[{id:'o',nome:'Alho',ativo:true,preco_adicional:0}]};
   await page.route('**/caixa/configuracoes',r=>r.fulfill({json:{...cashierConfig,operation_profile:'generic'}}));
   await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[]}));
-  await page.route('**/cardapio/modificadores/grupos',r=>{
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/,r=>{
     if(r.request().method()==='GET') return r.fulfill({json:[group]});
     writes++;
     return r.fulfill({json:{...group,id:'new'}});

@@ -1,7 +1,9 @@
+import hashlib
+import json
 import uuid
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session, joinedload
 
@@ -25,6 +27,7 @@ from ..models import (
     Item,
     ItemModificador,
     Lancamento,
+    ModifierGroupCreationReceipt,
     OpcaoModificador,
     Produto,
     ProdutoGrupoModificador,
@@ -451,8 +454,40 @@ def criar_grupo(
     current_user: Usuario = Depends(require_permission("catalogo:administrar")),
 ):
     del current_user
-    rest_id = require_tenant_id()
+    return _create_group(payload, background_tasks, db, require_tenant_id())
+
+
+@router.post("/grupos/criacao-confirmada", response_model=GrupoModificadorResponseV2, status_code=status.HTTP_201_CREATED)
+def criar_grupo_confirmado(
+    payload: GrupoModificadorCreateV2,
+    background_tasks: BackgroundTasks,
+    intention_id: uuid.UUID = Header(alias="X-Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    del current_user
+    return _create_group(payload, background_tasks, db, require_tenant_id(), intention_id)
+
+
+def _create_group(
+    payload: GrupoModificadorCreateV2,
+    background_tasks: BackgroundTasks,
+    db: Session,
+    rest_id: int,
+    intention_id: uuid.UUID | None = None,
+) -> GrupoModificadorResponseV2:
     _lock_catalog(db, rest_id)
+    # Read under the same tenant lock as other catalog mutations. A concurrent
+    # submit will see the committed receipt or retry the rolled-back creation.
+    receipt_key = str(intention_id) if intention_id is not None else None
+    if receipt_key is not None:
+        serialized_payload = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(serialized_payload.encode("utf-8")).hexdigest()
+        receipt = db.get(ModifierGroupCreationReceipt, (rest_id, receipt_key))
+        if receipt is not None:
+            if receipt.payload_digest != digest:
+                raise HTTPException(409, "Esta tentativa pertence a outro cadastro de complementos. Confira o cadastro antes de tentar novamente.")
+            return GrupoModificadorResponseV2.model_validate(receipt.response)
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
     if payload.validar_limites_no_pedido and payload.max_selecoes < payload.min_selecoes:
         raise HTTPException(422, "O máximo de escolhas deve ser maior ou igual ao mínimo.")
@@ -495,10 +530,23 @@ def criar_grupo(
     sync_linked_complements(db, rest_id, novo_grupo.id)
     db.flush()
     validate_feasible_required_modifier_groups(db, rest_id, group_ids={novo_grupo.id})
+    result = None
+    if receipt_key is not None:
+        # Use the stored values (including Numeric rounding), as the legacy
+        # response does after commit, without separating the receipt's commit.
+        db.expire_all()
+        result = _serialize_grupo(novo_grupo, db)
+        db.add(ModifierGroupCreationReceipt(
+            restaurante_id=rest_id,
+            intention_id=receipt_key,
+            payload_digest=digest,
+            response=result.model_dump(mode="json"),
+        ))
     db.commit()
-    db.refresh(novo_grupo)
+    if result is None:
+        db.refresh(novo_grupo)
     _notify_catalog_update(background_tasks, rest_id, "Grupo de complementos criado.")
-    return _serialize_grupo(novo_grupo, db)
+    return result if result is not None else _serialize_grupo(novo_grupo, db)
 
 
 class OpcaoDisponibilidadeUpdate(BaseModel):

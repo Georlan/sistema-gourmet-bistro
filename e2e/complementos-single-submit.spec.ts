@@ -18,7 +18,7 @@ test('criação ignora envio repetido no mesmo gesto e permite grupo parecido co
   let requests = 0;
   let releaseFirst = () => {};
   const canComplete = new Promise<void>(resolve => { releaseFirst = resolve; });
-  await page.route('**/cardapio/modificadores/grupos', async route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, async route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: groups });
     const requestNumber = ++requests;
     const body = route.request().postDataJSON();
@@ -40,7 +40,7 @@ test('criação ignora envio repetido no mesmo gesto e permite grupo parecido co
   await openAndFill();
   const observedPosts: string[] = [];
   page.on('request', request => {
-    if (request.method() === 'POST' && request.url().endsWith('/cardapio/modificadores/grupos')) {
+    if (request.method() === 'POST' && request.url().endsWith('/cardapio/modificadores/grupos/criacao-confirmada')) {
       observedPosts.push(request.url());
     }
   });

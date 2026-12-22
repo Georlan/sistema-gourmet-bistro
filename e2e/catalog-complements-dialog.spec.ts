@@ -14,7 +14,7 @@ for (const profile of ['generic', 'marmitaria', 'pizzaria', 'acai', 'churrasco']
     let releaseSave: (() => void) | undefined;
     let payload: Record<string, unknown> | undefined;
     const groups: Record<string, unknown>[] = [];
-    await page.route('**/cardapio/modificadores/grupos', async route => {
+    await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, async route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: groups });
       payload = route.request().postDataJSON();
       await new Promise<void>(resolve => { releaseSave = resolve; });

@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from ...models import Comanda, OnlinePaymentIntent
 from ...online_order_control_models import OnlineOrderOperationalAudit
-from ...websocket_manager import manager
 
 LATE_RECEIPT_ACTION = "online_payment_late_receipt"
 
@@ -75,4 +74,7 @@ def record_late_receipt(db: Session, *, intent: OnlinePaymentIntent, reason: str
         # Autoflush is disabled in runtime sessions. A second snapshot in the
         # same transaction must observe this evidence before the final commit.
         db.flush([audit])
+        # Allow a realtime worker to import its manager before loading payment services.
+        from ...websocket_manager import manager
+
         manager.queue_committed_broadcast(db, {"event": "tables_updated"}, intent.restaurante_id)

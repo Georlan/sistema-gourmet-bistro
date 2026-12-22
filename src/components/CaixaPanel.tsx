@@ -147,6 +147,7 @@ export function CaixaPanel({
   apiBaseUrl,
   authHeaders,
   activeWaiterNome,
+  catalogOperatorId,
   salonTables = [],
   onCreateMesa,
   onCreateMesas,
@@ -1339,6 +1340,7 @@ export function CaixaPanel({
               load={loadCashierCatalog}
               sectionProps={{
                 promotionsFocusPending,
+                catalogOperatorId,
                 apiBaseUrl,
                 authHeaders,
                 activeTab,
