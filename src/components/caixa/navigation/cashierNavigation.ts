@@ -150,7 +150,6 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'online_divulgacao', label: 'Divulgação', target: { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' } },
           // Compatibility destinations remain searchable and deep-linkable without cluttering navigation.
           { id: 'online_marca', label: 'Marca', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_marca' } },
-          { id: 'online_bloqueios', label: 'Bloqueios', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_bloqueios' } },
         ],
       },
     ],
@@ -184,6 +183,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'clientes_campanhas', label: 'Campanhas', target: { tab: 'clientes', subTab: 'campanhas' } },
           { id: 'clientes_beneficios', label: 'Benefícios', requiredAnyFeatures: ['loyalty', 'coupons'], target: { tab: 'clientes', subTab: 'beneficios' } },
           { id: 'clientes_resultados', label: 'Resultados', target: { tab: 'clientes', subTab: 'resultados' } },
+          {
+            id: 'clientes_bloqueios',
+            label: 'Bloqueios',
+            target: { tab: 'clientes', subTab: 'bloqueios' },
+            searchAliases: ['clientes bloqueados', 'bloqueio cliente', 'desbloquear cliente', 'historico bloqueios', 'histórico bloqueios'],
+          },
           // Compatibility destinations remain searchable and independently entitlement-gated.
           { id: 'clientes_fidelidade', label: 'Fidelidade', requiredFeature: 'loyalty', navigationHidden: true, target: { tab: 'clientes', subTab: 'fidelidade' } },
           { id: 'clientes_cupons', label: 'Cupons', requiredFeature: 'coupons', navigationHidden: true, target: { tab: 'clientes', subTab: 'cupons' } },
@@ -447,6 +452,8 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     cupons_desconto: 'cupons',
     recuperador: 'clientes',
     carrinhos_abandonados: 'clientes',
+    cardapio_bloqueios: 'bloqueios',
+    clientes_bloqueados: 'bloqueios',
   },
   relatorios: {
     metas: 'visao_geral',
@@ -499,6 +506,7 @@ const VALID_TABS = new Set<CashierTab>(CASHIER_PARENT_ITEMS.map((item) => item.t
 const CHILD_DETAIL_SUBTABS: Readonly<Record<string, readonly string[]>> = {
   vendas_entregas: ['entregas', 'entregadores'],
   clientes_beneficios: ['beneficios', 'fidelidade', 'cupons'],
+  clientes_bloqueios: ['bloqueios', 'cardapio_bloqueios'],
   vendas_cozinha: ['kds', 'preparo'],
   config_atendimento: ['atendimento', 'garcom', 'taxa'],
   relatorios_visao_geral: ['visao_geral', 'metas', 'vendas', 'indicadores', 'relatorio_geral', 'consolidado_vendas'],
@@ -518,8 +526,7 @@ const CHILD_DETAIL_SUBTABS: Readonly<Record<string, readonly string[]>> = {
   assinatura_contrato_documentos: ['contrato_documentos', 'contrato', 'documentos'],
   online_perfil: ['cardapio_perfil', 'cardapio_marca'],
   online_marca: ['cardapio_marca'],
-  online_pedidos: ['cardapio_pedidos', 'cardapio_bloqueios'],
-  online_bloqueios: ['cardapio_bloqueios'],
+  online_pedidos: ['cardapio_pedidos'],
   online_entrega: ['cardapio_entrega'],
   online_pagamentos: ['cardapio_pagamentos'],
   online_divulgacao: ['cardapio_qr_links'],
@@ -549,6 +556,9 @@ export function normalizeCashierNavigationState(
 ): CashierNavigationTarget {
   const rawTab = (savedTab || 'operacao').trim();
   const rawSubTab = (savedSubTab || '').trim();
+  if (rawSubTab === 'cardapio_bloqueios' && (rawTab === 'cardapio_digital' || rawTab === 'config_cardapio' || rawTab === 'configuracoes_cardapio')) {
+    return { tab: 'clientes', subTab: 'bloqueios' };
+  }
   const tab = rawTab === 'configuracoes'
     ? normalizeLegacySettingsTab(rawSubTab)
     : TAB_ALIASES[rawTab] ?? (VALID_TABS.has(rawTab as CashierTab) ? rawTab as CashierTab : 'operacao');
@@ -641,6 +651,7 @@ export function getCashierNavigationParentId(id: string): string | undefined {
 
 export function getCashierNavigationTarget(id: string): CashierNavigationTarget | undefined {
   if (id === 'config_garcom' || id === 'config_taxa') return { tab: 'impressao_salao', subTab: id === 'config_garcom' ? 'garcom' : 'taxa' };
+  if (id === 'online_bloqueios') return { tab: 'clientes', subTab: 'bloqueios' };
   return getCashierNavigationItem(id)?.target ?? getCashierNavigationChild(id)?.target;
 }
 

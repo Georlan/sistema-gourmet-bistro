@@ -371,8 +371,9 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   await expect(page.locator('.orders-board')).toBeVisible();
   await expect.poll(() => Boolean(socket)).toBe(true);
 
-  const autoAcceptSwitch = page.getByRole('checkbox', { name: 'Aceitar pedidos online automaticamente' });
-  await expect(autoAcceptSwitch).toBeChecked();
+  const autoAcceptIndicator = page.locator('.orders-auto-accept');
+  await expect(autoAcceptIndicator).toHaveAttribute('data-readonly', 'true');
+  await expect(autoAcceptIndicator).toHaveAttribute('data-auto-accept', 'true');
   await expect(page.locator('.orders-auto-accept__label small')).toHaveText('Ativo');
 
   // Autoaceite ativo: pedidos aparecem diretamente nas filas Entregas e Retiradas
@@ -403,7 +404,7 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   // Simula o outro operador desligando autoaceite antes de confirmar o Pix.
   autoAcceptEnabled = false;
   socket!.send(JSON.stringify({ event: 'tables_updated', source: 'online_order_control' }));
-  await expect(autoAcceptSwitch).not.toBeChecked();
+  await expect(autoAcceptIndicator).toHaveAttribute('data-auto-accept', 'false');
   // Com autoaceite desligado, só Aceitar move o pedido para a operação.
   const pixBtn = page.getByRole('button', { name: /Conferir Pix/ });
   await expect(pixBtn).toContainText('1');
@@ -465,7 +466,7 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   ];
   socket!.send(JSON.stringify({ event: 'tables_updated', source: 'online_order_control' }));
 
-  await expect(autoAcceptSwitch).not.toBeChecked();
+  await expect(autoAcceptIndicator).toHaveAttribute('data-auto-accept', 'false');
   await expect(page.locator('.orders-auto-accept__label small')).toHaveText('Manual');
   await expect(page.locator('.orders-new-orders__count')).toHaveText('1');
 

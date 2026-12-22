@@ -92,11 +92,15 @@ test('link legado de acompanhamento restaura o pedido e volta ao cardapio', () =
 });
 
 test('modal deixa explicito que somente o cardapio online sera pausado', () => {
-  assert.match(emergencyControl, /createPortal\(/);
-  assert.match(emergencyControl, /document\.body/);
-  assert.match(emergencyControl, /z-\[9999\]/);
-  assert.match(emergencyControl, /Pausar cardápio online/);
-  assert.match(emergencyControl, /Pedidos recebidos e conversas continuam ativos/);
-  assert.match(emergencyControl, /Só novas compras no cardápio ficam suspensas/);
-  assert.match(emergencyControl, /Pausar cardápio online/);
+  const ordersSettings = readFileSync(
+    'src/components/caixa/online-menu/OnlineMenuOrdersSettings.tsx',
+    'utf8',
+  );
+  assert.match(ordersSettings, /createPortal\(/);
+  assert.match(ordersSettings, /document\.body/);
+  assert.match(ordersSettings, /z-\[9999\]/);
+  assert.match(ordersSettings, /Pausar cardápio online/);
+  assert.match(ordersSettings, /Pedidos recebidos e conversas continuam ativos/);
+  assert.match(ordersSettings, /Só novas compras no cardápio ficam suspensas/);
+  assert.doesNotMatch(emergencyControl, /createPortal\(/);
 });
