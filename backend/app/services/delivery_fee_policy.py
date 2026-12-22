@@ -6,6 +6,8 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from math import asin, cos, radians, sin, sqrt
 from typing import Sequence
 
+from .delivery_area_policy import _normalized, normalize_allowed_cities, validate_public_delivery_area
+
 
 MAX_DELIVERY_FEE = Decimal("10000.00")
 MAX_DELIVERY_DISTANCE_KM = Decimal("500.00")
@@ -32,18 +34,24 @@ def normalize_neighborhood_fee_table(raw: Sequence[object] | object) -> tuple[di
         raise ValueError("A tabela de taxas por bairro é inválida.")
 
     normalized: list[dict] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str, str]] = set()
     for item in raw:
         if not isinstance(item, dict):
             raise ValueError("A tabela de taxas por bairro é inválida.")
         display_name = " ".join(str(item.get("bairro") or "").strip().split())
-        key = normalize_neighborhood(display_name)
-        if not key or len(display_name) > 120:
+        city = {}
+        if item.get("cidade") or item.get("uf"):
+            cities = normalize_allowed_cities([item])
+            if not cities:
+                raise ValueError("Confira a cidade e a UF da área de entrega.")
+            city = cities[0]
+        key = (normalize_neighborhood(display_name), _normalized(city.get("cidade")), _normalized(city.get("uf")))
+        if not display_name or len(display_name) > 120:
             raise ValueError("A tabela de taxas por bairro é inválida.")
         if key in seen:
             raise ValueError(f"O bairro '{display_name}' está duplicado na tabela de entrega.")
         seen.add(key)
-        normalized.append({"bairro": display_name, "taxa": float(validate_delivery_fee(item.get("taxa")))})
+        normalized.append({**city, "bairro": display_name, "taxa": float(validate_delivery_fee(item.get("taxa")))})
     # Bairros são exceções opcionais; uma tabela vazia usa a taxa padrão.
     return tuple(normalized)
 
@@ -185,3 +193,45 @@ def resolve_distance_delivery_fee(
         fee = min(fee, validate_delivery_fee(max_fee))
 
     return fee.quantize(_MONEY, rounding=ROUND_HALF_UP), distance_km
+
+
+def public_delivery_areas(restaurante_id: int, raw: object) -> list[dict]:
+    """IDs estáveis por loja e local, independentes de preço e posição na lista."""
+    import hashlib
+    import json
+
+    if not isinstance(raw, (list, tuple)):
+        return []
+    result = []
+    for row in raw:
+        if not isinstance(row, dict) or not row.get("bairro"):
+            continue
+        key = [restaurante_id, normalize_neighborhood(row["bairro"]),
+               _normalized(row.get("cidade")), _normalized(row.get("uf"))]
+        area_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:32]
+        result.append({**row, "area_id": area_id})
+    return result
+
+
+def resolve_neighborhood_area(
+    restaurante_id: int, raw: object, neighborhood: str,
+    *, city: str = "", state: str = "", area_id: str | None = None,
+) -> dict | None:
+    """Uma exceção ambígua ou obsoleta nunca autoriza cobrar a taxa padrão."""
+    rows = public_delivery_areas(restaurante_id, normalize_neighborhood_fee_table(raw))
+    candidates = [row for row in rows if _normalized(row["bairro"]) == _normalized(neighborhood)]
+    if area_id:
+        candidates = [row for row in candidates if row["area_id"] == area_id]
+        if not candidates:
+            raise ValueError("A área de entrega mudou. Confira o bairro e a taxa novamente.")
+    if not candidates:
+        return None
+    matches = [
+        row for row in candidates if not row.get("cidade") or not validate_public_delivery_area(
+            enabled=True, allowed_cities=[row], allowed_neighborhoods=[row["bairro"]],
+            city=city, state=state, neighborhood=neighborhood,
+        )
+    ]
+    if len(matches) != 1:
+        raise ValueError("Confirme a cidade, a UF e o bairro na área de entrega da loja.")
+    return matches[0]

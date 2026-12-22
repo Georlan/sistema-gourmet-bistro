@@ -77,8 +77,7 @@ from ...services.plan_entitlements import (
 )
 from ...services.delivery_fee_policy import (
     normalize_distance_fee_config,
-    normalize_neighborhood,
-    normalize_neighborhood_fee_table,
+    resolve_neighborhood_area,
     resolve_distance_delivery_fee,
     validate_delivery_fee,
 )
@@ -255,18 +254,21 @@ class OrderApplicationService:
         matched_bairro_taxa: Decimal | None = None
         distance_fee: Decimal | None = None
 
+        area_id = delivery_address.area_id if delivery_address else None
+        if area_id and tipo_taxa != "bairro":
+            raise OrderValidationError("A taxa mudou. Confira a entrega novamente.")
         if tipo_taxa == "bairro":
-            clean_bairro = " ".join(str(neighborhood or "").strip().split())
-            if clean_bairro:
-                normalized_target = normalize_neighborhood(clean_bairro)
-                try:
-                    tabela = normalize_neighborhood_fee_table(config.tabela_taxas_bairros or [])
-                except ValueError as exc:
-                    raise OrderValidationError(str(exc)) from exc
-                for b in tabela:
-                    if normalize_neighborhood(b["bairro"]) == normalized_target:
-                        matched_bairro_taxa = _validated_configured_delivery_fee(b.get("taxa"))
-                        break
+            try:
+                area = resolve_neighborhood_area(
+                    restaurante_id, config.tabela_taxas_bairros or [], neighborhood or "",
+                    city=delivery_address.city if delivery_address else "",
+                    state=delivery_address.state if delivery_address else "",
+                    area_id=area_id,
+                )
+            except ValueError as exc:
+                raise OrderValidationError(str(exc)) from exc
+            if area is not None:
+                matched_bairro_taxa = _validated_configured_delivery_fee(area["taxa"])
 
             if matched_bairro_taxa is None:
                 fallback_fee = getattr(config, "taxa_entrega_fixa", None)
