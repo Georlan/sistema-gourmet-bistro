@@ -241,3 +241,18 @@ test('autorização expirada abre Integrações e permite nova tentativa sem req
   expect(starts).toBe(2);
   expect(completions).toBe(1);
 });
+
+test('retorno do banco não confirma Pix quando o status diverge', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_pagbank_oauth_state', 'simulado'));
+  await page.route('**/payments/pagbank/complete', route => route.fulfill({ json: { status: 'connected' } }));
+  await page.route('**/payments/pagbank/status', route => route.fulfill({ json: {
+    configured: true, connected: false, environment: 'production', status: 'disconnected',
+  } }));
+  await page.goto('/?view=caixa&pagbank=authorized&code=simulado&state=simulado');
+  const bank = page.getByRole('region', { name: 'PagBank', exact: true });
+  await expect(bank.getByRole('status')).toContainText('Não foi possível confirmar a conexão do PagBank');
+  await expect(bank.getByText('Não conectado', { exact: true })).toBeVisible();
+  await expect(bank.getByText(/Pix habilitado/)).toHaveCount(0);
+});

@@ -80,7 +80,9 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
         || (payload.connection_blocked !== undefined && typeof payload.connection_blocked !== 'boolean')) {
         throw new Error('Não foi possível consultar o PagBank. Tente novamente.');
       }
-      setFeedback(current => (!payload.connected && current?.text.startsWith('PagBank conectado')) || current?.text === 'A conexão PagBank está temporariamente indisponível. Tente atualizar mais tarde.' || current?.text === 'Não foi possível consultar o PagBank. Tente novamente.' ? null : current);
+      const confirmed = payload.configured === true && payload.connected === true
+        && !payload.connection_blocked && (!payload.receiver_provider || payload.receiver_provider === 'pagbank');
+      setFeedback(current => (!confirmed && current?.text.startsWith('PagBank conectado')) || current?.text === 'A conexão PagBank está temporariamente indisponível. Tente atualizar mais tarde.' || current?.text === 'Não foi possível consultar o PagBank. Tente novamente.' ? null : current);
       setAccount({
         provider: 'pagbank',
         configured: payload.configured === true,
@@ -93,6 +95,7 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
           typeof payload.token_expires_at === 'string' ? payload.token_expires_at : null,
       });
       onStatusChange?.({ connected: payload.connected === true, receiverProvider: typeof payload.receiver_provider === 'string' ? payload.receiver_provider : payload.connected === true ? 'pagbank' : null, connectionBlocked: payload.connection_blocked === true, testOnly: payload.environment !== 'production' });
+      return confirmed ? (payload.environment === 'production' ? 'production' : 'sandbox') : null;
     } catch (error) {
       setStatusFailed(true);
       setAccount(current => ({ ...current, configured: false, connected: false }));
@@ -138,18 +141,23 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
           changed = payload.status === 'connected';
           if (payload.status === 'sandbox_evidence_captured') {
             setFeedback({ type: 'success', text: 'OAuth Sandbox validado e evidência registrada. Nenhuma conta foi conectada para receber Pix.' });
-          } else if (changed) {
-            setFeedback({ type: 'success', text: payload.environment === 'sandbox'
-              ? 'PagBank conectado em ambiente de testes. Pix de teste habilitado no cardápio online.'
-              : 'PagBank conectado. Pix habilitado no cardápio online.' });
+          } else if (!changed) {
+            throw new Error('Não foi possível confirmar a conexão do PagBank. Atualize o status antes de continuar.');
           }
         } catch (error) {
           setFeedback({ type: 'error', text: authRequestErrorMessage(error, 'Não foi possível concluir a conexão PagBank.') });
         } finally {
           forgetPagBankState(state);
+          const confirmed = await loadStatus();
           setConnecting(false);
-          await loadStatus();
-          if (changed) onConnectionChange?.();
+          if (changed && confirmed) {
+            setFeedback({ type: 'success', text: confirmed === 'sandbox'
+              ? 'PagBank conectado em ambiente de testes. Pix de teste habilitado no cardápio online.'
+              : 'PagBank conectado. Pix habilitado no cardápio online.' });
+            onConnectionChange?.();
+          } else if (changed && confirmed === null) {
+            setFeedback({ type: 'error', text: 'Não foi possível confirmar a conexão do PagBank. Atualize o status antes de continuar.' });
+          }
         }
       })();
       return;
