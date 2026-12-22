@@ -694,7 +694,7 @@ export function CardapioDigitalSettingsPanel({
                   />
                 </label>
               )}
-              <label>
+              <label className="sm:col-span-2">
                 <FieldLabel>WhatsApp</FieldLabel>
                 <div className="relative">
                   <MessageCircle size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />

@@ -259,12 +259,37 @@ def test_restaurante_forcado_fechado_nao_recebe_novo_pedido():
 def test_checkout_persiste_tentativa_e_reutiliza_chave_apos_timeout():
     source = Path("src/cardapio/components/CardapioDigital.tsx").read_text(encoding="utf-8")
 
-    assert "koma_pending_order_submission" in source
-    assert "PENDING_ORDER_TTL_MS" in source
-    assert "resolvePersistentIdempotencyKey" in source
-    assert "AbortController" in source
-    assert "X-Idempotency-Key" in source
-    assert "reutiliza a mesma tentativa sem duplicar o pedido" in source
+    # Wiring guard for the Python-only smoke job. The browser spec
+    # e2e/cardapio-checkout-rejection.spec.ts exercises the actual lost
+    # response, reload, quote reuse, and expired confirmation without a POST.
+    assert 'PENDING_ORDER_STORAGE_KEY = "koma_pending_order_submission"' in source
+    assert "localStorage.getItem(PENDING_ORDER_STORAGE_KEY)" in source
+    assert "normalizePendingOrderSubmissions(raw ? JSON.parse(raw) : null, now, PENDING_ORDER_TTL_MS)" in source
+    assert "localStorage.setItem(PENDING_ORDER_STORAGE_KEY, JSON.stringify({ submissions }))" in source
+
+    submit = source.index("const handlePlaceOrder =")
+    resolver = source.index("idempotencyKey = resolveOrderSubmissionKey(", submit)
+    refuse_new_key = source.index(
+        "if (!idempotencyKey || (confirmedReplayQuote && idempotencyKey !== previous?.key)) return stopRecovery()",
+        resolver,
+    )
+    remember = source.index("rememberSubmission(idempotencyKey, fingerprint, submittedQuote)", refuse_new_key)
+    post = source.index('/cardapio/pedidos`', remember)
+    lookup = source[submit:resolver]
+    resolution = source[resolver:refuse_new_key]
+    submission = source[post:]
+
+    assert "getPending(submissionTime)" in lookup
+    assert "previous = replay?.submission" in lookup
+    assert "now: submissionTime" in resolution
+    assert "pending: previous" in resolution
+    assert "onlyPending: Boolean(confirmedReplayQuote)" in resolution
+    assert '"X-Idempotency-Key": idempotencyKey' in source[refuse_new_key:remember]
+    assert "new AbortController()" in source[refuse_new_key:remember]
+    assert "controller.abort(), ORDER_REQUEST_TIMEOUT_MS" in source[refuse_new_key:remember]
+    assert "idempotency_key: idempotencyKey" in submission
+    assert "total_esperado_centavos: submittedQuote.total_esperado_centavos" in submission
+    assert "setSubmissionUncertain(submissionMightHaveReachedStore)" in submission
 
 
 def test_configuracao_visual_usa_o_uploader_do_painel_canonico():
