@@ -32,7 +32,10 @@ test('já vendo no iFood: cria solicitação curta e mostra o próximo passo', a
       },
     }),
   );
-  await page.route('**/api/ifood-onboarding/requests', route => {
+  let finishPost!: () => void;
+  const waiting = new Promise<void>(resolve => { finishPost = resolve; });
+  await page.route('**/api/ifood-onboarding/requests', async route => {
+    await waiting;
     expect(route.request().headers().authorization).toBeUndefined();
     postedBody = route.request().postDataJSON() as Record<string, unknown>;
     return route.fulfill({
@@ -76,7 +79,12 @@ test('já vendo no iFood: cria solicitação curta e mostra o próximo passo', a
   await page.getByLabel(/Senha para acessar o KÔMA depois/).fill('qa'.repeat(12));
   await captureQa(page, testInfo.project.name, 'comecar-ifood-formulario');
 
-  await page.getByRole('button', { name: 'Solicitar conexão com o iFood' }).click();
+  const submit = page.getByRole('button', { name: 'Solicitar conexão com o iFood' });
+  await submit.click();
+  await expect(page.getByRole('tab', { name: /Começando do zero/ })).toBeDisabled();
+  await expect(page.locator('button[type=submit]')).toBeDisabled();
+  finishPost();
+  await expect(page.getByRole('tab', { name: /Começando do zero/ })).toBeEnabled();
 
   await expect(page.getByText('Solicitação recebida', { exact: false }).first()).toBeVisible();
   await expect(page.getByText(/Nossa equipe vai solicitar a autorização/)).toBeVisible();
@@ -397,4 +405,52 @@ test('ambiguidade bloqueia ações e intenção única exige a mesma unidade sem
   await expect(panel.getByText('Aprovação registrada', { exact: true })).toBeVisible();
   await expect(panel.getByText(/Aguarde a verificação manual/)).toBeVisible();
   await expect(panel.locator('form')).toHaveCount(0);
+});
+
+test('correção só confirma o ID se a resposta for da solicitação em edição', async ({ page }) => {
+  await page.addInitScript(token => localStorage.setItem('koma_ifood_onboarding_resume_token', token), RESUME_TOKEN);
+  await page.route('**/api/ifood-onboarding/requests/current', route => route.fulfill({
+    json: route.request().method() === 'PATCH'
+      ? { id: 'inesperada', status: 'received', merchant_id: MERCHANT_ID }
+      : { id: 'qa-unidade', status: 'received', merchant_id: null },
+  }));
+  await page.goto('/comecar');
+  await page.getByLabel(/ID da unidade no iFood/).fill(MERCHANT_ID);
+  await page.getByRole('button', { name: 'Salvar ID da unidade' }).click();
+  await expect(page.getByRole('alert')).toContainText('Não foi possível confirmar o ID');
+  await expect(page.getByText(/ID da unidade salvo/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar ID da unidade' })).toHaveCount(0);
+});
+
+test('resposta perdida usa a mesma chave após recarregar sem persistir os campos', async ({ page }) => {
+  const keys: string[] = [];
+  await page.route('**/api/ifood-onboarding/requests', async route => {
+    keys.push(route.request().headers()['x-idempotency-key']);
+    if (keys.length === 1) return route.abort('failed');
+    return route.fulfill({ json: { id: 'qa-reenvio', status: 'received', resume_token: RESUME_TOKEN } });
+  });
+  async function fillAndSend() {
+    await page.getByLabel(/Nome da loja no iFood/).fill('Bistrô de QA');
+    await page.getByLabel(/Responsável pela loja/).fill('Ana QA');
+    await page.getByLabel(/E-mail do responsável/).fill('ana@example.test');
+    await page.getByLabel(/Telefone \/ WhatsApp/).fill('(85) 99999-0000');
+    await page.getByLabel(/CNPJ da loja/).fill('11222333000181');
+    await page.getByLabel(/Senha para acessar o KÔMA depois/).fill('qa'.repeat(12));
+    await page.getByRole('button', { name: 'Solicitar conexão com o iFood' }).click();
+  }
+  await page.goto('/comecar');
+  await page.getByRole('tab', { name: /Já vendo no iFood/ }).click();
+  await fillAndSend();
+  await expect(page.getByText(/Para retomar o envio nesta aba/)).toBeVisible();
+  expect(keys[0]).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  expect(await page.evaluate(() => {
+    const stored = JSON.stringify([sessionStorage, localStorage]);
+    return ['qa'.repeat(12), 'ana@example.test', 'Bistrô de QA'].some(value => stored.includes(value));
+  })).toBe(false);
+  await page.reload();
+  await expect(page.getByLabel(/Nome da loja no iFood/)).toHaveValue('');
+  await fillAndSend();
+  await expect(page.getByText(/Nossa equipe vai solicitar a autorização/)).toBeVisible();
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(await page.evaluate(() => sessionStorage.getItem('koma_ifood_pending_submission'))).toBeNull();
 });

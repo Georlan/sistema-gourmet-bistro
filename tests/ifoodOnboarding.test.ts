@@ -5,6 +5,9 @@ import {
   buildIfoodOnboardingPublicPayload,
   buildIfoodOnboardingTenantPayload,
   canEditIfoodMerchantId,
+  clearPendingIfoodSubmission,
+  ensureIfoodSubmissionKey,
+  readPendingIfoodSubmission,
   formatCnpj,
   formatRequestAge,
   IFOOD_ONBOARDING_NEXT_STEPS,
@@ -169,4 +172,14 @@ test('idade da solicitação na fila do operador', () => {
   assert.equal(formatRequestAge('2026-12-22T09:00:00Z', now), 'há 3 h');
   assert.equal(formatRequestAge('2026-12-20T12:00:00Z', now), 'há 2 dias');
   assert.equal(formatRequestAge(null, now), '—');
+});
+
+
+test('sem sessionStorage, a tentativa se mantém em memória até conclusão ou desistência', () => {
+  const first = ensureIfoodSubmissionKey();
+  assert.equal(ensureIfoodSubmissionKey(), first);
+  clearPendingIfoodSubmission();
+  assert.equal(readPendingIfoodSubmission(), null);
+  assert.notEqual(ensureIfoodSubmissionKey(), first);
+  clearPendingIfoodSubmission();
 });

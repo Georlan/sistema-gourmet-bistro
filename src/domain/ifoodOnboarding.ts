@@ -314,6 +314,43 @@ export function formatRequestAge(
   return days === 1 ? 'há 1 dia' : `há ${days} dias`;
 }
 
+// Uma chave por tentativa nesta aba. O formulário e a senha nunca são persistidos.
+const SUBMISSION_KEY = 'koma_ifood_pending_submission';
+let pendingSubmission: string | null = null;
+
+export function readPendingIfoodSubmission(): string | null {
+  if (pendingSubmission) return pendingSubmission;
+  try {
+    const stored = window.sessionStorage.getItem(SUBMISSION_KEY);
+    if (stored && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(stored)) {
+      pendingSubmission = stored;
+    }
+  } catch {
+    // Mesmo com o armazenamento bloqueado, a aba pode repetir o POST em memória.
+  }
+  return pendingSubmission;
+}
+
+export function ensureIfoodSubmissionKey(): string {
+  const key = readPendingIfoodSubmission() || crypto.randomUUID();
+  pendingSubmission = key;
+  try {
+    window.sessionStorage.setItem(SUBMISSION_KEY, key);
+  } catch {
+    // O fallback em memória dura até o recarregamento da página.
+  }
+  return key;
+}
+
+export function clearPendingIfoodSubmission(): void {
+  pendingSubmission = null;
+  try {
+    window.sessionStorage.removeItem(SUBMISSION_KEY);
+  } catch {
+    // O armazenamento pode estar bloqueado.
+  }
+}
+
 export function readIfoodResumeToken(): string | null {
   try {
     const value = window.localStorage.getItem(IFOOD_ONBOARDING_RESUME_TOKEN_KEY)?.trim();

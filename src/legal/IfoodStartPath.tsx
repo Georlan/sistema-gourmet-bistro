@@ -15,6 +15,9 @@ import {
   buildIfoodOnboardingPublicPayload,
   canEditIfoodMerchantId,
   clearIfoodResumeToken,
+  clearPendingIfoodSubmission,
+  readPendingIfoodSubmission,
+  ensureIfoodSubmissionKey,
   formatCnpj,
   IFOOD_ONBOARDING_JOURNEY,
   IFOOD_ONBOARDING_NEXT_STEPS,
@@ -56,11 +59,12 @@ const labelClassName = 'mb-1.5 flex items-center gap-1.5 font-semibold text-koma
  * A aprovação acontece no Portal do Parceiro, pelo dono da loja, e o
  * recebimento de pedidos não liga sozinho.
  */
-export function IfoodStartPath() {
+export function IfoodStartPath({ onBusyChange }: { onBusyChange: (busy: boolean) => void }) {
   const statusRef = useRef<HTMLElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<IfoodOnboardingPublicForm>(EMPTY_FORM);
   const [request, setRequest] = useState<IfoodOnboardingPublicView | null>(null);
+  const [retrying, setRetrying] = useState(() => Boolean(readPendingIfoodSubmission()));
   const [stale, setStale] = useState(false);
   const [resuming, setResuming] = useState<boolean>(() => Boolean(readIfoodResumeToken()));
   const [merchantDraft, setMerchantDraft] = useState('');
@@ -139,10 +143,11 @@ export function IfoodStartPath() {
       return;
     }
     setIsSubmitting(true);
+    onBusyChange(true);
     try {
       const response = await fetch(`${API_BASE_URL}/api/ifood-onboarding/requests`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': ensureIfoodSubmissionKey() },
         body: JSON.stringify(buildIfoodOnboardingPublicPayload(form)),
       });
       const payload = await response.json().catch(() => null);
@@ -151,11 +156,14 @@ export function IfoodStartPath() {
           ifoodOnboardingErrorMessage(payload, 'Não foi possível enviar a solicitação agora.'),
         );
       }
-      if (!payload?.id || !payload.resume_token || !Object.hasOwn(IFOOD_ONBOARDING_STATUS_LABELS, payload.status)) {
-        throw new Error('Não foi possível confirmar o envio. Confira com o suporte antes de reenviar.');
+      if (!payload?.id || typeof payload.resume_token !== 'string' || !payload.resume_token.trim()
+        || payload.status === 'not_started' || !Object.hasOwn(IFOOD_ONBOARDING_STATUS_LABELS, payload.status)) {
+        throw new Error('Não foi possível confirmar o envio. Tente novamente com os mesmos dados.');
       }
       const created = payload as IfoodOnboardingCreateResponse;
-      if (created.resume_token) saveIfoodResumeToken(created.resume_token);
+      saveIfoodResumeToken(created.resume_token);
+      clearPendingIfoodSubmission();
+      setRetrying(false);
       setRequest({
         id: created.id,
         status: created.status,
@@ -174,6 +182,7 @@ export function IfoodStartPath() {
         setError('O navegador não salvou a retomada. Guarde esta tela e fale com o suporte antes de reenviar.');
       }
     } catch (failure) {
+      setRetrying(Boolean(readPendingIfoodSubmission()));
       const msg = failure instanceof Error ? failure.message : '';
       setError(
         !msg || /failed to fetch|networkerror|load failed/i.test(msg)
@@ -182,12 +191,13 @@ export function IfoodStartPath() {
       );
     } finally {
       setIsSubmitting(false);
+      onBusyChange(false);
     }
   };
 
   const saveMerchantId = async (event: FormEvent) => {
     event.preventDefault();
-    if (isSavingMerchant || !request) return;
+    if (isSavingMerchant || !request || stale || resuming || !canEditIfoodMerchantId(request.status)) return;
     setError(null);
     setFeedback(null);
     const merchantId = merchantDraft.trim();
@@ -201,6 +211,7 @@ export function IfoodStartPath() {
       return;
     }
     setIsSavingMerchant(true);
+    onBusyChange(true);
     try {
       const response = await fetch(`${API_BASE_URL}/api/ifood-onboarding/requests/current`, {
         method: 'PATCH',
@@ -213,7 +224,14 @@ export function IfoodStartPath() {
           ifoodOnboardingErrorMessage(payload, 'Não foi possível salvar o ID da unidade agora.'),
         );
       }
+      if (payload?.id !== request.id || !Object.hasOwn(IFOOD_ONBOARDING_STATUS_LABELS, payload.status)
+        || payload.status === 'not_started' || typeof payload.merchant_id !== 'string'
+        || payload.merchant_id.toLowerCase() !== merchantId.toLowerCase()) {
+        setStale(true);
+        throw new Error('Não foi possível confirmar o ID da unidade. Atualize a situação antes de tentar novamente.');
+      }
       setRequest(payload as IfoodOnboardingPublicView);
+      setMerchantDraft(payload.merchant_id);
       setFeedback('ID da unidade salvo. Nossa equipe confere a autorização com esse ID.');
     } catch (failure) {
       const msg = failure instanceof Error ? failure.message : '';
@@ -224,11 +242,14 @@ export function IfoodStartPath() {
       );
     } finally {
       setIsSavingMerchant(false);
+      onBusyChange(false);
     }
   };
 
   const startNewRequest = () => {
     clearIfoodResumeToken();
+    clearPendingIfoodSubmission();
+    setRetrying(false);
     setRequest(null);
     setForm(EMPTY_FORM);
     setMerchantDraft('');
@@ -333,6 +354,7 @@ export function IfoodStartPath() {
                 <Hash size={14} /> ID da unidade no iFood {request.merchant_id ? '(corrigir se estiver errado)' : '(se já tiver)'}
               </span>
               <input
+                disabled={isSavingMerchant}
                 value={merchantDraft}
                 onChange={(event) => setMerchantDraft(event.target.value)}
                 placeholder="UUID da unidade no Portal do Parceiro"
@@ -390,7 +412,16 @@ export function IfoodStartPath() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      {retrying && !isSubmitting && (
+        <div className="space-y-1 rounded-xl border border-koma-border p-3 text-sm text-koma-secondary">
+          <p>Para retomar o envio nesta aba, use os mesmos dados e a mesma senha. Se tiver dúvidas, consulte o suporte antes de iniciar outra solicitação.</p>
+          <button type="button" className="min-h-11 font-semibold text-koma-foreground underline" onClick={startNewRequest}>
+            Desistir da retomada e limpar formulário
+          </button>
+        </div>
+      )}
+
+      <fieldset disabled={isSubmitting} className="grid min-w-0 gap-4 sm:grid-cols-2">
         <label className="block min-w-0 text-sm">
           <span className={labelClassName}>
             <Store size={14} /> Nome da loja no iFood
@@ -502,7 +533,7 @@ export function IfoodStartPath() {
             Use de 8 a 72 caracteres. Nunca pedimos sua senha do iFood.
           </span>
         </label>
-      </div>
+      </fieldset>
 
       <p className="text-xs leading-relaxed text-koma-secondary">
         A conferência é manual. A importação automática do cardápio está indisponível. Este pedido de conexão não ativa vendas nem inicia o período de teste.

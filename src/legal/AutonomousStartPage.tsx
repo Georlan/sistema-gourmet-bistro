@@ -26,7 +26,7 @@ import {
 } from '../domain/expressOnboardingParser';
 import { KOMA_OPERATIONAL_APP_URL, resolveKomaHost } from '../domain/komaHost';
 import { getOperatorSession, saveOperatorSession } from '../utils/authSession';
-import { readIfoodResumeToken } from '../domain/ifoodOnboarding';
+import { readIfoodResumeToken, readPendingIfoodSubmission } from '../domain/ifoodOnboarding';
 import { IfoodStartPath } from './IfoodStartPath';
 import './legal.css';
 
@@ -40,7 +40,7 @@ function readInitialPath(): StartPath {
   if (raw === 'ifood') return 'ifood';
   if (raw === 'zero') return 'zero';
   // Retomada automática: quem já solicitou conexão volta direto ao status.
-  return readIfoodResumeToken() ? 'ifood' : 'zero';
+  return readIfoodResumeToken() || readPendingIfoodSubmission() ? 'ifood' : 'zero';
 }
 
 if (typeof window !== 'undefined' && resolveKomaHost().surface === 'landing') {
@@ -289,7 +289,7 @@ export function AutonomousStartPage() {
 
         <div id="start-panel" className="min-w-0" role="tabpanel" aria-labelledby={`start-tab-${path}`}>
         {path === 'ifood' ? (
-          <IfoodStartPath />
+          <IfoodStartPath onBusyChange={setIsSubmitting} />
         ) : (
         <>
         <div className="mb-3 grid grid-cols-2 gap-2 rounded-xl border border-koma-border bg-koma-panel p-1.5" role="tablist" aria-label="Modo de criação" onKeyDown={handleTabNavigation}>
