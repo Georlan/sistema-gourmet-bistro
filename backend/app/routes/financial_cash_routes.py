@@ -20,6 +20,7 @@ from ..services.cash_reconciliation import (
     money,
     refund_payload,
 )
+from ..services.online_payments.late_receipts import closed_comanda_has_late_receipt
 from ..services.online_payments.mercado_pago import MercadoPagoError
 from ..services.online_payments.service import (
     OnlinePaymentConfigurationError,
@@ -282,6 +283,7 @@ def fechar_turno_reconciliado(
         OnlinePaymentIntent.restaurante_id == rest_id,
         OnlinePaymentIntent.turno_id == shift.id,
         OnlinePaymentIntent.status.in_(UNRESOLVED_ONLINE_PAYMENT_STATUSES),
+        ~closed_comanda_has_late_receipt(),
     ).count())
     pending = int(db.query(Pagamento).filter(
         Pagamento.restaurante_id == rest_id,

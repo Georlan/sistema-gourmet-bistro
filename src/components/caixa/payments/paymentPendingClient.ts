@@ -302,7 +302,7 @@ export async function confirmDirectPixIntent(
   authHeaders: Record<string, string>,
   intentId: string,
   payload: { checked_bank_statement: boolean; received_amount: string; bank_reference?: string },
-): Promise<{ status: string; already_approved?: boolean }> {
+): Promise<{ status: string; already_confirmed?: boolean; late_receipt?: boolean; requires_manual_review?: boolean }> {
   const response = await authFetch(`${apiBaseUrl}/payments/direct-pix/${encodeURIComponent(intentId)}/confirm`, {
     method: 'POST',
     headers: { ...authHeaders, 'Content-Type': 'application/json' },
@@ -312,7 +312,7 @@ export async function confirmDirectPixIntent(
   if (!response.ok) {
     throw new Error(extractErrorMessage(body.detail, 'Não foi possível confirmar o Pix recebido.'));
   }
-  return body as { status: string; already_approved?: boolean };
+  return body as { status: string; already_confirmed?: boolean; late_receipt?: boolean; requires_manual_review?: boolean };
 }
 
 export async function cancelDirectPixIntent(

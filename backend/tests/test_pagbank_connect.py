@@ -728,11 +728,21 @@ def test_cardapio_polling_reconciles_and_guards_against_premature_expiration(mon
             raw = b'{"id":"ORDE_POLL_TEST_789","event":"late-paid"}'
             response = client.post('/payments/webhooks/pagbank/acc-pg-poll-1', content=raw,
                 headers={'Content-Type': 'application/json', 'x-authenticity-token': hashlib.sha256(b'poll-seller-token-' + raw).hexdigest()})
-            assert response.status_code == 409
-            audit = db.query(OnlinePaymentWebhookEvent).filter_by(restaurante_id=rid).one()
-            assert audit.status == 'failed'
-            assert 'revisão' in audit.last_error
+            assert response.status_code == 200
+            assert response.json() == {'status': 'processed'}
+            webhook = db.query(OnlinePaymentWebhookEvent).filter_by(restaurante_id=rid).one()
+            assert webhook.status == 'processed' and webhook.last_error is None
+            from app.online_order_control_models import OnlineOrderOperationalAudit
+            receipt = db.query(OnlineOrderOperationalAudit).filter_by(
+                restaurante_id=rid, action='online_payment_late_receipt',
+            ).one()
+            assert receipt.after_data['intent_id'] == intent.id
+            assert receipt.after_data['comanda_id'] == comanda.id
+            assert receipt.after_data['evidence_code'] == 'late_receipt_confirmed'
+            assert receipt.after_data['amount_cents'] == 2000
+            db.refresh(intent)
             db.refresh(comanda)
+            assert intent.status == 'cancelled'
             assert comanda.fechada is True
         elif initial_result == 'approved':
             assert intent.status == 'approved'
