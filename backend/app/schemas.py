@@ -422,6 +422,7 @@ class DeliveryAddressSnapshotSchema(BaseModel):
     logradouro: str = Field(min_length=1, max_length=180)
     numero: str = Field(min_length=1, max_length=32)
     complemento: Optional[str] = Field(default=None, max_length=120)
+    area_id: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     bairro: str = Field(default="", max_length=100)
     cidade: str = Field(default="", max_length=100)
     uf: str = Field(default="", max_length=2)
