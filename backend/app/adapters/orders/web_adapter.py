@@ -513,20 +513,9 @@ class CardapioWebAdapter:
                             fingerprint=fingerprint_intent.fingerprint if idempotency_key else None,
                             fingerprint_version=fingerprint_intent.version if idempotency_key else None,
                         )
-                        logger.info("Pedido retornado via idempotency_key existente: %s", idempotency_key)
-                        existing_intent = db.query(OnlinePaymentIntent).filter(
-                            OnlinePaymentIntent.restaurante_id == rest_id,
-                            OnlinePaymentIntent.comanda_id == existing_comanda.id,
-                        ).first()
-                        if online_payment and existing_intent and not existing_intent.external_payment_id:
-                            payer_email = validate_pix_payer_email(existing_intent.provider, payload.cliente_email)
-                            OnlinePaymentService.ensure_pix_created(
-                                db,
-                                intent=existing_intent,
-                                payer_email=payer_email,
-                                payer_name=payload.cliente_nome,
-                                payer_tax_id=payload.cliente_documento,
-                            )
+                        # O POST inicial já persistiu a intenção antes de pedir o Pix.
+                        # Sem ID externo, a resposta do banco pode ter se perdido.
+                        # Recuperar o mesmo pedido nunca autoriza nova emissão.
                         return _existing_order_response(db, existing_comanda)
 
                     if (
@@ -942,7 +931,7 @@ class CardapioWebAdapter:
                             detail="O PagBank não autorizou a emissão deste Pix. O restaurante precisa verificar a liberação de pagamentos online com o PagBank. Não houve confirmação de pagamento.") from exc
                     raise HTTPException(
                         status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail="Não foi possível gerar o Pix agora. Tente novamente sem alterar a sacola.",
+                        detail="Não foi possível confirmar a emissão do Pix. Confira a tentativa anterior ou fale com a loja antes de pagar.",
                     )
                 except EmptyOrderItemsError:
                     db.rollback()
