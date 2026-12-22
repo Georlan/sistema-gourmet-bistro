@@ -31,6 +31,7 @@ import CashierPromotionsHub from './CashierPromotionsHub';
 
 interface Props {
   catalogReady: boolean;
+  catalogOperatorId?: string;
   restauranteConfig: CaixaPanelProps['restauranteConfig'];
   onRefreshCategorias: CaixaPanelProps['onRefreshCategorias'];
   apiBaseUrl: string;
@@ -93,6 +94,7 @@ export default function CashierCatalog({
   activeTab,
   activeSubTab,
   promotionsFocusPending,
+  catalogOperatorId,
   setActiveTab,
   setActiveSubTab,
   showToast,
@@ -126,6 +128,7 @@ export default function CashierCatalog({
   }, [activeSubTab, promotionsFocusPending]);
 
   const actionDialog = useActionDialog(authHeaders.Authorization);
+  const restaurantId = restauranteConfig?.restaurante_id;
   const isMarmitaria = restauranteConfig?.operation_profile === 'marmitaria';
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const configuredSlug = usePublicMenuSlug(
@@ -1027,6 +1030,7 @@ export default function CashierCatalog({
             apiBaseUrl={apiBaseUrl}
             authHeaders={authHeaders}
             produtos={apiProdutos}
+            creationScope={restaurantId && catalogOperatorId ? [restaurantId, catalogOperatorId] : undefined}
             marmitariaCadastro={isMarmitaria}
             menuContext={cardapios?.length ? {
               selected:activeSelectedMenu?.nome,

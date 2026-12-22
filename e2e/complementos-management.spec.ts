@@ -17,7 +17,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   ] as any[];
   let writes = 0;
   let createdGroups = 0;
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       expect(payload.nome).toBe('Molhos');
@@ -25,7 +25,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
       createdGroups++;
       const group = { ...payload, id: 'sauces', opcoes: payload.opcoes.map((option: any) => ({ ...option, id: 'sauce' })) };
       groups.push(group);
-      return route.fulfill({ json: group });
+      return route.fulfill({ status: 201, json: group });
     }
     return route.fulfill({ json: groups });
   });
@@ -144,14 +144,14 @@ test('marmitaria permite cadastrar sabor obrigatório vinculado somente à bebid
   await page.route('**/caixa/configuracoes', route => route.fulfill({ json: { ...cashierConfig, operation_profile: 'marmitaria' } }));
   await page.route('**/produtos/catalogo', route => route.fulfill({ json: { categorias: [{ id: 'drinks', nome: 'Bebidas' }], produtos: [{ id: 'drink', nome: 'Pitchulinha', preco: 1, ativo: true, somente_promocao: true, categoria_id: 'drinks' }] } }));
   const groups: any[] = [];
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       expect(payload).toMatchObject({ nome: 'Sabor da Pitchulinha', tipo: 'obrigatorio', min_selecoes: 1, max_selecoes: 1, produto_ids: ['drink'], categoria_ids: [], grupo_origem_id: null });
       expect(payload.opcoes.map((o: any) => o.nome).sort()).toEqual(['Guaraná', 'Laranja', 'Pepsi']);
       expect(payload.opcoes.every((o: any) => o.preco_adicional === 0 && o.ativo)).toBe(true);
       groups.push({ ...payload, id: 'flavors' });
-      return route.fulfill({ json: groups[0] });
+      return route.fulfill({ status: 201, json: groups[0] });
     }
     return route.fulfill({ json: groups });
   });
@@ -189,7 +189,7 @@ test('o dono diferencia escolhas incluídas de adicionais pagos sem mexer em reg
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   const groups: any[] = [];
   const saved: any[] = [];
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       saved.push(payload);
@@ -244,7 +244,7 @@ test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', a
     { id: 'bbq', nome: 'Barbecue', preco_adicional: 0, ativo: true },
   ] }];
   let writes = 0;
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() !== 'GET') writes++;
     return route.fulfill({ json: groups });
   });
@@ -289,7 +289,7 @@ test('revisar limites de um grupo genérico antigo ativa a validação sem mudar
     produto_ids: [], categoria_ids: [], opcoes: [{ id: 'legacy-molho', nome: 'Alho', ativo: true, preco_adicional: 0 }],
   };
   const saved: Array<Record<string, unknown>> = [];
-  await page.route('**/cardapio/modificadores/grupos', route => route.fulfill({ json: [group] }));
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => route.fulfill({ json: [group] }));
   await page.route('**/cardapio/modificadores/grupos/legacy-group', route => {
     expect(route.request().method()).toBe('PUT');
     const payload = route.request().postDataJSON();

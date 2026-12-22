@@ -21,7 +21,7 @@ test('dono abre Complementos pelo menu, cria, atribui, edita e confere após rec
   type Group = { id: string; nome: string; produto_ids: string[]; opcoes: Option[] };
   const groups: Group[] = [];
   const writes: string[] = [];
-  await page.route('**/cardapio/modificadores/grupos', route => {
+  await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: groups });
     expect(route.request().method()).toBe('POST');
     const body = route.request().postDataJSON();

@@ -10,6 +10,7 @@ export interface CaixaPanelProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   activeWaiterNome: string;
+  catalogOperatorId?: string;
   salonTables: Table[];
   onCreateMesa: (id: number, capacidade: number, nome?: string) => Promise<void>;
   onCreateMesas?: (first: number, last: number, capacity: number) => Promise<{ created_ids: number[]; preserved_count: number; total_after: number }>;
