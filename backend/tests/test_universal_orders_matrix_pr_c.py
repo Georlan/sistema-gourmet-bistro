@@ -136,7 +136,7 @@ def test_reconcile_pending_command_queries_remote_state_before_resend(matrix_env
 
 
 @pytest.mark.parametrize("provider", ["ifood", "keeta"])
-def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env, provider):
+def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env, provider, monkeypatch):
     rid = matrix_env["rid_a"]
     mid = str(uuid.uuid4()) if provider == "ifood" else "SYNTHETIC-MERCHANT"
     binding = MarketplaceMerchantBinding(provider=provider, merchant_id=mid, restaurant_id=rid, active=True)
@@ -165,7 +165,17 @@ def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_e
             return {"status": "CONFIRMED"}
 
     with SessionLocal() as db:
-        db.add(BindingModel(restaurante_id=rid, provider=provider, merchant_id=mid, active=True))
+        row = BindingModel(restaurante_id=rid, provider=provider, merchant_id=mid, active=True)
+        if provider == "ifood":
+            row.authorization_status = "authorized"
+            row.authorized_modules = {"events": True, "order": True}
+            monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
+            monkeypatch.setenv("KOMA_IFOOD_PILOT_ENVIRONMENT", "test")
+            monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
+            monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", mid)
+            monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", "synthetic")
+            monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "synthetic")
+        db.add(row)
         db.flush()
         res = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
         outbox_id = f"out-{uuid.uuid4().hex[:8]}"

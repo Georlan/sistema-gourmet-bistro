@@ -2591,6 +2591,17 @@ class MarketplaceCatalogPendingItem(Base):
     )
 
 
+class IfoodOrderRecovery(Base):
+    """Reserva de leitura única e projeção cifrada transitória, fora do envelope."""
+
+    __tablename__ = "ifood_order_recovery"
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True)
+    merchant_id = Column(String(128), primary_key=True)
+    order_id = Column(String(128), primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    ciphertext = Column(Text, nullable=True)
+
+
 class IfoodInboxEvent(Base):
     """Envelope durável de pedido iFood sem payload ou dados de consumidor."""
 

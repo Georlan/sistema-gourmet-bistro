@@ -11,11 +11,15 @@ Cobre:
 from __future__ import annotations
 
 from decimal import Decimal
+import json
 import uuid
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
+from sqlalchemy import text
 
+from app.adapters.orders.ifood_api import IfoodAPI, IfoodApplicationCredentials
 from app.adapters.orders.ifood_catalog_mapping import IfoodCatalogLink, IfoodCatalogMapping
 from app.adapters.orders.ifood_order_translator import IfoodOrderTranslator
 from app.application.orders.marketplace_ingress import (
@@ -30,14 +34,22 @@ from app.models import (
     Categoria,
     Comanda,
     ExternalOrderReference,
+    Insumo,
+    IntegrationOutbox,
+    Lancamento,
     MarketplaceMerchantBinding as BindingRow,
+    Motoboy,
     Pagamento,
+    PrintJob,
     Produto,
+    ProdutoInsumo,
     Restaurante,
     Usuario,
 )
 from app.security import create_access_token
 from app.services.courier_order_projection import courier_payment
+from app.services.ifood_pilot import IfoodPilotConfig, run_ifood_pilot_cycle
+from app.services.outbox.dispatcher import dispatch_single_outbox_event
 
 
 @pytest.fixture()
@@ -48,7 +60,14 @@ def qa_ifood_env():
     prod_ext_uuid = uuid.uuid4()
     prod_id = f"prod-ifood-{suffix}"
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=rid) as db:
+        if db.get_bind().dialect.name == "postgresql":
+            assert int(db.scalar(text("SHOW server_version_num"))) // 10000 == 17
+            assert db.execute(text(
+                "SELECT rolsuper, rolbypassrls, pg_has_role(current_user, 'koma_app', 'member'), "
+                "row_security_active('ifood_inbox_events'), row_security_active('comandas') "
+                "FROM pg_roles WHERE rolname = current_user"
+            )).one() == (False, False, True, True, True)
         db.add(Restaurante(id=rid, nome=f"QA iFood {suffix}", plano="premium"))
         db.flush()
         user = Usuario(
@@ -85,6 +104,9 @@ def qa_ifood_env():
                 merchant_name="Loja QA iFood",
                 active=True,
                 auto_accept=False,
+                environment="test",
+                authorization_status="authorized",
+                authorized_modules={"events": True, "order": True},
             )
         )
         db.commit()
@@ -241,7 +263,7 @@ def test_ifood_prepaid_and_pix_online_ingest_to_caixa_without_local_pagamento(
         platform_fee=platform_fee,
     )
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         result = _ingest_raw_order(db, qa_ifood_env, raw_order)
         db.commit()
         assert result.created is True
@@ -274,7 +296,7 @@ def test_ifood_prepaid_and_pix_online_ingest_to_caixa_without_local_pagamento(
     # PIX online iFood não pode virar Pix manual KÔMA
     assert entry["confirmed_payment_method"] != "pix"
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         comanda = db.get(Comanda, comanda_id)
         cp = courier_payment(comanda)
         assert cp["status"] == "paid"
@@ -295,7 +317,7 @@ def test_ifood_cash_on_delivery_stays_open_until_authorized_receipt(qa_ifood_env
         platform_fee=0.0,
     )
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         result = _ingest_raw_order(db, qa_ifood_env, raw_order)
         db.commit()
         comanda_id = result.order.check_id
@@ -310,7 +332,7 @@ def test_ifood_cash_on_delivery_stays_open_until_authorized_receipt(qa_ifood_env
     assert entry.get("pagamentos", []) == []
     assert float(entry["delivery_taxa"]) == pytest.approx(8.0)
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         comanda = db.get(Comanda, comanda_id)
         cp = courier_payment(comanda)
         assert cp["status"] == "collect"
@@ -346,7 +368,7 @@ def test_ifood_mixed_payment_blocked_at_translator_no_comanda_or_pagamento(qa_if
             expected_order_id=order_id,
         )
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         assert db.query(Comanda).filter(Comanda.restaurante_id == qa_ifood_env["rid"]).count() == 0
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == qa_ifood_env["rid"]).count() == 0
 
@@ -396,7 +418,7 @@ def test_ifood_unknown_method_and_inactive_mapping_flagged_for_review_in_caixa(q
         pending=0.0,
     )
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         res_unknown = _ingest_raw_order(db, qa_ifood_env, raw_unknown)
         res_inactive = _ingest_raw_order(db, qa_ifood_env, raw_inactive)
         db.commit()
@@ -448,7 +470,7 @@ def test_ifood_brand_specific_inactive_mapping_not_bypassed_by_generic(qa_ifood_
         prepaid=48.0,
         pending=0.0,
     )
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         res = _ingest_raw_order(db, qa_ifood_env, raw_order)
         db.commit()
         assert res.created is True
@@ -470,7 +492,7 @@ def test_ifood_replay_idempotency_and_mapping_change_preserves_history(qa_ifood_
         pending=0.0,
     )
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         first = _ingest_raw_order(db, qa_ifood_env, raw_order)
         db.commit()
         assert first.created is True
@@ -496,7 +518,7 @@ def test_ifood_replay_idempotency_and_mapping_change_preserves_history(qa_ifood_
     )
     assert r_map.status_code == 200, r_map.text
 
-    with SessionLocal() as db:
+    with SessionLocal(restaurante_id=qa_ifood_env["rid"]) as db:
         comanda = db.query(Comanda).filter(Comanda.id == first.order.check_id).one()
         ext_ref = (
             db.query(ExternalOrderReference)
@@ -508,3 +530,215 @@ def test_ifood_replay_idempotency_and_mapping_change_preserves_history(qa_ifood_
         )
         assert comanda.delivery_forma_pagamento == "credit"
         assert ext_ref.raw_payload["payment_classification"]["needs_review"] is False
+
+
+@pytest.mark.parametrize(
+    ("prepaid", "pending", "methods"),
+    [
+        (48, 0, [{"type": "OFFLINE", "method": "CASH", "value": 48}]),
+        (0, 48, [{"type": "ONLINE", "method": "PIX", "value": 48}]),
+        (48, 0, [{"type": "ONLINE", "method": "CREDIT", "value": 47}]),
+        (0, 47, [{"type": "OFFLINE", "method": "CASH", "value": 47}]),
+        (0, 0, []),
+    ],
+)
+def test_inconsistent_payment_does_not_mark_paid_or_charge_again(qa_ifood_env, prepaid, pending, methods):
+    rid = qa_ifood_env["rid"]
+    raw = _build_raw_ifood_order(
+        order_id=uuid.uuid4(), merchant_uuid=qa_ifood_env["merchant_uuid"],
+        prod_ext_uuid=qa_ifood_env["prod_ext_uuid"], methods=methods, prepaid=prepaid, pending=pending,
+    )
+    with SessionLocal(restaurante_id=rid) as db:
+        with pytest.raises(OrderValidationError, match="ifood_payment_amount_mismatch"):
+            _ingest_raw_order(db, qa_ifood_env, raw)
+        for model in (Comanda, Pagamento, ExternalOrderReference):
+            assert db.query(model).filter_by(restaurante_id=rid).count() == 0
+
+
+def test_production_local_link_rechecks_current_scope_without_import_permission(qa_ifood_env):
+    """Only production policy is exercised. All fixtures remain synthetic."""
+    rid = qa_ifood_env["rid"]
+    mid, product = str(qa_ifood_env["merchant_uuid"]), qa_ifood_env["prod_id"]
+    catalog = "/api/integracoes/canais/ifood/catalogo"
+    payload = {
+        "merchant_id": mid,
+        "entries": [{"external_path_key": str(qa_ifood_env["prod_ext_uuid"]), "local_id": product}],
+    }
+    client = TestClient(app, headers=qa_ifood_env["headers"])
+    modules = {"order": True, "events": True, "catalog": "false"}
+
+    def configure(*, active_product=True, **changes):
+        with SessionLocal(restaurante_id=rid) as db:
+            db.query(BindingRow).filter_by(restaurante_id=rid, merchant_id=mid).update({
+                "active": True, "environment": "production", "auto_accept": False,
+                "authorization_status": "authorized", "authorized_modules": modules, **changes,
+            })
+            db.query(Produto).filter_by(restaurante_id=rid, id=product).one().ativo = active_product
+            db.commit()
+
+    configure()
+    assert client.post(f"{catalog}/vinculos/previa", json=payload).status_code == 200
+    for revoked in (
+        {"active": False}, {"auto_accept": True}, {"authorization_status": "pending"},
+        {"authorized_modules": {**modules, "events": "true"}},
+        {"authorized_modules": {**modules, "order": False}},
+        {"active_product": False},
+    ):
+        configure(**revoked)
+        assert client.post(f"{catalog}/vinculos/aplicar", json=payload).status_code == 422, revoked
+    configure()
+    response = client.post(f"{catalog}/vinculos/aplicar", json=payload)
+    assert response.status_code == 200 and response.json()["applied"] == 1
+    for action in ("previa", "aplicar"):
+        assert client.post(f"{catalog}/importar/{action}", json={"merchant_id": mid, "items": []}).status_code == 403
+
+
+@pytest.mark.parametrize("outcome", ["delivered", "cancelled", "mixed"])
+def test_acknowledged_order_recovers_via_cashier_without_redelivery(qa_ifood_env, monkeypatch, outcome):
+    """No event redelivery after ACK. Only resolving the missing item can resume processing."""
+    rid, mid = qa_ifood_env["rid"], qa_ifood_env["merchant_uuid"]
+    product, external_item = qa_ifood_env["prod_id"], str(qa_ifood_env["prod_ext_uuid"])
+    order_id = uuid.uuid4()
+    with SessionLocal(restaurante_id=rid) as db:
+        ingredient = Insumo(id=str(uuid.uuid4()), restaurante_id=rid, nome="Pão QA",
+                            unidade_medida="un", estoque_atual=10, estoque_minimo=1)
+        courier = Motoboy(restaurante_id=rid, nome="Entrega QA", telefone="11999990000", ativo=True)
+        db.add_all([ingredient, courier])
+        db.flush()
+        ingredient_id, courier_id = ingredient.id, courier.id
+        db.add(ProdutoInsumo(restaurante_id=rid, produto_id=product, insumo_id=ingredient_id, quantidade=1))
+        db.commit()
+
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", str(mid))
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENVIRONMENT", "test")
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", "synthetic")
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "synthetic")
+    mixed = outcome == "mixed"
+    methods = [{"type": "ONLINE", "method": "PIX", "value": 20 if mixed else 49}]
+    if mixed:
+        methods.append({"type": "OFFLINE", "method": "CASH", "value": 28})
+    raw = _build_raw_ifood_order(
+        order_id=order_id, merchant_uuid=mid, prod_ext_uuid=qa_ifood_env["prod_ext_uuid"],
+        methods=methods, prepaid=20 if mixed else 49, pending=28 if mixed else 0,
+        platform_fee=0 if mixed else 1,
+    )
+    placed = {"id": str(uuid.uuid4()), "orderId": str(order_id), "merchantId": str(mid),
+              "code": "PLC", "fullCode": "PLACED", "createdAt": raw["createdAt"]}
+    events = [placed]
+    calls = []
+
+    def transport(request):
+        path = request.url.path
+        if path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "synthetic", "type": "bearer", "expiresIn": 3600})
+        if path.endswith(":polling"):
+            assert request.headers["x-polling-merchants"] == str(mid)
+            return httpx.Response(200, json=events) if events else httpx.Response(204)
+        if path.endswith("/acknowledgment"):
+            assert json.loads(request.content) == [{"id": e["id"]} for e in events]
+            events.clear()
+            return httpx.Response(202)
+        assert path.startswith(f"/order/v1.0/orders/{order_id}")
+        calls.append(path.rsplit("/", 1)[-1])
+        if path.endswith(str(order_id)):
+            return httpx.Response(200, json=raw)
+        if path.endswith("/cancellationReasons"):
+            return httpx.Response(200, json=[{"cancelCodeId": "503", "description": "Item indisponível"}])
+        assert request.method == "POST"
+        return httpx.Response(202)
+
+    def effects():
+        with SessionLocal(restaurante_id=rid) as db:
+            return (
+                db.get(Insumo, ingredient_id).estoque_atual,
+                *(db.query(model).filter_by(restaurante_id=rid).count() for model in
+                  (Comanda, Lancamento, ExternalOrderReference, Pagamento)),
+                db.query(PrintJob).filter_by(restaurante_id=rid, document_type="producao").count(),
+            )
+
+    def dispatch(event_name):
+        with SessionLocal(restaurante_id=rid) as db:
+            row = db.query(IntegrationOutbox).filter_by(restaurante_id=rid, event_name=event_name).one()
+            assert dispatch_single_outbox_event(db, row)
+            assert dispatch_single_outbox_event(db, row)  # A settled command must not POST twice.
+
+    client, headers = TestClient(app), qa_ifood_env["headers"]
+    with httpx.Client(transport=httpx.MockTransport(transport)) as http:
+        api = IfoodAPI(http, IfoodApplicationCredentials("synthetic", "synthetic"))
+        monkeypatch.setattr("app.services.ifood_cancellation.application_api", lambda: api)
+
+        def cycle():
+            return run_ifood_pilot_cycle(
+                SessionLocal, config=IfoodPilotConfig(rid, mid, enabled=True), mapping=None,
+                api=api, worker_id="qa-caixa",
+            )
+
+        poll, results = cycle()
+        assert poll.inserted == 1 and not events
+        assert results[0].status == "needs_review"
+        assert effects() == (10, 0, 0, 0, 0, 0)
+        catalog = "/api/integracoes/canais/ifood/catalogo"
+        payload = {"merchant_id": str(mid), "entries": [{"external_path_key": external_item, "local_id": product}]}
+        # A wrong merchant in the same tenant cannot release this event.
+        wrong = {**payload, "merchant_id": str(uuid.uuid4())}
+        assert client.post(f"{catalog}/vinculos/aplicar", headers=headers, json=wrong).status_code == 422
+        assert cycle()[1] == []
+        assert client.post(f"{catalog}/vinculos/aplicar", headers=headers, json=payload).status_code == 200
+        poll, results = cycle()
+        assert poll.received == 0 and len(results) == 1 and calls == [str(order_id)]
+        if mixed:
+            assert results[0].status == "needs_review"
+            assert "split_or_mixed_payment_not_supported" in results[0].error
+            assert effects() == (10, 0, 0, 0, 0, 0)
+            return
+
+        assert results[0].created and effects() == (10, 1, 1, 1, 0, 0)
+        entry, = client.get("/comandas/delivery/pendentes", headers=headers).json()
+        assert entry["delivery_status"] == "pendente"
+        assert entry["online_payment_status"] == "approved" and entry["prepaid_platform_fee"] == 1
+        path = f"/comandas/{entry['id']}"
+        status_url = f"{path}/delivery/status?status_novo="
+        assert client.put(status_url + "aceito", headers=headers).status_code == 200
+        dispatch("koma.order.accepted")
+        assert calls.count("confirm") == 1
+        assert effects() == (9, 1, 1, 1, 0, 1)
+
+        if outcome == "cancelled":
+            assert client.put(status_url + "recusado", headers=headers).status_code == 409
+            cancel_url = f"{path}/ifood/cancelamento"
+            assert client.get(cancel_url, headers=headers).json()["reasons"][0]["code"] == "503"
+            assert client.post(cancel_url, headers=headers, json={"code": "503"}).status_code == 202
+            dispatch("koma.ifood.cancellation_requested")
+            assert calls.count("requestCancellation") == 1
+            assert client.get(cancel_url, headers=headers).json()["pending"]
+            assert effects() == (9, 1, 1, 1, 0, 1)
+            cancelled = {**placed, "id": str(uuid.uuid4()), "code": "CAN", "fullCode": "CANCELLED",
+                         "createdAt": "2026-12-08T14:01:00Z"}
+            events.append(cancelled)
+            assert cycle()[1][0].status == "completed"
+            events.append(cancelled)
+            with SessionLocal(restaurante_id=rid) as db:
+                assert db.get(Comanda, entry["id"]).delivery_status == "recusado"
+            assert effects() == (10, 1, 1, 1, 0, 1)
+        else:
+            assert client.put(status_url + "producao", headers=headers).status_code == 200
+            dispatch("koma.order.preparing")
+            assert client.put(status_url + "pronto", headers=headers).status_code == 200
+            dispatch("koma.order.ready")
+            sent = client.post(f"{path}/delivery/despachar", json={"motoboy_id": courier_id}, headers=headers)
+            assert sent.status_code == 200
+            dispatch("koma.order.dispatched")
+            assert calls[1:] == ["confirm", "startPreparation", "readyToPickup", "dispatch"]
+            assert client.put(f"{path}/fechar", headers=headers).status_code == 200
+            with SessionLocal(restaurante_id=rid) as db:
+                check = db.get(Comanda, entry["id"])
+                assert check.fechada and courier_payment(check)["amount_due"] == 0
+            assert effects() == (9, 1, 1, 1, 0, 1)
+
+        before = effects(), list(calls)
+        events.append(placed)
+        poll, results = cycle()
+        assert poll.duplicates == (2 if outcome == "cancelled" else 1) and not results
+        assert (effects(), calls) == before

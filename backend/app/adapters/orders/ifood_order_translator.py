@@ -115,6 +115,16 @@ class IfoodOrderTranslator:
                 "split_or_mixed_payment_not_supported: pagamento misto/dividido de marketplace ainda não tem representação no Caixa."
             )
 
+        # Never infer settlement from pending=0 when the method breakdown disagrees.
+        # A fully subsidized order can have no methods and a non-positive source total.
+        payments = order.payments
+        if (
+            payments.prepaid + payments.pending != max(Decimal("0"), order.total.order_amount)
+            or sum(m.value for m in payments.methods if m.type == "ONLINE") != payments.prepaid
+            or sum(m.value for m in payments.methods if m.type == "OFFLINE") != payments.pending
+        ):
+            raise OrderValidationError("ifood_payment_amount_mismatch")
+
         resolved = resolve_ifood_catalog(order, mapping, restaurant_id=restaurant_id)
 
         # Logística
