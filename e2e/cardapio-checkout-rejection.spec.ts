@@ -43,10 +43,10 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: /^Retirada/ }).click();
     await cart.locator('#btn-confirm-order').click();
-    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-    await cart.locator('#btn-confirm-order').click();
     await cart.locator('#input-guest-name').fill('Fixture local');
     await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#btn-confirm-order').click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.locator('#btn-confirm-order').click();
     const submit = page.locator('#btn-place-order-final');
     await submit.click();
@@ -83,7 +83,7 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
       expect(keys).toHaveLength(1);
       await cart.getByRole('button', { name: '1. Seu pedido', exact: true }).click();
       await cart.getByRole('button', { name: 'Aumentar Lanche local', exact: true }).click();
-      await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
+      await cart.getByRole('button', { name: '4. Como quer pagar?', exact: true }).click();
       await cart.locator('#btn-confirm-order').click();
       await submit.click();
       await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
@@ -141,14 +141,14 @@ test('revisão acessível e conflito de total preservam a sacola', async ({ page
   await next.click();
   await cart.getByRole('button', { name: /^Retirada/ }).click();
   await expect(cart.getByRole('button', { name: 'Descontos', exact: true })).toBeVisible();
-  await expect(next).toHaveAccessibleName('Continuar para pagamento');
+  await expect(next).toHaveAccessibleName('Continuar para contato');
+  await next.click();
+  await cart.locator('#input-guest-name').fill('Cliente sintético');
+  await cart.locator('#input-guest-phone').fill('85999999999');
   await next.click();
   const cash = cart.getByRole('button', { name: 'Dinheiro', exact: true });
   await expect(cash).toHaveAccessibleDescription('Na retirada');
   await cash.click();
-  await next.click();
-  await cart.locator('#input-guest-name').fill('Cliente sintético');
-  await cart.locator('#input-guest-phone').fill('85999999999');
   await next.click();
 
   const review = page.getByRole('dialog', { name: 'Confira seu pedido' });
@@ -166,7 +166,6 @@ test('revisão acessível e conflito de total preservam a sacola', async ({ page
 
   await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
   await cash.click();
-  await next.click();
   await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente sintético');
   await next.click();
   await submit.click();
@@ -214,10 +213,10 @@ test('reenvio de RT01 preserva revisão e chave mesmo após mudança no catálog
   await next.click();
   await cart.getByRole('button', { name: /^Retirada/ }).click();
   await next.click();
-  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await next.click();
   await cart.locator('#input-guest-name').fill('Cliente sintético');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await next.click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await next.click();
   const submit = page.locator('#btn-place-order-final');
   await submit.click();
@@ -284,10 +283,10 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
     await next.click();
     await cart.getByRole('button', { name: /^Retirada/ }).click();
     await next.click();
-    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-    await next.click();
     await cart.locator('#input-guest-name').fill('Cliente sintético');
     await cart.locator('#input-guest-phone').fill('85999999999');
+    await next.click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await next.click();
   };
   await reviewOriginal();
@@ -336,7 +335,7 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
   await page.getByRole('dialog', { name: 'Confira seu pedido' }).getByRole('button', { name: 'Editar', exact: true }).click();
   await cart.getByRole('button', { name: '1. Seu pedido', exact: true }).click();
   await cart.getByRole('button', { name: 'Aumentar Lanche local', exact: true }).click();
-  await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
+  await cart.getByRole('button', { name: '4. Como quer pagar?', exact: true }).click();
   await next.click();
   await submit.click();
 
@@ -347,7 +346,7 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
     await expect(page.getByText('O pedido anterior pode ter chegado.')).toHaveCount(0);
     await cart.getByRole('button', { name: '1. Seu pedido', exact: true }).click();
     await cart.getByRole('button', { name: 'Diminuir Lanche local', exact: true }).click();
-    await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
+    await cart.getByRole('button', { name: '4. Como quer pagar?', exact: true }).click();
     await next.click();
     await submit.click();
     await expect(page.locator('#checkout-card')).toContainText('Pedido #101');

@@ -71,10 +71,10 @@ test('combo e quentinha avulsa enviam composição separada no checkout', async 
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: /^Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await cart.locator('#btn-confirm-order').click();
   await cart.locator('#input-guest-name').fill('Fixture local');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.locator('#btn-confirm-order').click();
   await page.locator('#btn-place-order-final').click();
   await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');

@@ -169,10 +169,10 @@ test('cardapio visitante e autenticado: Quentinha G com preco_promocional 10,00 
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: /^Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await cart.locator('#btn-confirm-order').click();
   await cart.locator('#input-guest-name').fill('Visitante Sensível');
   await cart.locator('#input-guest-phone').fill('85988887777');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.locator('#btn-confirm-order').click();
 
   const checkout = page.locator('#checkout-card');
@@ -240,8 +240,8 @@ test('cardapio visitante e autenticado: Quentinha G com preco_promocional 10,00 
   await authCart.locator('#btn-confirm-order').click();
   await authCart.getByRole('button', { name: /^Retirada/ }).click();
   await authCart.locator('#btn-confirm-order').click();
-  await authCart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await authCart.locator('#btn-confirm-order').click();
+  await authCart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await authCart.locator('#btn-confirm-order').click();
 
   await expect(checkout).toContainText('10,00');

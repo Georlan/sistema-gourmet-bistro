@@ -109,11 +109,11 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     const cart = await openCartDrawer(page);
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
-    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
     // O restaurante muda o preço (R$ 28 -> R$ 35) e adiciona grupo obrigatório após o item entrar na sacola.

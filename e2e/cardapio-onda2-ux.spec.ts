@@ -213,10 +213,11 @@ test('Onda 2: erro inicial com nova tentativa, retorno fluido, edição na sacol
   }
   await cart.getByRole('button', { name: /Continuar para receber/i }).click();
   await cart.getByRole('button', { name: /Retirada/i }).click();
-  await cart.getByRole('button', { name: /Continuar para pagamento/i }).click();
   await cart.getByRole('button', { name: /Continuar para contato/i }).click();
   await cart.locator('#input-guest-phone').fill('85999887766');
   await cart.locator('#input-guest-name').fill('Maria Onda2');
+  await cart.getByRole('button', { name: /Continuar para pagamento/i }).click();
+  await cart.locator('#cart-payment-methods-content [id^=payment-option-]').first().click();
   await cart.locator('#btn-confirm-order').click();
 
   await expect(page.locator('#checkout-card')).toBeVisible();

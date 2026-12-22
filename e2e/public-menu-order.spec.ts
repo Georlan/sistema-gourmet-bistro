@@ -520,18 +520,12 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
 
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
   await page.getByRole('button', { name: /^Entrega\b/ }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const address = page.locator('#delivery-address-logradouro');
   await expect(address).toBeFocused();
   await expect(page.locator('#cart-checkout-error')).toHaveText('Informe o logradouro.');
   await fillDeliveryAddress(page);
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
-  await page.locator('#btn-confirm-order').click();
-  await expect(page.locator('#payment-option-pix')).toBeFocused();
-  await expect(page.locator('#cart-checkout-error')).toHaveText('Escolha uma forma de pagamento disponível para este restaurante.');
-
-  await page.locator('#payment-option-pix').click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const phone = page.locator('#input-guest-phone');
@@ -548,7 +542,13 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
   await expect(page.locator('#cart-checkout-error')).toHaveText('Informe seu nome para o restaurante identificar o pedido.');
 
   await name.fill('Cliente Teste');
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await page.locator('#btn-confirm-order').click();
+  await expect(page.locator('#payment-option-pix')).toBeFocused();
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Escolha uma forma de pagamento disponível para este restaurante.');
+
+  await page.locator('#payment-option-pix').click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const email = page.locator('#input-customer-email');
   await expect(email).toBeFocused();
@@ -1045,6 +1045,10 @@ test('avançar valida entrega e troco antes da revisão, preservando os dados', 
   await cart.locator('#delivery-address-numero').fill('12');
   await cart.locator('#delivery-address-bairro').fill('Centro');
   await advance.click();
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await cart.locator('#input-guest-name').fill('Cliente Teste');
+  await cart.getByPlaceholder('(00) 00000-0000').fill('85999999999');
+  await advance.click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
   await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.getByRole('button', { name: 'Sim', exact: true }).click();
@@ -1053,10 +1057,6 @@ test('avançar valida entrega e troco antes da revisão, preservando os dados', 
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
   await expect(cart.locator('#payment-change-for')).toBeFocused();
   await cart.locator('#payment-change-for').fill('100');
-  await advance.click();
-  await expect(cart.locator('#cart-identification-content')).toBeVisible();
-  await cart.locator('#input-guest-name').fill('Cliente Teste');
-  await cart.getByPlaceholder('(00) 00000-0000').fill('85999999999');
   await advance.click();
   await expect(page.getByRole('heading', { name: 'Confira seu pedido' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar revisão do pedido' }).click();
