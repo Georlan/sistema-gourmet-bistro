@@ -823,6 +823,11 @@ export default function CardapioCartDrawer({
 
     }
     if (sectionId === "cart-identification") {
+      if (accountRequired && (!user || !customerToken || user.emailVerified !== true)) {
+        reportValidationError("Entre ou crie sua conta e confirme o e-mail antes de revisar o pedido.", sectionId);
+        onAuthClick?.();
+        return false;
+      }
       if (normalizeBrazilianPhone(customerPhone).length < 10) {
         reportValidationError("Informe um celular válido com DDD.", "input-guest-phone");
         return false;
