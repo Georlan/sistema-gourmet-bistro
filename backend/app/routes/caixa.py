@@ -1913,6 +1913,14 @@ def atualizar_configuracoes(
     normalized_distance_config = None
     if effective_fee_mode == "bairro":
         try:
+            # Clientes sem suporte a cidade/UF não podem apagar silenciosamente
+            # vínculos de cobertura já gravados. Uma remoção explícita é permitida.
+            incoming = config_in.tabela_taxas_bairros
+            if (
+                incoming and any(isinstance(row, dict) and row.get("cidade") for row in (config.tabela_taxas_bairros or []))
+                and any(isinstance(row, dict) and "cidade" not in row and "uf" not in row for row in incoming)
+            ):
+                raise ValueError("Confira a cidade e a UF de cada bairro antes de salvar a entrega.")
             normalized_neighborhoods = normalize_neighborhood_fee_table(
                 config_in.tabela_taxas_bairros
                 if config_in.tabela_taxas_bairros is not None

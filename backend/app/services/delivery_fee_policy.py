@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from math import asin, cos, radians, sin, sqrt
 from typing import Sequence
@@ -52,6 +54,8 @@ def normalize_neighborhood_fee_table(raw: Sequence[object] | object) -> tuple[di
             raise ValueError(f"O bairro '{display_name}' está duplicado na tabela de entrega.")
         seen.add(key)
         normalized.append({**city, "bairro": display_name, "taxa": float(validate_delivery_fee(item.get("taxa")))})
+    if any(row.get("cidade") for row in normalized) and not all(row.get("cidade") for row in normalized):
+        raise ValueError("Informe cidade e UF em todos os bairros ou deixe todos sem cidade.")
     # Bairros são exceções opcionais; uma tabela vazia usa a taxa padrão.
     return tuple(normalized)
 
@@ -197,9 +201,6 @@ def resolve_distance_delivery_fee(
 
 def public_delivery_areas(restaurante_id: int, raw: object) -> list[dict]:
     """IDs estáveis por loja e local, independentes de preço e posição na lista."""
-    import hashlib
-    import json
-
     if not isinstance(raw, (list, tuple)):
         return []
     result = []
@@ -219,7 +220,17 @@ def resolve_neighborhood_area(
 ) -> dict | None:
     """Uma exceção ambígua ou obsoleta nunca autoriza cobrar a taxa padrão."""
     rows = public_delivery_areas(restaurante_id, normalize_neighborhood_fee_table(raw))
-    candidates = [row for row in rows if _normalized(row["bairro"]) == _normalized(neighborhood)]
+    # Em uma tabela com cidades explícitas, a taxa padrão cobre bairros sem
+    # exceção nas cidades atendidas. Nunca aprova uma cidade diferente.
+    if rows and rows[0].get("cidade") and not area_id:
+        issue = validate_public_delivery_area(
+            enabled=True, allowed_cities=rows, allowed_neighborhoods=[],
+            city=city, state=state, neighborhood=neighborhood,
+        )
+        if issue:
+            raise ValueError(issue)
+    target = _normalized(neighborhood)
+    candidates = [row for row in rows if _normalized(row["bairro"]) == target]
     if area_id:
         candidates = [row for row in candidates if row["area_id"] == area_id]
         if not candidates:
@@ -227,9 +238,8 @@ def resolve_neighborhood_area(
     if not candidates:
         return None
     matches = [
-        row for row in candidates if not row.get("cidade") or not validate_public_delivery_area(
-            enabled=True, allowed_cities=[row], allowed_neighborhoods=[row["bairro"]],
-            city=city, state=state, neighborhood=neighborhood,
+        row for row in candidates if not row.get("cidade") or (
+            _normalized(row["cidade"]) == _normalized(city) and row["uf"] == state.strip().upper()
         )
     ]
     if len(matches) != 1:
