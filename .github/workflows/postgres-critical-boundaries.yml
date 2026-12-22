@@ -215,6 +215,7 @@ jobs:
           SQL
           psql -h 127.0.0.1 -U postgres -d koma_pg_base <<'SQL'
           CREATE DATABASE koma_security TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_ifood_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_operator_browser_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_payments_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_saas_billing_test TEMPLATE koma_pg_migrated;
@@ -275,6 +276,23 @@ jobs:
           backend/tests/test_multistore_postgres.py
           backend/tests/test_whatsapp_central_postgres.py
           backend/tests/test_whatsapp_opaque_postgres.py
+
+      - name: Verify iFood onboarding with restricted application role
+        if: steps.pg_domains.outputs.security == 'true'
+        env:
+          PGPASSWORD: pg-ci-test-only-password
+          DATABASE_URL: postgresql://worker_test@127.0.0.1:5432/koma_ifood_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d koma_ifood_test -v ON_ERROR_STOP=1 \
+            -c "SELECT setval(pg_get_serial_sequence('public.restaurantes', 'id'), 820000)"
+          python -m pytest -q -ra -x backend/tests/test_ifood_onboarding_postgres.py | tee /tmp/koma-ifood-onboarding.log
+          if grep -Eq '[0-9]+ skipped' /tmp/koma-ifood-onboarding.log; then
+            echo "iFood onboarding PostgreSQL tests must run without skips."
+            exit 1
+          fi
+          test "$(psql -h 127.0.0.1 -U postgres -d koma_ifood_test -Atc 'SELECT count(*) FROM saas_billing_setups')" = 0
 
       - name: Verify trusted browser login on PostgreSQL
         if: steps.pg_domains.outputs.operator_browser == 'true'

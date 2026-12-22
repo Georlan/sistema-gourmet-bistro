@@ -533,6 +533,7 @@ app.add_middleware(
         "X-Restaurante-ID",
         "X-Request-ID",
         "X-Signup-Token",
+        "X-Resume-Token",
     ],
     expose_headers=["X-Request-ID", "X-Total-Count", "X-Page-Limit", "X-Page-Offset", "X-Has-More", "X-Products-Included"],
     max_age=7200,

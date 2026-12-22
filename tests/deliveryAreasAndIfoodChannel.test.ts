@@ -47,15 +47,17 @@ test('CashierIfoodChannelSettings separates bancada/piloto from released product
   const integrationsSource = readFileSync('src/components/caixa/settings/CashierIntegrationsSettings.tsx', 'utf8');
 
   assert.match(ifoodSource, /isProductionEffectivelyReleased/);
-  assert.match(ifoodSource, /iFood homologado em bancada \/ piloto — não é produção comercial/);
-  assert.match(ifoodSource, /Produção efetivamente liberada/);
+  assert.match(ifoodSource, /O ambiente de teste não recebe pedidos reais/);
+  assert.match(ifoodSource, /Vínculo autorizado em produção/);
   assert.match(ifoodSource, /Produção NÃO liberada/);
-  assert.match(ifoodSource, /Próxima ação útil/);
+  assert.match(ifoodSource, /IFOOD_ONBOARDING_NEXT_STEPS/);
   assert.match(ifoodSource, /Vínculos confirmados/);
   assert.match(ifoodSource, /Histórico e estado de sincronização/);
   assert.doesNotMatch(ifoodSource, /client_secret|clientSecret|accessToken|bg-koma-surface|backdrop-blur/);
 
   assert.match(integrationsSource, /Marketplaces e canais externos/);
-  assert.match(integrationsSource, /Conector ativo: iFood/);
+  assert.doesNotMatch(integrationsSource, /Conector ativo: iFood/);
+  assert.match(ifoodSource, /ifoodLogo/);
+  assert.match(ifoodSource, /bloqueadas até a homologação dos módulos Merchant e Catalog/);
   assert.doesNotMatch(integrationsSource, /Em breve|backdrop-blur|bg-white|bg-slate-/);
 });

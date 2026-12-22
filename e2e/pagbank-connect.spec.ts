@@ -55,8 +55,10 @@ test('PagBank informa preparação sem oferecer uma conexão falsa', async ({ pa
   } }));
   await page.goto('/?view=caixa&pagbank=cancelled');
   await expect(page.getByRole('heading', { name: 'PagBank', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Conexão em preparação' })).toBeDisabled();
-  await expect(page.getByText('A conexão estará disponível em breve.')).toBeVisible();
+  const card = page.getByRole('region', { name: 'PagBank', exact: true });
+  await expect(card.getByText('Indisponível', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: /Conectar PagBank|Reconectar/ })).toHaveCount(0);
+  await expect(card.getByText(/precisa configurar este banco/)).toBeVisible();
 });
 
 test('PagBank em sandbox comunica teste e rejeita redirecionamento estranho', async ({ page }) => {

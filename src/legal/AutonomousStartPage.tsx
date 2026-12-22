@@ -13,7 +13,9 @@ import {
   Store,
   User,
 } from 'lucide-react';
-import { KOMA_WORDMARK_ON_DARK_SRC } from '../brand/komaBrand';
+import { handleTabNavigation } from '../components/shared/handleTabNavigation';
+import { readKomaTheme } from '../config/theme';
+import { KOMA_WORDMARK_ON_DARK_SRC, KOMA_WORDMARK_ON_LIGHT_SRC } from '../brand/komaBrand';
 import { API_BASE_URL } from '../config/api';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanId } from '../config/subscriptionPlans';
 import {
@@ -24,10 +26,22 @@ import {
 } from '../domain/expressOnboardingParser';
 import { KOMA_OPERATIONAL_APP_URL, resolveKomaHost } from '../domain/komaHost';
 import { getOperatorSession, saveOperatorSession } from '../utils/authSession';
+import { readIfoodResumeToken } from '../domain/ifoodOnboarding';
+import { IfoodStartPath } from './IfoodStartPath';
 import './legal.css';
-import './planSubscriptionFlow.css';
+
 
 type StartMode = 'guided' | 'express';
+type StartPath = 'zero' | 'ifood';
+
+function readInitialPath(): StartPath {
+  if (typeof window === 'undefined') return 'zero';
+  const raw = new URLSearchParams(window.location.search).get('caminho')?.toLowerCase();
+  if (raw === 'ifood') return 'ifood';
+  if (raw === 'zero') return 'zero';
+  // Retomada automática: quem já solicitou conexão volta direto ao status.
+  return readIfoodResumeToken() ? 'ifood' : 'zero';
+}
 
 if (typeof window !== 'undefined' && resolveKomaHost().surface === 'landing') {
   const destination = new URL(KOMA_OPERATIONAL_APP_URL);
@@ -86,6 +100,10 @@ function generateIdempotencyKey(): string {
 }
 
 export function AutonomousStartPage() {
+  const [theme] = useState(() => {
+    try { return readKomaTheme(); } catch { return 'dark'; }
+  });
+  const [path, setPath] = useState<StartPath>(readInitialPath);
   const [mode, setMode] = useState<StartMode>('guided');
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>(readInitialPlan);
   const [segmentChoice, setSegmentChoice] = useState<string>('pizzaria');
@@ -233,42 +251,57 @@ export function AutonomousStartPage() {
   };
 
   return (
-    <div className="koma-sub-wrapper">
-      <header className="koma-sub-header">
-        <a href="/" className="koma-sub-brand" aria-label="Voltar para o KÔMA">
-          <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
-        </a>
-        <nav className="koma-sub-nav" aria-label="Navegação inicial">
-          <a href={`/contratar/${selectedPlan}`}>Já quero contratar</a>
-          <span className="koma-sub-secure">
-            <ShieldCheck size={14} /> Preparação sem compromisso
+    <div data-koma-theme={theme} className="min-h-dvh bg-koma-page font-sans text-koma-foreground [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)]">
+      <header className="border-b border-koma-border bg-koma-shell">
+        <div className="mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:min-h-16">
+          <a href="/" aria-label="Voltar para o KÔMA" className="flex min-h-11 items-center">
+            <img width="100" src={theme === 'light' ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
+          </a>
+          <span className="flex items-center gap-1.5 text-sm font-medium text-koma-secondary">
+            <ShieldCheck size={16} aria-hidden="true" /> Sem cobrança
           </span>
-        </nav>
+        </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:py-12">
-        <div className="mb-6">
-          <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0bd6ad]">
-            CADASTRO AUTÔNOMO · SEM BUROCRACIA
-          </span>
-          <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-white" style={{ fontFamily: 'var(--koma-font-display, "Space Grotesk", sans-serif)' }}>
-            Prepare seu restaurante em menos de 1 minuto.
+      <main className="mx-auto grid w-full max-w-5xl items-start gap-4 px-4 py-5 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-10 lg:py-10">
+        <div>
+          <h1 className="font-display text-2xl font-bold leading-tight sm:text-3xl">
+            {path === 'ifood' ? 'Solicite a conexão com o iFood' : 'Prepare seu restaurante'}
           </h1>
-          <p className="mt-2 text-sm text-[#9aa7a1]">
-            Monte suas categorias, horários e cardápio direto no celular antes de qualquer contratação. Os 7 dias grátis só começam depois que tudo estiver pronto.
+          <p className="mt-2 text-sm leading-relaxed text-koma-secondary">
+            {path === 'ifood'
+              ? 'Faça o pré-cadastro sem escolher plano. A loja só será criada após a aprovação no Portal do Parceiro e a conferência da unidade.'
+              : 'Crie a loja e configure o cardápio. Você pode vincular o iFood depois em Configurações › Integrações.'}
           </p>
+          <div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-1" role="tablist" aria-label="Caminho de entrada" onKeyDown={handleTabNavigation}>
+            {(['zero', 'ifood'] as const).map((entry) => (
+              <button key={entry} type="button" role="tab" aria-selected={path === entry}
+                id={`start-tab-${entry}`} aria-controls="start-panel" tabIndex={path === entry ? 0 : -1}
+                disabled={isSubmitting}
+                onClick={() => { setPath(entry); setError(null); }}
+                className="flex min-h-12 items-center justify-center gap-1 rounded-xl border border-koma-border bg-koma-panel px-2 py-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised aria-selected:border-[var(--koma-accent-border)] aria-selected:bg-[var(--koma-accent-soft)] aria-selected:text-[var(--koma-accent-text)] lg:justify-between lg:px-4">
+                {entry === 'zero' ? 'Começando do zero' : 'Já vendo no iFood'}
+                {path === entry && <Check size={18} aria-hidden="true" className="hidden lg:block" />}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#0b0f0d] p-1.5" role="tablist" aria-label="Modo de criação">
+        <div id="start-panel" className="min-w-0" role="tabpanel" aria-labelledby={`start-tab-${path}`}>
+        {path === 'ifood' ? (
+          <IfoodStartPath />
+        ) : (
+        <>
+        <div className="mb-3 grid grid-cols-2 gap-2 rounded-xl border border-koma-border bg-koma-panel p-1.5" role="tablist" aria-label="Modo de criação" onKeyDown={handleTabNavigation}>
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'guided'}
+            aria-selected={mode === 'guided'} tabIndex={mode === 'guided' ? 0 : -1}
             onClick={() => { setMode('guided'); setError(null); }}
-            className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-2 min-h-11 rounded-lg px-3 py-2.5 text-xs font-bold transition ${
               mode === 'guided'
-                ? 'bg-[#0bd6ad] text-[#041410]'
-                : 'text-[#9aa7a1] hover:text-white'
+                ? 'bg-[var(--koma-action-bg)] text-[var(--koma-action-text)]'
+                : 'text-koma-secondary hover:text-koma-foreground'
             }`}
           >
             <Sparkles size={15} /> Cadastro rápido
@@ -276,21 +309,21 @@ export function AutonomousStartPage() {
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'express'}
+            aria-selected={mode === 'express'} tabIndex={mode === 'express' ? 0 : -1}
             onClick={() => { setMode('express'); setError(null); }}
-            className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-2 min-h-11 rounded-lg px-3 py-2.5 text-xs font-bold transition ${
               mode === 'express'
-                ? 'bg-[#0bd6ad] text-[#041410]'
-                : 'text-[#9aa7a1] hover:text-white'
+                ? 'bg-[var(--koma-action-bg)] text-[var(--koma-action-text)]'
+                : 'text-koma-secondary hover:text-koma-foreground'
             }`}
           >
-            <ClipboardPaste size={15} /> Colar texto (Expresso)
+            <ClipboardPaste size={15} /> Colar texto
           </button>
         </div>
 
-        <form onSubmit={submitStart} className="space-y-5 rounded-2xl border border-white/10 bg-[#0b0f0d] p-5 sm:p-7">
+        <form onSubmit={submitStart} className="space-y-5 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-6">
           {error && (
-            <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
+            <div role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg px-4 py-3 text-xs text-koma-danger-text">
               {error}
             </div>
           )}
@@ -298,7 +331,7 @@ export function AutonomousStartPage() {
           {mode === 'guided' ? (
             <>
               <div>
-                <span className="mb-2 block text-xs font-semibold text-[#9aa7a1]">Segmento do negócio</span>
+                <span className="mb-2 block text-xs font-semibold text-koma-secondary">Segmento do negócio</span>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {SEGMENT_CHOICES.map((seg) => {
                     const active = seg.id === segmentChoice;
@@ -306,15 +339,16 @@ export function AutonomousStartPage() {
                       <button
                         key={seg.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setSegmentChoice(seg.id)}
-                        className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+                        className={`flex min-h-11 items-center justify-between rounded-xl border px-2 py-2.5 text-left text-xs font-semibold transition ${
                           active
-                            ? 'border-[#0bd6ad] bg-[#0bd6ad]/10 text-white'
-                            : 'border-white/10 bg-[#070908] text-[#9aa7a1] hover:border-white/25'
+                            ? 'border-[var(--koma-focus-ring)] bg-[var(--koma-accent-soft)] text-koma-foreground'
+                            : 'border-koma-border bg-koma-input text-koma-secondary hover:border-koma-border-strong'
                         }`}
                       >
                         <span>{seg.label}</span>
-                        {active && <Check size={14} className="text-[#0bd6ad]" />}
+                        {active && <Check size={14} className="text-[var(--koma-accent-text)]" />}
                       </button>
                     );
                   })}
@@ -323,7 +357,7 @@ export function AutonomousStartPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <Store size={14} /> Nome do restaurante
                   </span>
                   <input
@@ -333,12 +367,12 @@ export function AutonomousStartPage() {
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     placeholder="Ex: Pizzaria Don Romano"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <User size={14} /> Seu nome
                   </span>
                   <input
@@ -348,12 +382,12 @@ export function AutonomousStartPage() {
                     value={adminName}
                     onChange={(event) => setAdminName(event.target.value)}
                     placeholder="Responsável pela loja"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <Mail size={14} /> E-mail de acesso
                   </span>
                   <input
@@ -363,12 +397,12 @@ export function AutonomousStartPage() {
                     value={adminEmail}
                     onChange={(event) => setAdminEmail(event.target.value)}
                     placeholder="voce@seurestaurante.com.br"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <Lock size={14} /> Crie sua senha (mín. 8 caracteres)
                   </span>
                   <input
@@ -380,14 +414,14 @@ export function AutonomousStartPage() {
                     value={adminPassword}
                     onChange={(event) => setAdminPassword(event.target.value)}
                     placeholder="Para entrar direto no painel"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <Phone size={14} /> WhatsApp (opcional)
                   </span>
                   <input
@@ -396,18 +430,18 @@ export function AutonomousStartPage() {
                     value={phone}
                     onChange={(event) => setPhone(event.target.value)}
                     placeholder="(85) 99999-0000"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                  <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                     <Layers size={14} /> Plano desejado para preparação
                   </span>
                   <select
                     value={selectedPlan}
                     onChange={(event) => setSelectedPlan(event.target.value as SubscriptionPlanId)}
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3.5 py-2.5 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3.5 py-2.5 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   >
                     {SUBSCRIPTION_PLANS.map((plan) => (
                       <option key={plan.id} value={plan.id}>
@@ -418,32 +452,32 @@ export function AutonomousStartPage() {
                 </label>
               </div>
 
-              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-[#070908] p-3 text-xs text-[#9aa7a1]">
+              <label className="flex items-start gap-2.5 rounded-xl border border-koma-border bg-koma-input p-3 text-xs text-koma-secondary">
                 <input
                   type="checkbox"
                   checked={applyPreset}
                   onChange={(event) => setApplyPreset(event.target.checked)}
-                  className="mt-0.5 rounded border-white/20"
+                  className="mt-0.5 rounded border-koma-border-strong"
                 />
                 <span>
-                  Criar automaticamente as categorias iniciais sugeridas para <strong className="text-white">{activeSegment.label}</strong> (você pode editar ou excluir depois).
+                  Criar automaticamente as categorias iniciais sugeridas para <strong className="text-koma-foreground">{activeSegment.label}</strong> (você pode editar ou excluir depois).
                 </span>
               </label>
 
-              <div className="rounded-xl border border-white/10 bg-[#070908] p-3.5">
+              <div className="rounded-xl border border-koma-border bg-koma-input p-3.5">
                 <button
                   type="button"
                   onClick={() => setShowOptionalSetup((prev) => !prev)}
-                  className="flex w-full items-center justify-between text-left text-xs font-bold text-[#0bd6ad]"
+                  className="flex w-full items-center justify-between text-left text-xs font-bold text-[var(--koma-accent-text)]"
                 >
                   <span>{showOptionalSetup ? 'Ocultar configuração adiantada' : 'Já tem horários, atendimento ou lista de itens? Adiantar agora (opcional)'}</span>
                   <span>{showOptionalSetup ? '−' : '+'}</span>
                 </button>
 
                 {showOptionalSetup && (
-                  <div className="mt-4 space-y-4 border-t border-white/10 pt-4 text-xs">
+                  <div className="mt-4 space-y-4 border-t border-koma-border pt-4 text-xs">
                     <div>
-                      <span className="mb-2 block font-semibold text-[#9aa7a1]">Modalidades de atendimento</span>
+                      <span className="mb-2 block font-semibold text-koma-secondary">Modalidades de atendimento</span>
                       <div className="flex flex-wrap gap-2">
                         {ORDER_TYPE_OPTIONS.map((option) => {
                           const selected = orderTypes.includes(option.id);
@@ -454,8 +488,8 @@ export function AutonomousStartPage() {
                               onClick={() => toggleOrderType(option.id)}
                               className={`rounded-lg border px-3 py-1.5 font-semibold ${
                                 selected
-                                  ? 'border-[#0bd6ad] bg-[#0bd6ad]/15 text-white'
-                                  : 'border-white/10 bg-[#0b0f0d] text-[#9aa7a1]'
+                                  ? 'border-[var(--koma-focus-ring)] bg-[#0bd6ad]/15 text-koma-foreground'
+                                  : 'border-koma-border bg-koma-panel text-koma-secondary'
                               }`}
                             >
                               {option.label}
@@ -466,19 +500,19 @@ export function AutonomousStartPage() {
                     </div>
 
                     <label className="block">
-                      <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#9aa7a1]">
+                      <span className="mb-1.5 flex items-center gap-1.5 font-semibold text-koma-secondary">
                         <Clock size={14} /> Horário de funcionamento
                       </span>
                       <input
                         value={hoursText}
                         onChange={(event) => setHoursText(event.target.value)}
                         placeholder="Ex: 18h às 23h"
-                        className="w-full rounded-xl border border-white/12 bg-[#0b0f0d] px-3.5 py-2 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                        className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-panel px-3.5 py-2 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                       />
                     </label>
 
                     <label className="block">
-                      <span className="mb-1.5 block font-semibold text-[#9aa7a1]">
+                      <span className="mb-1.5 block font-semibold text-koma-secondary">
                         Colar itens iniciais do cardápio (um por linha, com preço)
                       </span>
                       <textarea
@@ -486,7 +520,7 @@ export function AutonomousStartPage() {
                         value={menuText}
                         onChange={(event) => setMenuText(event.target.value)}
                         placeholder={'Pizzas Tradicionais:\nCalabresa - R$ 49,90\nMarguerita - R$ 47,90'}
-                        className="w-full rounded-xl border border-white/12 bg-[#0b0f0d] p-3 font-mono text-xs text-white focus:border-[#0bd6ad] focus:outline-none"
+                        className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-panel p-3 font-mono text-xs text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                       />
                     </label>
                   </div>
@@ -496,13 +530,13 @@ export function AutonomousStartPage() {
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#9aa7a1]">
+                <span className="text-xs font-semibold text-koma-secondary">
                   Cole dados do restaurante e itens de cardápio
                 </span>
                 <button
                   type="button"
                   onClick={() => { setExpressText(EXPRESS_PLACEHOLDER); setExpressAnalyzed(true); }}
-                  className="rounded-lg border border-white/15 bg-[#070908] px-2.5 py-1 text-[11px] font-semibold text-[#0bd6ad] hover:border-[#0bd6ad]"
+                  className="rounded-lg border border-koma-border bg-koma-input px-2.5 py-1 text-[11px] font-semibold text-[var(--koma-accent-text)] hover:border-[var(--koma-focus-ring)]"
                 >
                   Inserir exemplo preenchido
                 </button>
@@ -514,47 +548,47 @@ export function AutonomousStartPage() {
                 onChange={(event) => setExpressText(event.target.value)}
                 placeholder={EXPRESS_PLACEHOLDER}
                 aria-label="Texto estruturado do restaurante"
-                className="w-full rounded-xl border border-white/12 bg-[#070908] p-3.5 font-mono text-xs leading-relaxed text-white focus:border-[#0bd6ad] focus:outline-none"
+                className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input p-3.5 font-mono text-xs leading-relaxed text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
               />
 
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={handleAnalyzeExpress}
-                  className="rounded-xl border border-[#0bd6ad]/50 bg-[#0bd6ad]/10 px-4 py-2 text-xs font-bold text-[#0bd6ad] hover:bg-[#0bd6ad]/20"
+                  className="rounded-xl border border-[var(--koma-accent-border)] bg-[var(--koma-accent-soft)] px-4 py-2 text-xs font-bold text-[var(--koma-accent-text)] hover:bg-koma-raised"
                 >
                   Analisar texto antes de criar
                 </button>
-                <span className="text-[11px] text-[#9aa7a1]">
+                <span className="text-[11px] text-koma-secondary">
                   Campos ausentes são apontados sem invenção.
                 </span>
               </div>
 
               {(expressAnalyzed || expressText.trim().length > 0) && (
-                <div className="rounded-xl border border-white/10 bg-[#070908] p-4 text-xs space-y-2">
+                <div className="rounded-xl border border-koma-border bg-koma-input p-4 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <strong className="text-white">
+                    <strong className="text-koma-foreground">
                       Prévia interpretada: {parsedExpress.fields.name || 'Nome não identificado'}
                     </strong>
-                    <span className="font-mono text-[11px] text-[#0bd6ad]">
+                    <span className="font-mono text-[11px] text-[var(--koma-accent-text)]">
                       {parsedExpress.fields.operationProfile} · {parsedExpress.menuItems.length} item(ns)
                     </span>
                   </div>
                   {parsedExpress.fields.orderTypes.length > 0 && (
-                    <p className="text-[#9aa7a1]">
-                      Atendimento: <span className="text-white">{parsedExpress.fields.orderTypes.join(', ')}</span>
+                    <p className="text-koma-secondary">
+                      Atendimento: <span className="text-koma-foreground">{parsedExpress.fields.orderTypes.join(', ')}</span>
                     </p>
                   )}
                   {parsedExpress.fields.operatingHours.length > 0 && (
-                    <p className="text-[#9aa7a1]">
+                    <p className="text-koma-secondary">
                       Horário:{' '}
-                      <span className="text-white">
+                      <span className="text-koma-foreground">
                         {parsedExpress.fields.operatingHours.map((row) => `${row.days}: ${row.hours}`).join(' · ')}
                       </span>
                     </p>
                   )}
                   {parsedExpress.missingRequiredFields.length > 0 && (
-                    <p className="text-amber-300">
+                    <p className="text-koma-warning-text">
                       Faltam para criar a conta: {parsedExpress.missingRequiredFields.join(', ')} (preencha abaixo ou no texto).
                     </p>
                   )}
@@ -563,26 +597,26 @@ export function AutonomousStartPage() {
 
               <div className="grid gap-3 sm:grid-cols-3 text-xs">
                 <label className="block">
-                  <span className="mb-1 block font-semibold text-[#9aa7a1]">Responsável</span>
+                  <span className="mb-1 block font-semibold text-koma-secondary">Responsável</span>
                   <input
                     value={adminName || parsedExpress.fields.adminName}
                     onChange={(event) => setAdminName(event.target.value)}
                     placeholder="Nome do responsável"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3 py-2 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3 py-2 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block font-semibold text-[#9aa7a1]">E-mail</span>
+                  <span className="mb-1 block font-semibold text-koma-secondary">E-mail</span>
                   <input
                     type="email"
                     value={adminEmail || parsedExpress.fields.adminEmail}
                     onChange={(event) => setAdminEmail(event.target.value)}
                     placeholder="admin@restaurante.com"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3 py-2 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3 py-2 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block font-semibold text-[#9aa7a1]">Senha (mín. 8)</span>
+                  <span className="mb-1 block font-semibold text-koma-secondary">Senha (mín. 8)</span>
                   <input
                     required
                     type="password"
@@ -592,7 +626,7 @@ export function AutonomousStartPage() {
                     value={expressPassword}
                     onChange={(event) => setExpressPassword(event.target.value)}
                     placeholder="Senha de acesso"
-                    className="w-full rounded-xl border border-white/12 bg-[#070908] px-3 py-2 text-sm text-white focus:border-[#0bd6ad] focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input px-3 py-2 text-base text-koma-foreground focus:border-[var(--koma-focus-ring)] focus:outline-none"
                   />
                 </label>
               </div>
@@ -602,12 +636,15 @@ export function AutonomousStartPage() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0bd6ad] px-5 py-3.5 text-sm font-bold text-[#041410] transition hover:bg-[#17e8bd] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0bd6ad] px-5 py-3.5 text-sm font-bold text-[#041410] transition hover:bg-[var(--koma-action-hover)] disabled:opacity-60"
           >
             {isSubmitting ? 'Preparando restaurante...' : 'Criar restaurante em preparação'}
             <ArrowRight size={18} />
           </button>
         </form>
+        </>
+        )}
+        </div>
       </main>
     </div>
   );

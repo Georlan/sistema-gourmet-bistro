@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     IfoodInboxEvent,
+    IfoodOnboardingRequest,
+    Restaurante,
     MarketplaceMerchantBinding,
     MarketplacePaymentMapping,
 )
@@ -162,6 +164,39 @@ def _serialize_mapping(row: MarketplacePaymentMapping) -> dict[str, Any]:
     }
 
 
+def _channel_bindings(db: Session, restaurant_id: int, *, lock: bool = False):
+    """O contrato legado representa um canal por vez, nunca a unidade mais recente."""
+    query = db.query(MarketplaceMerchantBinding).filter(
+        MarketplaceMerchantBinding.restaurante_id == restaurant_id,
+        MarketplaceMerchantBinding.provider == "ifood",
+        MarketplaceMerchantBinding.active.is_(True)
+        | (MarketplaceMerchantBinding.authorization_status != "not_connected"),
+    )
+    if lock:
+        query = query.with_for_update()
+    return query.order_by(MarketplaceMerchantBinding.active.desc()).limit(2).all()
+
+
+def _editable_connection(db: Session, restaurant_id: int):
+    # Mesma ordem de locks do cadastro. Um cliente antigo não pode reassociar
+    # uma autorização nem desconectar em lote canais de unidades distintas.
+    db.get(Restaurante, restaurant_id, with_for_update=True)
+    pending = db.query(IfoodOnboardingRequest.id).filter(
+        IfoodOnboardingRequest.restaurante_id == restaurant_id,
+        IfoodOnboardingRequest.status.in_(("received", "awaiting_store_approval", "verifying", "conflict")),
+        (IfoodOnboardingRequest.expires_at.is_(None) | (IfoodOnboardingRequest.expires_at > _utc_now())),
+    ).with_for_update().first()
+    if pending:
+        raise ValueError("Confira a solicitação em andamento antes de alterar a conexão.")
+    rows = _channel_bindings(db, restaurant_id, lock=True)
+    if len(rows) > 1:
+        raise ValueError("Há mais de uma unidade. Confira os vínculos com o suporte.")
+    current = rows[0] if rows else None
+    if current and not current.active and current.authorization_status == "authorized":
+        raise ValueError("Esta unidade já foi verificada. Fale com o suporte para alterar o vínculo.")
+    return current
+
+
 def get_ifood_channel_settings(
     db: Session,
     *,
@@ -169,15 +204,8 @@ def get_ifood_channel_settings(
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
     now_utc = _utc_now(now)
-    binding = (
-        db.query(MarketplaceMerchantBinding)
-        .filter(
-            MarketplaceMerchantBinding.restaurante_id == restaurant_id,
-            MarketplaceMerchantBinding.provider == "ifood",
-        )
-        .order_by(MarketplaceMerchantBinding.active.desc(), MarketplaceMerchantBinding.updated_at.desc())
-        .first()
-    )
+    rows = _channel_bindings(db, restaurant_id)
+    binding = rows[0] if len(rows) == 1 else None
 
     latest_inbox_at = None if not binding or not binding.active else (
         db.query(IfoodInboxEvent.received_at)
@@ -192,6 +220,9 @@ def get_ifood_channel_settings(
         last_event_at=effective_last_event,
         now=now_utc,
     )
+    if len(rows) > 1:
+        conn_state, activity_state = "acao_necessaria", "error"
+        sync_error = "Há mais de uma unidade. Confira os vínculos com o suporte."
     modules = _normalize_modules(binding.authorized_modules if binding and binding.active else None)
 
     mappings = ensure_default_payment_mappings(db, restaurant_id, provider="ifood")
@@ -247,13 +278,7 @@ def save_ifood_connection_request(
         raise ValueError("Tenant protegido não é elegível para ambiente de produção iFood.")
 
     # Never move a verified binding, grant presence or change its authorization here.
-    current = (
-        db.query(MarketplaceMerchantBinding)
-        .filter_by(restaurante_id=restaurant_id, provider="ifood")
-        .order_by(MarketplaceMerchantBinding.active.desc(), MarketplaceMerchantBinding.updated_at.desc())
-        .with_for_update()
-        .first()
-    )
+    current = _editable_connection(db, restaurant_id)
     now = _utc_now()
     name = (merchant_name or "").strip() or None
     if current and current.active:
@@ -284,22 +309,14 @@ def save_ifood_connection_request(
 
 
 def disconnect_ifood_channel(db: Session, *, restaurant_id: int) -> bool:
-    rows = (
-        db.query(MarketplaceMerchantBinding)
-        .filter(
-            MarketplaceMerchantBinding.restaurante_id == restaurant_id,
-            MarketplaceMerchantBinding.provider == "ifood",
-            (MarketplaceMerchantBinding.active.is_(True) | (MarketplaceMerchantBinding.authorization_status == "pending")),
-        )
-        .all()
-    )
-    now = _utc_now()
-    for row in rows:
-        row.active = False
-        row.authorization_status = "not_connected"
-        row.updated_at = now
+    row = _editable_connection(db, restaurant_id)
+    if not row or not (row.active or row.authorization_status == "pending"):
+        return False
+    row.active = False
+    row.authorization_status = "not_connected"
+    row.updated_at = _utc_now()
     db.flush()
-    return len(rows) > 0
+    return True
 
 
 def upsert_ifood_payment_mapping(
