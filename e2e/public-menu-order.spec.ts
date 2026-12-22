@@ -528,19 +528,26 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
   await fillDeliveryAddress(page);
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
+  await expect(page.locator('#payment-option-pix')).toBeFocused();
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Escolha uma forma de pagamento disponível para este restaurante.');
+
+  await page.locator('#payment-option-pix').click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.locator('#btn-confirm-order').click();
+  const phone = page.locator('#input-guest-phone');
+  await expect(phone).toBeFocused();
+  await expect(phone).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe um celular válido com DDD.');
+
+  await phone.fill('85999999999');
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.locator('#btn-confirm-order').click();
   const name = page.locator('#input-guest-name');
   await expect(name).toBeFocused();
   await expect(name).toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('#cart-checkout-error')).toHaveText('Informe seu nome para o restaurante identificar o pedido.');
 
   await name.fill('Cliente Teste');
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
-  await page.locator('#btn-confirm-order').click();
-  const phone = page.locator('#input-guest-phone');
-  await expect(phone).toBeFocused();
-  await expect(phone).toHaveAttribute('aria-invalid', 'true');
-
-  await phone.fill('85999999999');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const email = page.locator('#input-customer-email');
@@ -627,6 +634,8 @@ test('visitante consegue revisar delivery com endereço sem OTP', async ({ page 
   await deliveryButton.click();
   await expect(deliveryButton).toHaveAttribute('aria-pressed', 'true');
   await fillDeliveryAddress(page);
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
@@ -670,6 +679,8 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   await expect(page.locator('#delivery-address-logradouro')).toHaveValue('Avenida Beira Mar');
   await expect(page.locator('#delivery-address-bairro')).toHaveValue('Meireles');
   await page.locator('#delivery-address-numero').fill('1001');
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();

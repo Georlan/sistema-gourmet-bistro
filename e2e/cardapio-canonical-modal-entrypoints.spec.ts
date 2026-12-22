@@ -226,6 +226,7 @@ test('editar montagem preserva quantidade e contato; cancelar não altera a saco
   await cart.getByRole('button', { name: /Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-identification-content')).toBeVisible();
   await cart.getByRole('button', { name: 'Itens', exact: true }).click();

@@ -32,6 +32,7 @@ async function openContact(page: Page, id = 2, useSlug = false) {
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: /Retirada/i }).first().click();
   await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#input-guest-phone')).toBeVisible();
   return cart;
