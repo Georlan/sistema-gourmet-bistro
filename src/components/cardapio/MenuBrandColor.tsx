@@ -62,12 +62,13 @@ export function MenuBrandColor({ value, onChange }: { value: string; onChange: (
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Famílias de cores" className={styles.brandFamilies}>
           {families.map(item => (
-            <button key={item.name} type="button" title={item.name} aria-label={item.name}
+            <button key={item.name} type="button"
               aria-controls={id+'-options'} aria-expanded={expanded && family === item}
               onClick={() => { setFamily(item); setExpanded(true); }}
               className={styles.brandFamilyChoice}>
               <span aria-hidden="true" className={styles.familySample}
                 style={{ backgroundColor: item.swatch }} />
+              <span>{item.name}</span>
             </button>
           ))}
         </div>
