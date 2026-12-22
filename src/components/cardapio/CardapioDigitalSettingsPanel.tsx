@@ -30,6 +30,8 @@ import {
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
 import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
 
+const AppearanceMobilePreview = React.lazy(() => import('./AppearanceMobilePreview'));
+
 interface CardapioDigitalSettingsPanelProps {
   headerHost?: HTMLElement | null;
   apiBaseUrl: string;
@@ -37,6 +39,7 @@ interface CardapioDigitalSettingsPanelProps {
   publicMenuUrl: string | null;
   publicMenuUrlPending?: boolean;
   activeSection: CardapioDigitalSettingsSection;
+  visible?: boolean;
   onSectionChange: (section: CardapioDigitalSettingsSection) => void;
   onSetupComplete?: () => Promise<void>;
   onSetupDirtyChange?: (dirty: boolean) => void;
@@ -243,6 +246,7 @@ export function CardapioDigitalSettingsPanel({
   publicMenuUrl,
   publicMenuUrlPending = false,
   activeSection,
+  visible = true,
   headerHost,
   onSectionChange,
   onSetupComplete,
@@ -345,6 +349,11 @@ export function CardapioDigitalSettingsPanel({
       window.removeEventListener('resize', alignPreview);
     };
   }, [previewOpen]);
+
+  useEffect(() => {
+    if (!visible && previewDialog.current?.open) previewDialog.current.close();
+    if (!visible) setPreviewOpen(false);
+  }, [visible]);
 
   useEffect(() => { onSetupSavingChange?.(isSaving); }, [isSaving, onSetupSavingChange]);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -655,14 +664,45 @@ export function CardapioDigitalSettingsPanel({
           aria-label="Conteúdo da prévia"
           className={styles.previewContent}
         >
-          {previewOpen && <PhonePreview config={config} inDialog />}
+          {previewOpen && visible && (
+            config.id ? (
+              <React.Suspense
+                fallback={
+                  <p className={styles.livePreviewStatus} role="status">
+                    Carregando prévia…
+                  </p>
+                }
+              >
+                <AppearanceMobilePreview
+                  key={config.id}
+                  apiBaseUrl={apiBaseUrl}
+                  restaurantId={config.id}
+                  draft={{
+                    nome: config.nome,
+                    subtitulo: config.subtitulo,
+                    sobre_nos: config.sobre_nos,
+                    endereco: config.endereco,
+                    google_maps_url: config.google_maps_url,
+                    status_override: config.status_override,
+                    logo_url: config.logo_url,
+                    banner_url: config.banner_url,
+                    cor_primaria: config.cor_primaria,
+                    socials: config.socials,
+                  }}
+                  fallback={<PhonePreview config={config} inDialog />}
+                />
+              </React.Suspense>
+            ) : (
+              <PhonePreview config={config} inDialog />
+            )
+          )}
         </div>
       </div>
     </dialog>
   );
 
   return (
-    <div ref={editor} className="online-menu-editor space-y-4 text-left animate-fade-in" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
+    <div ref={editor} className="online-menu-editor space-y-4 text-left" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
       {!onSetupComplete && (headerHost && !setupMode ? createPortal(<>{header}{preview}</>, headerHost) : header)}
 
       {loadError && (
@@ -798,6 +838,7 @@ export function CardapioDigitalSettingsPanel({
                 <CardapioAssetUploader
                   type="logo"
                   label="Logotipo do restaurante"
+                  compactOnMobile
                   currentUrl={config.logo_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
@@ -809,6 +850,7 @@ export function CardapioDigitalSettingsPanel({
                 <CardapioAssetUploader
                   type="banner"
                   label="Banner / capa"
+                  compactOnMobile
                   currentUrl={config.banner_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}

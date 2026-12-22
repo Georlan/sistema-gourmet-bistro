@@ -236,6 +236,7 @@ export function getRestaurantAssetUrl(urlOrPath: string | null | undefined, isLo
     urlOrPath.startsWith("http://") ||
     urlOrPath.startsWith("https://") ||
     urlOrPath.startsWith("data:") ||
+    urlOrPath.startsWith("blob:") ||
     urlOrPath.startsWith("/") ||
     urlOrPath.startsWith("./")
   ) {

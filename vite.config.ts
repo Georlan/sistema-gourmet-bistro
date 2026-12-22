@@ -61,6 +61,8 @@ export default defineConfig(() => {
         },
         output: {
           manualChunks(id) {
+            // The snapshot client and its token parser are always used together on public boot.
+            if (/\/src\/cardapio\/(publicMenuClient|qaSession)\.ts$/.test(id)) return 'public-menu-client';
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('lucide-react')) return 'vendor-icons';
             if (

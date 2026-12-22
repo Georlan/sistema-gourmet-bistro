@@ -3,7 +3,7 @@ import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal } from 'lucide-react';
 import React from 'react';
 import { KomaLogo } from '../../KomaLogo';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import {
   Sidebar,
   SidebarContent,

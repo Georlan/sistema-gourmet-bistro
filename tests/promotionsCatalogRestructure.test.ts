@@ -261,7 +261,9 @@ test('PromotionsSettings não possui hardcodes de tenant/produto/preço nem draw
   assert.match(settings, /desconto_item/);
   assert.match(settings, /brinde_nome/);
   assert.match(settings, /quantidades/);
-  assert.match(publicPage, /componentes\.length >= 1 && p\.componentes\.length <= 4/);
+  const publicMapper = source('../src/cardapio/mapPublicMenuBrand.ts');
+  assert.match(publicPage, /mapPublicMenuBrand\(payload,/);
+  assert.match(publicMapper, /componentes\.length >= 1 && p\.componentes\.length <= 4/);
   assert.match(publicPage, /slotQuantities=\{selectedPromotion\.quantidades\}/);
   assert.match(wizard, /steps\.length < 1[\s\S]*steps\.length > 4/);
   assert.match(wizard, /Brinde incluso:/);

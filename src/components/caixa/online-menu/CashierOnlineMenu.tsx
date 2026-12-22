@@ -218,6 +218,7 @@ export default function CashierOnlineMenu({
           publicMenuUrl={publicMenuUrl}
           publicMenuUrlPending={publicMenuUrlPending}
           headerHost={activeKey === 'perfil' ? headerHost : null}
+          visible={activeKey === 'perfil'}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
           onSectionChange={(section) => {
             setActiveSubTab(
