@@ -126,12 +126,10 @@ export default function CashierCustomers({
   const [visitedBenefits, setVisitedBenefits] = useState(false);
   const [visitedFidelity, setVisitedFidelity] = useState(false);
   const [visitedCoupons, setVisitedCoupons] = useState(false);
-  const [visitedBlocks, setVisitedBlocks] = useState(crmTab === 'bloqueios');
   useEffect(() => {
     if (activeTab !== 'clientes') return;
     setVisitedRelationship(true);
     if (crmTab === 'campanhas') setVisitedCampaigns(true);
-    if (crmTab === 'bloqueios') setVisitedBlocks(true);
     if (crmTab === 'beneficios') {
       setVisitedBenefits(true);
       if (beneficiosSection === 'fidelidade') setVisitedFidelity(true);
@@ -1667,8 +1665,8 @@ export default function CashierCustomers({
           {/* =====================================================================
               ABA 6: BLOQUEIOS (Clientes impedidos de pedir online e histórico)
              ===================================================================== */}
-          {(crmTab === 'bloqueios' || visitedBlocks) && (
-            <div hidden={crmTab !== 'bloqueios'} style={{ display: crmTab === 'bloqueios' ? undefined : 'none' }} className="space-y-4 animate-fade-in">
+          {activeTab === 'clientes' && crmTab === 'bloqueios' && (
+            <div className="space-y-4 animate-fade-in">
               <OnlineOrderCustomerBlocks apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
             </div>
           )}

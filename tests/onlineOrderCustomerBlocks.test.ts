@@ -12,7 +12,8 @@ test('Relacionamento expõe gestão e histórico de clientes bloqueados fora de 
 
   const customers = source('../src/components/caixa/customers/CashierCustomers.tsx');
   assert.match(customers, /OnlineOrderCustomerBlocks/);
-  assert.match(customers, /crmTab === 'bloqueios'/);
+  assert.match(customers, /activeTab === 'clientes' && crmTab === 'bloqueios'/);
+  assert.doesNotMatch(customers, /visitedBlocks/);
   assert.match(customers, /<OnlineOrderCustomerBlocks apiBaseUrl=\{apiBaseUrl\} authHeaders=\{authHeaders\} \/>/);
 });
 

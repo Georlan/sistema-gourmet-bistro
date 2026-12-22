@@ -13,6 +13,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.routeWebSocket(/\/ws\//, (socket) => socket.onMessage(() => {}));
 
     let released = false;
+    let secondBlockCreated = false;
     await page.route('**/caixa/configuracoes', (route) => route.fulfill({
       json: {
         ...cashierConfig,
@@ -66,6 +67,15 @@ for (const theme of ['light', 'dark'] as const) {
           active: !released,
           status: released ? 'released' : 'active',
         },
+        ...(secondBlockCreated ? [{
+          id: 'blk-2',
+          cliente_id: 'cli-2',
+          reason: 'Novo bloqueio criado após rejeição no caixa',
+          expires_at: '2027-02-01T23:59:00Z',
+          created_at: '2026-12-22T20:10:00Z',
+          active: true,
+          status: 'active',
+        }] : []),
       ],
     }));
     await page.route(/\/fidelidade\/clientes(?:\?.*)?$/, (route) => route.fulfill({ json: CRM_CONTRACT.customers }));
@@ -92,6 +102,14 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(confirmDialog).toBeVisible();
     await confirmDialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
     await expect(page.getByText('Nenhum cliente bloqueado no momento.')).toBeVisible();
+
+    // 2b) Sair de Bloqueios, criar novo bloqueio no backend e voltar revalida a lista sem dados obsoletos
+    await page.locator('#clientes-subtab-clientes:visible').click();
+    await expect(page.locator('#online-order-customer-blocks')).toHaveCount(0);
+    secondBlockCreated = true;
+    await page.locator('#clientes-subtab-bloqueios:visible').click();
+    await expect(page.locator('#online-order-customer-blocks')).toBeVisible();
+    await expect(page.getByText('Novo bloqueio criado após rejeição no caixa')).toBeVisible();
 
     // 3) Estado legado salvo em sessionStorage (cardapio_digital + cardapio_bloqueios) redireciona para Relacionamento -> Bloqueios
     await page.evaluate(() => {
