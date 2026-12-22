@@ -156,7 +156,7 @@ jobs:
               "orders": r'(atendimentos|transfer|online_order_control|web_adapter|orders/service|operational_models|test_online_order_reasoned_rejection)',
               "crm": r'(crm|customer_crm)',
               "chat": r'(order_chat|caixa_chat|order_tracking|order_rejection_notice|test_order_chat)',
-              "catalog": r'(marmitaria|modificadores|products|catalog_addons|linked_complements|product_image|storage_paths|cardapio_digital)',
+              "catalog": r'(marmitaria|modificadores|modifier_create_intent|products|catalog_addons|linked_complements|product_image|storage_paths|cardapio_digital)',
               "mcp": r"(backend/app/mcp[^/]*\.py$|backend/tests/test_engineering_mcp.*\.py$)",
               "mcp_catalog": r"(backend/app/(mcp[^/]*|catalog_addons)\.py$|backend/tests/test_(engineering_mcp|mcp_catalog_anomalies_postgres)\.py$)",
               "workers": r'(outbox|scheduled_orders|signup_notifications|routes/cardapio\.py|test_worker|ifood_inbox|marketplace_inbox|tenant_deprovisioning|tenant_first_day_reset)',
@@ -371,6 +371,10 @@ jobs:
             backend/tests/test_modificadores.py::test_protein_toggle_does_not_touch_unrelated_sides_or_salads \
             backend/tests/test_modificadores.py::test_atualizar_grupo_preserva_opcao_referenciada_por_pedido_historico \
             backend/tests/test_modificadores.py::test_paid_complements_follow_source_and_preserve_existing_ids_prices
+          set -o pipefail
+          python -m pytest -q -ra -x backend/tests/test_modifier_create_intent.py | tee /tmp/koma-modifier-create-intent-pg.log
+          grep -Eq '^[0-9]+ passed' /tmp/koma-modifier-create-intent-pg.log
+          ! grep -Eq '[0-9]+ skipped' /tmp/koma-modifier-create-intent-pg.log
           python -m pytest -q -ra -x backend/tests/test_store_appearance_publication.py | tee /tmp/koma-appearance-publication-pg.log
           grep -Eq '^[0-9]+ passed' /tmp/koma-appearance-publication-pg.log
           ! grep -Eq '[0-9]+ skipped' /tmp/koma-appearance-publication-pg.log
