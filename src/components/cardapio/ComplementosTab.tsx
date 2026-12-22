@@ -328,6 +328,17 @@ function StoreComplements({
       : [...new Set([...prev, ...visibleIds])]);
   };
 
+  const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
+  const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
+  const supportsOrderLimits = tipo !== 'meio_a_meio' && !grupoOrigemId;
+  // Ative somente quando o operador reconfigura limites de um grupo genérico.
+  // Editar cadastro/vínculos não deve mudar a regra de venda de grupos antigos.
+  const revisingLegacyLimits = !!editingGrupo
+    && !editingGrupo.validar_limites_no_pedido
+    && !marmitariaCadastro && supportsOrderLimits
+    && editingGrupo.tipo !== 'meio_a_meio' && !editingGrupo.grupo_origem_id
+    && (min !== editingGrupo.min_selecoes || max !== editingGrupo.max_selecoes);
+
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -346,8 +357,6 @@ function StoreComplements({
       return;
     }
 
-    const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
-    const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
     if (min > max) {
       onShowNotification?.('O mínimo de opções não pode ser maior que o máximo.', 'error');
       return;
@@ -357,7 +366,7 @@ function StoreComplements({
       const similar = reviewGroups(grupos, {
         id: editingGrupo?.id || '', nome, tipo, min_selecoes:min, max_selecoes:max,
         opcoes:validOptions, produto_ids:selectedProductIds, regra_preco_meio_a_meio:regraMeioAMeio,
-        validar_limites_no_pedido:editingGrupo ? editingGrupo.validar_limites_no_pedido : tipo!=='meio_a_meio' && !grupoOrigemId,
+        validar_limites_no_pedido: editingGrupo ? (editingGrupo.validar_limites_no_pedido || revisingLegacyLimits) : supportsOrderLimits,
         grupo_origem_id:grupoOrigemId || null, preco_novo_adicional:grupoOrigemId?Number(precoNovoAdicional):null,
         preco_novo_ovo:grupoOrigemId?Number(precoNovoOvo):null,
       });
@@ -380,7 +389,8 @@ function StoreComplements({
           preco_adicional: parseFloat(String(option.preco_adicional)) || 0,
         })),
         produto_ids: selectedProductIds,
-        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : { validar_limites_no_pedido: tipo !== 'meio_a_meio' && !grupoOrigemId }),
+        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : {}),
+        ...(!editingGrupo || revisingLegacyLimits ? { validar_limites_no_pedido: supportsOrderLimits } : {}),
         categoria_ids: selectedCategoryIds,
         incluir_subcategorias: includeSubcategories,
         // A complete snapshot prevents a stale cadastro from changing statuses,
@@ -967,6 +977,9 @@ function StoreComplements({
                       Obrigatória · escolha uma
                     </button>
                   </div>
+                  {revisingLegacyLimits && <p role="status" className="text-xs font-semibold text-koma-secondary">
+                    O pedido vai validar os novos limites deste grupo. Conte opções distintas, sem repetir a mesma opção.
+                  </p>}
                   <button type="button" className="text-xs font-semibold text-koma-secondary underline" aria-expanded={showAdvancedRules} onClick={() => setShowAdvancedRules(value => !value)}>
                     {showAdvancedRules ? 'Ocultar regras avançadas' : 'Permitir múltiplas escolhas (avançado)'}
                   </button>
