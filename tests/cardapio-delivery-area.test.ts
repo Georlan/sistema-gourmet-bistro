@@ -28,6 +28,9 @@ test('envio usa bairro canônico e ID do servidor, inválidos após trocar cidad
   const snapshot = withDeliveryArea(address, area);
   assert.equal(snapshot.area_id, 'a');
   assert.equal(snapshot.bairro, 'São José');
+  const legacySnapshot = withDeliveryArea(address, { bairro: 'São José', taxa: 7.45 });
+  assert.equal(legacySnapshot.bairro, 'São José');
+  assert.equal(legacySnapshot.area_id, undefined);
   for (const field of ['bairro', 'cidade', 'uf', 'cep'] as const) {
     assert.equal(updateDeliveryAddressGeographicField({ ...address, area_id: 'a' }, field, '').area_id, undefined);
   }
