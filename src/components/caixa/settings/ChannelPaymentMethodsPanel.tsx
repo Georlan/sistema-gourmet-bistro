@@ -1,6 +1,11 @@
 import { ArrowRight, CreditCard, Loader2, Store } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  getAvailablePaymentMethods,
+  getCheckoutPaymentMethods,
+  type PaymentMethod,
+} from '../../../cardapio/paymentMethods';
+import {
   CARDAPIO_DIGITAL_CONFIG_UPDATED_EVENT,
   fetchCardapioDigitalConfig,
 } from '../online-menu/cardapioDigitalConfigClient';
@@ -35,7 +40,36 @@ export function normalizeAcceptedPaymentMethods(value: unknown): string[] {
     : [];
 }
 
+const CHECKOUT_METHOD_SHORT_LABELS: Record<PaymentMethod, string> = {
+  pix: 'Pix',
+  dinheiro: 'Dinheiro',
+  cartao_credito: 'Crédito',
+  cartao_debito: 'Débito',
+};
+
+export interface OnlineChannelPaymentSummary {
+  activeCheckoutMethods: PaymentMethod[];
+  pixPendingProvider: boolean;
+}
+
+export function resolveOnlineChannelPaymentSummary(
+  rawAcceptedMethods: unknown,
+  onlinePaymentEnabled: boolean,
+): OnlineChannelPaymentSummary {
+  const normalized = normalizeAcceptedPaymentMethods(rawAcceptedMethods);
+  const groups = normalized.map((type) => ({ type, accepted: [] as string[] }));
+  const configured = getAvailablePaymentMethods(groups);
+  const activeCheckoutMethods = getCheckoutPaymentMethods(groups, onlinePaymentEnabled);
+  return {
+    activeCheckoutMethods,
+    pixPendingProvider: configured.includes('pix') && !onlinePaymentEnabled,
+  };
+}
+
 export function formatPaymentMethodLabel(methodId: string): string {
+  if (methodId in CHECKOUT_METHOD_SHORT_LABELS) {
+    return CHECKOUT_METHOD_SHORT_LABELS[methodId as PaymentMethod];
+  }
   const match = ONLINE_PAYMENT_METHOD_OPTIONS.find((option) => option.id === methodId);
   return match ? match.label : methodId;
 }
@@ -120,7 +154,7 @@ export function ChannelPaymentMethodsSummary({
   authHeaders,
   onManagePaymentMethods,
 }: SummaryProps) {
-  const [onlineMethods, setOnlineMethods] = useState<string[] | null>(null);
+  const [onlineSummary, setOnlineSummary] = useState<OnlineChannelPaymentSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -128,7 +162,12 @@ export function ChannelPaymentMethodsSummary({
     try {
       const authorization = authHeaders.Authorization || authHeaders.authorization || '';
       const data = await fetchCardapioDigitalConfig<Record<string, unknown>>(apiBaseUrl, authorization);
-      setOnlineMethods(normalizeAcceptedPaymentMethods(data.formas_pagamento_aceitas));
+      setOnlineSummary(
+        resolveOnlineChannelPaymentSummary(
+          data.formas_pagamento_aceitas,
+          data.pagamento_online_ativo === true,
+        ),
+      );
       setLoadFailed(false);
     } catch {
       setLoadFailed(true);
@@ -235,33 +274,47 @@ export function ChannelPaymentMethodsSummary({
               <span className="text-xs text-koma-muted">
                 Não foi possível carregar o resumo online agora.
               </span>
-            ) : onlineMethods && onlineMethods.length > 0 ? (
-              <ul className="flex flex-wrap gap-1.5" aria-label="Formas de pagamento no cardápio online">
-                {onlineMethods.map((methodId) => (
-                  <li
-                    key={methodId}
-                    className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                    style={{
-                      background: 'var(--koma-success-bg)',
-                      borderColor: 'var(--koma-success-border)',
-                      color: 'var(--koma-success-text)',
-                    }}
-                  >
-                    {formatPaymentMethodLabel(methodId)}
-                  </li>
-                ))}
-              </ul>
+            ) : onlineSummary && onlineSummary.activeCheckoutMethods.length > 0 ? (
+              <div className="space-y-2">
+                <ul className="flex flex-wrap gap-1.5" aria-label="Formas de pagamento no cardápio online">
+                  {onlineSummary.activeCheckoutMethods.map((methodId) => (
+                    <li
+                      key={methodId}
+                      className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                      style={{
+                        background: 'var(--koma-success-bg)',
+                        borderColor: 'var(--koma-success-border)',
+                        color: 'var(--koma-success-text)',
+                      }}
+                    >
+                      {formatPaymentMethodLabel(methodId)}
+                    </li>
+                  ))}
+                </ul>
+                {onlineSummary.pixPendingProvider && (
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--koma-warning-text)' }}>
+                    Pix marcado, mas oculto no checkout até ativar o recebimento online em Integrações.
+                  </p>
+                )}
+              </div>
             ) : (
-              <span
-                className="inline-block rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                style={{
-                  background: 'var(--koma-warning-bg)',
-                  borderColor: 'var(--koma-warning-border)',
-                  color: 'var(--koma-warning-text)',
-                }}
-              >
-                Nenhuma forma ativa no checkout online
-              </span>
+              <div className="space-y-2">
+                <span
+                  className="inline-block rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                  style={{
+                    background: 'var(--koma-warning-bg)',
+                    borderColor: 'var(--koma-warning-border)',
+                    color: 'var(--koma-warning-text)',
+                  }}
+                >
+                  Nenhuma forma ativa no checkout online
+                </span>
+                {onlineSummary?.pixPendingProvider && (
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--koma-warning-text)' }}>
+                    Pix está marcado, mas exige ativar o recebimento online em Integrações para aparecer no checkout.
+                  </p>
+                )}
+              </div>
             )}
           </div>
         </div>

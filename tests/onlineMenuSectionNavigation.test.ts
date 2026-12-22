@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { getCashierNavigationItem, getCashierNavigationTarget } from '../src/components/caixa/navigation/cashierNavigation';
+import { resolveOnlineChannelPaymentSummary } from '../src/components/caixa/settings/ChannelPaymentMethodsPanel';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -128,6 +129,21 @@ test('Recebimento edits channel methods as single source of truth while technica
   assert.doesNotMatch(channelPanel, /<input\s+type="checkbox"/);
   assert.match(cashierSettings, /ChannelPaymentMethodsSummary/);
   assert.match(cashierSettings, /setActiveSubTab\('cardapio_pagamentos'\)/);
+});
+
+test('ChannelPaymentMethodsSummary matches getCheckoutPaymentMethods when Pix is configured without online provider', () => {
+  assert.deepEqual(
+    resolveOnlineChannelPaymentSummary(['Pix'], false),
+    { activeCheckoutMethods: [], pixPendingProvider: true },
+  );
+  assert.deepEqual(
+    resolveOnlineChannelPaymentSummary(['Pix', 'Dinheiro'], false),
+    { activeCheckoutMethods: ['dinheiro'], pixPendingProvider: true },
+  );
+  assert.deepEqual(
+    resolveOnlineChannelPaymentSummary(['Pix', 'Dinheiro'], true),
+    { activeCheckoutMethods: ['pix', 'dinheiro'], pixPendingProvider: false },
+  );
 });
 
 test('QR & links derives one public URL and renders QR locally', () => {

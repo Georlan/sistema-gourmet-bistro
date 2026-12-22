@@ -82,3 +82,30 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   await expect(subnav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
 });
+
+test('Atendimento summary hides Pix from active online checkout when pagamento_online_ativo is false', async ({ page }) => {
+  await mockCashierBackend(page);
+
+  await page.route('**/api/cardapio-digital/config*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 99001,
+        nome: 'Restaurante E2E',
+        slug: 'restaurante-e2e',
+        formas_pagamento_aceitas: ['Pix'],
+        pagamento_online_ativo: false,
+      }),
+    });
+  });
+
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_atendimento');
+
+  const summarySection = page.getByRole('region', { name: 'Formas de pagamento por canal' });
+  await expect(summarySection).toBeVisible();
+  await expect(summarySection.getByLabel('Formas de pagamento no cardápio online')).toHaveCount(0);
+  await expect(summarySection.getByText('Nenhuma forma ativa no checkout online')).toBeVisible();
+  await expect(summarySection.getByText(/Pix está marcado, mas exige ativar o recebimento online em Integrações/)).toBeVisible();
+});
