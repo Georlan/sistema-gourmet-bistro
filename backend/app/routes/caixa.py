@@ -1924,7 +1924,8 @@ def atualizar_configuracoes(
             normalized_neighborhoods = normalize_neighborhood_fee_table(
                 config_in.tabela_taxas_bairros
                 if config_in.tabela_taxas_bairros is not None
-                else (config.tabela_taxas_bairros or [])
+                else (config.tabela_taxas_bairros or []),
+                existing_table=incoming is None or incoming == config.tabela_taxas_bairros,
             )
         except ValueError as exc:
             raise HTTPException(

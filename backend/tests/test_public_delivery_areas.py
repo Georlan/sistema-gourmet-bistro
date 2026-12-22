@@ -93,3 +93,25 @@ def test_legacy_default_and_accent_matching_without_city():
     assert resolve_neighborhood_area(420, legacy, "Outro") is None
     with pytest.raises(ValueError, match="todos os bairros"):
         resolve_neighborhood_area(420, ROWS + legacy, "Outro")
+
+
+def test_exception_in_other_covered_city_does_not_override_default():
+    rows = [ROWS[0], dict(ROWS[1], bairro="Centro")]
+    area = public_delivery_areas(420, rows)[0]
+    assert resolve_neighborhood_area(420, rows, "São José", city="Natal", state="RN") is None
+    with pytest.raises(ValueError, match="cidade"):
+        resolve_neighborhood_area(420, rows, "São José", city="Natal", state="RN", area_id=area["area_id"])
+
+
+def test_reject_new_accent_collisions_but_read_exact_legacy_prices():
+    from app.services.delivery_fee_policy import normalize_neighborhood_fee_table
+
+    rows = [dict(bairro="São José", taxa=7.45), dict(bairro="Sao Jose", taxa=5)]
+    with pytest.raises(ValueError, match="duplicado"):
+        normalize_neighborhood_fee_table(rows)
+    assert resolve_neighborhood_area(420, rows, " SÃO José ")["taxa"] == 7.45
+    assert resolve_neighborhood_area(420, rows, "sao jose")["taxa"] == 5
+    with pytest.raises(ValueError, match="bairro"):
+        resolve_neighborhood_area(420, rows, "São Jose")
+    area_id = public_delivery_areas(420, rows)[0]["area_id"]
+    assert resolve_neighborhood_area(420, rows, "sao jose", area_id=area_id)["taxa"] == 7.45

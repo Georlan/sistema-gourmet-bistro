@@ -31,7 +31,9 @@ def validate_delivery_fee(value: object) -> Decimal:
     return fee
 
 
-def normalize_neighborhood_fee_table(raw: Sequence[object] | object) -> tuple[dict, ...]:
+def normalize_neighborhood_fee_table(
+    raw: Sequence[object] | object, *, existing_table: bool = False,
+) -> tuple[dict, ...]:
     if not isinstance(raw, (list, tuple)):
         raise ValueError("A tabela de taxas por bairro é inválida.")
 
@@ -47,8 +49,10 @@ def normalize_neighborhood_fee_table(raw: Sequence[object] | object) -> tuple[di
             if not cities:
                 raise ValueError("Confira a cidade e a UF da área de entrega.")
             city = cities[0]
-        key = (normalize_neighborhood(display_name), _normalized(city.get("cidade")), _normalized(city.get("uf")))
-        if not display_name or len(display_name) > 120:
+        # Clientes antigos podiam cadastrar o mesmo nome com e sem acentos.
+        name_key = normalize_neighborhood(display_name) if existing_table else _normalized(display_name)
+        key = (name_key, _normalized(city.get("cidade")), _normalized(city.get("uf")))
+        if not _normalized(display_name) or len(display_name) > 120:
             raise ValueError("A tabela de taxas por bairro é inválida.")
         if key in seen:
             raise ValueError(f"O bairro '{display_name}' está duplicado na tabela de entrega.")
@@ -219,7 +223,7 @@ def resolve_neighborhood_area(
     *, city: str = "", state: str = "", area_id: str | None = None,
 ) -> dict | None:
     """Uma exceção ambígua ou obsoleta nunca autoriza cobrar a taxa padrão."""
-    rows = public_delivery_areas(restaurante_id, normalize_neighborhood_fee_table(raw))
+    rows = public_delivery_areas(restaurante_id, normalize_neighborhood_fee_table(raw, existing_table=True))
     # Em uma tabela com cidades explícitas, a taxa padrão cobre bairros sem
     # exceção nas cidades atendidas. Nunca aprova uma cidade diferente.
     if rows and rows[0].get("cidade") and not area_id:
@@ -242,6 +246,12 @@ def resolve_neighborhood_area(
             _normalized(row["cidade"]) == _normalized(city) and row["uf"] == state.strip().upper()
         )
     ]
+    if not matches and not area_id:
+        # Uma exceção em outra cidade não muda a taxa padrão da cidade atendida.
+        return None
+    if len(matches) > 1 and not area_id:
+        # Tabelas antigas mantêm a taxa da grafia exata, nunca da primeira linha.
+        matches = [row for row in matches if normalize_neighborhood(row["bairro"]) == normalize_neighborhood(neighborhood)]
     if len(matches) != 1:
         raise ValueError("Confirme a cidade, a UF e o bairro na área de entrega da loja.")
     return matches[0]
