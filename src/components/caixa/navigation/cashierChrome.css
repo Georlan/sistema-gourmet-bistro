@@ -1017,7 +1017,15 @@
   .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__art { display: none; }
 }
 @media (max-width: 767px) {
-  .cashier-shell .cashier-topbar[data-catalog-header='true'] { position: sticky; }
+  .cashier-shell .cashier-topbar:is([data-catalog-header='true'], [data-online-menu-header='true']) { position: sticky; }
+  /* Secondary tools already have an accessible compact menu. Keep the area
+     name and billing notice visible instead of squeezing the title. */
+  .cashier-shell .cashier-topbar[data-online-menu-header='true'] h2 {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.15;
+  }
   .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { gap: .35rem !important; }
   .koma-catalog-menu-header { position: static; gap: .25rem; }
   .cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger { padding-inline: .375rem; }
@@ -1061,6 +1069,10 @@
   }
   .cashier-topbar__tools[data-compact='true'][data-open='true'] .cashier-topbar__toolset {
     display: flex;
+  }
+  .cashier-topbar[data-online-menu-header='true'] .cashier-topbar__toolset {
+    max-inline-size: calc(100% - 1.3rem);
+    flex-wrap: wrap;
   }
   [data-koma-setup-mode='true'] .cashier-shell .cashier-topbar[data-catalog-header='true'] h2,
   .cashier-shell[data-koma-setup-mode='true'] .cashier-topbar[data-catalog-header='true'] h2 { display: block; }
