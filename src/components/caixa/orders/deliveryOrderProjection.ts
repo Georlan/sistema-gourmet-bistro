@@ -143,6 +143,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     ...(typeof c?.pending_external_confirm === 'boolean' ? { pendingExternalConfirm: c.pending_external_confirm } : {}),
     ...(typeof c?.has_sync_divergence === 'boolean' ? { hasSyncDivergence: c.has_sync_divergence } : {}),
     ...(c?.outbound_status === null || typeof c?.outbound_status === 'string' ? { outboundStatus: c.outbound_status } : {}),
+    ...(typeof c?.impressao_primeira_via_falhou === 'boolean' ? { firstPrintFailed: c.impressao_primeira_via_falhou } : {}),
     ...(typeof c?.payment_needs_review === 'boolean' ? { paymentNeedsReview: c.payment_needs_review } : {}),
     ...(c?.payment_review_reason === null || typeof c?.payment_review_reason === 'string'
       ? { paymentReviewReason: c.payment_review_reason } : {}),
@@ -215,6 +216,7 @@ export function reconcileDeliveryOrderAfterStatus(
     hasSyncDivergence: incoming.hasSyncDivergence ?? previous.hasSyncDivergence,
     outboundStatus: incoming.outboundStatus === undefined ? previous.outboundStatus : incoming.outboundStatus,
     paymentNeedsReview: incoming.paymentNeedsReview ?? previous.paymentNeedsReview,
+    firstPrintFailed: incoming.firstPrintFailed ?? previous.firstPrintFailed,
     paymentReviewReason: incoming.paymentReviewReason === undefined ? previous.paymentReviewReason : incoming.paymentReviewReason,
     prepaidPlatformFee: incoming.prepaidPlatformFee ?? previous.prepaidPlatformFee,
     deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,

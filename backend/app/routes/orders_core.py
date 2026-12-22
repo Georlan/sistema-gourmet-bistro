@@ -1322,6 +1322,10 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         .all()
     )
     details = project_check_details(db, checks, rest_id)
+    from ..application.printing.acceptance import load_unqueued_first_prints
+    print_failures = load_unqueued_first_prints(
+        db, rest_id, [detail.id for detail in details if detail.delivery_status not in ("pendente", "analise")],
+    )
     known_launch_ids = [str(launch.id) for detail in details for launch in (detail.lancamentos or ())]
     sources = load_external_order_sources(
         db,
@@ -1330,6 +1334,7 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         launch_ids=known_launch_ids,
     )
     for detail in details:
+        detail.impressao_primeira_via_falhou = detail.id in print_failures
         info = sources.get(detail.id)
         if info:
             detail.source = ExternalOrderSource(channel=info['channel'])
