@@ -39,24 +39,34 @@ export default function StoreMenuPreview({ config, apiBaseUrl }: {
           Ver modo {mode === 'dark' ? 'claro' : 'escuro'}
         </button>
       </div>
-      {!brand && (payload === undefined ? <p role="status">Carregando prévia…</p> :
-        <button type="button" className="min-h-11" onClick={() => setAttempt(n => n + 1)}>Prévia indisponível. Tentar novamente</button>)}
-      <iframe
-        title="Prévia visual da loja"
-        className="w-full rounded-2xl ring-1 ring-koma-border"
-        height={720}
-        hidden={!brand}
-        srcDoc={'<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body></body></html>'}
-        onLoad={event => {
-          const doc = event.currentTarget.contentDocument;
-          if (!doc) return;
-          // A real browsing context keeps media queries and fixed controls local.
-          document.querySelectorAll('style,link[rel="stylesheet"]').forEach(node => doc.head.append(node.cloneNode(true)));
-          doc.body.style.margin = '0';
-          doc.body.inert = true;
-          setFrame(doc.body as HTMLBodyElement);
-        }}
-      />
+      <div className="relative h-[720px] w-full overflow-hidden rounded-2xl ring-1 ring-koma-border">
+        {!brand && (
+          <div className="flex h-full items-center justify-center p-4 text-center text-sm text-koma-muted">
+            {payload === undefined ? (
+              <p role="status">Carregando prévia…</p>
+            ) : (
+              <button type="button" className="min-h-11 underline" onClick={() => setAttempt(n => n + 1)}>
+                Prévia indisponível. Tentar novamente
+              </button>
+            )}
+          </div>
+        )}
+        <iframe
+          title="Prévia visual da loja"
+          className={`h-full w-full border-0 ${brand ? 'block' : 'hidden'}`}
+          height={720}
+          srcDoc={'<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body></body></html>'}
+          onLoad={event => {
+            const doc = event.currentTarget.contentDocument;
+            if (!doc) return;
+            // A real browsing context keeps media queries and fixed controls local.
+            document.querySelectorAll('style,link[rel="stylesheet"]').forEach(node => doc.head.append(node.cloneNode(true)));
+            doc.body.style.margin = '0';
+            doc.body.inert = true;
+            setFrame(doc.body as HTMLBodyElement);
+          }}
+        />
+      </div>
       {frame && brand && createPortal(<MenuV2Experience
         activeBrand={brand} previewMode={mode} searchQuery="" selectedCategory=""
         setSearchQuery={noop} onSelectCategory={noop} onSelectProduct={noop}
