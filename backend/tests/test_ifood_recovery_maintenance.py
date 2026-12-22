@@ -112,3 +112,20 @@ def test_wrapper_runs_existing_purge_without_pilot_or_provider(recovery, tmp_pat
     with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
         assert db.get(IfoodOrderRecovery, (cfg.restaurant_id, str(cfg.merchant_id), str(oid))).ciphertext is None
     assert api.calls == 1  # fixture setup only; maintenance never asks iFood for another detail.
+
+
+def test_check_stands_alone_without_app_secrets(scope, tmp_path):
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    backend = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, '-m', 'scripts.ifood_recovery_maintenance', 'check',
+         '--restaurant-id', str(scope.restaurant_id), '--merchant-id', str(scope.merchant_id),
+         '--state-file', str(tmp_path / 'unstarted.json')],
+        cwd=tmp_path, env={'PYTHONPATH': str(backend)}, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {'status': 'execution_missing'}
+    assert not result.stderr
