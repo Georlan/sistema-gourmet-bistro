@@ -18,7 +18,8 @@
 }
 
 .brandFamilies {
-  @apply grid w-full grid-cols-5 justify-items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-1.5;
+  @apply grid w-full gap-2;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.75rem), 1fr));
 }
 
 .brandEditor {
@@ -30,7 +31,7 @@
 }
 
 .brandFamilyChoice {
-  @apply grid size-11 shrink-0 place-items-center rounded-full border-2 border-transparent hover:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+  @apply flex min-h-11 min-w-0 items-center gap-1.5 rounded-lg border-2 border-transparent px-1.5 py-1 text-left text-xs leading-tight font-semibold text-koma-foreground hover:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
 }
 
 .brandFamilyChoice[aria-expanded="true"] {
@@ -79,7 +80,7 @@
 }
 
 .familySample {
-  @apply grid size-9 place-items-center rounded-full border border-koma-border;
+  @apply size-5 shrink-0 rounded-full border border-koma-border;
 }
 
 .toneGrid {

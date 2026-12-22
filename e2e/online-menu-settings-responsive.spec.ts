@@ -500,6 +500,59 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`Loja e aparência mantém nomes das cores visíveis e campos alinhados no tema ${theme}`, async ({ page }, testInfo) => {
+    await openOnlineMenu(page, theme);
+    const fields = ['Nome público do restaurante', 'Slogan / frase curta', 'WhatsApp', 'Endereço físico']
+      .map(name => page.getByRole('textbox', { name, exact: true }));
+    const identity = fields[0].locator('xpath=ancestor::section[1]');
+    for (const field of fields) await expect(field).toBeVisible();
+    // Measure all four during the same frame, not across the entrance animation.
+    const [name, slogan, phone, address] = await identity.locator('input').evaluateAll(inputs =>
+      inputs.map(input => {
+        const { x, width } = input.getBoundingClientRect();
+        return { x, width };
+      }),
+    );
+    expect(name && slogan && phone && address).toBeTruthy();
+
+    const families = page.getByRole('group', { name: 'Famílias de cores' });
+    await expect(families.getByRole('button')).toHaveCount(9);
+    const familyBounds = await families.boundingBox();
+    if (testInfo.project.name === 'mobile-390') expect(familyBounds?.height).toBeLessThanOrEqual(160);
+    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
+      await identity.screenshot({ path: testInfo.outputPath('campos-identidade.png'), animations: 'disabled' });
+      await families.screenshot({ path: testInfo.outputPath('familias-fechadas.png') });
+      await testInfo.attach('dimensões', {
+        body: JSON.stringify({ phone, name, address, familyBounds }, null, 2),
+        contentType: 'application/json',
+      });
+    }
+    const labels = ['Verdes', 'Azuis', 'Roxos', 'Rosas', 'Vermelhos', 'Laranjas', 'Amarelos', 'Verdes azulados', 'Neutros'];
+    for (const label of labels) {
+      const button = families.getByRole('button', { name: label, exact: true });
+      await expect(button.getByText(label, { exact: true })).toBeVisible();
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+      const bounds = await button.boundingBox();
+      expect(bounds?.width).toBeGreaterThanOrEqual(44);
+      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+    }
+    for (const neighbor of [name, slogan, address]) {
+      expect(Math.abs(phone.x - neighbor.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(phone.width - neighbor.width)).toBeLessThanOrEqual(1);
+    }
+    const greens = families.getByRole('button', { name: 'Verdes', exact: true });
+    const blues = families.getByRole('button', { name: 'Azuis', exact: true });
+    await greens.focus();
+    await page.keyboard.press('Tab');
+    await expect(blues).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(blues).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Tons · Azuis', { exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
 test('Loja e aparência preserva upload e remoção imediatos de logo e capa', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 800 });
   await openOnlineMenu(page, 'light');
