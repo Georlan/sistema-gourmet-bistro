@@ -1,40 +1,8 @@
 import { useId, useState } from 'react';
+import { BRAND_COLOR_PRESETS, normalizeConfigBrandColor } from './storeAppearanceConfig';
 import styles from './CardapioAppearance.module.css';
 import { Check, ChevronDown, Palette, ShoppingBag } from 'lucide-react';
 import { buildMenuThemeTokens, getContrastRatio } from '../../cardapio/theme/komaMenuTheme';
-
-export const BRAND_COLOR_PRESETS = [
-  { label: 'Verde KÔMA', hex: '#00b894' },
-  { label: 'Menta', hex: '#34d399' },
-  { label: 'Verde-sálvia', hex: '#6b9080' },
-  { label: 'Verde-escuro', hex: '#15803d' },
-  { label: 'Rosa-bebê', hex: '#f4a7c1' },
-  { label: 'Rosa antigo', hex: '#c47c8e' },
-  { label: 'Rosa vibrante', hex: '#ec4899' },
-  { label: 'Lavanda', hex: '#c4b5fd' },
-  { label: 'Lilás', hex: '#a855f7' },
-  { label: 'Roxo', hex: '#7c3aed' },
-  { label: 'Azul-claro', hex: '#38bdf8' },
-  { label: 'Azul', hex: '#2563eb' },
-  { label: 'Azul-petróleo', hex: '#0f766e' },
-  { label: 'Coral', hex: '#fb7185' },
-  { label: 'Terracota', hex: '#c26d4a' },
-  { label: 'Laranja', hex: '#ea580c' },
-  { label: 'Vermelho', hex: '#e11d48' },
-  { label: 'Amarelo suave', hex: '#eab308' },
-  { label: 'Grafite neutro', hex: '#475569' },
-] as const;
-
-export function normalizeConfigBrandColor(value: unknown, fallback = '#00b894'): string {
-  const raw = String(value || '').trim().replace(/^#/, '');
-  if (/^[0-9a-f]{3}$/i.test(raw)) {
-    return `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`.toLowerCase();
-  }
-  if (/^[0-9a-f]{6}$/i.test(raw)) {
-    return `#${raw.toLowerCase()}`;
-  }
-  return fallback;
-}
 
 const [green, mint, sage, forest, blush, rose, pink, lavender, lilac, purple,
   sky, blue, teal, coral, clay, orange, red, yellow, slate] = BRAND_COLOR_PRESETS;
