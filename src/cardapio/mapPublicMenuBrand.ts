@@ -235,6 +235,9 @@ export function mapPublicMenuBrand(
     tipoTaxaEntrega: asStr(restaurant.tipo_taxa_entrega, "fixa"),
     tabelaTaxasBairros: Array.isArray(restaurant.tabela_taxas_bairros)
       ? restaurant.tabela_taxas_bairros.map((b: any) => ({
+          areaId: asStr(b.area_id) || undefined,
+          cidade: asStr(b.cidade) || undefined,
+          uf: asStr(b.uf) || undefined,
           bairro: asStr(b.bairro),
           taxa: asNum(b.taxa),
         }))

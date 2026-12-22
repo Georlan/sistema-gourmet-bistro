@@ -1,4 +1,5 @@
 export interface DeliveryAddressSnapshot {
+  area_id?: string;
   logradouro: string;
   numero: string;
   complemento?: string | null;
@@ -12,6 +13,7 @@ export interface DeliveryAddressSnapshot {
 }
 
 export interface DeliveryAddressDraft {
+  area_id?: string;
   logradouro: string;
   numero: string;
   complemento: string;
@@ -60,6 +62,7 @@ export const updateDeliveryAddressGeographicField = (
 ): DeliveryAddressDraft => ({
   ...draft,
   [field]: value,
+  ...(draft.area_id && ['bairro', 'cidade', 'uf', 'cep'].includes(field) ? { area_id: undefined } : {}),
   latitude: null,
   longitude: null,
 });

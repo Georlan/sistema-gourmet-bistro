@@ -4,7 +4,11 @@ import {
   formatCepInput,
   updateDeliveryAddressGeographicField,
 } from '../../domain/deliveryAddress';
+import { lazy, Suspense } from 'react';
 import PostalCodeLookupStatus from './PostalCodeLookupStatus';
+
+const LocationSuggestionButton = lazy(() => import('./LocationSuggestionButton')
+  .catch(() => ({ default: () => <p role="status">Use o endereço manual. A localização está indisponível.</p> })));
 
 type NeighborhoodOption = {
   value: string;
@@ -19,6 +23,8 @@ type DeliveryAddressFieldsProps = {
   legacyHint?: string | null;
   idPrefix?: string;
   hideBairroField?: boolean;
+  publicCheckout?: boolean;
+  requireCity?: boolean;
 };
 
 const updateField = (
@@ -38,6 +44,8 @@ export default function DeliveryAddressFields({
   legacyHint,
   idPrefix = 'delivery-address',
   hideBairroField = false,
+  publicCheckout = false,
+  requireCity = false,
 }: DeliveryAddressFieldsProps) {
   const inputClass = compact
     ? 'w-full rounded-lg border border-koma-border bg-koma-input px-2 py-1.5 text-sm text-koma-foreground outline-none focus:border-emerald-500'
@@ -56,6 +64,12 @@ export default function DeliveryAddressFields({
         </div>
       )}
 
+      {publicCheckout && (
+        <Suspense fallback={<div className="min-h-24" aria-hidden="true" />}>
+          <LocationSuggestionButton value={value} onChange={onChange} />
+        </Suspense>
+      )}
+
       <label className="block">
         <span className={labelClass}>CEP <span className="font-normal opacity-70">(opcional)</span></span>
         <input
@@ -70,6 +84,25 @@ export default function DeliveryAddressFields({
         />
         <PostalCodeLookupStatus value={value} onChange={onChange} compact={compact} />
       </label>
+
+      {publicCheckout && (
+        <div className="grid grid-cols-[minmax(0,1fr)_100px] gap-2">
+          <label>
+            <span className={labelClass}>Cidade {!requireCity && <span className="font-normal">(opcional)</span>}</span>
+            <input id={`${idPrefix}-cidade`} autoComplete="address-level2" maxLength={100}
+              value={value.cidade} required={requireCity} className={inputClass}
+              onChange={event => onChange(updateDeliveryAddressGeographicField(value, 'cidade', event.target.value))}
+            />
+          </label>
+          <label>
+            <span className={labelClass}>UF {!requireCity && <span className="font-normal">(opcional)</span>}</span>
+            <input id={`${idPrefix}-uf`} autoComplete="address-level1" maxLength={2}
+              value={value.uf} required={requireCity} className={inputClass} placeholder="CE"
+              onChange={event => onChange(updateDeliveryAddressGeographicField(value, 'uf', event.target.value.toUpperCase()))}
+            />
+          </label>
+        </div>
+      )}
 
       {!hideBairroField && (
       <div className="space-y-1.5">

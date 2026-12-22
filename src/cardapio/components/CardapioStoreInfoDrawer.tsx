@@ -1,3 +1,4 @@
+import { areaLabel } from "../deliveryAreas";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -249,7 +250,7 @@ export default function CardapioStoreInfoDrawer({
                       <div className="max-h-32 overflow-y-auto space-y-1 pr-1 text-[11px]">
                         {neighborhoods.map((n, i) => (
                           <div key={i} className="flex items-start justify-between gap-2 text-[var(--km-ink-2)]">
-                            <span className="break-words min-w-0">{n.bairro}</span>
+                            <span className="break-words min-w-0">{areaLabel(n)}</span>
                             <span className="shrink-0 font-bold font-mono text-[var(--km-ink)]">
                               {n.taxa === 0 ? "Grátis" : money(n.taxa)}
                             </span>
