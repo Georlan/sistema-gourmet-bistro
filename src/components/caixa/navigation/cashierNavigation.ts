@@ -141,7 +141,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           },
           { id: 'online_pedidos', label: 'Horários e pedidos', target: { tab: 'cardapio_digital', subTab: 'cardapio_pedidos' } },
           { id: 'online_entrega', label: 'Entrega', target: { tab: 'cardapio_digital', subTab: 'cardapio_entrega' } },
-          { id: 'online_pagamentos', label: 'Pagamentos', target: { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' } },
+          {
+            id: 'online_pagamentos',
+            label: 'Recebimento',
+            searchAliases: ['pagamentos', 'formas de pagamento', 'recebimento'],
+            target: { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' },
+          },
           { id: 'online_divulgacao', label: 'Divulgação', target: { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' } },
           // Compatibility destinations remain searchable and deep-linkable without cluttering navigation.
           { id: 'online_marca', label: 'Marca', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_marca' } },
