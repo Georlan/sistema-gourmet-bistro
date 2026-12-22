@@ -1,6 +1,11 @@
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from './cardapioDigitalConfigClient';
-import { AlertCircle, ArrowRight, CheckCircle2, CreditCard, ExternalLink, Loader2, Save, ShieldCheck } from 'lucide-react';
+import {
+  InPersonPaymentChannelSection,
+  normalizeAcceptedPaymentMethods,
+  ONLINE_PAYMENT_METHOD_OPTIONS,
+} from '../settings/ChannelPaymentMethodsPanel';
+import { AlertCircle, ArrowRight, CheckCircle2, CreditCard, Loader2, Save, ShieldCheck } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 interface Props {
@@ -10,30 +15,7 @@ interface Props {
   onManageIntegrations: () => void;
 }
 
-const paymentOptions = [
-  { id: 'Pix', label: 'Pix', helper: 'Pode ser informado como forma aceita no pedido.' },
-  { id: 'Dinheiro', label: 'Dinheiro', helper: 'Pagamento no atendimento ou na entrega.' },
-  { id: 'Cartão de crédito', label: 'Crédito', helper: 'Cartão de crédito no atendimento.' },
-  { id: 'Cartão de débito', label: 'Débito', helper: 'Cartão de débito no atendimento.' },
-] as const;
-
-function parseStructuredValue(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-function normalizePayments(value: unknown): string[] {
-  const parsed = parseStructuredValue(value);
-  return Array.isArray(parsed)
-    ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : [];
-}
-
-export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuUrl, onManageIntegrations }: Props) {
+export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, onManageIntegrations }: Props) {
   const [methods, setMethods] = useState<string[]>([]);
   const [onlinePaymentEnabled, setOnlinePaymentEnabled] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
@@ -46,7 +28,7 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuU
     try {
       const authorization = authHeaders.Authorization || authHeaders.authorization || '';
       const data = await fetchCardapioDigitalConfig<Record<string, unknown>>(apiBaseUrl, authorization);
-      const nextMethods = normalizePayments(data.formas_pagamento_aceitas);
+      const nextMethods = normalizeAcceptedPaymentMethods(data.formas_pagamento_aceitas);
       setMethods(nextMethods);
       setOnlinePaymentEnabled(data.pagamento_online_ativo === true);
       setSavedSnapshot(JSON.stringify(nextMethods));
@@ -81,7 +63,7 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuU
       if (!response.ok) throw new Error(data.detail || 'Não foi possível salvar as formas de pagamento.');
       const authorization = authHeaders.Authorization || authHeaders.authorization || '';
       updateCardapioDigitalConfigCache(apiBaseUrl, authorization, data);
-      const nextMethods = normalizePayments(data.formas_pagamento_aceitas);
+      const nextMethods = normalizeAcceptedPaymentMethods(data.formas_pagamento_aceitas);
       setMethods(nextMethods);
       setSavedSnapshot(JSON.stringify(nextMethods));
       setFeedback({ type: 'success', text: 'Formas de pagamento publicadas.' });
@@ -104,32 +86,24 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuU
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <header className="flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <header className="rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
         <div className="min-w-0">
           <h2
             className="text-base font-bold text-koma-foreground"
             style={{ fontFamily: 'var(--koma-font-display)' }}
           >
-            Pagamentos
+            Recebimento
           </h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-            Escolha como o cliente pode pagar no checkout e acompanhe o recebimento online.
+            Defina as formas de pagamento aceitas por canal e acompanhe o recebimento online.
           </p>
         </div>
-        {publicMenuUrl && (
-          <a
-            href={publicMenuUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
-          >
-            <ExternalLink size={14} aria-hidden="true" />
-            <span>Ver cardápio</span>
-          </a>
-        )}
       </header>
 
-      <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+      <section
+        className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
+        aria-labelledby="online-payment-channel-title"
+      >
         <div className="mb-4 flex items-start gap-3">
           <div
             className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
@@ -141,21 +115,34 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuU
           >
             <CreditCard size={18} aria-hidden="true" />
           </div>
-          <div>
-            <h3
-              className="text-sm font-bold text-koma-foreground"
-              style={{ fontFamily: 'var(--koma-font-display)' }}
-            >
-              Formas aceitas
-            </h3>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3
+                id="online-payment-channel-title"
+                className="text-sm font-bold text-koma-foreground"
+                style={{ fontFamily: 'var(--koma-font-display)' }}
+              >
+                Cardápio online
+              </h3>
+              <span
+                className="rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                style={{
+                  background: 'var(--koma-success-bg)',
+                  borderColor: 'var(--koma-success-border)',
+                  color: 'var(--koma-success-text)',
+                }}
+              >
+                Checkout de delivery e retirada
+              </span>
+            </div>
             <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-              Estas opções aparecem no checkout. A forma escolhida continua sendo validada pelo fluxo canônico do pedido.
+              Estas opções aparecem para o cliente no checkout do cardápio online. A forma escolhida continua sendo validada pelo fluxo canônico do pedido.
             </p>
           </div>
         </div>
 
         <div className="grid gap-2.5 sm:grid-cols-2">
-          {paymentOptions.map((option) => {
+          {ONLINE_PAYMENT_METHOD_OPTIONS.map((option) => {
             const checked = methods.includes(option.id);
             return (
               <label
@@ -205,6 +192,8 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, publicMenuU
           </div>
         )}
       </section>
+
+      <InPersonPaymentChannelSection />
 
       <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

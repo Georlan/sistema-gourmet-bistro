@@ -9,6 +9,7 @@ import { CashierInitialSetupPanel } from './CashierInitialSetupPanel';
 import { CashierIntegrationsSettings } from './CashierIntegrationsSettings';
 import { CashierPrintingSettings } from './CashierPrintingSettings';
 import { CashierServiceTaxSettings } from './CashierServiceTaxSettings';
+import { ChannelPaymentMethodsSummary } from './ChannelPaymentMethodsPanel';
 import { CashierTableDialogs } from './CashierTableDialogs';
 import { CashierTableSettings } from './CashierTableSettings';
 import { CashierWaiterSettings } from './CashierWaiterSettings';
@@ -227,6 +228,16 @@ export default function CashierSettings({
                 updateConfiguracoes={updateConfiguracoes}
                 setServiceTaxRate={setServiceTaxRate}
               />
+              {isAttendance && (
+                <ChannelPaymentMethodsSummary
+                  apiBaseUrl={apiBaseUrl}
+                  authHeaders={authHeaders}
+                  onManagePaymentMethods={() => {
+                    setActiveTab('cardapio_digital');
+                    setActiveSubTab('cardapio_pagamentos');
+                  }}
+                />
+              )}
               {isAttendance && hasWaiterApp && (
                 <details className="rounded-2xl border border-koma-border bg-koma-panel p-5" open={activeSubTab === 'garcom' ? true : undefined}>
                   <summary className="cursor-pointer text-sm font-bold text-koma-foreground">App do Garçom — permissões</summary>

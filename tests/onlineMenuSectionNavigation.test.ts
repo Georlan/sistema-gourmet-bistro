@@ -10,8 +10,12 @@ test('Cardápio online espelha as 5 funções canônicas na navegação responsi
   const online = getCashierNavigationItem('cardapio_digital');
   assert.deepEqual(
     online?.children?.filter((child) => !child.navigationHidden).map((child) => child.label),
-    ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Pagamentos', 'Divulgação'],
+    ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação'],
   );
+  const recebimentoChild = online?.children?.find((child) => child.id === 'online_pagamentos');
+  assert.ok(recebimentoChild?.searchAliases?.includes('pagamentos'));
+  assert.ok(recebimentoChild?.searchAliases?.includes('formas de pagamento'));
+  assert.ok(recebimentoChild?.searchAliases?.includes('recebimento'));
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
     ['online_marca', 'online_bloqueios'],
@@ -108,12 +112,22 @@ test('Entrega & áreas persists through ConfiguracaoRestaurante instead of profi
   assert.doesNotMatch(delivery, /\/api\/cardapio-digital\/config/);
 });
 
-test('Pagamentos edits channel methods while technical provider management stays in Sistema', () => {
+test('Recebimento edits channel methods as single source of truth while technical provider management stays in Sistema', () => {
   const payments = source('../src/components/caixa/online-menu/OnlineMenuPaymentSettings.tsx');
+  const channelPanel = source('../src/components/caixa/settings/ChannelPaymentMethodsPanel.tsx');
+  const cashierSettings = source('../src/components/caixa/settings/CashierSettings.tsx');
   assert.match(payments, /formas_pagamento_aceitas/);
   assert.match(payments, /pagamento_online_ativo/);
   assert.match(payments, /onManageIntegrations/);
+  assert.match(payments, /InPersonPaymentChannelSection/);
+  assert.doesNotMatch(payments, /Ver cardápio/);
   assert.doesNotMatch(payments, /MercadoPagoConnectionCard/);
+  assert.match(channelPanel, /Balcão e mesa/);
+  assert.match(channelPanel, /Cardápio online/);
+  assert.match(channelPanel, /Gerenciar em Recebimento/);
+  assert.doesNotMatch(channelPanel, /<input\s+type="checkbox"/);
+  assert.match(cashierSettings, /ChannelPaymentMethodsSummary/);
+  assert.match(cashierSettings, /setActiveSubTab\('cardapio_pagamentos'\)/);
 });
 
 test('QR & links derives one public URL and renders QR locally', () => {
