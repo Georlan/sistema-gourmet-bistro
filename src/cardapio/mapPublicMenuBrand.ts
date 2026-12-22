@@ -249,6 +249,7 @@ export function mapPublicMenuBrand(
           fallback_sem_localizacao: 'minima' as const,
         }))
       : [],
+    deliveryEstimate: asStr(restaurant.tempo_entrega_estimado),
     taxaEntregaPadrao: asNum(restaurant.taxa_entrega_fixa ?? restaurant.taxa_entrega_padrao),
     storeStatus: acceptingOrders ? "open" : "closed",
     acceptingOrders,

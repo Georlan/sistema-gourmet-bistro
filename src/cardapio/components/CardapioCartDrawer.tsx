@@ -2193,7 +2193,7 @@ export default function CardapioCartDrawer({
             <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-3 sm:px-5 sm:pt-5 md:pb-5">
               <details className="space-y-1 text-xs" open>
                 <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--km-ink)]">
-                  Resumo · Total estimado <strong className="float-right tabular-nums">{formatPrice(total)}</strong>
+                  Resumo · <span>Total estimado</span> <strong className="float-right tabular-nums">{formatPrice(total)}</strong>
                 </summary>
                 <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
                 {deliveryMethod === "delivery" && (

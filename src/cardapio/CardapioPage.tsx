@@ -48,7 +48,6 @@ import { ManualPixReceiptContact } from "./components/ManualPixReceiptContact";
 import { DirectPixCustomerConfirm } from "./components/DirectPixCustomerConfirm";
 import MenuV2Experience from "./v2/MenuV2Experience";
 export { MenuV2Experience, mapPublicMenuBrand };
-import { KomaLoading } from "../components/app/KomaLoading";
 
 import { QRCodeSVG } from "qrcode.react";
 import CardapioBenefitsDrawer from "./components/CardapioBenefitsDrawer";
@@ -1180,10 +1179,18 @@ export default function CardapioPage() {
 
   if (isLoading) {
     return (
-      <KomaLoading
-        label="Carregando cardápio"
-        detail="Produtos e informações do restaurante em um único carregamento."
-      />
+      <div className="km-loading" role="status" aria-busy="true" aria-label="Carregando cardápio">
+        <div className="km-loading-hero" />
+        <div className="km-container">
+          <div className="km-loading-line" />
+          <div className="km-loading-line" />
+          <div className="km-highlight-grid" aria-hidden="true">
+            {[0, 1, 2].map(key => <div className="km-loading-card" key={key}>
+              <div className="km-loading-photo" /><i /><i /><strong />
+            </div>)}
+          </div>
+        </div>
+      </div>
     );
   }
 

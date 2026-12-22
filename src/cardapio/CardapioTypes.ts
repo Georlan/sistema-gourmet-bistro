@@ -170,30 +170,14 @@ export interface BrandConfig {
   tipoTaxaEntrega?: string;
   tabelaTaxasBairros?: BairroTaxa[];
   tabelaTaxasKm?: DistanceFeeConfig[];
+  deliveryEstimate?: string;
   taxaEntregaPadrao?: number;
 }
 
 export const LOCAL_PRODUCT_PLACEHOLDER = "data:image/svg+xml;utf8," + encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300" fill="none">
-  <defs>
-    <radialGradient id="cardGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#141923"/>
-      <stop offset="100%" stop-color="#0B0D13"/>
-    </radialGradient>
-    <linearGradient id="strokeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#334155"/>
-      <stop offset="100%" stop-color="#1E293B"/>
-    </linearGradient>
-  </defs>
-  <rect width="400" height="300" fill="url(#cardGlow)"/>
-  <!-- Ambient plate silhouette -->
-  <ellipse cx="200" cy="180" rx="90" ry="26" fill="#05C49D" fill-opacity="0.03" stroke="url(#strokeGrad)" stroke-width="2"/>
-  <ellipse cx="200" cy="178" rx="65" ry="18" fill="#1E293B" fill-opacity="0.25" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>
-  <!-- Sleek cover cloche dome -->
-  <path d="M145 168C145 130 170 110 200 110C230 110 255 130 255 168" stroke="#475569" stroke-width="2.5" stroke-linecap="round"/>
-  <!-- Top handle -->
-  <circle cx="200" cy="102" r="5" fill="#05C49D" fill-opacity="0.8"/>
-  <path d="M200 107V110" stroke="#05C49D" stroke-width="2"/>
+  <rect width="400" height="300" fill="#e8e8e6"/>
+  <path d="M132 178h136M143 168a57 57 0 0 1 114 0M200 111v-12m-8 0h16" stroke="#747773" stroke-width="6" stroke-linecap="round"/>
 </svg>
 `);
 

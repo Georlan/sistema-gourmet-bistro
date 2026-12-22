@@ -8,8 +8,8 @@ const v2 = source('../src/cardapio/v2/MenuV2Experience.tsx');
 const card = source('../src/cardapio/v2/MenuProductCard.tsx');
 
 test('Hero mais pedido e destaques acionam o mesmo seletor canônico de produto sem roubo de foco', () => {
-  assert.match(v2, /onSelectProduct\(heroProduct\)/);
-  assert.match(v2, /aria-label=\{`Ver \$\{heroProduct\.name\}`\}/);
+  assert.match(v2, /variant=\{index \? "highlight" : "hero"\}/);
+  assert.match(card, /hero \? `Ver \$\{product\.name\}`/);
   assert.match(card, /onClick=\{\(\) => onSelectProduct\(product\)\}/);
   assert.match(card, /\$\{product\.name\}, \$\{displayPrice\}, ver detalhes/);
   assert.doesNotMatch(v2, /\.focus\(\)/);

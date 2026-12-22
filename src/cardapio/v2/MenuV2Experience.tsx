@@ -7,10 +7,8 @@ import {
   Clock3,
   Gift,
   Instagram,
-  Minus,
   Moon,
   Phone,
-  Plus,
   ReceiptText,
   Share2,
   Store,
@@ -35,8 +33,7 @@ import {
   isGroupedProduct,
   type CatalogDisplayItem,
 } from "../catalogGrouping";
-import { resolveCatalogDisplayProduct } from "../resolvePairingDisplay";
-import { getCatalogDisplayEffectivePrice } from "../cartPricing";
+import { resolvePairingDisplay } from "../resolvePairingDisplay";
 import { getCatalogHighlights } from "../catalogHighlights";
 import { getFulfillmentAvailability } from "../fulfillment";
 import { buildWhatsAppContactUrl } from "../../config/whatsappUtils";
@@ -57,7 +54,6 @@ import { toSafeCategoryDomId } from "../categoryDomId";
 import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";
 import { useKomaThemeTransition } from "../../components/shared/useKomaThemeTransition";
 import "../../components/shared/komaThemeTransition.css";
-import CatalogProductImage from "../components/CatalogProductImage";
 import {
   MenuBagGlyph,
   MenuCategoriesGlyph,
@@ -291,40 +287,6 @@ export default function MenuV2Experience({
     [popularIds, activeBrand.popularProductIds],
   );
 
-  const heroProduct = useMemo<CatalogDisplayItem | null>(() => {
-    const catalog = activeBrand.products || [];
-    if (catalog.length === 0) return null;
-    const manual = activeBrand.manualHighlightProductId
-      ? catalog.find((p) => String(p.id) === activeBrand.manualHighlightProductId && p.isAvailable !== false)
-      : null;
-    const top = effectivePopularIds.length > 0
-      ? catalog.find((p) => String(p.id) === String(effectivePopularIds[0]) && p.isAvailable !== false)
-      : null;
-    const fallbackFirst = catalog.find((p) => p.isAvailable !== false) || null;
-    const source = manual || top || fallbackFirst;
-    return source ? resolveCatalogDisplayProduct(catalog, source, activeBrand.id) : null;
-  }, [activeBrand.products, activeBrand.id, activeBrand.manualHighlightProductId, effectivePopularIds]);
-
-  const isManualHero = Boolean(
-    heroProduct &&
-    activeBrand.manualHighlightProductId &&
-    activeBrand.products.some(
-      (p) => String(p.id) === activeBrand.manualHighlightProductId && p.isAvailable !== false,
-    ) &&
-    (isGroupedProduct(heroProduct)
-      ? heroProduct.variants.some((v) => String(v.id) === activeBrand.manualHighlightProductId)
-      : String(heroProduct.id) === activeBrand.manualHighlightProductId),
-  );
-
-  const isVerifiedTopRanked = Boolean(
-    !isManualHero &&
-    effectivePopularIds.length > 0 &&
-    heroProduct &&
-    (isGroupedProduct(heroProduct)
-      ? heroProduct.variants.some((v) => String(v.id) === String(effectivePopularIds[0]))
-      : String(effectivePopularIds[0]) === String(heroProduct.id)),
-  );
-
   const highlightProducts = useMemo(() => {
     const available = (activeBrand.products || []).filter((p) => p.isAvailable !== false);
     const byId = new Map(available.map((p) => [String(p.id), p]));
@@ -348,8 +310,10 @@ export default function MenuV2Experience({
     for (const product of available) {
       if (product.destaque) pushUnique(product);
     }
-    return ordered;
-  }, [activeBrand.products, activeBrand.manualHighlightProductId, effectivePopularIds]);
+    // Nunca duplicar variantes de uma família. Sem ranking, identificar a curadoria como tal.
+    if (!ordered.length && available.length) pushUnique(available[0]);
+    return resolvePairingDisplay(activeBrand.products, ordered, activeBrand.id, 8);
+  }, [activeBrand.products, activeBrand.id, activeBrand.manualHighlightProductId, effectivePopularIds]);
 
   const promotionCatalogProducts = useMemo(
     () => [...(activeBrand.products || []), ...(activeBrand.promotionProducts || [])],
@@ -364,12 +328,49 @@ export default function MenuV2Experience({
     [getProductCartQuantity],
   );
 
-  const groupedCategories = useMemo(
+  const sections = useMemo(
     () => buildPublicCatalogSections(
       activeBrand.categories, activeBrand.products, activeBrand.id, searchQuery,
     ),
     [activeBrand.categories, activeBrand.products, activeBrand.id, searchQuery],
   );
+
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [slide, setSlide] = useState(0);
+  const [positions, setPositions] = useState(1);
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const update = () => {
+      const step = (track.children[0]?.getBoundingClientRect().width || 0) + 12;
+      setPositions(1 + Math.ceil((track.scrollWidth - track.clientWidth) / step));
+      setSlide(Math.ceil(track.scrollLeft / step));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(track);
+    update();
+    return () => observer.disconnect();
+  }, [highlightProducts, searchQuery]);
+  const firstFeature = highlightProducts[0];
+  const represents = (id?: string | number) => id != null && firstFeature && (
+    isGroupedProduct(firstFeature)
+      ? firstFeature.variants.some(variant => String(variant.id) === String(id))
+      : String(firstFeature.id) === String(id)
+  );
+  const ranked = effectivePopularIds.some(id => activeBrand.products.some(item => String(item.id) === String(id) && item.isAvailable !== false));
+  const featuredIds = useMemo(() => new Set(highlightProducts.map(item => item.id)), [highlightProducts]);
+  const groupedCategories = useMemo(() => searchQuery.trim() ? sections : sections.map(section => {
+    const fresh = section.items.filter(item => !featuredIds.has(item.id));
+    if (fresh.length === section.items.length) return section;
+    // A categoria continua acessível mesmo quando todos os seus produtos são destaques.
+    return { ...section, items: fresh.length ? fresh : section.items };
+  }), [sections, featuredIds, searchQuery]);
+  const shiftSlide = (direction: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const width = track.children[0]?.getBoundingClientRect().width || 0;
+    track.scrollBy({ left: direction * (width + 12), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
 
   const [visibleCategory, setVisibleCategory] = useState<string>(selectedCategory || "");
   const catTrackRef = useRef<HTMLDivElement>(null);
@@ -385,14 +386,14 @@ export default function MenuV2Experience({
       if (isManualScrollRef.current) return;
       if (groupedCategories.length === 0) return;
 
-      const triggerTop = 165;
+      const triggerTop = 145;
       let nextCategory = "";
       // The last matching section is authoritative; stop as soon as it is found.
       for (let index = groupedCategories.length - 1; index >= 0; index--) {
         const { category } = groupedCategories[index];
         const el = document.getElementById(`km-cat-${toSafeCategoryDomId(category)}`);
         if (!el) continue;
-        if (el.getBoundingClientRect().top <= triggerTop) {
+        if (el.getBoundingClientRect().top <= triggerTop || (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2)) {
           nextCategory = category;
           break;
         }
@@ -419,11 +420,13 @@ export default function MenuV2Experience({
     const track = catTrackRef.current;
     const btn = catBtnRefs.current.get(visibleCategory);
     if (!track || !btn) return;
+    track.style.setProperty("--chip-x", btn.offsetLeft + "px");
+    track.style.setProperty("--chip-w", btn.offsetWidth + "px");
     track.scrollTo({
       left: Math.max(0, btn.offsetLeft - track.clientWidth / 2 + btn.clientWidth / 2),
       behavior: "auto",
     });
-  }, [visibleCategory]);
+  }, [visibleCategory, groupedCategories]);
 
   const handleSelectCat = useCallback(
     (category: string) => {
@@ -433,7 +436,7 @@ export default function MenuV2Experience({
       window.requestAnimationFrame(() => {
         const targetId = category ? `km-cat-${toSafeCategoryDomId(category)}` : "km-highlights";
         const el = document.getElementById(targetId) || document.getElementById("km-top");
-        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+        el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       });
       if (manualScrollTimerRef.current !== null) window.clearTimeout(manualScrollTimerRef.current);
       manualScrollTimerRef.current = window.setTimeout(() => {
@@ -506,7 +509,6 @@ export default function MenuV2Experience({
                   setBannerFailed(true);
                 }}
               />
-              <div className="km-hero-banner-scrim" aria-hidden="true" />
               <svg
                 viewBox="0 0 440 44"
                 preserveAspectRatio="none"
@@ -526,18 +528,6 @@ export default function MenuV2Experience({
           )}
 
           <div className="km-hero-topbar">
-            <button
-              type="button"
-              className="km-hero-koma-link"
-              onClick={() => setIsPlatformModalOpen(true)}
-              aria-label="Cardápio por KÔMA — conheça a plataforma"
-              title="Conheça a plataforma KÔMA"
-            >
-              <span className="km-hero-koma-link__prefix">por</span>
-              <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
-              <ArrowUpRight size={13} className="km-hero-koma-link__arrow" aria-hidden="true" />
-            </button>
-
             <div className="km-hero-actions">
               <button
                 type="button"
@@ -680,6 +670,10 @@ export default function MenuV2Experience({
                   <span className={`km-status-dot ${isOpen ? "" : "km-status-dot--closed"}`} aria-hidden="true" />
                   <span>{isOpen ? "Aberto" : "Fechado"}</span>
                 </span>
+                {activeBrand.deliveryEstimate && <span>· {activeBrand.deliveryEstimate}</span>}
+                {fulfillment.delivery && activeBrand.taxaEntregaPadrao != null && <span>· {activeBrand.tipoTaxaEntrega === "fixa"
+                  ? activeBrand.taxaEntregaPadrao ? formatMenuPrice(activeBrand.taxaEntregaPadrao) : "Entrega grátis"
+                  : "Taxa por endereço"}</span>}
               </div>
             </div>
           </div>
@@ -788,7 +782,7 @@ export default function MenuV2Experience({
             type="search"
             role="searchbox"
             aria-label="Campo de busca de produtos"
-            placeholder="Buscar prato, bebida ou ingrediente..."
+            placeholder="Buscar no cardápio"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="km-search-bar__input"
@@ -868,9 +862,7 @@ export default function MenuV2Experience({
               onClick={() => handleSelectCat("")}
             >
               Início
-              {visibleCategory === "" && (
-                <span className="km-cat-tab__bar" aria-hidden="true" />
-              )}
+
             </button>
 
             {groupedCategories.map(({ category }) => {
@@ -888,9 +880,7 @@ export default function MenuV2Experience({
                   onClick={() => handleSelectCat(category)}
                 >
                   {category}
-                  {isActive && (
-                    <span className="km-cat-tab__bar" aria-hidden="true" />
-                  )}
+
                 </button>
               );
             })}
@@ -922,94 +912,6 @@ export default function MenuV2Experience({
           </div>
         </nav>
 
-        {/* Hero Showcase (#koma-art-hero-showcase) */}
-        {!searchQuery.trim() && heroProduct && (() => {
-          const heroIsConfigurable = isGroupedProduct(heroProduct) || Boolean(heroProduct.modifierGroups?.length || heroProduct.modifiers?.length);
-          const heroQty = getDisplayItemCartQty(heroProduct);
-          const heroPrice = getCatalogDisplayEffectivePrice(heroProduct);
-          const formattedHeroEffective = formatMenuPrice(heroPrice.effectivePrice);
-          const heroDisplayPrice = heroPrice.isFromPrice
-            ? `A partir de ${formattedHeroEffective}`
-            : formattedHeroEffective;
-          const heroOriginalPrice =
-            heroPrice.hasDiscount && heroPrice.originalPrice != null
-              ? formatMenuPrice(heroPrice.originalPrice)
-              : null;
-          return (
-          <section
-            id="koma-art-hero-showcase"
-            className="km-hero-showcase"
-            aria-label={isVerifiedTopRanked ? "Mais pedido do cardápio" : "Destaque do cardápio"}
-          >
-            <div className="km-hero-showcase__copy">
-              <span className="km-hero-showcase__tag">
-                {isVerifiedTopRanked ? "Nº 1 mais pedido" : isManualHero ? "Destaque da casa" : "Em destaque"}
-              </span>
-              <h2 className="km-hero-showcase__title">{heroProduct.name}</h2>
-              {heroProduct.description && (
-                <p className="km-hero-showcase__desc">{heroProduct.description}</p>
-              )}
-              <div className="mt-2.5 flex items-center gap-3">
-                <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="km-price">{heroDisplayPrice}</span>
-                  {heroOriginalPrice && <span className="km-price--strike">{heroOriginalPrice}</span>}
-                </div>
-                {!heroIsConfigurable && heroQty > 0 ? (
-                  <div className="km-qty-control">
-                    <button
-                      type="button"
-                      className="km-qty-btn"
-                      onClick={(e) => onFastRemove(heroProduct as Product, e)}
-                      aria-label="Diminuir quantidade"
-                    >
-                      <Minus size={13} aria-hidden="true" />
-                    </button>
-                    <span className="km-qty-value" id={`hero-qty-${heroProduct.id}`}>{heroQty}</span>
-                    <button
-                      type="button"
-                      id={`btn-hero-fast-add-${heroProduct.id}`}
-                      className="km-qty-btn km-qty-btn--add"
-                      onClick={(e) => onFastAdd(heroProduct as Product, e)}
-                      aria-label="Aumentar quantidade"
-                    >
-                      <Plus size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    id={`btn-hero-fast-add-${heroProduct.id}`}
-                    onClick={(e) => {
-                      if (heroIsConfigurable) {
-                        onSelectProduct(heroProduct);
-                      } else {
-                        onFastAdd(heroProduct as Product, e);
-                      }
-                    }}
-                    className="km-add-pill cursor-pointer"
-                  >
-                    <span>
-                      {heroIsConfigurable ? "Escolher" : "Adicionar"}
-                    </span>
-                    <span className="km-add-pill__circle">
-                      <Plus size={14} aria-hidden="true" />
-                    </span>
-                  </button>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onSelectProduct(heroProduct)}
-              className="km-hero-showcase__media cursor-pointer border-0 p-0"
-              aria-label={`Ver ${heroProduct.name}`}
-            >
-              <CatalogProductImage image={heroProduct.image} alt={heroProduct.name} priority width={96} height={96} />
-            </button>
-          </section>
-          );
-        })()}
-
         {/* Curved Variable Promo Showcase (0 / 1 / 2 / 3+) */}
         <MenuPromotionsShowcase
           id="cardapio-promotions-home"
@@ -1026,23 +928,28 @@ export default function MenuV2Experience({
             id="popular-products-home"
           >
             <div className="km-section__head" id={activePromotions.length === 0 ? "km-highlights" : undefined}>
-              <h2 className="km-section__title">Destaques</h2>
-              <span className="km-section__count">
-                {`${highlightProducts.length} ${highlightProducts.length === 1 ? "item" : "itens"}`}
-              </span>
+              <h2 className="km-section__title">{ranked ? "Populares" : "Destaques"}</h2>
+              {positions > 1 && <div className="km-slide-controls">
+                <button type="button" aria-label="Destaque anterior" onClick={() => shiftSlide(-1)}><ChevronRight className="rotate-180" size={18} /></button>
+                <span aria-live="polite">{Math.min(slide + 1, positions)} / {positions}</span>
+                <button type="button" aria-label="Próximo destaque" onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
+              </div>}
             </div>
-
-            <div className="km-highlight-grid" role="list">
-              {highlightProducts.slice(0, 4).map((product) => (
-                <div role="listitem" aria-label={`Abrir ${product.name}`} key={`hl-${product.id}`}>
+            <div className="km-highlight-grid" role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
+              const width = track.children[0]?.getBoundingClientRect().width || 0;
+              setSlide(Math.ceil(track.scrollLeft / (width + 12)));
+            }}>
+              {highlightProducts.map((product, index) => (
+                <div role="listitem" key={product.id}>
                   <MenuProductCard
                     product={product}
-                    variant="highlight"
-                    priority
-                    cartQuantity={getProductCartQuantity(product.id)}
-                    onSelectProduct={onSelectProduct as any}
-                    onFastAdd={onFastAdd as any}
-                    onFastRemove={onFastRemove as any}
+                    variant={index ? "highlight" : "hero"}
+                    featureLabel={index ? undefined : represents(activeBrand.manualHighlightProductId) ? "Destaque da casa" : represents(effectivePopularIds[0]) ? "Nº 1 mais pedido" : "Em destaque"}
+                    priority={index < 2}
+                    cartQuantity={getDisplayItemCartQty(product)}
+                    onSelectProduct={onSelectProduct}
+                    onFastAdd={onFastAdd}
+                    onFastRemove={onFastRemove}
                   />
                 </div>
               ))}
@@ -1180,7 +1087,7 @@ export default function MenuV2Experience({
             onAuthClick?.();
           }
           if (tab === "home") {
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
           }
         }}
       />
