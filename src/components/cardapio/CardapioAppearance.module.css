@@ -113,10 +113,6 @@
   @apply inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold;
 }
 
-.qrDialog {
-  @apply fixed inset-0 m-auto w-[min(calc(100vw-2rem),360px)] rounded-2xl border border-koma-border bg-koma-dialog p-5 text-koma-foreground shadow-xl backdrop:bg-black/60;
-}
-
 .assetThumbCompact {
   width: 4rem;
   height: 4rem;

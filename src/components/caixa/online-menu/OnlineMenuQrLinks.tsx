@@ -157,20 +157,18 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
   };
 
   return (
-    <div className="space-y-4 animate-fade-in">
-      <header className="rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
-        <div className="min-w-0">
-          <h2
-            className="text-base font-bold text-koma-foreground"
-            style={{ fontFamily: 'var(--koma-font-display)' }}
-          >
-            Link e QR Code
-          </h2>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-            Divulgue um único endereço oficial para mesa, balcão, WhatsApp e Instagram. Todo pedido chega direto no PDV, com 0% de comissão KÔMA.
-          </p>
-        </div>
-      </header>
+    <div className="space-y-4">
+      <div className="px-0.5">
+        <h2
+          className="text-base font-bold text-koma-foreground"
+          style={{ fontFamily: 'var(--koma-font-display)' }}
+        >
+          Link e QR Code
+        </h2>
+        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+          Endereço oficial único para mesa, balcão, WhatsApp e Instagram. Todo pedido chega direto no PDV, com 0% de comissão KÔMA.
+        </p>
+      </div>
 
       {publicMenuUrlPending ? (
         <p role="status" className="min-h-20 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-muted">
@@ -189,9 +187,9 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
           <p>Sem o endereço público, não podemos gerar o QR Code. Recarregue esta página. Se continuar assim, fale com o suporte.</p>
         </section>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
           <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
-            <div className="mb-4 flex items-start gap-3">
+            <div className="flex items-start gap-3">
               <div
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
                 style={{
@@ -202,7 +200,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               >
                 <Link2 size={18} aria-hidden="true" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3
                   className="text-sm font-bold text-koma-foreground"
                   style={{ fontFamily: 'var(--koma-font-display)' }}
@@ -215,10 +213,12 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               </div>
             </div>
 
-            <div className="rounded-xl border border-koma-border bg-koma-input p-3.5">
-              <span className="block text-xs font-semibold text-koma-muted">URL pública</span>
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-input px-3.5 py-3">
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-koma-muted">
+                URL pública
+              </span>
               <code
-                className="mt-1.5 block truncate text-xs leading-relaxed text-koma-foreground"
+                className="mt-1 block truncate text-xs leading-relaxed text-koma-foreground"
                 style={{ fontFamily: 'var(--font-mono)' }}
                 title={publicUrl}
               >
@@ -230,19 +230,19 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               <button
                 type="button"
                 onClick={() => void copyLink()}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                 style={{
                   background: 'var(--koma-action-bg)',
                   color: 'var(--koma-action-text)',
                 }}
               >
-                {copiedTarget === 'link' ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                {copiedTarget === 'link' ? <CheckCircle2 size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                 <span>{copiedTarget === 'link' ? 'Copiado' : 'Copiar link'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void shareLink()}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
               >
                 <Share2 size={14} aria-hidden="true" />
                 <span>Compartilhar</span>
@@ -251,30 +251,26 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
                 href={publicUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
               >
                 <ExternalLink size={14} aria-hidden="true" />
                 <span>Abrir cardápio</span>
               </a>
             </div>
 
-            <div className="mt-4 rounded-xl border border-koma-border bg-koma-card p-3.5">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <strong className="block text-xs font-semibold text-koma-foreground">
-                    Convite pronto para enviar aos clientes
-                  </strong>
-                  <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                    {shareMessage}
-                  </p>
-                </div>
-              </div>
+            <div className="mt-5 border-t border-koma-border pt-4">
+              <strong className="block text-xs font-semibold text-koma-foreground">
+                Convite pronto para WhatsApp e redes
+              </strong>
+              <p className="mt-1.5 text-xs leading-relaxed text-koma-muted">
+                {shareMessage}
+              </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <a
                   href={whatsappShareUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                 >
                   <MessageCircle size={14} aria-hidden="true" />
                   <span>Enviar no WhatsApp</span>
@@ -282,9 +278,9 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
                 <button
                   type="button"
                   onClick={() => void copyInviteMessage()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                 >
-                  {copiedTarget === 'message' ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                  {copiedTarget === 'message' ? <CheckCircle2 size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                   <span>{copiedTarget === 'message' ? 'Convite copiado' : 'Copiar convite'}</span>
                 </button>
               </div>
@@ -293,7 +289,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
             {shareFeedback && (
               <p
                 role={shareFeedback.kind === 'error' ? 'alert' : 'status'}
-                className="mt-3 rounded-xl border px-3 py-2.5 text-xs font-semibold"
+                className="mt-4 rounded-xl border px-3 py-2.5 text-xs font-semibold"
                 style={
                   shareFeedback.kind === 'error'
                     ? {
@@ -312,24 +308,24 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               </p>
             )}
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs leading-relaxed text-koma-muted">
-                <strong className="block font-semibold text-koma-foreground">Onde usar</strong>
-                <span className="mt-1 block">
+            <dl className="mt-5 grid gap-4 border-t border-koma-border pt-4 text-xs leading-relaxed text-koma-muted sm:grid-cols-2">
+              <div>
+                <dt className="font-semibold text-koma-foreground">Onde usar</dt>
+                <dd className="mt-1">
                   Bio do Instagram, Google Meu Negócio, resposta automática no WhatsApp, balcão, mesas e embalagens.
-                </span>
+                </dd>
               </div>
-              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs leading-relaxed text-koma-muted">
-                <strong className="block font-semibold text-koma-foreground">Antes de divulgar</strong>
-                <span className="mt-1 block">
+              <div>
+                <dt className="font-semibold text-koma-foreground">Antes de divulgar</dt>
+                <dd className="mt-1">
                   Confira se há ao menos 1 produto ativo e se o caixa está aberto para receber novos pedidos online.
-                </span>
+                </dd>
               </div>
-            </div>
+            </dl>
           </section>
 
           <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
-            <div className="mb-4 flex items-start gap-3">
+            <div className="flex items-start gap-3">
               <div
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
                 style={{
@@ -340,7 +336,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               >
                 <QrCode size={18} aria-hidden="true" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3
                   className="text-sm font-bold text-koma-foreground"
                   style={{ fontFamily: 'var(--koma-font-display)' }}
@@ -355,13 +351,13 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
 
             <div
               ref={qrRef}
-              className="mx-auto grid w-fit place-items-center overflow-hidden rounded-2xl border border-koma-border bg-koma-card p-3"
+              className="mx-auto mt-4 grid w-fit place-items-center overflow-hidden rounded-2xl border border-koma-border bg-koma-card p-3"
             >
               <QRCodeSVG
                 value={publicUrl}
                 size={196}
                 level="M"
-                marginSize={3}
+                marginSize={2}
                 bgColor="#ffffff"
                 fgColor="#090a0f"
                 title="QR Code do cardápio Kôma"
@@ -372,7 +368,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               <button
                 type="button"
                 onClick={downloadQrPng}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                 style={{
                   background: 'var(--koma-action-bg)',
                   color: 'var(--koma-action-text)',
@@ -384,14 +380,14 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
               <button
                 type="button"
                 onClick={downloadQrSvg}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
               >
                 <Download size={14} aria-hidden="true" />
                 <span>Baixar QR em SVG</span>
               </button>
             </div>
-            <p className="mt-2 text-center text-xs leading-relaxed text-koma-muted">
-              Use PNG para celular, WhatsApp e redes sociais; SVG para gráfica e artes vetoriais.
+            <p className="mt-2.5 text-center text-xs leading-relaxed text-koma-muted">
+              PNG para celular, WhatsApp e redes; SVG para gráfica e artes vetoriais.
             </p>
           </section>
         </div>

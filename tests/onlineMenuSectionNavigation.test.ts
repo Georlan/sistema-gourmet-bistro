@@ -130,11 +130,25 @@ test('CardapioDigitalSettingsPanel remains caller-controlled for profile and bra
   const panel = source('../src/components/cardapio/CardapioDigitalSettingsPanel.tsx');
   assert.match(panel, /activeSection/);
   assert.match(panel, /onSectionChange/);
+  assert.match(panel, /onOpenSharing/);
   assert.doesNotMatch(panel, /Loja e aparência/);
   assert.match(panel, /1\. Dados da loja/);
   assert.match(panel, /online-menu-brand-section/);
+  assert.doesNotMatch(panel, /QRCodeSVG|Abrir cardápio publicado|qrDialog/);
+  assert.match(panel, /Ir para Divulgação \(link e QR\)/);
+  assert.match(panel, /Frase curta exibida logo abaixo do nome no topo do cardápio\./);
+  assert.match(panel, /Texto institucional exibido na aba/);
+  assert.match(panel, /Dados, logo, capa e cor são publicados juntos ao salvar\./);
   assert.doesNotMatch(panel, /useState<SettingsTab>\('perfil'\)/);
   assert.doesNotMatch(panel, /bg-\[#090a0f\]|text-white|bg-white|backdrop-blur/);
+});
+
+test('CashierOnlineMenu keeps Promoções outside store form and routes sharing to Divulgação', () => {
+  const onlineMenu = source('../src/components/caixa/online-menu/CashierOnlineMenu.tsx');
+  assert.doesNotMatch(onlineMenu, /online-menu-promotions-shortcut-title|Promoções, vitrine e benefícios/);
+  assert.doesNotMatch(onlineMenu, /Configurar cupons|Configurar fidelidade/);
+  assert.match(onlineMenu, /onOpenSharing=\{\(\) => setActiveSubTab\('cardapio_qr_links'\)\}/);
+  assert.match(onlineMenu, /Cardápio → Promoções e vitrine/);
 });
 
 test('CardapioProdutosTab and CashierCatalog adhere to KÔMA semantic tokens without hardcoded slate/white/blur', () => {

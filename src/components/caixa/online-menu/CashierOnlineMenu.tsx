@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePublicMenuIdentity } from './usePublicMenuSlug';
-import { ArrowRight, ChevronDown, Gift, Lock } from 'lucide-react';
+import { ArrowRight, ChevronDown, Lock } from 'lucide-react';
 import { CardapioDigitalSettingsPanel } from '../../cardapio/CardapioDigitalSettingsPanel';
 import type { CashierTab } from '../cashierContracts';
 import { getTenantPublicMenuUrl, resolveKomaHost } from '../../../domain/komaHost';
@@ -55,7 +55,7 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, hasLoyalty, hasCoupons,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
@@ -227,71 +227,20 @@ export default function CashierOnlineMenu({
                   : 'cardapio_perfil',
             );
           }}
+          onOpenSharing={() => setActiveSubTab('cardapio_qr_links')}
         />
         {activeKey === 'perfil' && (
-          <section
-            className="mt-4 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
-            aria-labelledby="online-menu-promotions-shortcut-title"
-          >
-            <div className="flex items-start gap-3">
-              <span
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-card text-koma-foreground"
-                aria-hidden="true"
-              >
-                <Gift size={18} />
-              </span>
-              <div className="min-w-0">
-                <h2
-                  id="online-menu-promotions-shortcut-title"
-                  className="text-sm font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  Promoções, vitrine e benefícios
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                  Ofertas, combos, produto em destaque e recomendações da sacola ficam centralizados em Cardápio → Promoções e vitrine.
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onOpenPromotions}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-xs font-semibold transition"
-                style={{
-                  background: 'var(--koma-action-bg)',
-                  color: 'var(--koma-action-text)',
-                }}
-              >
-                <span>Abrir Promoções e vitrine</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
-              {hasCoupons && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('clientes');
-                    setActiveSubTab('cupons');
-                  }}
-                  className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-                >
-                  Configurar cupons
-                </button>
-              )}
-              {hasLoyalty && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('clientes');
-                    setActiveSubTab('fidelidade');
-                  }}
-                  className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-                >
-                  Configurar fidelidade
-                </button>
-              )}
-            </div>
-          </section>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-koma-muted">
+            <span>Ofertas, combos e destaque do cardápio ficam em Cardápio.</span>
+            <button
+              type="button"
+              onClick={onOpenPromotions}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-koma-foreground underline underline-offset-4 transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+            >
+              <span>Cardápio → Promoções e vitrine</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </>
   );
