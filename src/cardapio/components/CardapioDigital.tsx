@@ -61,6 +61,7 @@ import { isLocalOrderSimulation } from "../devSimulation";
 import {
   buildOrderSubmissionFingerprint,
   normalizePendingOrderSubmissions,
+  pendingSubmissionBelongsToRestaurant,
   resolveOrderSubmissionKey,
   upsertPendingOrderSubmission,
   type PendingOrderSubmission,
@@ -220,6 +221,8 @@ export default function CardapioDigital({
   const [reviewBenefits, setReviewBenefits] = useState<CheckoutBenefitReview>({});
   const [requiresCartReview, setRequiresCartReview] = useState(false);
   const [canCorrectSubmission, setCanCorrectSubmission] = useState(false);
+  const [submissionUncertain, setSubmissionUncertain] = useState(false);
+  const [newSubmissionConfirmation, setNewSubmissionConfirmation] = useState<string | null>(null);
   const [orderingBlocked, setOrderingBlocked] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const customerWhatsAppStatusEnabled = activeBrand.customerWhatsAppStatusEnabled === true;
@@ -288,13 +291,16 @@ export default function CardapioDigital({
     return normalizePendingOrderSubmissions(raw ? JSON.parse(raw) : null, now, PENDING_ORDER_TTL_MS);
   };
 
-  const previousSubmission = (fingerprint: string) => {
-    if (submittedOrderRef.current?.fingerprint === fingerprint) return submittedOrderRef.current;
+  const pendingSubmissionsForRestaurant = (restaurantId: number) => {
+    const live = submittedOrderRef.current;
+    let stored: PendingOrderSubmission[] = [];
     try {
-      return readPendingSubmissions(Date.now()).find(item => item.fingerprint === fingerprint) ?? null;
+      stored = readPendingSubmissions(Date.now());
     } catch {
-      return null;
+      // A compra ainda pode ser retomada no diálogo com a tentativa em memória.
     }
+    return [ ...(live ? [live] : []), ...stored.filter(item => item.key !== live?.key) ]
+      .filter(item => pendingSubmissionBelongsToRestaurant(item, restaurantId));
   };
 
   const rememberSubmission = (key: string, fingerprint: string, quote: SubmittedOrderQuote) => {
@@ -329,7 +335,7 @@ export default function CardapioDigital({
     }
   };
 
-  const handlePlaceOrder = async () => {
+  const handlePlaceOrder = async (confirmedNewSubmission: string | null = null) => {
     if (isSubmittingRef.current) return;
     setSupportCode("");
     setSupportCopied(false);
@@ -422,25 +428,57 @@ export default function CardapioDigital({
       tipo_pedido: publicFulfillmentValue(deliveryMethod),
       scheduled_for: scheduledForIso || null,
     };
-    // A consent choice changed after a timeout must not create a second order.
-    const fingerprint = buildOrderSubmissionFingerprint({ ...orderRequest, cliente_documento: undefined, whatsapp_status_opt_in: undefined });
-    const previous = previousSubmission(fingerprint);
-    const resolvePersistentIdempotencyKey = () => resolveOrderSubmissionKey({
-      fingerprint, now: Date.now(), ttlMs: PENDING_ORDER_TTL_MS, pending: previous,
-      currentKey: "", currentFingerprint: null, createKey: createIdempotencyKey,
-    });
+    const amounts = {
+      frete_centavos: cents(deliveryMethod === "delivery" ? deliveryFee : 0),
+      cupom_centavos: cents(descontoCupom),
+      cashback_centavos: cents(descontoCashback),
+      total_centavos: cents(estimatedTotal),
+    };
+    const isLocalSimulation = isLocalSimulationProp ?? isLocalOrderSimulation();
+    // CPF e consentimento continuam fora da persistência da tentativa. A
+    // cotação faz parte da escolha, mesmo se os produtos não mudaram.
+    const fingerprintInput = { ...orderRequest, cliente_documento: undefined, whatsapp_status_opt_in: undefined };
+    const legacyFingerprint = buildOrderSubmissionFingerprint(fingerprintInput);
+    const fingerprint = buildOrderSubmissionFingerprint({ ...fingerprintInput, ...amounts });
+    const getPending = () => pendingSubmissionsForRestaurant(targetRestauranteId);
+    const findReplay = (pending: PendingOrderSubmission[]) => pending.find(item =>
+      item.fingerprint === fingerprint || (
+        item.fingerprint === legacyFingerprint
+        && (!item.quote || item.quote.total_esperado_centavos === amounts.total_centavos)
+      ),
+    ) ?? null;
+    const requiresNewConfirmation = (pending: PendingOrderSubmission[]) => {
+      const prior = pending[0];
+      if (findReplay(pending) || !prior || isLocalSimulation) return false;
+      // Confirme de forma explícita só este carrinho/cotação e esta tentativa
+      // anterior. Escolher editar não é permissão para enviar outra compra.
+      const confirmation = JSON.stringify([prior.key, fingerprint]);
+      if (confirmedNewSubmission === confirmation) return false;
+      setNewSubmissionConfirmation(confirmation);
+      return true;
+    };
+    const pending = getPending();
+    const previous = findReplay(pending);
+    if (requiresNewConfirmation(pending)) return;
+
     let idempotencyKey: string;
     try {
-      idempotencyKey = resolvePersistentIdempotencyKey();
+      idempotencyKey = resolveOrderSubmissionKey({
+        fingerprint: previous?.fingerprint ?? fingerprint,
+        now: Date.now(),
+        ttlMs: PENDING_ORDER_TTL_MS,
+        pending: previous,
+        currentKey: previous?.key === submittedOrderRef.current?.key ? previous?.key ?? "" : "",
+        currentFingerprint: submittedOrderRef.current?.fingerprint ?? null,
+        createKey: createIdempotencyKey,
+      });
     } catch (error) {
       console.warn("Não foi possível criar uma chave de idempotência segura:", error);
       setErrorMessage("Não foi possível iniciar o pedido com segurança. Atualize o navegador e tente novamente.");
       return;
     }
-
-    const isLocalSimulation =
-      isLocalSimulationProp
-      ?? isLocalOrderSimulation();
+    setNewSubmissionConfirmation(null);
+    setSubmissionUncertain(false);
 
     if (isLocalSimulation) {
       isSubmittingRef.current = true;
@@ -500,6 +538,7 @@ export default function CardapioDigital({
 
     const diagnostic = beginCheckoutDiagnostic(targetRestauranteId);
     let diagnosticOutcome: CheckoutOutcome | undefined;
+    let submissionMightHaveReachedStore = Boolean(previous?.key === idempotencyKey);
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), ORDER_REQUEST_TIMEOUT_MS);
 
@@ -514,12 +553,6 @@ export default function CardapioDigital({
       if (customerToken) headers["X-Koma-Customer-Token"] = customerToken;
 
       const eligibleReplay = previous?.key === idempotencyKey;
-      const amounts = {
-        frete_centavos: cents(deliveryMethod === "delivery" ? deliveryFee : 0),
-        cupom_centavos: cents(descontoCupom),
-        cashback_centavos: cents(descontoCashback),
-        total_centavos: cents(estimatedTotal),
-      };
       let submittedQuote = eligibleReplay ? previous.quote : undefined;
       if (!submittedQuote) {
         // Validate against a fresh public snapshot before attempting to create an order.
@@ -566,7 +599,19 @@ export default function CardapioDigital({
         };
       }
 
+      // Outra aba pode ter iniciado um envio enquanto o catálogo carregava.
+      if (!eligibleReplay) {
+        const latestPending = getPending();
+        const recentReplay = findReplay(latestPending);
+        if (recentReplay && recentReplay.key !== idempotencyKey) {
+          setSubmissionUncertain(true);
+          setErrorMessage("Há uma tentativa anterior para esta sacola. Confira essa tentativa antes de enviar outra.");
+          return;
+        }
+        if (requiresNewConfirmation(latestPending)) return;
+      }
       rememberSubmission(idempotencyKey, fingerprint, submittedQuote);
+      submissionMightHaveReachedStore = true;
       diagnostic.setStage('submission');
       const response = await fetchWithInlineSupport(`${API_BASE_URL}/cardapio/pedidos`, {
         method: "POST",
@@ -586,7 +631,15 @@ export default function CardapioDigital({
         clearQaToken();
       }
       if (!response.ok) {
-        setCanCorrectSubmission([400, 404, 422].includes(response.status));
+        const correctable = [400, 404, 422].includes(response.status);
+        setCanCorrectSubmission(correctable);
+        // No primeiro envio no atendimento, essas respostas rejeitam a
+        // compra. Num replay ou no Pix, um erro não descarta confirmação
+        // anterior ou uma cobrança que pode ter sido iniciada.
+        if (!eligibleReplay && ((correctable && orderRequest.forma_pagamento !== "online") || response.status === 401)) {
+          submissionMightHaveReachedStore = false;
+          clearPendingSubmission(idempotencyKey);
+        }
       }
       if (response.status === 401 && customerToken) {
         diagnosticOutcome = 'session_expired';
@@ -763,10 +816,13 @@ export default function CardapioDigital({
       setCreatedOrder(createdPayload);
       onOrderCreated?.(createdPayload);
     } catch (error) {
+      setSubmissionUncertain(submissionMightHaveReachedStore);
       setSupportCode(diagnostic.finish(diagnosticOutcome || diagnostic.failure(error)));
       setErrorMessage(
         error instanceof DOMException && error.name === "AbortError"
-          ? "A confirmação demorou mais que o esperado. Tente novamente: o Kôma reutiliza a mesma tentativa sem duplicar o pedido."
+          ? submissionMightHaveReachedStore
+            ? "A confirmação demorou, mas o pedido pode ter chegado. Confira esta tentativa antes de enviar outra."
+            : "A revisão demorou mais que o esperado. Tente novamente."
           : authRequestErrorMessage(
               error,
               "Não foi possível enviar o pedido. Verifique sua conexão e tente novamente.",
@@ -825,9 +881,15 @@ export default function CardapioDigital({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeDialogRef = useRef<() => void>(() => {});
   const showConfirmation = Boolean(createdOrder);
-  const returnToCart = () => onEditCart
-    ? onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, reviewBenefits)
-    : onClose();
+  const returnToCart = () => {
+    // Uma edição invalida a confirmação visual, não a tentativa de envio.
+    setNewSubmissionConfirmation(null);
+    if (onEditCart) {
+      onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, reviewBenefits);
+    } else {
+      onClose();
+    }
+  };
   closeDialogRef.current = () => {
     if (isSubmittingRef.current) return;
     if (createdOrder) handleFinish();
@@ -1222,7 +1284,21 @@ export default function CardapioDigital({
 
         {!createdOrder && !orderingBlocked && (
           <footer className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:px-6 sm:py-4">
-            {errorMessage && (
+            {newSubmissionConfirmation && (
+              <div className="mb-3 rounded-2xl border border-[var(--km-alert-border)] bg-[var(--km-alert-soft)] p-3 text-xs" role="alert">
+                <p className="font-black text-[var(--km-alert-text)]">O pedido anterior pode ter chegado.</p>
+                <p className="mt-1 text-[var(--km-ink)]">Para conferir o envio anterior, volte à sacola e use os mesmos dados. Se enviar esta versão, a loja pode receber dois pedidos.</p>
+                <button
+                  type="button"
+                  onClick={() => void handlePlaceOrder(newSubmissionConfirmation)}
+                  disabled={isSubmitting || Boolean(paymentError || schedulePaymentError)}
+                  className="mt-2 min-h-11 w-full rounded-full border border-[var(--km-alert-border)] px-3 font-bold text-[var(--km-alert-text)] disabled:opacity-40"
+                >
+                  Enviar como novo pedido
+                </button>
+              </div>
+            )}
+            {errorMessage && !newSubmissionConfirmation && (
               <div
                 className="mb-3 rounded-2xl border p-3 text-xs"
                 style={{
@@ -1237,7 +1313,7 @@ export default function CardapioDigital({
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <div className="min-w-0">
                     <p className="font-black">
-                      {requiresCartReview ? "Confira os itens antes de enviar" : "Não foi possível enviar o pedido"}
+                      {requiresCartReview ? "Confira os itens antes de enviar" : submissionUncertain ? "Ainda não sabemos se o pedido chegou" : "Não foi possível enviar o pedido"}
                     </p>
                     <p className="mt-1 max-h-[15dvh] overflow-y-auto font-semibold text-[var(--km-ink)]">{errorMessage}</p>
                     {supportCode && (
@@ -1280,13 +1356,13 @@ export default function CardapioDigital({
             )}
             <button
               type="button"
-              onClick={requiresCartReview ? returnToCart : handlePlaceOrder}
+              onClick={requiresCartReview || newSubmissionConfirmation ? returnToCart : () => void handlePlaceOrder()}
               disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && Boolean(paymentError || schedulePaymentError))}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-5 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
               id="btn-place-order-final"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
-              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
+              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : newSubmissionConfirmation ? "Voltar à sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : submissionUncertain ? "Conferir tentativa anterior" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
             </button>
           </footer>
         )}

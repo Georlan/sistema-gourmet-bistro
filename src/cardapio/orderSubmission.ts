@@ -32,6 +32,14 @@ export function buildOrderSubmissionFingerprint(request: Record<string, unknown>
   return JSON.stringify(request);
 }
 
+export function pendingSubmissionBelongsToRestaurant(submission: PendingOrderSubmission, restaurantId: number): boolean {
+  try {
+    return JSON.parse(submission.fingerprint)?.restaurante_id === restaurantId;
+  } catch {
+    return false;
+  }
+}
+
 export function normalizePendingOrderSubmissions(
   stored: unknown,
   now: number,
@@ -83,7 +91,7 @@ export function upsertPendingOrderSubmission(
   ttlMs: number,
 ): PendingOrderSubmission[] {
   return normalizePendingOrderSubmissions(
-    { submissions: [submission, ...submissions.filter((item) => item.fingerprint !== submission.fingerprint)] },
+    { submissions: [submission, ...submissions.filter((item) => item.key !== submission.key && item.fingerprint !== submission.fingerprint)] },
     now,
     ttlMs,
   );

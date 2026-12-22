@@ -118,3 +118,16 @@ test('armazenamento migra formato antigo, remove expirados e limita crescimento'
   assert.doesNotMatch(normalized.map((item) => item.key).join(','), /key-0/);
   assert.equal(normalized[0].key, 'key-11');
 });
+
+
+test('a mesma chave atualizada para nova assinatura de cotação ocupa uma única entrada', () => {
+  const legacy: PendingOrderSubmission = {
+    key: 'attempt-a', fingerprint: buildOrderSubmissionFingerprint(baseRequest), createdAt: 1_000,
+  };
+  const upgraded: PendingOrderSubmission = {
+    ...legacy,
+    fingerprint: buildOrderSubmissionFingerprint({ ...baseRequest, total_centavos: 3_700 }),
+    createdAt: 1_100,
+  };
+  assert.deepEqual(upsertPendingOrderSubmission([legacy], upgraded, 1_100, 500), [upgraded]);
+});

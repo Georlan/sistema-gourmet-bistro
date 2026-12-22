@@ -51,7 +51,9 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
     const submit = page.locator('#btn-place-order-final');
     await submit.click();
     const error = page.locator('#checkout-submit-error');
-    await expect(error).toContainText('Não foi possível enviar o pedido');
+    const title = rejection === 404 ? 'Confira os itens antes de enviar'
+      : rejection === 400 ? 'Não foi possível enviar o pedido' : 'Ainda não sabemos se o pedido chegou';
+    await expect(error).toContainText(title);
     await expect(error).not.toContainText('Código de suporte');
     const expectedCode = rejection === 'network' ? requestIds[0].slice(0, 12) : 'abc123def456';
     await expect(error).toContainText(`Suporte: ${expectedCode}`);
@@ -231,3 +233,117 @@ test('reenvio de RT01 preserva revisão e chave mesmo após mudança no catálog
   expect(sent[1]).toEqual(sent[0]);
   expect(catalogReads).toBe(beforeRetry);
 });
+
+for (const action of ['editar e enviar nova compra', 'retomar a mesma compra após recarregar', 'voltar à sacola e recuperar a versão original', 'revalidar o catálogo antes da nova compra'] as const) {
+test(`após perder a resposta: ${action}`, async ({ page }) => {
+  const sent: Array<{ key: string; quantity: number }> = [];
+  let releaseFirstResponse: () => void;
+  const lostResponse = new Promise<void>(resolve => { releaseFirstResponse = resolve; });
+  let price = 10;
+  const confirmed = new Map<string, { comanda_id: string; numero_pedido: number; total: number }>();
+  await page.routeWebSocket('**/ws/**', () => {});
+  await page.route('http://127.0.0.1:8000/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/cardapio-digital/public') {
+      return route.fulfill({ json: {
+        restaurante: { id: 901, nome: 'Restaurante sintético', aceitando_pedidos: true,
+          status_override: 'Forçado Aberto', retirada_ativa: true, formas_pagamento_aceitas: ['Dinheiro'] },
+        categorias: [{ id: 1, nome: 'Lanches' }],
+        produtos: [{ id: 101, nome: 'Lanche local', preco: price, categoria_id: 1, grupos_modificadores: [] }],
+      } });
+    }
+    if (path === '/cardapio/pedidos' && route.request().method() === 'POST') {
+      const key = route.request().headers()['x-idempotency-key'];
+      const quantity = route.request().postDataJSON().itens[0].quantidade;
+      sent.push({ key, quantity });
+      if (!confirmed.has(key)) confirmed.set(key, {
+        comanda_id: `local-${confirmed.size + 1}`, numero_pedido: 101 + confirmed.size, total: quantity * 10,
+      });
+      if (sent.length === 1) {
+        if (action === 'retomar a mesma compra após recarregar') await lostResponse;
+        await route.abort('failed').catch(() => {}); // O AbortController pode ter encerrado a rota.
+        return;
+      }
+      return route.fulfill({ status: 201, json: confirmed.get(key) });
+    }
+    return route.fulfill({ json: path.includes('populares') ? { produtos: [] } : {} });
+  });
+
+  await page.clock.install();
+  await page.goto('/cardapio?restaurante_id=901&vitrine=editorial');
+  await page.locator('#btn-fast-add-101').click();
+  const cart = page.locator('#cart-drawer-container');
+  if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+  const next = cart.locator('#btn-confirm-order');
+  const reviewOriginal = async () => {
+    await next.click();
+    await cart.getByRole('button', { name: /^Retirada/ }).click();
+    await next.click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+    await next.click();
+    await cart.locator('#input-guest-name').fill('Cliente sintético');
+    await cart.locator('#input-guest-phone').fill('85999999999');
+    await next.click();
+  };
+  await reviewOriginal();
+
+  const submit = page.locator('#btn-place-order-final');
+  await submit.click();
+  if (action === 'retomar a mesma compra após recarregar') {
+    try {
+      await expect.poll(() => sent.length).toBe(1);
+      await page.clock.fastForward(15_100);
+      await expect(page.locator('#checkout-submit-error')).toContainText('A confirmação demorou');
+    } finally {
+      releaseFirstResponse!();
+    }
+    // Excede a janela da antiga deduplicação por semelhança; a tentativa
+    // pendente permanece pela identidade original após recarregar.
+    await page.clock.fastForward(6 * 60 * 1_000);
+    await page.reload();
+    await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+    await expect(cart).toContainText('Lanche local');
+    await reviewOriginal();
+    await submit.click();
+    await expect(page.locator('#checkout-card')).toContainText('Pedido #101');
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(confirmed.size).toBe(1);
+    return;
+  }
+  await expect(page.locator('#checkout-submit-error')).toBeVisible();
+  await page.getByRole('dialog', { name: 'Confira seu pedido' }).getByRole('button', { name: 'Editar', exact: true }).click();
+  await cart.getByRole('button', { name: '1. Seu pedido', exact: true }).click();
+  await cart.getByRole('button', { name: 'Aumentar Lanche local', exact: true }).click();
+  await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
+  await next.click();
+  await submit.click();
+
+  await expect(page.getByRole('alert')).toContainText('O pedido anterior pode ter chegado');
+  expect(sent).toHaveLength(1);
+  if (action === 'voltar à sacola e recuperar a versão original') {
+    await submit.click(); // "Voltar à sacola", sem enviar.
+    await expect(page.getByText('O pedido anterior pode ter chegado.')).toHaveCount(0);
+    await cart.getByRole('button', { name: '1. Seu pedido', exact: true }).click();
+    await cart.getByRole('button', { name: 'Diminuir Lanche local', exact: true }).click();
+    await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
+    await next.click();
+    await submit.click();
+    await expect(page.locator('#checkout-card')).toContainText('Pedido #101');
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(confirmed.size).toBe(1);
+    return;
+  }
+  if (action === 'revalidar o catálogo antes da nova compra') price = 11;
+  await page.getByRole('button', { name: 'Enviar como novo pedido', exact: true }).click();
+  if (action === 'revalidar o catálogo antes da nova compra') {
+    await expect(page.locator('#checkout-submit-error')).toContainText('O cardápio mudou desde a montagem');
+    expect(sent).toHaveLength(1);
+    return;
+  }
+  await expect(page.locator('#checkout-card')).toContainText('Pedido #102');
+  expect(sent.map(x => x.quantity)).toEqual([1, 2]);
+  expect(sent[0].key).not.toBe(sent[1].key);
+});
+}
