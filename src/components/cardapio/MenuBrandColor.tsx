@@ -63,11 +63,11 @@ export function MenuBrandColor({ value, onChange }: { value: string; onChange: (
         <div role="group" aria-label="Famílias de cores" className={styles.brandFamilies}>
           {families.map(item => (
             <button key={item.name} type="button" title={item.name} aria-label={item.name}
-              aria-controls={id+'-options'} aria-pressed={family === item}
+              aria-controls={id+'-options'} aria-expanded={expanded && family === item}
               onClick={() => { setFamily(item); setExpanded(true); }}
               className={styles.brandFamilyChoice}>
               <span aria-hidden="true" className={styles.familySample}
-                style={{ backgroundColor: item.swatch }}>{family === item && mark(item.swatch)}</span>
+                style={{ backgroundColor: item.swatch }} />
             </button>
           ))}
         </div>

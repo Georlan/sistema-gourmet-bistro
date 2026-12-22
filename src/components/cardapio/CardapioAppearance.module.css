@@ -30,7 +30,11 @@
 }
 
 .brandFamilyChoice {
-  @apply grid size-11 shrink-0 place-items-center rounded-full border-2 border-transparent aria-pressed:border-koma-foreground hover:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+  @apply grid size-11 shrink-0 place-items-center rounded-full border-2 border-transparent hover:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.brandFamilyChoice[aria-expanded="true"] {
+  @apply border-koma-foreground;
 }
 
 .brandCustomize {
@@ -59,6 +63,11 @@
 
 .profilePublish {
   @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition sm:whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60;
+}
+
+.previewBanner {
+  /* Match the crop of the public 390 × 132 px mobile banner at preview scale. */
+  aspect-ratio: 390 / 132;
 }
 
 .previewFrame {
