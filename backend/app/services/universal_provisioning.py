@@ -66,7 +66,7 @@ from .universal_presets import (
 
 logger = logging.getLogger("koma.universal_provisioning")
 
-ProvisioningOrigin = Literal["public_self_service", "express_api", "super_admin"]
+ProvisioningOrigin = Literal["public_self_service", "express_api", "super_admin", "ifood_onboarding"]
 
 restaurant_trials = Table(
     "restaurant_trials",
@@ -641,6 +641,10 @@ def _build_dry_run_response(
     }
 
 
+class ProvisioningEmailConflict(ValueError):
+    """O e-mail passou a existir durante o provisionamento."""
+
+
 def provision_restaurant(
     db: Session,
     payload: UniversalProvisioningInput,
@@ -729,7 +733,10 @@ def provision_restaurant(
             detail="Importe até 250 itens na criação inicial; itens adicionais podem ser importados no painel.",
         )
 
-    if clean_idempotency:
+    # O onboarding iFood recupera o recibo exato antes de entrar no motor,
+    # inclusive após mudança de slug ou fora da janela de tenants recentes.
+    use_recent_lookup = bool(clean_idempotency) and origin != "ifood_onboarding"
+    if use_recent_lookup:
         replay = _find_idempotent_replay(
             db,
             origin=origin,
@@ -744,7 +751,7 @@ def provision_restaurant(
             return replay
 
     with provisioning_concurrency_guard():
-        if clean_idempotency:
+        if use_recent_lookup:
             replay = _find_idempotent_replay(
                 db,
                 origin=origin,
@@ -771,7 +778,7 @@ def provision_restaurant(
                 ),
             )
 
-        excluded_ids: set[int] = set()
+        excluded_ids: set[int] = {1, 6} if origin == "ifood_onboarding" else set()
         max_attempts = 1 if payload.requested_restaurant_id is not None else 5
 
         for attempt in range(max_attempts):
@@ -791,6 +798,10 @@ def provision_restaurant(
             try:
                 with tenant_session_scope(db, tenant_id):
                     lock_onboarding_transaction(db)
+                    # Revalidar sob o lock comum a todos os processos. A consulta
+                    # prévia do operador não serializa duas solicitações distintas.
+                    if origin == "ifood_onboarding" and _admin_email_exists_anywhere(db, spec["admin_email"]):
+                        raise ProvisioningEmailConflict()
                     if allow_id_reuse:
                         assert_tenant_id_eligible_in_locked_tx(
                             db,
@@ -1007,7 +1018,9 @@ def provision_restaurant(
                         )
                     )
                     qa_session: dict[str, Any] | None = None
-                    if trial["status"] == "pending_setup":
+                    # A conferência da unidade iFood não autoriza uma janela
+                    # de operação, nem mesmo a de QA do assistente padrão.
+                    if trial["status"] == "pending_setup" and origin != "ifood_onboarding":
                         db.flush()
                         from .restaurant_provisioning import start_operational_qa_session
 

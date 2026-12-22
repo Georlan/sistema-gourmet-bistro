@@ -31,6 +31,7 @@ const disconnectedStatus: PaymentAccountStatus = {
 
 export function MercadoPagoConnectionCard({ apiBaseUrl, authHeaders, connectBlockedReason, refreshKey, onStatusChange, onBusyChange, onConnectionChange, onOpenPendingReview }: Props) {
   const [account, setAccount] = useState<PaymentAccountStatus>(disconnectedStatus);
+  const [statusFailed, setStatusFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -43,6 +44,7 @@ export function MercadoPagoConnectionCard({ apiBaseUrl, authHeaders, connectBloc
 
   const loadStatus = useCallback(async () => {
     setIsLoading(true);
+    setStatusFailed(false);
     setBlockDetail(null);
     onStatusChange?.(null);
     try {
@@ -60,7 +62,7 @@ export function MercadoPagoConnectionCard({ apiBaseUrl, authHeaders, connectBloc
         throw new Error('Não foi possível consultar o Mercado Pago.');
       }
       const previousStatusError = statusError.current;
-      setFeedback(current => current?.text === previousStatusError ? null : current);
+      setFeedback(current => (!payload.connected && current?.text.startsWith('Mercado Pago conectado')) || current?.text === previousStatusError ? null : current);
       statusError.current = null;
       setAccount({
         provider: 'mercado_pago',
@@ -74,6 +76,7 @@ export function MercadoPagoConnectionCard({ apiBaseUrl, authHeaders, connectBloc
       onStatusChange?.({ connected: payload.connected === true, receiverProvider: typeof payload.receiver_provider === 'string' ? payload.receiver_provider : payload.connected === true ? 'mercado_pago' : null, connectionBlocked: payload.connection_blocked === true });
       return payload.connected === true;
     } catch (error) {
+      setStatusFailed(true);
       setAccount(disconnectedStatus);
       statusError.current = authRequestErrorMessage(error, 'Não foi possível consultar o Mercado Pago.');
       setFeedback({
@@ -181,8 +184,8 @@ export function MercadoPagoConnectionCard({ apiBaseUrl, authHeaders, connectBloc
   };
 
   return <PaymentConnectionCard name="Mercado Pago" headingId="mercado-pago-heading" connected={account.connected}
-    loading={isLoading} busy={isConnecting} connectBlockedReason={connectBlockedReason} onConnect={() => void connect()} onRefresh={() => void loadStatus()} onDisconnect={() => void disconnect()} feedback={feedback}
+    failed={statusFailed} loading={isLoading} busy={isConnecting} connectBlockedReason={connectBlockedReason} onConnect={() => void connect()} onRefresh={() => void loadStatus()} onDisconnect={() => void disconnect()} feedback={feedback}
     blockDetail={blockDetail} onOpenPendingReview={onOpenPendingReview}>
-    {account.status === 'error' && <p className="mt-3 text-xs text-rose-600 dark:text-rose-300">Conecte a conta própria do restaurante.</p>}
+    {account.status === 'error' && <p className="text-sm text-koma-danger-text">Conecte a conta própria do restaurante.</p>}
   </PaymentConnectionCard>;
 }

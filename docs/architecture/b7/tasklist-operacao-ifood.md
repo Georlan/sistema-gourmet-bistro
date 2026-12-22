@@ -31,4 +31,16 @@ O [B7 no Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-ofici
   3. **Verificação Caixa/Kanban:** confirmar chegada como `pendente`, aceite manual, preparo/pronto/despacho, revisão de recebimentos (`payment_needs_review`) e ausência de cobrança duplicada.
   4. **Reversão segura:** parar o worker, remover `KOMA_IFOOD_PILOT_ENABLED`, inativar apenas o `MarketplaceMerchantBinding` da loja piloto (sem apagar inbox/outbox/pedidos) e conciliar eventos em voo no Portal do Parceiro.
 
+## Cadastro em dois caminhos · 22/12/2026
+
+- [x] O restaurante avulso usa Configurações → Integrações → Canais iFood. A permissão `configuracoes:administrar` permite consultar ou solicitar o vínculo da própria unidade. O CNPJ vem do perfil fiscal quando disponível. A solicitação não cria outro restaurante.
+- [x] Quem já vende no iFood escolhe esse caminho em `/comecar`. O formulário pede dados de contato, CNPJ, senha própria do KÔMA e, se conhecido, ID da unidade. O pré-cadastro não reserva CNPJ ou unidade, não cria loja e não pede plano. Se a primeira resposta se perder, o formulário repete o POST com a mesma chave UUIDv4 em `X-Idempotency-Key` e os mesmos dados. A retomada usa o token opaco em `X-Resume-Token` por 14 dias. O servidor guarda apenas os hashes da senha e do token. Só se corrige a unidade antes do envio ao portal.
+- [x] Super Admin → Onboarding iFood exige `platform:integrations:manage` e evidência em cada etapa. O operador registra a solicitação no portal (`mark_requested`). O responsável aprova no Portal do Parceiro. O operador registra essa aprovação (`record_approval`) e depois confere o mesmo UUID e os módulos Events e Order (`verify`). Não há consulta automática ao portal.
+- [x] Somente a verificação cria a nova loja em preparação. O motor usa o plano interno padrão, mantém os termos sem contratação e não inicia trial, cobrança ou janela de operação. A retomada confere o recibo da solicitação e o administrador exato, inclusive depois de falha entre os commits. Divergência de conta, CNPJ ou unidade interrompe a operação.
+- [x] O vínculo final fica autorizado e inativo, sem autoaceite. A unicidade do vínculo ativo continua no índice parcial de provedor e unidade. Um vínculo ativo legado permanece intacto. A API recusa `release_operational`. O fluxo não importa pedidos.
+- [x] Regressões em `test_ifood_onboarding.py`, `test_ifood_channel_settings_pr1.py` e `test_ifood_onboarding_postgres.py` cobrem os dois caminhos, RBAC, RLS com dois restaurantes, concorrência e falha parcial. O cenário PostgreSQL usa banco descartável e papel membro de `koma_app` sem BYPASSRLS. A migração `20261222b7onb1` sucede `20261222addonintent` (#1936). O #1915 permanece independente e precisa reconciliar a cadeia antes de integrar.
+- [ ] A homologação de Merchant é necessária para verificar a unidade automaticamente. A de Catalog é necessária para importar o cardápio automaticamente. A aprovação de Order e Events não libera esses módulos.
+
+Para reverter o código, preservar a tabela de solicitações, os recibos e os vínculos. Não apagar evidências nem reproduzir ações no portal. O downgrade destrutivo foi exercitado somente em QA descartável.
+
 [Runbook do piloto](piloto-ifood-food.md) · [Contratos](contratos-ifood.md).

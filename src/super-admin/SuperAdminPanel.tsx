@@ -35,6 +35,7 @@ import {
 } from "./SuperAdminClientsHub";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
 import { SuperAdminCommercialHub } from "./SuperAdminCommercialHub";
+import { SuperAdminIfoodOnboardingTab } from "./SuperAdminIfoodOnboardingTab";
 import { SuperAdminMoreHub, type MoreHubView } from "./SuperAdminMoreHub";
 import type { ManagedDeviceRecord } from "./SuperAdminDevicesTab";
 import { SuperAdminOperationsHub, type OperationsHubView } from "./SuperAdminOperationsHub";
@@ -50,6 +51,7 @@ type TabId =
   | "commercial"
   | "finance"
   | "operations"
+  | "ifood-onboarding"
   | "more";
 
 type GlobalSearchResults = {
@@ -540,6 +542,7 @@ export default function SuperAdminPanel() {
     { id: "commercial" as TabId, label: "Comercial", icon: ClipboardCheck, badge: pendingContractsCount },
     { id: "finance" as TabId, label: "Financeiro", icon: ReceiptText, badge: 0 },
     { id: "operations" as TabId, label: "Operação", icon: Cpu, badge: 0 },
+    { id: "ifood-onboarding" as TabId, label: "Onboarding iFood", icon: Link2, badge: 0 },
   ];
 
   const navigateFromOverview = (target: OverviewNavTarget) => {
@@ -596,7 +599,9 @@ export default function SuperAdminPanel() {
             ? "Financeiro"
             : activeTab === "operations"
               ? "Operação"
-              : "Configurações";
+              : activeTab === "ifood-onboarding"
+                ? "Onboarding iFood"
+                : "Configurações";
 
   const hasAnySearchResults = Boolean(
     searchResults
@@ -979,6 +984,7 @@ export default function SuperAdminPanel() {
               preloadedDevices={devicesSnapshot}
             />
           )}
+          {activeTab === "ifood-onboarding" && <SuperAdminIfoodOnboardingTab />}
           {activeTab === "finance" && (
             <SuperAdminBillingTab
               tenants={tenants}

@@ -131,3 +131,12 @@ from .ifood_channel_settings import router as _ifood_channel_settings_router
 _root_router.router.include_router(_ifood_channel_settings_router)
 from .ifood_catalog_linking import router as _ifood_catalog_linking_router
 _root_router.router.include_router(_ifood_catalog_linking_router)
+
+from .ifood_onboarding import (
+    admin_router as _ifood_onboarding_admin_router,
+    public_router as _ifood_onboarding_public_router,
+    tenant_router as _ifood_onboarding_tenant_router,
+)
+_root_router.router.include_router(_ifood_onboarding_public_router)
+_root_router.router.include_router(_ifood_onboarding_tenant_router)
+_super_admin.router.include_router(_ifood_onboarding_admin_router)

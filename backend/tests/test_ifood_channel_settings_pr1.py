@@ -211,3 +211,46 @@ def test_payment_mappings_mixed_unknown_inactive_and_history_preservation(channe
         )
         assert unknown["needs_review"] is True
         assert unknown["parts"][0]["review_reason"] == "unknown_or_unlinked_method"
+
+
+@pytest.mark.parametrize("scenario", ["verified", "ambiguous", "pending"])
+def test_legacy_form_cannot_overwrite_or_disconnect_onboarding(channel_env, scenario):
+    client = TestClient(app)
+    headers = channel_env["headers_a"]
+    rid = channel_env["rid_a"]
+    merchant = str(uuid.uuid4())
+    channel = "/api/integracoes/canais/ifood"
+    if scenario == "pending":
+        result = client.post(
+            channel + "/onboarding", headers=headers,
+            json={"cnpj": "11222333000181", "merchant_id": merchant},
+        )
+        assert result.status_code == 201
+    else:
+        with SessionLocal(restaurante_id=rid) as db:
+            for unit in ([merchant, str(uuid.uuid4())] if scenario == "ambiguous" else [merchant]):
+                db.add(BindingRow(
+                    restaurante_id=rid, provider="ifood", merchant_id=unit,
+                    active=scenario == "ambiguous", authorization_status="authorized",
+                    environment="production", auto_accept=False,
+                ))
+            db.commit()
+    connection = client.get(channel, headers=headers).json()["connection"]
+    if scenario == "ambiguous":
+        assert connection["state"] == "acao_necessaria"
+        assert connection["merchant_id"] is None
+    else:
+        assert connection["state"] != "conectado"
+    assert client.put(
+        channel + "/conexao", headers=headers, json={"merchant_id": str(uuid.uuid4())},
+    ).status_code == 422
+    assert client.post(channel + "/desconectar", headers=headers).status_code == 409
+    with SessionLocal(restaurante_id=rid) as db:
+        rows = db.query(BindingRow).filter_by(restaurante_id=rid, provider="ifood").all()
+        if scenario == "pending":
+            assert not rows
+            return
+        assert len(rows) == (2 if scenario == "ambiguous" else 1)
+        assert merchant in {row.merchant_id for row in rows}
+        assert all(row.active == (scenario == "ambiguous") for row in rows)
+        assert all(row.authorization_status == "authorized" for row in rows)
