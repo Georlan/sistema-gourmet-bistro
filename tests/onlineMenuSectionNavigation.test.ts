@@ -130,7 +130,8 @@ test('CardapioDigitalSettingsPanel remains caller-controlled for profile and bra
   const panel = source('../src/components/cardapio/CardapioDigitalSettingsPanel.tsx');
   assert.match(panel, /activeSection/);
   assert.match(panel, /onSectionChange/);
-  assert.match(panel, /Loja e aparência/);
+  assert.doesNotMatch(panel, /Loja e aparência/);
+  assert.match(panel, /1\. Dados da loja/);
   assert.match(panel, /online-menu-brand-section/);
   assert.doesNotMatch(panel, /useState<SettingsTab>\('perfil'\)/);
   assert.doesNotMatch(panel, /bg-\[#090a0f\]|text-white|bg-white|backdrop-blur/);

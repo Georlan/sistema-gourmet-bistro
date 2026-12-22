@@ -146,7 +146,9 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(subnav).toBeVisible();
       await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(5);
       await expect(subnav.getByRole('button', { name: 'Loja e aparência', exact: true })).toHaveClass(/is-active/);
-      await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toHaveCount(0);
+      await expect(page.locator('.online-menu-editor__header')).toHaveCount(0);
+      await expect(page.getByText('Configure dados da loja, contato, identidade visual e publicação do cardápio.')).toHaveCount(0);
       await expect(page.getByRole('heading', { name: '1. Dados da loja', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: '2. Contato', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: '3. Identidade', exact: true })).toBeVisible();
@@ -230,7 +232,8 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   await expect(page.locator('.cashier-topbar')).toBeVisible();
   await navigate(page, 'Cardápio online');
   await navigateHorizontal(page, 'Divulgação');
-  await expect(page.locator('code')).toHaveText(/\/c\/quentinha-caseira$/);
+  const qrSection = page.locator('[data-online-menu-section="qr_links"]');
+  await expect(qrSection.locator('code')).toHaveText(/\/c\/quentinha-caseira$/);
   await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveAttribute('href', /\/c\/quentinha-caseira$/);
   const svgBefore = await page.locator('svg').filter({ has: page.locator('title', { hasText: 'QR Code do cardápio Kôma' }) }).innerHTML();
   await navigateHorizontal(page, 'Loja e aparência');
@@ -245,7 +248,7 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   } finally {
     releaseConfig();
   }
-  await expect(page.locator('code')).toHaveCount(0);
+  await expect(qrSection.locator('code')).toHaveCount(0);
   await expect(page.getByText('Sem link para compartilhar', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Baixar QR em PNG' })).toHaveCount(0);
