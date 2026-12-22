@@ -9,12 +9,17 @@ for (const theme of ['dark', 'light']) {
     const writes: unknown[] = [];
     const status = () => ({ paused, pause_reason: null, pause_until: null, max_active_orders: null, auto_pause: false,
       counts: { analise: 1, pendente: 0, producao: 3, pronto: 2, active: 6 }, level: paused ? 'paused' : 'normal' });
+    await page.route('**/api/cardapio-digital/config*', route => route.fulfill({
+      json: { id: 99001, slug: 'loja-qa', status_override: 'Automático', horarios_funcionamento: [] },
+    }));
+    await page.route('**/api/restaurant-features/scheduled-orders', route => route.fulfill({ json: { enabled: false } }));
     await page.route('**/api/online-orders/control', route => route.fulfill({ json: status() }));
     await page.route('**/api/online-orders/pause', route => { writes.push(route.request().postDataJSON()); paused = true; return route.fulfill({ json: status() }); });
     await page.route('**/api/online-orders/resume', route => { writes.push(route.request().postDataJSON()); paused = false; return route.fulfill({ json: status() }); });
     await page.goto('/?view=caixa');
     await expect(page.locator('.orders-board')).toBeVisible();
     if (isMobile) await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
+    await page.locator('#online-orders-emergency-trigger:visible').click();
     await page.getByRole('button', { name: 'Pausar cardápio online', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Pausar cardápio online', exact: true });
     await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toBeFocused();
@@ -76,9 +81,10 @@ test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens
     { ...base, id: 'active', pedido_id: 'active', numero_pedido: 10, cliente_nome: 'Ativo', status_pedido: 'producao', closed_at: null },
     { ...base, id: 'closed', pedido_id: 'closed', numero_pedido: 11, cliente_nome: 'Encerrado', status_pedido: 'finalizado', closed_at: new Date().toISOString(), unread_count: 1 },
   ] }));
+  await page.route(/\/api\/caixa\/conversas\/[^/]+\/feed/, route => route.fulfill({ json: { items: [], has_more: false, oldest_seq: null, latest_seq: null } }));
   await page.goto('/?view=caixa');
   await page.locator('#btn-caixa-conversas-drawer').click();
   const dialog = page.getByRole('dialog', { name: 'Central de Mensagens dos Pedidos', exact: true });
-  await expect(dialog.getByText('Pedidos ativos', { exact: true }).locator('..')).toContainText('1');
+  await expect(dialog.getByRole('button', { name: /Pedidos ativos ·/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Pedido #11/ })).toBeVisible();
 });

@@ -169,7 +169,14 @@ export function CashierMobileSidebar({
             </SidebarContent>
 
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
-              {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl mobile isWsConnected={isWsConnected} />}
+              {!setupMode && hasOnlineMenu && (
+                <OnlineOrderEmergencyControl
+                  mobile
+                  isWsConnected={isWsConnected}
+                  subscriptionBlocked={Boolean(newSalesBlocked)}
+                  onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}
+                />
+              )}
               <CashierSidebarFooter
                 restaurantName={restaurantName}
                 restaurantLogo={restaurantLogo}
