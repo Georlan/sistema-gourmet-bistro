@@ -31,7 +31,7 @@ import { formatCompactCurrency } from './caixa/cashierPresentation';
 import { useCashierCatalog } from './caixa/catalog/useCashierCatalog';
 import { useCheckoutController } from './caixa/checkout/useCheckoutController';
 import { useCashierCustomers } from './caixa/customers/useCashierCustomers';
-import { isKdsKitchenOrderEligible } from './caixa/kitchen/kdsProjection';
+import { isKdsKitchenOrderEligible, projectKdsTickets } from './caixa/kitchen/kdsProjection';
 import { SubscriptionLoading } from './assinatura/ContractLoading';
 import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { useCashierChat } from './caixa/chat/useCashierChat';
@@ -642,6 +642,10 @@ export function CaixaPanel({
         timestamp: (item as any).created_at || (item as any).timestamp || order.timestamp,
       })),
   ), [orders]);
+  const preparingKitchenTicketCount = useMemo(
+    () => projectKdsTickets(activeKitchenItems).preparingTickets.length,
+    [activeKitchenItems],
+  );
   const matchesSearchQuery = useCallback((card: any, query: string) => {
     if (!query || !query.trim()) return true;
     const q = query.toLowerCase().trim().replace(/^#/, '').replace(/^mesa\s*0*(\d+)$/, 'mesa $1');
@@ -1750,7 +1754,7 @@ export function CaixaPanel({
           onNavigate={(navigationId) => handleSidebarNavigation(navigationId)}
           onOpenMenu={() => setIsMobileSidebarOpen(true)}
           orderCount={sidebarOrderCount}
-          kitchenCount={activeKitchenItems.length}
+          kitchenCount={preparingKitchenTicketCount}
           shiftOpen={turno?.status === 'aberto'}
         />
 
