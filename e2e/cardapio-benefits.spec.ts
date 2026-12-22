@@ -185,8 +185,10 @@ test('sem benefícios habilitados não mostra acesso nem cupom na sacola', async
 });
 
 for (const balance of [0, 6]) {
-  test(`sem cupom ativo, só mostra a etapa de benefícios com saldo de cashback (${balance})`, async ({ page }) => {
-    await mockCardapio(page, { cupons: [], programa: null }, { coupons: false, loyalty: true, cashback: true });
+  test(`sem cupom ativo, só mostra a etapa de benefícios com saldo de cashback (${balance}) e preserva fidelidade`, async ({ page }) => {
+    let couponRequestsOnLoad = 0;
+    await mockCardapio(page, { cupons: [], programa: { ativo: true, tipo_recompensa: 'CASHBACK', taxa_conversao: 5, valor_ponto_em_dinheiro: 0.05 } }, { coupons: false, loyalty: true, cashback: true });
+    page.on('request', request => { if (request.url().includes('/cupons/')) couponRequestsOnLoad++; });
     await page.addInitScript((cashback) => {
       sessionStorage.setItem('koma_customer_session:2', JSON.stringify({
         token: 'synthetic-cashback-session',
@@ -194,6 +196,18 @@ for (const balance of [0, 6]) {
       }));
     }, balance);
     await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+    await expect(page.locator('#btn-fast-add-101')).toBeVisible();
+    expect(couponRequestsOnLoad).toBe(0);
+
+    // Fidelidade/cashback continua acessível sem aba de Ofertas/cupons.
+    await page.locator('#mobile-nav-benefits:visible, #btn-benefits-header:visible').first().click();
+    const benefitsDrawer = page.locator('#cardapio-benefits-drawer');
+    await expect(benefitsDrawer).toBeVisible();
+    await expect(benefitsDrawer.getByRole('button', { name: 'Ofertas' })).toHaveCount(0);
+    await expect(benefitsDrawer.getByRole('button', { name: 'Créditos' })).toBeVisible();
+    await expect(benefitsDrawer.getByRole('button', { name: 'Pontos' })).toBeVisible();
+    await benefitsDrawer.getByRole('button', { name: 'Fechar benefícios' }).click();
+
     await page.locator('#btn-fast-add-101').click();
     if (!(await page.locator('#cart-drawer-container').isVisible())) {
       await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
@@ -208,6 +222,33 @@ for (const balance of [0, 6]) {
     } else {
       await expect(cart.locator('#cart-discounts')).toHaveCount(0);
       await expect(cart.locator('#cart-payment-methods h3')).toContainText('3.');
+    }
+  });
+}
+
+for (const balance of [0, 6]) {
+  test(`com cupom elegível, exibe campo de cupom com e sem saldo de cashback (${balance})`, async ({ page }) => {
+    await mockCardapio(page, couponChoices, { coupons: true, loyalty: true, cashback: true });
+    await page.addInitScript((cashback) => {
+      sessionStorage.setItem('koma_customer_session:2', JSON.stringify({
+        token: 'synthetic-cashback-session',
+        profile: { id: 'customer-2', name: 'Cliente Sintético', phone: '85999999999', address: '', points: 0, cashback, phoneVerified: true },
+      }));
+    }, balance);
+    await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+    await page.locator('#btn-fast-add-101').click();
+    if (!(await page.locator('#cart-drawer-container').isVisible())) {
+      await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+    }
+    const cart = page.locator('#cart-drawer-container');
+    await expect(cart).toBeVisible();
+    await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
+    await expect(cart.getByLabel('Código do cupom')).toBeVisible();
+    await expect(cart.locator('#cart-payment-methods h3')).toContainText('4.');
+    if (balance > 0) {
+      await expect(cart.getByText('Saldo de Cashback')).toBeVisible();
+    } else {
+      await expect(cart.getByText('Saldo de Cashback')).toHaveCount(0);
     }
   });
 }
