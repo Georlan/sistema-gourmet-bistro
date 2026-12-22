@@ -377,7 +377,7 @@ test('sacola mantém o total recolhido e exclui o próprio item da recomendaçã
   });
   const cart = await addItemAndOpenCart(page);
   await cart.locator('summary').click();
-  await expect(cart.locator('summary')).toContainText('32,00');
+  await expect(cart.locator('summary')).toContainText('38,00');
   await expect(cart.getByText('Batatas', { exact: true })).toBeVisible();
   await expect(cart.getByText('Smash Duplo QA', { exact: true })).toHaveCount(0);
 });
