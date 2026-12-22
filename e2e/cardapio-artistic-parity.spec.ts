@@ -485,8 +485,12 @@ test('categorias permanecem visíveis ao navegar pelo cardápio', async ({page})
   await menu(page);
   const nav = page.locator('.km-sticky-nav');
   await page.locator('#catalog-feed').scrollIntoViewIfNeeded();
-  await expect.poll(async () => (await nav.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(-1);
-  await expect.poll(async () => (await nav.boundingBox())?.y ?? 100).toBeLessThanOrEqual(2);
+  const search = page.locator('.km-search-bar');
+  await expect.poll(async () => (await search.boundingBox())?.y ?? 100).toBeLessThanOrEqual(7);
+  const box = (await search.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await nav.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(box.y + box.height);
+  await expect.poll(async () => (await nav.boundingBox())?.y ?? 100).toBeLessThanOrEqual(box.y + box.height + 8);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await nav.getByRole('button', {name: 'Bebidas', exact: true}).click();
   await expect.poll(async () => (await page.locator('#km-cat-bebidas').boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(50);

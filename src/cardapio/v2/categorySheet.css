@@ -1,0 +1,74 @@
+.km-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--km-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.km-sheet {
+  width: 100%;
+  max-width: 540px;
+  max-height: 78dvh;
+  background: var(--km-dialog);
+  color: var(--km-ink);
+  border-radius: 26px 26px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: km-pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.km-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--km-line-subtle);
+}
+
+.km-sheet__title {
+  font-family: var(--koma-font-display, "Space Grotesk", sans-serif);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+.km-sheet__list {
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.km-sheet__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--km-line-subtle);
+  background: var(--km-card);
+  color: var(--km-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.km-sheet__item.is-active {
+  background: var(--km-accent-soft);
+  color: var(--km-accent-text);
+}
+
+.km-sheet__count {
+  font-size: 0.75rem;
+  color: var(--km-muted);
+  font-variant-numeric: tabular-nums;
+}

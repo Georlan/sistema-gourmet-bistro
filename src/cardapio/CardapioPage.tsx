@@ -21,10 +21,8 @@ import { calculateSelectedOptionsSurcharge } from "../domain/modifierPricing";
 import { getEffectiveProductPrice } from "../domain/productMerchandising";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckCircle2,
   FlaskConical,
   QrCode,
-  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -47,7 +45,7 @@ import type { CustomerHistoryOrder } from "./components/CardapioCustomerOrderHis
 import { ManualPixReceiptContact } from "./components/ManualPixReceiptContact";
 import { DirectPixCustomerConfirm } from "./components/DirectPixCustomerConfirm";
 import MenuV2Experience from "./v2/MenuV2Experience";
-export { MenuV2Experience, mapPublicMenuBrand };
+
 
 import { QRCodeSVG } from "qrcode.react";
 import CardapioBenefitsDrawer from "./components/CardapioBenefitsDrawer";
@@ -91,6 +89,8 @@ import {
 import { isLocalOpenStoreSimulation, isLocalOrderSimulation } from "./devSimulation";
 import { trackAnalyticsEvent } from "../analytics";
 import { getCardapioCartItemLineTotal, getCardapioCartSubtotal } from "./cartPricing";
+
+const MenuNotice = React.lazy(() => import("./v2/MenuNotice"));
 
 export default function CardapioPage() {
   const [activeBrand, setActiveBrand] = useState<BrandConfig | null>(null);
@@ -1226,22 +1226,9 @@ export default function CardapioPage() {
         {cartAnnouncement}
       </span>
       {notice && !isCartOpen && !isCheckoutOpen && (
-        <div className="km-toast-wrap" role="status" aria-live="polite">
-          <div className="km-toast" key={notice}>
-            <span className="km-toast__icon" aria-hidden="true">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-            <span className="km-toast__text">{notice}</span>
-            <button
-              type="button"
-              className="km-toast__close"
-              aria-label="Fechar aviso"
-              onClick={() => setNotice("")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+        <React.Suspense fallback={<span className="sr-only" role="status">{notice}</span>}>
+          <MenuNotice notice={notice} onDismiss={() => setNotice("")} />
+        </React.Suspense>
       )}
 
       {isQaMode && (
@@ -1280,10 +1267,7 @@ export default function CardapioPage() {
       )}
 
       {isLocalOpenStoreSimulation() && activeBrand.availabilitySource === "local_simulation" && !hasOpenOverlay && (
-        <div className="km-sim-pill" aria-label="Modo simulação local ativo">
-          <span className="km-sim-pill__dot" aria-hidden="true" />
-          <span>Simulação local</span>
-        </div>
+        <React.Suspense fallback={null}><MenuNotice simulation /></React.Suspense>
       )}
 
       <MenuV2Experience

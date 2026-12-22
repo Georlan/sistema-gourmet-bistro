@@ -26,7 +26,7 @@ import {
 } from "../CardapioTypes";
 import type { CustomerProfile } from "../customerSession";
 import { API_BASE_URL } from "../../config/api";
-import { containModalFocus } from "../../utils/modalFocus";
+
 import { useActivePromotions } from "../useActivePromotions";
 import { fetchPopularProducts } from "../popularProductsClient";
 import {
@@ -65,6 +65,7 @@ import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
 import "./komaMenu.css";
 
+const CategorySheet = React.lazy(() => import("./CategorySheet"));
 const MenuKomaPlatformModal = React.lazy(() => import("./MenuKomaPlatformModal"));
 
 const MenuSearchOverlay = React.lazy(() => import("./MenuSearchOverlay"));
@@ -169,16 +170,9 @@ export default function MenuV2Experience({
   const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
-  const categorySheetRef = useRef<HTMLDivElement>(null);
-  const categoryCloseRef = useRef<HTMLButtonElement>(null);
+  const closeCategories = useCallback(() => setIsCategorySheetOpen(false), []);
   const linkCopiedTimerRef = useRef<number | null>(null);
   const manualScrollTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const dialog = categorySheetRef.current;
-    if (!isCategorySheetOpen || !dialog) return;
-    return containModalFocus(dialog, () => setIsCategorySheetOpen(false), categoryCloseRef.current ?? dialog);
-  }, [isCategorySheetOpen]);
 
   useEffect(() => () => {
     if (linkCopiedTimerRef.current !== null) window.clearTimeout(linkCopiedTimerRef.current);
@@ -1098,61 +1092,10 @@ export default function MenuV2Experience({
 
       {/* Category Bottom Sheet */}
       {isCategorySheetOpen && createPortal(
-        <div className="km-root contents">
-          <div
-            ref={categorySheetRef}
-            tabIndex={-1}
-            className="km-sheet-backdrop"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Selecionar categoria"
-            onClick={() => setIsCategorySheetOpen(false)}
-          >
-            <div className="km-sheet" onClick={(e) => e.stopPropagation()}>
-              <div className="km-sheet__head">
-                <h2 className="km-sheet__title">Categorias do cardápio</h2>
-                <button
-                  type="button"
-                  className="km-icon-btn"
-                  onClick={() => setIsCategorySheetOpen(false)}
-                  ref={categoryCloseRef}
-                  aria-label="Fechar categorias"
-                >
-                  <X size={18} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="km-sheet__list">
-                <button
-                  type="button"
-                  className={`km-sheet__item ${visibleCategory === "" ? "is-active" : ""}`}
-                  onClick={() => {
-                    setIsCategorySheetOpen(false);
-                    handleSelectCat("");
-                  }}
-                >
-                  <span>Destaques e Promoções</span>
-                  <span className="km-sheet__count">Topo</span>
-                </button>
-                {groupedCategories.map(({ category, items }) => (
-                  <button
-                    key={`sheet-${category}`}
-                    type="button"
-                    className={`km-sheet__item ${visibleCategory === category ? "is-active" : ""}`}
-                    onClick={() => {
-                      setIsCategorySheetOpen(false);
-                      handleSelectCat(category);
-                    }}
-                  >
-                    <span>{category}</span>
-                    <span className="km-sheet__count">
-                      {items.length} {items.length === 1 ? "opção" : "opções"}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>,
+        <React.Suspense fallback={<span className="sr-only" role="status">Carregando categorias…</span>}>
+          <CategorySheet onClose={closeCategories} groupedCategories={groupedCategories}
+            visibleCategory={visibleCategory} handleSelectCat={handleSelectCat} />
+        </React.Suspense>,
         document.body,
       )}
 

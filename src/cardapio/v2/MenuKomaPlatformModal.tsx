@@ -3,12 +3,39 @@ import React, { useEffect } from "react";
 import { ArrowUpRight, Sparkles, X } from "lucide-react";
 import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";
 import type { MenuThemeMode } from "../theme/komaMenuTheme";
-import {
-  KomaBrandPaletteAsset,
-  KomaSpeedAsset,
-  KomaSyncOpsAsset,
-} from "./KomaVisualAssets";
 
+type AssetProps = { className?: string };
+
+function KomaSpeedAsset({ className = "w-10 h-10" }: AssetProps) {
+  return (
+    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+      <rect x="4" y="4" width="32" height="32" rx="11" fill="var(--km-art-paper)" stroke="var(--km-art-ink)" strokeWidth="1.8" />
+      <path d="M22 9L12 22H20L18 31L28 18H20L22 9Z" fill="var(--km-art-mid)" stroke="var(--km-art-ink)" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function KomaBrandPaletteAsset({ className = "w-10 h-10" }: AssetProps) {
+  return (
+    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+      <rect x="4" y="4" width="32" height="32" rx="11" fill="var(--km-art-paper)" stroke="var(--km-art-ink)" strokeWidth="1.8" />
+      <circle cx="16" cy="18" r="6" fill="var(--km-art-ink)" />
+      <circle cx="24" cy="18" r="6" fill="var(--km-art-mid)" />
+      <circle cx="20" cy="24.5" r="5.5" fill="var(--km-accent)" stroke="var(--km-art-ink)" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function KomaSyncOpsAsset({ className = "w-10 h-10" }: AssetProps) {
+  return (
+    <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+      <rect x="4" y="4" width="32" height="32" rx="11" fill="var(--km-art-paper)" stroke="var(--km-art-ink)" strokeWidth="1.8" />
+      <rect x="10" y="12" width="11" height="16" rx="2.5" fill="var(--km-art-ink)" />
+      <rect x="19" y="15" width="11" height="13" rx="2.5" fill="var(--km-art-mid)" stroke="var(--km-art-ink)" strokeWidth="1.5" />
+      <path d="M22.5 21.5L24.5 23.5L27.5 19.5" stroke="var(--km-art-paper)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 interface MenuKomaPlatformModalProps {
   open: boolean;
   onClose: () => void;
