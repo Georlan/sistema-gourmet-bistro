@@ -193,6 +193,18 @@ export function shouldRenderBillingNotice(billing: Billing | null): boolean {
   );
 }
 
+export function shouldDisplayBillingNoticeInChrome(
+  billing: Billing | null,
+  options: { visible?: boolean; isDesktop?: boolean } = {},
+): boolean {
+  const { visible = true, isDesktop = false } = options;
+  if (!visible || !billing || !shouldRenderBillingNotice(billing)) return false;
+  if (isDesktop && hasSalesBanner(billing) && !billing.contract_acceptance_pending) {
+    return false;
+  }
+  return true;
+}
+
 export function computeBillingPopoverStyle(
   rect: Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>,
   viewport: { width: number; height: number; offsetTop?: number },
@@ -239,12 +251,14 @@ export function KomaBillingNotice({
   onOpenBilling,
   desktopSlotRef,
   onSalesRestriction,
+  visible = true,
 }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
   desktopSlotRef: RefObject<HTMLDivElement | null>;
   onSalesRestriction: (restriction: { canManageBilling: boolean } | null) => void;
+  visible?: boolean;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -351,7 +365,10 @@ export function KomaBillingNotice({
     };
   }, [pollingActive, load]);
 
-  const showNotice = shouldRenderBillingNotice(billing);
+  const showNotice = shouldDisplayBillingNoticeInChrome(billing, {
+    visible,
+    isDesktop: Boolean(desktopSlot),
+  });
   useEffect(() => {
     if (!showNotice) setExpanded(false);
   }, [showNotice]);

@@ -160,7 +160,7 @@ test('taxa compartilhada preserva o percentual entre telas e não altera permiss
 });
 
 
-test('atalho do turno abre a conferência sem fechar o caixa', async ({ page }) => {
+test('atalho do turno leva à tela Caixa sem fechar o caixa nem exibir Fechar caixa na lateral', async ({ page }) => {
   await open(page);
   const mutations: string[] = [];
   page.on('request', request => {
@@ -168,10 +168,13 @@ test('atalho do turno abre a conferência sem fechar o caixa', async ({ page }) 
   });
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-  await sidebar.getByRole('button', { name: 'Fechar caixa', exact: true }).click();
+  await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
+  await sidebar.getByRole('button', { name: /Turno atual: Caixa Aberto/i }).click();
+  await expect(page.getByRole('dialog', { name: 'Menu principal' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Fechar caixa', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Fechar caixa', exact: true }).click();
   await expect(page.getByText('Conferir e fechar o caixa', { exact: true })).toBeVisible();
   await expect(page.getByText('Conferência rápida', { exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Menu principal' })).toHaveCount(0);
   expect(mutations).toEqual([]);
 });
 
@@ -180,8 +183,9 @@ test('fechamento confirmado atualiza o turno mesmo se a leitura do resumo falhar
   await open(page);
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-  await sidebar.getByRole('button', { name: 'Fechar caixa', exact: true }).click();
-  await expect(page.getByText('R$ 100,00', { exact: true }).first()).toBeVisible();
+  await sidebar.getByRole('button', { name: /Turno atual: Caixa Aberto/i }).click();
+  await page.getByRole('button', { name: 'Fechar caixa', exact: true }).click();
+  await expect(page.getByText('Conferir e fechar o caixa', { exact: true })).toBeVisible();
   await page.locator('#closing-cash').fill('10000');
   await expect(page.locator('#closing-cash')).toHaveValue('100,00');
   await page.getByRole('button', { name: 'Revisar fechamento' }).click();

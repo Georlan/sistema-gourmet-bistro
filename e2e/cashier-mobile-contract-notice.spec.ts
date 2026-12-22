@@ -315,12 +315,20 @@ test('fatura em atraso e contrato pendente coexistem com duas ações distintas 
   await assertElementOnTop(payBtn);
   await assertElementOnTop(contractBtn);
 
-  // Clicking "Ver pagamento" opens Meu Plano without auto-opening contract modal.
+  // Clicking "Ver pagamento" opens Meu Plano without auto-opening contract modal, and hides the top notice outside Vendas.
   await payBtn.click();
   await expect(page.getByTestId('subscription-control-panel')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('koma_open_contract_offer'))).toBeNull();
+  await expect(trigger).toHaveCount(0);
 
-  // Clicking "Revisar e aceitar contrato" opens contract offer directly.
+  // Returning to Vendas restores the notice so "Revisar e aceitar contrato" opens contract offer directly.
+  const isMobile = (page.viewportSize()?.width ?? 1366) < 1024;
+  if (isMobile) {
+    await page.getByRole('navigation', { name: 'Navegação móvel principal' }).getByRole('button', { name: 'Pedidos', exact: true }).click();
+  } else {
+    await page.locator('.cashier-sidebar:visible').getByRole('button', { name: /Vendas/i }).first().click();
+  }
+  await expect(trigger).toBeVisible({ timeout: 15_000 });
   await trigger.click();
   await details.getByRole('button', { name: 'Revisar e aceitar contrato' }).click();
   await expect(page.getByTestId('pending-contract-offer-card')).toBeVisible();
@@ -385,10 +393,10 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
     const trigger = page.getByTestId('koma-billing-trigger');
     await expect(trigger).toHaveText('Novas vendas bloqueadas · Ver pagamento', { timeout: 15_000 });
   } else {
-    await expect(page.getByTestId('koma-billing-trigger')).toHaveText('Ver pagamento', { timeout: 15_000 });
+    await expect(page.getByTestId('koma-billing-trigger')).toHaveCount(0);
     const restriction = page.getByTestId('koma-sales-restriction');
     await expect(restriction.getByText('Novas vendas bloqueadas por falta de pagamento')).toBeVisible({ timeout: 15_000 });
-    await expect(restriction.getByRole('button', { name: 'Ver Meu Plano' })).toBeVisible();
+    await expect(restriction.getByRole('button', { name: 'Conta & assinatura' })).toBeVisible();
   }
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
   const newOrder = nav.getByRole('button', { name: /Novo pedido/ });
@@ -416,9 +424,12 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
     await page.getByTestId('koma-billing-trigger').click();
     await page.getByTestId('koma-billing-details').getByRole('button', { name: 'Ver pagamento' }).click();
   } else {
-    await page.getByTestId('koma-sales-restriction').getByRole('button', { name: 'Ver Meu Plano' }).click();
+    await page.getByTestId('koma-sales-restriction').getByRole('button', { name: 'Conta & assinatura' }).click();
   }
   await expect(page.getByRole('heading', { name: /Meu Plano|Conta e assinatura|Assinatura/i }).first()).toBeVisible();
+  // Fora de Vendas, não repete banner nem botão de pagamento no topo.
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
 });
 
 test('bloqueio que chega com personalização aberta libera a tela e preserva o carrinho', async ({ page }) => {
@@ -437,7 +448,12 @@ test('bloqueio que chega com personalização aberta libera a tela e preserva o 
   await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe('hidden');
   restricted = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1366) < 1024) {
+    await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('koma-sales-restriction')).toBeVisible();
+    await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  }
   await expect(overlay).toHaveCount(0);
   await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe(initialOverflow);
   restricted = false;
@@ -464,4 +480,50 @@ test('contrato pendente não esconde bloqueio por falta de pagamento confirmado'
   await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
   await expect(newOrder).toBeEnabled();
   await expect(page.getByTestId('koma-contract-trigger')).toBeVisible();
+});
+
+test('cobrança fica oculta em Cardápio online e Configurações, e Fechar caixa fica só na tela Caixa', async ({ page }) => {
+  await mockPdv(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
+  await page.route('**/payments/direct-pix/billing-status', route =>
+    route.fulfill({
+      json: {
+        ...billingStatus,
+        status: 'restricted',
+        open_total: '79.90',
+        new_sales_allowed: false,
+        can_manage_billing: true,
+        contract_acceptance_pending: false,
+      },
+    }),
+  );
+  await page.goto('/?view=caixa');
+  const isMobile = (page.viewportSize()?.width ?? 1366) < 1024;
+  if (isMobile) {
+    await expect(page.getByTestId('koma-billing-notice')).toBeVisible({ timeout: 15_000 });
+  } else {
+    await expect(page.getByTestId('koma-sales-restriction')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  }
+
+  // Abre menu lateral e verifica ausência de "Fechar caixa" na lateral.
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+  await expect(sidebar).toContainText('Caixa Aberto');
+  await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
+
+  // Navega para Cardápio online -> Loja e aparência: zero banner/botão de cobrança no topo e subabas preservadas.
+  await sidebar.getByRole('button', { name: 'Cardápio online', exact: true }).click();
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toBeVisible();
+
+  // Clica no status do turno na lateral para ir ao Caixa, onde Fechar caixa / reforço / sangria existem.
+  if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+  await sidebar.getByRole('button', { name: /Turno atual: Caixa Aberto/i }).click();
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Fechar caixa', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Adicionar dinheiro/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Retirar dinheiro/i })).toBeVisible();
 });

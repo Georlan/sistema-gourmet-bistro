@@ -9,6 +9,7 @@ const {
   billingNoticeDescription,
   billingNoticeTitle,
   computeBillingPopoverStyle,
+  shouldDisplayBillingNoticeInChrome,
   shouldRenderBillingNotice,
 } = await import('../src/components/caixa/settings/KomaBillingNotice');
 
@@ -156,4 +157,44 @@ test('KomaBillingNotice importa CSS dedicado sem blur nem transition all', () =>
   assert.match(css, /z-index:\s*75;/);
   assert.doesNotMatch(css, /backdrop-filter\s*:\s*blur/i);
   assert.doesNotMatch(css, /transition\s*:[^;]*\ball\b/i);
+});
+
+test('cobrança fica fora das telas de configuração e sem duplicar botão no topo em Vendas desktop', () => {
+  const restricted: Billing = {
+    ...base,
+    status: 'restricted',
+    new_sales_allowed: false,
+    contract_acceptance_pending: false,
+  };
+  // Fora de Vendas (ex.: Cardápio online, Configurações, Caixa): oculto no chrome.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: false, isDesktop: true }), false);
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: false, isDesktop: false }), false);
+  assert.equal(shouldDisplayBillingNoticeInChrome(base, { visible: false, isDesktop: true }), false);
+
+  // Em Vendas desktop com bloqueio simples: oculta chip no cabeçalho para não duplicar com o banner único.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: true, isDesktop: true }), false);
+  // Em Vendas mobile com bloqueio simples: mantém a barra compacta única.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: true, isDesktop: false }), true);
+  // Em Vendas desktop com pendência dupla (bloqueio + contrato) ou apenas vencida: exibe chip.
+  assert.equal(
+    shouldDisplayBillingNoticeInChrome({ ...restricted, contract_acceptance_pending: true }, { visible: true, isDesktop: true }),
+    true,
+  );
+  assert.equal(shouldDisplayBillingNoticeInChrome({ ...base, status: 'overdue' }, { visible: true, isDesktop: true }), true);
+
+  const caixaPanel = readFileSync('src/components/CaixaPanel.tsx', 'utf8');
+  assert.match(caixaPanel, /visible=\{activeTab === 'operacao'\}/);
+  assert.match(caixaPanel, /activeTab === 'operacao' && paymentBlock/);
+});
+
+test('sidebars mostram apenas status do turno sem botão Fechar caixa fixo na lateral', () => {
+  for (const path of [
+    'src/components/caixa/navigation/CashierDesktopSidebar.tsx',
+    'src/components/caixa/navigation/CashierMobileSidebar.tsx',
+  ]) {
+    const src = readFileSync(path, 'utf8');
+    assert.doesNotMatch(src, /Fechar caixa/);
+    assert.doesNotMatch(src, /caixa_fechamento/);
+    assert.match(src, /handleSidebarNavigation\('financeiro'/);
+  }
 });
