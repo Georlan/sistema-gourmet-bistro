@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
 import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
@@ -113,7 +113,8 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
                 <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>
                 <span className="koma-menu-tab-full">{item.label}</span>
               </>
-            ) : <span className={locked ? 'line-through' : undefined}>{item.label}</span>}
+            ) : <span>{item.label}</span>}
+            {locked && <Lock aria-hidden="true" size={12} className="ml-1.5 shrink-0" />}
             {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 opacity-70' : 'ml-2 opacity-70'}>{counts[item.id]}</span>}
           </button>;
         })}

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Search } from 'lucide-react';
+import { Lock, Search } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import type { SubscriptionEntitlements } from '../../../config/subscriptionPlans';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
@@ -116,7 +116,7 @@ export function CashierSidebarSearch({
                 >
                   <span className="min-w-0">
                     <span className="flex flex-wrap items-center gap-1.5">
-                      <span className={clsx("whitespace-normal text-xs font-bold leading-snug text-koma-foreground", locked && "line-through")}>{entry.label}</span>
+                      <span className="whitespace-normal text-xs font-bold leading-snug text-koma-foreground">{entry.label}</span>
                       {entry.upgradePlanLabel && (
                         <span className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                           {entry.upgradePlanLabel}
@@ -126,6 +126,7 @@ export function CashierSidebarSearch({
                     <span className="mt-0.5 block truncate text-[10px] font-medium text-koma-muted">{entry.context}</span>
                     {entry.description && <span className="mt-0.5 block truncate text-[10px] text-koma-muted">{entry.description}</span>}
                   </span>
+                  {locked && <Lock aria-hidden="true" size={14} className="shrink-0 text-koma-muted" />}
                   {active && !locked && (
                     <span className="shrink-0 rounded-md border border-koma-border bg-koma-panel px-1.5 py-0.5 text-[8px] font-bold text-koma-muted">
                       Enter

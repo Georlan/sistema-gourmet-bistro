@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChefHat, CirclePlus, Menu, ReceiptText, Wallet } from 'lucide-react';
+import { ChefHat, CirclePlus, Lock, Menu, ReceiptText, Wallet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CashierTab } from '../cashierContracts';
 
@@ -49,7 +49,7 @@ const DockAction: React.FC<DockActionProps> = ({
     aria-describedby={shiftOpen === undefined ? undefined : 'cashier-mobile-shift-status'}
   >
     <span className="cashier-mobile-bottom-bar__icon" aria-hidden="true">
-      <Icon size={22} strokeWidth={2} />
+      {disabled ? <Lock size={22} strokeWidth={2} /> : <Icon size={22} strokeWidth={2} />}
       {count > 0 && (
         <span
           className={`cashier-mobile-bottom-bar__count cashier-mobile-bottom-bar__count--${countTone}`}
@@ -63,7 +63,7 @@ const DockAction: React.FC<DockActionProps> = ({
         />
       )}
     </span>
-    <span className={disabled ? "cashier-mobile-bottom-bar__label line-through" : "cashier-mobile-bottom-bar__label"}>{label}</span>
+    <span className="cashier-mobile-bottom-bar__label">{label}</span>
     {shiftOpen !== undefined && (
       <span id="cashier-mobile-shift-status" className="sr-only">
         {shiftOpen ? 'Turno aberto' : 'Turno fechado'}
