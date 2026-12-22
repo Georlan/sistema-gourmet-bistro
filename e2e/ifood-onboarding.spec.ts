@@ -257,14 +257,14 @@ test('loja existente solicita conexão na seção Conexão sem quebrar o manual'
   for (const bank of ['PagBank', 'Mercado Pago']) {
     const region = payments.getByRole('region', { name: bank, exact: true });
     await expect(region.locator('img')).toHaveJSProperty('complete', true);
-    expect(await region.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    expect(await region.locator('img').evaluate(img => img instanceof HTMLImageElement ? img.naturalWidth : 0)).toBeGreaterThan(0);
   }
   const tab = page.getByRole('tab', { name: /Canais/ });
   if (testInfo.project.use.hasTouch) await tab.tap();
   else await page.getByRole('tab', { name: 'Pagamentos' }).press('ArrowRight');
   await expect(page.getByRole('heading', { name: 'iFood', exact: true })).toBeVisible();
   const logo = page.getByRole('region', { name: 'Resumo operacional iFood' }).locator('img');
-  await expect.poll(() => logo.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(() => logo.evaluate(img => img instanceof HTMLImageElement ? img.naturalWidth : 0)).toBeGreaterThan(0);
   await expect(page.getByText('Não conectado', { exact: true })).toBeVisible();
   await expect(page.getByText(/Conector ativo/)).toHaveCount(0);
 
