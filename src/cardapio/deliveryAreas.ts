@@ -29,5 +29,8 @@ export function resolveDeliveryArea(rows: BairroTaxa[], bairro: string, locality
 }
 
 export function withDeliveryArea(snapshot: DeliveryAddressSnapshot, area: BairroTaxa | null) {
-  return area?.areaId ? { ...snapshot, bairro: area.bairro, area_id: area.areaId } : snapshot;
+  if (!area) return snapshot;
+  return area.areaId
+    ? { ...snapshot, bairro: area.bairro, area_id: area.areaId }
+    : { ...snapshot, bairro: area.bairro };
 }
