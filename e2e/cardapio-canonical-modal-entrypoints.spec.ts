@@ -169,7 +169,7 @@ test(`marmita grande respeita contagem por ${mode} e limita a duas escolhas`, as
   const modal = page.locator('#product-details-modal');
   await modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Frango' : 'Adicionar uma unidade de Frango', exact: true }).click();
   await modal.locator('#btn-add-to-cart-action').click();
-  await expect(modal.getByText('Confira as escolhas em Proteínas antes de adicionar.', { exact: true })).toBeVisible();
+  await expect(modal.getByText('Confira as escolhas em Proteínas (falta 1) antes de adicionar.', { exact: true })).toBeVisible();
   if (mode === 'tipos') await expect(modal.getByRole('checkbox', { name: 'Selecionar Frango', exact: true })).toBeChecked();
   await modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Carne' : 'Adicionar uma unidade de Frango', exact: true }).click();
   await expect(modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Peixe' : 'Adicionar uma unidade de Peixe', exact: true })).toBeDisabled();
