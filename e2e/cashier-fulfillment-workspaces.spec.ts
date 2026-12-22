@@ -104,6 +104,7 @@ async function mockFulfillmentBackend(
     delivery_status: initial.deliveryStatus || 'pendente',
   });
   let acceptCalls = 0;
+  let recoveryCalls = 0;
   let dispatchCalls = 0;
   let assignmentCalls = 0;
   let reassignmentCalls = 0;
@@ -118,6 +119,11 @@ async function mockFulfillmentBackend(
     const request = route.request();
     const url = new URL(request.url());
     const { pathname } = url;
+
+    if (pathname === '/api/online-orders/control') {
+      await route.fulfill({ json: { auto_accept: false } });
+      return;
+    }
 
     if (pathname === '/comandas/delivery/pendentes') {
       await route.fulfill({ json: activeOrders().filter(order => order.delivery_status === 'pendente') });
@@ -185,7 +191,8 @@ async function mockFulfillmentBackend(
       const id = pathname.split('/')[2];
       const next = url.searchParams.get('status_novo') || 'pendente';
       if (next === 'aceito' || (next === 'producao' && (id === pickup.id ? pickup.delivery_status : delivery.delivery_status) !== 'aceito')) acceptCalls += 1;
-      if (id === pickup.id) pickup = { ...pickup, delivery_status: next };
+      if (id === pickup.id) pickup = { ...pickup, delivery_status: next,
+        impressao_primeira_via_falhou: next === 'aceito' && Boolean(initial.pickupPrintFailure) };
       if (id === delivery.id) delivery = { ...delivery, delivery_status: next };
       const updated = id === pickup.id ? pickup : delivery;
       await new Promise(resolve => setTimeout(resolve, 80));
@@ -197,6 +204,14 @@ async function mockFulfillmentBackend(
             && Boolean(initial.pickupPrintFailure),
         },
       });
+      return;
+    }
+
+    if (pathname.endsWith('/imprimir-recibo') && request.method() === 'POST') {
+      expect(url.searchParams.get('recuperar_primeira_via')).toBe('true');
+      recoveryCalls += 1;
+      pickup = { ...pickup, impressao_primeira_via_falhou: false };
+      await route.fulfill({ json: { status: 'success', job_ids: ['original-first-print'] } });
       return;
     }
 
@@ -262,7 +277,8 @@ async function mockFulfillmentBackend(
     }
 
     if (pathname === '/caixa/configuracoes') {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...cashierConfig, tipos_pedido_ativos: initial.serviceModes }) });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...cashierConfig, tipos_pedido_ativos: initial.serviceModes,
+        ...(initial.pickupPrintFailure ? { plano: 'pro', entitlements: { printing: true } } : {}) }) });
       return;
     }
 
@@ -328,6 +344,7 @@ async function mockFulfillmentBackend(
 
   return {
     getAcceptCalls: () => acceptCalls,
+    getRecoveryCalls: () => recoveryCalls,
     getDispatchCalls: () => dispatchCalls,
     getAssignmentCalls: () => assignmentCalls,
     getReassignmentCalls: () => reassignmentCalls,
@@ -467,7 +484,19 @@ test('Retirada continua aceita e avisa se a via de produção não entrou na fil
   await expect.poll(state.getAcceptCalls).toBe(1);
   await expect(pickups).toContainText('Aceito · aguardando preparo');
   await expect(page.getByText(/A via de produção não entrou na fila/)).toBeVisible();
-  await expect(page.getByText(/abra o pedido para reimprimir/)).toBeVisible();
+  await expect(page.getByText(/Use a recuperação no cartão, sem aceitar de novo/)).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1366) < 1024) {
+    await page.locator('#btn-mobile-caixa-sidebar-open').click();
+  }
+  await page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' }).fill('pedidos');
+  await page.getByRole('option').filter({ hasText: /^Pedidos/ }).first().click();
+  await showStage(page, 'Retiradas');
+  const card = page.locator('.orders-card--digital').filter({ hasText: 'Ana Retirada' });
+  await expect(card).toContainText('Via de produção não enfileirada');
+  await card.getByRole('button', { name: 'Recuperar via de produção' }).click();
+  await expect.poll(state.getRecoveryCalls).toBe(1);
+  await expect(card).not.toContainText('Via de produção não enfileirada');
+  expect(state.getAcceptCalls()).toBe(1);
 });
 
 test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Kanban', async ({ page }) => {
