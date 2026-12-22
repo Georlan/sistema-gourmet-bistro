@@ -1321,6 +1321,7 @@
 }
 
 #modal-product-name { font-family: var(--km-title-font, var(--koma-font-display, sans-serif)); }
+:is(#cart-drawer-container, #checkout-card, #product-details-modal) :where(button, summary) { min-width: 44px; min-height: 44px; }
 #btn-add-to-cart-action, #btn-confirm-order { min-height: 52px; }
 .km-store-actions-row:not(:has(button, a)) { display: none; }
 .km-product-card--highlight .km-qty-control { padding: 0; }
