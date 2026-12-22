@@ -353,20 +353,25 @@ export function useCashierOrders({
   }, [motoboys, motoboysLoadState]);
   useEffect(() => {
     setSelectedKanbanOrder((current: any) => {
-      if (!current?.marketplaceSyncDetail) return current;
+      if (!current?.deliveryStatus) return current;
       const order = deliveryOrders.find((row) => String(row.id) === String(current.id));
-      if (!order || (
-        current.pendingExternalConfirm === order.pendingExternalConfirm
-        && current.hasSyncDivergence === order.hasSyncDivergence
-        && current.paymentNeedsReview === order.paymentNeedsReview
-        && current.paymentReviewReason === order.paymentReviewReason
-      )) return current;
+      if (!order) return current;
+      const marketplaceChanged = current.marketplaceSyncDetail && (
+        current.pendingExternalConfirm !== order.pendingExternalConfirm
+        || current.hasSyncDivergence !== order.hasSyncDivergence
+        || current.paymentNeedsReview !== order.paymentNeedsReview
+        || current.paymentReviewReason !== order.paymentReviewReason
+      );
+      if (!marketplaceChanged && current.firstPrintFailed === order.firstPrintFailed) return current;
       return {
         ...current,
-        pendingExternalConfirm: order.pendingExternalConfirm,
-        hasSyncDivergence: order.hasSyncDivergence,
-        paymentNeedsReview: order.paymentNeedsReview,
-        paymentReviewReason: order.paymentReviewReason,
+        firstPrintFailed: order.firstPrintFailed,
+        ...(marketplaceChanged ? {
+          pendingExternalConfirm: order.pendingExternalConfirm,
+          hasSyncDivergence: order.hasSyncDivergence,
+          paymentNeedsReview: order.paymentNeedsReview,
+          paymentReviewReason: order.paymentReviewReason,
+        } : {}),
       };
     });
   }, [deliveryOrders]);
@@ -433,9 +438,12 @@ export function useCashierOrders({
   const handleQuickPrintOrder = async (order: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (e && e.detail > 1) return;
+    const recoveringFirstPrint = order.firstPrintFailed === true;
     try {
       let url = '';
-      if (order.mesaId && Number(order.mesaId) > 0 && order.projectionScope !== 'table') {
+      if (recoveringFirstPrint) {
+        url = `${apiBaseUrl}/comandas/${encodeURIComponent(String(order.id))}/imprimir-recibo?recuperar_primeira_via=true`;
+      } else if (order.mesaId && Number(order.mesaId) > 0 && order.projectionScope !== 'table') {
         url = `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(order.id))}/reimprimir`;
       } else if (order.mesaId && Number(order.mesaId) > 0) {
         url = `${apiBaseUrl}/mesas/${order.mesaId}/imprimir-recibo?apenas_valores=false`;
@@ -447,16 +455,30 @@ export function useCashierOrders({
         : await postOrderReprint(orderReprintRequests, authHeaders.Authorization, url, authHeaders);
       if (!response) return;
       if (response.ok) {
+        if (recoveringFirstPrint) {
+          deliveryOrdersRequestRef.current += 1;
+          setDeliveryOrders(current => current.map(candidate =>
+            String(candidate.id) === String(order.id) ? { ...candidate, firstPrintFailed: false } : candidate
+          ));
+          setSelectedKanbanOrder((current: any) => current && String(current.id) === String(order.id)
+            ? { ...current, firstPrintFailed: false } : current);
+          void fetchDeliveryOrders();
+        }
         showToast(
-          order.projectionScope === 'launch'
-            ? `Pedido #${order.displayNumber || order.numeroPedido || ''} enviado para reimpressão.`
-            : 'Impressão via de conferência enviada para a fila!',
+          recoveringFirstPrint ? 'Via de produção registrada na fila.'
+            : order.projectionScope === 'launch'
+              ? `Pedido #${order.displayNumber || order.numeroPedido || ''} enviado para reimpressão.`
+              : 'Impressão via de conferência enviada para a fila!',
           'success'
         );
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const errData = await response.json().catch(() => null);
-        showToast(errData?.detail || 'Solicitação de impressão rápida concluída.', 'info');
+        showToast(
+          typeof errData?.detail === 'string' ? errData.detail
+            : recoveringFirstPrint ? 'Não foi possível recuperar a via de produção.' : 'Solicitação de impressão rápida concluída.',
+          recoveringFirstPrint ? 'error' : 'info',
+        );
       }
     } catch (err) {
       console.error(err);
@@ -940,6 +962,7 @@ export function useCashierOrders({
       modalidade: order.modalidade,
       deliveryStatus: order.status,
       marketplaceSyncDetail: Boolean(order.sourceChannel),
+      firstPrintFailed: order.firstPrintFailed,
       pendingExternalConfirm: order.pendingExternalConfirm,
       hasSyncDivergence: order.hasSyncDivergence,
       paymentNeedsReview: order.paymentNeedsReview,
@@ -1046,8 +1069,8 @@ export function useCashierOrders({
         }
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
         const warnings: string[] = [];
-        if (updatedComanda?.impressao_primeira_via_falhou === true) {
-          warnings.push('A via de produção não entrou na fila. Confira a impressora e abra o pedido para reimprimir.');
+        if (previousPendingOrder && updatedComanda?.impressao_primeira_via_falhou === true) {
+          warnings.push('A via de produção não entrou na fila. Use a recuperação no cartão, sem aceitar de novo.');
         }
         const estoqueAlertas = Array.isArray(updatedComanda?.estoque_alertas)
           ? updatedComanda.estoque_alertas
@@ -1352,6 +1375,10 @@ export function useCashierOrders({
   };
 
   const handleReprintSelectedKanbanProduction = async (launchId?: string) => {
+    if (!launchId && selectedKanbanOrder?.firstPrintFailed) {
+      await handleQuickPrintOrder(selectedKanbanOrder);
+      return;
+    }
     try {
       const projectedLaunchId = selectedKanbanOrder.projectionScope === 'launch'
         && selectedKanbanOrder.id !== selectedKanbanOrder.comandaId

@@ -357,14 +357,7 @@ def auto_accept_online_order_if_enabled(
         return False
 
     from ..application.orders.lifecycle import OrderLifecycleCoordinator
-    from ..application.printing import (
-        PrintAction,
-        PrintIntent,
-        PrintSourceType,
-        PrintTrigger,
-        PrintingApplicationService,
-        UniversalPrintingError,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
     before_status = str(comanda.delivery_status or "pendente")
     transition = OrderLifecycleCoordinator.transition_check_status(
@@ -379,25 +372,10 @@ def auto_accept_online_order_if_enabled(
         return False
 
     if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=restaurante_id,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=comanda.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by="Autoaceite online",
-                    idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-                ),
-            )
-        except UniversalPrintingError as exc:
-            logger.warning(
-                "Impressão automática falhou no autoaceite do pedido %s: %s",
-                comanda.id,
-                exc,
-            )
+        try_first_accept_print(
+            db, restaurante_id, comanda.id, "Autoaceite online",
+            operator_user_id or getattr(comanda, "garcom_id", None),
+        )
 
     _audit(
         db,

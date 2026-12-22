@@ -448,7 +448,18 @@ export function CaixaOrdersWorkspaceView({
   } as React.CSSProperties;
 
 
-  const renderDigitalReceipt = (order: DeliveryOrderView) => hasPrinting !== false ? (
+  const renderDigitalReceipt = (order: DeliveryOrderView) => order.firstPrintFailed && hasPrinting !== false ? (
+    <button
+      type="button"
+      disabled={acceptance.stale}
+      onClick={(event) => { event.stopPropagation(); actions.printConference(order); }}
+      className="orders-card__action orders-card__action--secondary min-h-11"
+      aria-label="Recuperar via de produção"
+    >
+      <CashierPrintGlyph />
+      <span>Recuperar via</span>
+    </button>
+  ) : hasPrinting !== false ? (
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
@@ -689,6 +700,9 @@ export function CaixaOrdersWorkspaceView({
         </div>
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {order.firstPrintFailed && (
+            <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
+          )}
           {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Agendado</span>
           )}
@@ -929,6 +943,9 @@ export function CaixaOrdersWorkspaceView({
         )}
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {order.firstPrintFailed && (
+            <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
+          )}
           {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Agendado</span>
           )}

@@ -23,6 +23,7 @@ from ..application.printing import (
     PrintingApplicationService,
     UniversalPrintingError,
 )
+from ..application.printing.acceptance import load_unqueued_first_prints, try_first_accept_print
 from ..config import settings
 from ..database import current_restaurante_id, get_db, require_tenant_id, tenant_session_scope
 from ..domain.orders.errors import InvalidOrderTransitionError, OrderValidationError
@@ -211,27 +212,6 @@ class DigitalOrderStatusResponse(ComandaResponse):
     prepaid_platform_fee: float | None = None
 
 
-def _try_first_accept_print(db: Session, intent: PrintIntent) -> bool:
-    """Tenta a via canônica, sem misturar falha da impressão com o aceite."""
-    for attempt in range(2):
-        try:
-            # Se falhar depois de uma via parcial, reverta todos os jobs desta
-            # tentativa. A transição do pedido pertence à transação externa.
-            with db.begin_nested():
-                PrintingApplicationService.request_print(db, intent)
-            return True
-        except UniversalPrintingError as exc:
-            if attempt == 0 and 500 <= exc.status_code < 600:
-                continue
-            logger.warning(
-                "Falha no Core Universal de Impressão ao aceitar pedido %s: %s",
-                intent.source_id,
-                exc,
-            )
-            return False
-    return False
-
-
 @router.put("/{comanda_id}/delivery/status", response_model=DigitalOrderStatusResponse)
 def atualizar_status_delivery(
     comanda_id: str,
@@ -301,7 +281,9 @@ def atualizar_status_delivery(
         ),
     )
     if not transition.changed:
-        return transition.comanda
+        response = DigitalOrderStatusResponse.model_validate(transition.comanda)
+        response.impressao_primeira_via_falhou = bool(load_unqueued_first_prints(db, rid, [comanda.id]))
+        return response
 
     estoque_alertas = (
         alertas_estoque_dos_itens(db, comanda.itens or [])
@@ -311,17 +293,8 @@ def atualizar_status_delivery(
 
     scheduled_ifood = bool(ext_info and ext_info.get("ifood_schedule"))
     print_now = target_status == OrderStatus.PREPARING if scheduled_ifood else transition.first_accept
-    printing_failed = print_now and not _try_first_accept_print(
-        db,
-        PrintIntent(
-            restaurant_id=rid,
-            source_type=PrintSourceType.ORDER,
-            source_id=comanda.id,
-            action=PrintAction.PRINT,
-            trigger=PrintTrigger.AUTOMATIC,
-            requested_by=current_user.nome,
-            idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-        ),
+    printing_failed = print_now and not try_first_accept_print(
+        db, rid, comanda.id, current_user.nome, current_user.id,
     )
 
     db.commit()
@@ -341,7 +314,9 @@ def atualizar_status_delivery(
     )
     response_payload = ComandaResponse.model_validate(comanda).model_dump()
     response_payload["estoque_alertas"] = estoque_alertas
-    response_payload["impressao_primeira_via_falhou"] = printing_failed
+    response_payload["impressao_primeira_via_falhou"] = (
+        printing_failed if print_now else bool(load_unqueued_first_prints(db, rid, [comanda.id]))
+    )
     if ext_info:
         response_payload["source"] = {"channel": ext_info["channel"]}
         response_payload["delivered_by"] = ext_info.get("delivered_by")
