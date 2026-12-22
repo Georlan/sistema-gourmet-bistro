@@ -91,6 +91,9 @@ test('cadastro novo mostra o que falta e edição existente abre direto no formu
     height: 800,
   });
   await expect(page.getByText(/Falta preencher para concluir/i)).toHaveCount(0);
+  await expect(page.locator('.online-menu-editor__header')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '1. Dados da loja', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Nome público do restaurante', exact: true })).toHaveValue('Bistrô Solar QA');
   await expectNoHorizontalOverflow(page);
 });

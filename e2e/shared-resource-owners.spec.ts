@@ -111,7 +111,7 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   await expect(name).toHaveValue('Nome atualizado');
   await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
   await expect(page.getByText('Cardápio atualizado e publicado.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toBeDisabled();
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].nome).toBe('Nome atualizado');
@@ -143,9 +143,10 @@ test('cardápio online não permite sobrescrever configuração quando a leitura
 
   canRead = true;
   await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '1. Dados da loja', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Nome público do restaurante')).toHaveValue(profile.nome);
-  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toBeDisabled();
   expect(writes).toEqual([]);
 });
 
@@ -167,17 +168,27 @@ test('Loja e aparência distingue as ações de logotipo e banner pelo nome aces
 test('upload único valida arquivo e mantém logo e banner independentes', async ({ page }) => {
   await setup(page);
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: profile }));
-  const writes: { path: string; method: string; contentType: string }[] = [];
+  const writes: { path: string; method: string; contentType: string; body: string }[] = [];
   const testPng = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR4nGOUrM38z4AEmBjQAGEBAIKCAga4/KRfAAAAAElFTkSuQmCC';
-  await page.route('**/api/cardapio-digital/assets/*', async route => {
+  await page.route('**/api/cardapio-digital/publish', async route => {
     const path = new URL(route.request().url()).pathname;
-    writes.push({ path, method: route.request().method(), contentType: route.request().headers()['content-type'] || '' });
-    const field = path.endsWith('/logo') ? 'logo_url' : 'banner_url';
-    await route.fulfill({ json: { [field]: `data:image/png;base64,${testPng}` } });
+    writes.push({
+      path,
+      method: route.request().method(),
+      contentType: route.request().headers()['content-type'] || '',
+      body: route.request().postDataBuffer()?.toString('latin1') || '',
+    });
+    await route.fulfill({
+      json: {
+        ...profile,
+        logo_url: `data:image/png;base64,${testPng}`,
+        banner_url: `data:image/png;base64,${testPng}`,
+      },
+    });
   });
   await open(page);
   await navigate(page, 'Cardápio online');
-  await expect(page.getByRole('heading', { name: 'Marca e aparência', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '3. Identidade', exact: true })).toBeVisible();
   const inputs = page.locator('input[type=file]');
   await expect(inputs).toHaveCount(2);
   await inputs.nth(0).setInputFiles({ name: 'invalido.txt', mimeType: 'text/plain', buffer: Buffer.from('teste') });
@@ -187,10 +198,16 @@ test('upload único valida arquivo e mantém logo e banner independentes', async
   expect(writes).toHaveLength(0);
   for (const index of [0, 1]) {
     await inputs.nth(index).setInputFiles({ name: 'imagem.png', mimeType: 'image/png', buffer: Buffer.from(testPng, 'base64') });
-    await expect(page.getByText('Imagem atualizada e publicada.', { exact: true })).toHaveCount(index + 1);
+    await expect(page.getByRole('status').filter({ hasText: 'Imagem no rascunho' })).toHaveCount(index + 1);
   }
-  expect(writes.map(write => write.path)).toEqual(['/api/cardapio-digital/assets/logo', '/api/cardapio-digital/assets/banner']);
-  expect(writes.every(write => write.method === 'POST' && write.contentType.includes('multipart/form-data; boundary='))).toBe(true);
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect(page.getByText('Cardápio atualizado e publicado.', { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].path).toBe('/api/cardapio-digital/publish');
+  expect(writes[0].method).toBe('POST');
+  expect(writes[0].contentType).toContain('multipart/form-data; boundary=');
+  expect(writes[0].body).toContain('name="logo"; filename=');
+  expect(writes[0].body).toContain('name="banner"; filename=');
   await test.info().attach('shared-asset-uploader', { body: await page.screenshot(), contentType: 'image/png' });
 });
 

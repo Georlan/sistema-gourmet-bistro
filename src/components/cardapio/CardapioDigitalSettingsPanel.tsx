@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
@@ -13,7 +12,6 @@ import {
   Save,
   X,
 } from 'lucide-react';
-import clsx from 'clsx';
 import { useActionDialog } from '../shared/useActionDialog';
 import { buildMultipartUploadHeaders } from '../../utils/multipartUpload';
 import { isInitialSetup, returnToInitialSetup, useUnsavedSetupChanges } from '../onboarding/setupNavigation';
@@ -40,7 +38,6 @@ import {
 import styles from './CardapioAppearance.module.css';
 
 interface CardapioDigitalSettingsPanelProps {
-  headerHost?: HTMLElement | null;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   publicMenuUrl: string | null;
@@ -77,7 +74,6 @@ export function CardapioDigitalSettingsPanel({
   publicMenuUrlPending = false,
   activeSection,
   visible = true,
-  headerHost,
   onSectionChange,
   onSetupComplete,
   onSetupDirtyChange,
@@ -611,64 +607,26 @@ export function CardapioDigitalSettingsPanel({
     );
   }
 
-  const header = (
-    <header
-      className={clsx(
-        headerHost && !setupMode ? 'border-b' : 'rounded-2xl border',
-        'online-menu-editor__header flex flex-col gap-3 border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
-      )}
-    >
-      <div className="min-w-0">
-        <h2
-          className="text-base font-bold text-koma-foreground"
-          style={{ fontFamily: 'var(--koma-font-display)' }}
-        >
-          {setupMode ? 'Dados do restaurante' : 'Loja e aparência'}
-        </h2>
-        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-          {setupMode
-            ? 'Informe nome público, WhatsApp e endereço. Essas informações aparecem no cardápio online.'
-            : 'Configure dados da loja, contato, identidade visual e publicação do cardápio.'}
-        </p>
-      </div>
-      {!setupMode && (
-        <div className="flex shrink-0 items-center gap-2">
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
-            style={
-              hasUnsavedChanges
-                ? {
-                    background: 'var(--koma-warning-bg)',
-                    borderColor: 'var(--koma-warning-border)',
-                    color: 'var(--koma-warning-text)',
-                  }
-                : {
-                    background: 'var(--koma-success-bg)',
-                    borderColor: 'var(--koma-success-border)',
-                    color: 'var(--koma-success-text)',
-                  }
-            }
-          >
-            <span
-              className="size-1.5 rounded-full"
-              style={{
-                background: hasUnsavedChanges ? 'var(--koma-warning-text)' : 'var(--koma-success-text)',
-              }}
-              aria-hidden="true"
-            />
-            <span>{hasUnsavedChanges ? 'Rascunho não publicado' : 'Publicado no ar'}</span>
-          </span>
-        </div>
-      )}
-    </header>
-  );
-
   return (
     <div
       className="online-menu-editor space-y-4 text-left"
       style={onSetupComplete ? { paddingBottom: 0 } : undefined}
     >
-      {!onSetupComplete && (headerHost && !setupMode ? createPortal(header, headerHost) : header)}
+      {setupMode && !onSetupComplete && (
+        <header className="online-menu-editor__header rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
+          <div className="min-w-0">
+            <h2
+              className="text-base font-bold text-koma-foreground"
+              style={{ fontFamily: 'var(--koma-font-display)' }}
+            >
+              Dados do restaurante
+            </h2>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+              Informe nome público, WhatsApp e endereço. Essas informações aparecem no cardápio online.
+            </p>
+          </div>
+        </header>
+      )}
 
       {loadError && (
         <div
