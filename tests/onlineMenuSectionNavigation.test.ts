@@ -103,14 +103,22 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
   assert.doesNotMatch(orders, /\/caixa\/configuracoes/);
 });
 
-test('Entrega & áreas persists through ConfiguracaoRestaurante instead of profile config', () => {
+test('Entrega e retirada persists through ConfiguracaoRestaurante without summary repetition', () => {
   const delivery = source('../src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx');
   assert.match(delivery, /\/caixa\/configuracoes/);
+  assert.match(delivery, /Entrega e retirada/);
   assert.match(delivery, /delivery_ativo/);
   assert.match(delivery, /pedido_minimo/);
+  assert.match(delivery, /pedido_minimo_retirada/);
   assert.match(delivery, /frete_gratis_valor/);
   assert.match(delivery, /tabela_taxas_bairros/);
+  assert.match(delivery, /Pedido mínimo para entrega \(R\$\)/);
+  assert.match(delivery, /Pedido mínimo para retirada/);
+  assert.match(delivery, /Frete grátis a partir de \(R\$\)/);
+  assert.doesNotMatch(delivery, /Resumo das regras de entrega/);
+  assert.doesNotMatch(delivery, /currencyFormatter\.format\(fixedFeeAmount\)/);
   assert.doesNotMatch(delivery, /\/api\/cardapio-digital\/config/);
+  assert.equal((delivery.match(/Frete grátis a partir de \(R\$\)/g) || []).length, 1);
 });
 
 test('Recebimento edits channel methods as single source of truth while technical provider management stays in Sistema', () => {
