@@ -511,7 +511,7 @@ test('8. MenuV2Experience conecta MenuActiveOrderCard e MenuPromotionsShowcase p
   assert.match(html, /1 oferta/);
 });
 
-test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customizado (mesmo com placeholder)', async () => {
+test('9. Hero usa cor da marca quando não há banner customizado (mesmo com placeholder)', async () => {
   const { LOCAL_BANNER_PLACEHOLDER } = await import('../src/cardapio/CardapioTypes');
 
   const htmlWithoutCustomBanner = renderToStaticMarkup(
@@ -536,7 +536,7 @@ test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customiza
     })
   );
 
-  assert.match(htmlWithoutCustomBanner, /km-hero-wave-svg/);
+  assert.match(htmlWithoutCustomBanner, /km-hero-wave-wrap/);
   assert.doesNotMatch(htmlWithoutCustomBanner, /id="brand-banner-hero"/);
   assert.doesNotMatch(htmlWithoutCustomBanner, /km-hero-banner-bg/);
 
@@ -564,5 +564,5 @@ test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customiza
 
   assert.match(htmlWithCustomBanner, /id="brand-banner-hero"/);
   assert.match(htmlWithCustomBanner, /km-hero-banner-bg/);
-  assert.doesNotMatch(htmlWithCustomBanner, /km-hero-wave-svg/);
+  assert.match(htmlWithCustomBanner, /https:\/\/cdn.example.com\/banner.jpg/);
 });

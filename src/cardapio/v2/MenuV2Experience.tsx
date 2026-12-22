@@ -1,3 +1,4 @@
+import { storeTokens } from "../theme/storeTheme";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -45,7 +46,6 @@ import {
   type StoredOrder,
 } from "../orderTracking";
 import {
-  buildMenuThemeTokens,
   KOMA_DEFAULT_BRAND_HEX,
   type MenuThemeMode,
 } from "../theme/komaMenuTheme";
@@ -58,17 +58,19 @@ import {
   MenuBagGlyph,
   MenuCategoriesGlyph,
   MenuSearchGlyph,
-  MenuTopWaveBackdrop,
 } from "./MenuSvgAssets";
 import MenuActiveOrderCard from "./MenuActiveOrderCard";
 import MenuBottomDock from "./MenuBottomDock";
 import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
-import MenuSearchOverlay from "./MenuSearchOverlay";
-import MenuKomaPlatformModal from "./MenuKomaPlatformModal";
 import "./komaMenu.css";
 
+const MenuKomaPlatformModal = React.lazy(() => import("./MenuKomaPlatformModal"));
+
+const MenuSearchOverlay = React.lazy(() => import("./MenuSearchOverlay"));
+
 export interface MenuV2ExperienceProps {
+  previewMode?: MenuThemeMode;
   activeBrand: BrandConfig;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -122,6 +124,7 @@ function readInitialThemeMode(): MenuThemeMode {
 }
 
 export default function MenuV2Experience({
+  previewMode,
   activeBrand,
   searchQuery,
   setSearchQuery,
@@ -156,7 +159,8 @@ export default function MenuV2Experience({
   activeDockTab = "home",
   onDockNavigate,
 }: MenuV2ExperienceProps) {
-  const [themeMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode());
+  const [selectedMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode());
+  const themeMode = previewMode || selectedMode;
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -190,8 +194,8 @@ export default function MenuV2Experience({
   const brandColorHex =
     readDevBrandColorOverride() || activeBrand.colors?.primary || KOMA_DEFAULT_BRAND_HEX;
   const themeTokens = useMemo(
-    () => buildMenuThemeTokens(brandColorHex, themeMode),
-    [brandColorHex, themeMode],
+    () => storeTokens(brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme),
+    [brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme],
   );
 
   useEffect(() => {
@@ -217,7 +221,7 @@ export default function MenuV2Experience({
   }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (previewMode || typeof document === "undefined") return;
     const root = document.documentElement;
     const vars = themeTokens.vars;
     root.setAttribute("data-koma-theme", themeMode);
@@ -247,7 +251,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore storage access errors
     }
-  }, [themeMode, themeTokens]);
+  }, [themeMode, themeTokens, previewMode]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {
@@ -380,7 +384,7 @@ export default function MenuV2Experience({
   const isManualScrollRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (previewMode || typeof window === "undefined") return;
     let rafId = 0;
 
     const updateActiveCategory = () => {
@@ -416,7 +420,7 @@ export default function MenuV2Experience({
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [groupedCategories]);
+  }, [groupedCategories, previewMode]);
 
   useEffect(() => {
     const track = catTrackRef.current;
@@ -482,7 +486,7 @@ export default function MenuV2Experience({
   );
 
   const showBanner = Boolean(
-    activeBrand.hasCustomBanner
+    activeBrand.menuTheme?.capa !== "cor" && activeBrand.hasCustomBanner
     && activeBrand.bannerImage
     && activeBrand.bannerImage !== LOCAL_BANNER_PLACEHOLDER
     && !bannerFailed,
@@ -498,7 +502,7 @@ export default function MenuV2Experience({
       {/* Full-Bleed Integrated Organic Wave Hero */}
       <header className="km-hero-header" id="km-top">
         <div className="km-hero-wave-wrap" id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
-          {showBanner ? (
+          {showBanner && (
             <>
               <img
                 src={activeBrand.bannerImage}
@@ -525,11 +529,14 @@ export default function MenuV2Experience({
                 />
               </svg>
             </>
-          ) : (
-            <MenuTopWaveBackdrop className="km-hero-wave-svg" />
           )}
 
           <div className="km-hero-topbar">
+            <button type="button" className="km-wave-btn" onClick={onStoreInfoClick}>
+              <Clock3 size={16} aria-hidden="true" />
+              <span className="sr-only">Taxas de entrega e horários</span>
+              <span aria-hidden="true" className="text-xs font-semibold">Taxas e horários</span>
+            </button>
             <div className="km-hero-actions">
               <button
                 type="button"
@@ -672,7 +679,7 @@ export default function MenuV2Experience({
                   <span className={`km-status-dot ${isOpen ? "" : "km-status-dot--closed"}`} aria-hidden="true" />
                   <span>{isOpen ? "Aberto" : "Fechado"}</span>
                 </span>
-                {activeBrand.deliveryEstimate && <span>· {activeBrand.deliveryEstimate}</span>}
+                {fulfillment.delivery && activeBrand.deliveryEstimate && <span>· {activeBrand.deliveryEstimate}</span>}
                 {fulfillment.delivery && activeBrand.taxaEntregaPadrao != null && <span>· {activeBrand.tipoTaxaEntrega === "fixa"
                   ? activeBrand.taxaEntregaPadrao ? formatMenuPrice(activeBrand.taxaEntregaPadrao) : "Entrega grátis"
                   : "Taxa por endereço"}</span>}
@@ -711,11 +718,6 @@ export default function MenuV2Experience({
 
           <div className="km-store-actions-row">
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="km-fees-link" onClick={onStoreInfoClick}>
-                <span>Taxas de entrega e horários</span>
-                <ChevronRight size={14} aria-hidden="true" />
-              </button>
-
               {(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty) && onBenefitsClick && (
                 <button
                   type="button"
@@ -937,7 +939,7 @@ export default function MenuV2Experience({
                 <button type="button" aria-label="Próximo destaque" onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
               </div>}
             </div>
-            <div className="km-highlight-grid" role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
+            <div className={`km-highlight-grid${activeBrand.products.length === 1 ? " km-single-product" : ""}`} role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
               const width = track.children[0]?.getBoundingClientRect().width || 0;
               setSlide(Math.ceil(track.scrollLeft / (width + 12)));
             }}>
@@ -1155,26 +1157,34 @@ export default function MenuV2Experience({
       )}
 
       {/* Search Overlay */}
-      <MenuSearchOverlay
-        open={isSearchOpen}
-        triggerRef={searchTriggerRef}
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
-        onClose={closeSearch}
-        products={activeBrand.products}
-        getProductCartQuantity={getProductCartQuantity}
-        onSelectProduct={onSelectProduct as any}
-        onFastAdd={onFastAdd as any}
-        onFastRemove={onFastRemove as any}
-      />
+      {isSearchOpen && (
+        <React.Suspense fallback={<span role="status" className="sr-only">Carregando…</span>}>
+          <MenuSearchOverlay
+            open={isSearchOpen}
+            triggerRef={searchTriggerRef}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            onClose={closeSearch}
+            products={activeBrand.products}
+            getProductCartQuantity={getProductCartQuantity}
+            onSelectProduct={onSelectProduct as any}
+            onFastAdd={onFastAdd as any}
+            onFastRemove={onFastRemove as any}
+          />
+        </React.Suspense>
+      )}
 
       {/* Interactive KÔMA Platform Modal */}
-      <MenuKomaPlatformModal
-        open={isPlatformModalOpen}
-        onClose={() => setIsPlatformModalOpen(false)}
-        attributionUrl={attributionUrl}
-        themeMode={themeMode}
-      />
+      {isPlatformModalOpen && (
+        <React.Suspense fallback={<span role="status" className="sr-only">Carregando…</span>}>
+          <MenuKomaPlatformModal
+            open={isPlatformModalOpen}
+            onClose={() => setIsPlatformModalOpen(false)}
+            attributionUrl={attributionUrl}
+            themeMode={themeMode}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 }

@@ -957,7 +957,7 @@ export default function CardapioProductModal({
                   De {formatPrice(effectivePriceInfo.originalPrice + extrasPerUnit)}
                 </span>
               )}
-              <strong className="block font-serif text-lg font-black text-[var(--km-accent-text)] sm:text-xl">
+              <strong className="block text-lg font-bold text-[var(--km-ink)] sm:text-xl">
                 {compositionStep
                   ? "Incluso na promoção"
                   : needsVariantSelection

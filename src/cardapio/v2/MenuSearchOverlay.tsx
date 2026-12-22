@@ -1,3 +1,4 @@
+import "./menuSearch.css";
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { Product } from "../CardapioTypes";

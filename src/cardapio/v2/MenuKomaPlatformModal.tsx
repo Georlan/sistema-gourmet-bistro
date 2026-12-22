@@ -1,3 +1,4 @@
+import "./menuPlatform.css";
 import React, { useEffect } from "react";
 import { ArrowUpRight, Sparkles, X } from "lucide-react";
 import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";

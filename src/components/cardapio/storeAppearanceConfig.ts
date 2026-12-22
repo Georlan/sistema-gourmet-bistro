@@ -1,3 +1,4 @@
+import { readStoreTheme, type StoreTheme } from "../../cardapio/theme/storeTheme";
 export const BRAND_COLOR_PRESETS = [
   { label: 'Verde KÔMA', hex: '#00b894' },
   { label: 'Menta', hex: '#34d399' },
@@ -69,6 +70,8 @@ export type RestaurantConfigSnapshot = {
   tipo_taxa_entrega?: 'fixa' | 'bairro';
   tabela_taxas_bairros?: BairroTaxaRow[];
   cor_primaria?: string;
+  cor_fundo?: string;
+  tema_cardapio?: StoreTheme;
 };
 
 export type StoreAppearanceConfig = {
@@ -82,6 +85,8 @@ export type StoreAppearanceConfig = {
   logo_url: string;
   banner_url: string;
   cor_primaria: string;
+  cor_fundo: string;
+  tema_cardapio: StoreTheme;
   socials: SocialConfig;
   horarios_funcionamento: HourRow[];
 };
@@ -167,7 +172,7 @@ export function readAppearanceAsset(data: Record<string, unknown>, kind: 'logo' 
 export function appearanceOriginal(data: Record<string, unknown>) {
   return {
     ...Object.fromEntries(
-      ['nome', 'subtitulo', 'sobre_nos', 'endereco', 'google_maps_url', 'socials', 'cor_primaria']
+      ['nome', 'subtitulo', 'sobre_nos', 'endereco', 'google_maps_url', 'socials', 'cor_primaria', 'cor_fundo', 'tema_cardapio']
         .map(field => [field, data[field] ?? null]),
     ),
     logo_url: readAppearanceAsset(data, 'logo'),
@@ -186,6 +191,8 @@ export function normalizeConfig(data: Record<string, any>): StoreAppearanceConfi
     status_override: String(data?.status_override || 'Automático'),
     logo_url: readAppearanceAsset(data, 'logo') || '',
     banner_url: readAppearanceAsset(data, 'banner') || '',
+    cor_fundo: normalizeConfigBrandColor(data?.cor_fundo, '#090a0f'),
+    tema_cardapio: readStoreTheme(data?.tema_cardapio),
     cor_primaria: normalizeConfigBrandColor(data?.cor_primaria, KOMA_MENU_PRIMARY),
     socials: normalizeSocials(data?.socials),
     horarios_funcionamento: normalizeHours(data?.horarios_funcionamento),
@@ -201,6 +208,8 @@ export const emptyConfig: StoreAppearanceConfig = {
   status_override: 'Automático',
   logo_url: '',
   banner_url: '',
+  cor_fundo: '#090a0f',
+  tema_cardapio: readStoreTheme(),
   cor_primaria: KOMA_MENU_PRIMARY,
   socials: {},
   horarios_funcionamento: [],
@@ -227,6 +236,8 @@ export function buildSectionPersistedPayload(
     if (typeof config.cor_primaria === 'string' && config.cor_primaria.trim()) {
       payload.cor_primaria = normalizeConfigBrandColor(config.cor_primaria, KOMA_MENU_PRIMARY);
     }
+    if (config.cor_fundo) payload.cor_fundo = normalizeConfigBrandColor(config.cor_fundo, '#090a0f');
+    if (config.tema_cardapio) payload.tema_cardapio = readStoreTheme(config.tema_cardapio);
     return payload;
   }
 
@@ -238,6 +249,8 @@ export function buildSectionPersistedPayload(
     if (typeof config.cor_primaria === 'string' && config.cor_primaria.trim()) {
       payload.cor_primaria = normalizeConfigBrandColor(config.cor_primaria, KOMA_MENU_PRIMARY);
     }
+    if (config.cor_fundo) payload.cor_fundo = normalizeConfigBrandColor(config.cor_fundo, '#090a0f');
+    if (config.tema_cardapio) payload.tema_cardapio = readStoreTheme(config.tema_cardapio);
     return payload;
   }
 

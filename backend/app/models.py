@@ -63,6 +63,7 @@ class Restaurante(Base):
     formas_pagamento_aceitas = Column(JSON, nullable=True)
     cor_primaria = Column(String, default="#00b894")
     cor_fundo = Column(String, default="#090a0f")
+    tema_cardapio = Column(JSON, nullable=True)
 
 
 class Usuario(Base):

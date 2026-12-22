@@ -119,6 +119,7 @@ export interface OperatingHours {
 }
 
 export interface BrandConfig {
+  menuTheme?: import("./theme/storeTheme").StoreTheme;
   id: string;
   slug?: string;
   name: string;

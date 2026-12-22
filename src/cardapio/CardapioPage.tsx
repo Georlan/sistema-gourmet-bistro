@@ -292,12 +292,13 @@ export default function CardapioPage() {
 
     try {
       const isNumericIdentifier = /^\d+$/.test(identifier);
+      let readyRanking: string[] = [];
       void fetchPopularProducts({
         apiBaseUrl: API_BASE_URL,
         slug: isNumericIdentifier ? null : identifier,
         restaurantId: isNumericIdentifier ? identifier : null,
         force,
-      }).catch(() => []);
+      }).then(ids => { readyRanking = ids; }).catch(() => []);
       captureQaTokenFromUrl();
       const payload = await fetchPublicMenu({
         apiBaseUrl: API_BASE_URL,
@@ -323,6 +324,7 @@ export default function CardapioPage() {
       }
       const brand = mapPublicMenuBrand(payload, isLocalOpenStoreSimulation());
 
+      if (readyRanking.length) brand.popularProductIds = readyRanking;
       setActiveBrand(brand);
       if (!background && lastReportedMenuIdRef.current !== brand.id) {
         lastReportedMenuIdRef.current = brand.id;

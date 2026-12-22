@@ -5,37 +5,6 @@ interface SvgProps {
   size?: number;
 }
 
-/**
- * Full-bleed concave organic wave backdrop for the store hero.
- * Flows seamlessly from --km-header-deep into --km-page with zero boxy borders.
- */
-export function MenuTopWaveBackdrop({ className }: SvgProps) {
-  return (
-    <svg
-      viewBox="0 0 440 160"
-      preserveAspectRatio="none"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <path
-        d="M0 0H440V116C368 152 292 146 220 126C148 106 72 98 0 132V0Z"
-        fill="var(--km-header-deep)"
-      />
-      <path
-        d="M170 0H440V84C380 112 315 102 260 68C215 40 185 18 170 0Z"
-        fill="var(--km-art-field)"
-        opacity="0.32"
-      />
-      <circle cx="388" cy="34" r="46" fill="var(--km-art-dome)" opacity="0.12" />
-    </svg>
-  );
-}
-
-/**
- * Curved organic backdrop for the "Promoções da Casa" showcase (inspired by "Special for you").
- */
 export function MenuPromoArcBackdrop({ className }: SvgProps) {
   return (
     <svg
