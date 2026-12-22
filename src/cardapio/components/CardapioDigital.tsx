@@ -59,7 +59,9 @@ import {
 import { getCheckoutPaymentMethods, getPaymentSelectionError } from "../paymentMethods";
 import { isLocalOrderSimulation } from "../devSimulation";
 import {
+  buildOrderIntentFingerprint,
   buildOrderSubmissionFingerprint,
+  findPendingOrderIntent,
   normalizePendingOrderSubmissions,
   pendingSubmissionBelongsToRestaurant,
   resolveOrderSubmissionKey,
@@ -223,6 +225,7 @@ export default function CardapioDigital({
   const [canCorrectSubmission, setCanCorrectSubmission] = useState(false);
   const [submissionUncertain, setSubmissionUncertain] = useState(false);
   const [newSubmissionConfirmation, setNewSubmissionConfirmation] = useState<string | null>(null);
+  const [replayQuoteConfirmation, setReplayQuoteConfirmation] = useState<{ token: string; originalTotal: number } | null>(null);
   const [orderingBlocked, setOrderingBlocked] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const customerWhatsAppStatusEnabled = activeBrand.customerWhatsAppStatusEnabled === true;
@@ -291,11 +294,11 @@ export default function CardapioDigital({
     return normalizePendingOrderSubmissions(raw ? JSON.parse(raw) : null, now, PENDING_ORDER_TTL_MS);
   };
 
-  const pendingSubmissionsForRestaurant = (restaurantId: number) => {
+  const pendingSubmissionsForRestaurant = (restaurantId: number, now: number) => {
     const live = submittedOrderRef.current;
     let stored: PendingOrderSubmission[] = [];
     try {
-      stored = readPendingSubmissions(Date.now());
+      stored = readPendingSubmissions(now);
     } catch {
       // A compra ainda pode ser retomada no diálogo com a tentativa em memória.
     }
@@ -335,7 +338,7 @@ export default function CardapioDigital({
     }
   };
 
-  const handlePlaceOrder = async (confirmedNewSubmission: string | null = null) => {
+  const handlePlaceOrder = async (confirmedNewSubmission: string | null = null, confirmedReplayQuote: string | null = null) => {
     if (isSubmittingRef.current) return;
     setSupportCode("");
     setSupportCopied(false);
@@ -435,39 +438,64 @@ export default function CardapioDigital({
       total_centavos: cents(estimatedTotal),
     };
     const isLocalSimulation = isLocalSimulationProp ?? isLocalOrderSimulation();
-    // CPF e consentimento continuam fora da persistência da tentativa. A
-    // cotação faz parte da escolha, mesmo se os produtos não mudaram.
-    const fingerprintInput = { ...orderRequest, cliente_documento: undefined, whatsapp_status_opt_in: undefined };
-    const legacyFingerprint = buildOrderSubmissionFingerprint(fingerprintInput);
-    const fingerprint = buildOrderSubmissionFingerprint({ ...fingerprintInput, ...amounts });
-    const getPending = () => pendingSubmissionsForRestaurant(targetRestauranteId);
-    const findReplay = (pending: PendingOrderSubmission[]) => pending.find(item =>
-      item.fingerprint === fingerprint || (
-        item.fingerprint === legacyFingerprint
-        && (!item.quote || item.quote.total_esperado_centavos === amounts.total_centavos)
-      ),
-    ) ?? null;
+    const fingerprint = buildOrderIntentFingerprint(orderRequest);
+    const currentPriceInputs = {
+      taxa_entrega: orderRequest.taxa_entrega,
+      promocao_preco_esperado: orderRequest.promocao_preco_esperado,
+    };
+    // O consentimento para um novo pedido não vale para outra cotação.
+    const reviewedFingerprint = buildOrderSubmissionFingerprint({ fingerprint, ...currentPriceInputs, ...amounts });
+    const getPending = (now: number) => pendingSubmissionsForRestaurant(targetRestauranteId, now);
+    const findReplay = (pending: PendingOrderSubmission[]) => findPendingOrderIntent(pending, fingerprint);
     const requiresNewConfirmation = (pending: PendingOrderSubmission[]) => {
       const prior = pending[0];
       if (findReplay(pending) || !prior || isLocalSimulation) return false;
-      // Confirme de forma explícita só este carrinho/cotação e esta tentativa
-      // anterior. Escolher editar não é permissão para enviar outra compra.
-      const confirmation = JSON.stringify([prior.key, fingerprint]);
+      const confirmation = JSON.stringify([prior.key, reviewedFingerprint]);
       if (confirmedNewSubmission === confirmation) return false;
+      setReplayQuoteConfirmation(null);
       setNewSubmissionConfirmation(confirmation);
       return true;
     };
-    const pending = getPending();
-    const previous = findReplay(pending);
+    const submissionTime = Date.now();
+    const pending = getPending(submissionTime);
+    const replay = findReplay(pending);
+    const previous = replay?.submission ?? null;
+    const replayToken = previous && JSON.stringify([previous.key, reviewedFingerprint]);
+    const stopRecovery = () => {
+      setReplayQuoteConfirmation(null);
+      setRequiresCartReview(true);
+      setErrorMessage("A tentativa mudou ou expirou. Nenhum novo pedido foi enviado. Confira a sacola antes de continuar.");
+    };
+    if (confirmedReplayQuote && confirmedReplayQuote !== replayToken) return stopRecovery();
     if (requiresNewConfirmation(pending)) return;
 
-    let idempotencyKey: string;
+    const originalQuote = previous?.quote;
+    const originalPriceInputs = replay?.priceInputs;
+    const originalReview = originalQuote?.revisao_checkout;
+    const quoteChanged = originalQuote && (
+      originalQuote.total_esperado_centavos !== amounts.total_centavos
+      || (originalPriceInputs && (originalPriceInputs.taxa_entrega !== currentPriceInputs.taxa_entrega
+        || originalPriceInputs.promocao_preco_esperado !== currentPriceInputs.promocao_preco_esperado))
+      || (originalReview && (originalReview.frete_centavos !== amounts.frete_centavos
+        || originalReview.cupom_centavos !== amounts.cupom_centavos
+        || originalReview.cashback_centavos !== amounts.cashback_centavos))
+    );
+    if (replayToken && originalQuote && quoteChanged && !isLocalSimulation) {
+      if (confirmedReplayQuote !== replayToken) {
+        setNewSubmissionConfirmation(null);
+        setReplayQuoteConfirmation({ token: replayToken, originalTotal: originalQuote.total_esperado_centavos });
+        return;
+      }
+    }
+
+    let idempotencyKey: string | null;
     try {
       idempotencyKey = resolveOrderSubmissionKey({
         fingerprint: previous?.fingerprint ?? fingerprint,
-        now: Date.now(),
+        now: submissionTime,
         ttlMs: PENDING_ORDER_TTL_MS,
         pending: previous,
+        onlyPending: Boolean(confirmedReplayQuote),
         currentKey: previous?.key === submittedOrderRef.current?.key ? previous?.key ?? "" : "",
         currentFingerprint: submittedOrderRef.current?.fingerprint ?? null,
         createKey: createIdempotencyKey,
@@ -477,7 +505,9 @@ export default function CardapioDigital({
       setErrorMessage("Não foi possível iniciar o pedido com segurança. Atualize o navegador e tente novamente.");
       return;
     }
+    if (!idempotencyKey || (confirmedReplayQuote && idempotencyKey !== previous?.key)) return stopRecovery();
     setNewSubmissionConfirmation(null);
+    setReplayQuoteConfirmation(null);
     setSubmissionUncertain(false);
 
     if (isLocalSimulation) {
@@ -553,7 +583,8 @@ export default function CardapioDigital({
       if (customerToken) headers["X-Koma-Customer-Token"] = customerToken;
 
       const eligibleReplay = previous?.key === idempotencyKey;
-      let submittedQuote = eligibleReplay ? previous.quote : undefined;
+      const priceInputs = eligibleReplay ? originalPriceInputs ?? currentPriceInputs : currentPriceInputs;
+      let submittedQuote = eligibleReplay && originalQuote ? { ...originalQuote, priceInputs } : undefined;
       if (!submittedQuote) {
         // Validate against a fresh public snapshot before attempting to create an order.
         // The cart is a draft; a daily-menu change must not be silently discarded.
@@ -596,14 +627,15 @@ export default function CardapioDigital({
                 ...amounts,
               }),
           total_esperado_centavos: amounts.total_centavos,
+          priceInputs,
         };
       }
 
       // Outra aba pode ter iniciado um envio enquanto o catálogo carregava.
       if (!eligibleReplay) {
-        const latestPending = getPending();
+        const latestPending = getPending(Date.now());
         const recentReplay = findReplay(latestPending);
-        if (recentReplay && recentReplay.key !== idempotencyKey) {
+        if (recentReplay && recentReplay.submission.key !== idempotencyKey) {
           setSubmissionUncertain(true);
           setErrorMessage("Há uma tentativa anterior para esta sacola. Confira essa tentativa antes de enviar outra.");
           return;
@@ -619,6 +651,7 @@ export default function CardapioDigital({
         signal: controller.signal,
         body: JSON.stringify({
           ...orderRequest,
+          ...priceInputs,
           idempotency_key: idempotencyKey,
           total_esperado_centavos: submittedQuote.total_esperado_centavos,
           ...(submittedQuote.revisao_checkout ? { revisao_checkout: submittedQuote.revisao_checkout } : {}),
@@ -884,6 +917,7 @@ export default function CardapioDigital({
   const returnToCart = () => {
     // Uma edição invalida a confirmação visual, não a tentativa de envio.
     setNewSubmissionConfirmation(null);
+    setReplayQuoteConfirmation(null);
     if (onEditCart) {
       onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, reviewBenefits);
     } else {
@@ -1298,7 +1332,13 @@ export default function CardapioDigital({
                 </button>
               </div>
             )}
-            {errorMessage && !newSubmissionConfirmation && (
+            {replayQuoteConfirmation && (
+              <div className="mb-3 rounded-2xl border border-[var(--km-alert-border)] bg-[var(--km-alert-soft)] p-3 text-xs" role="alert">
+                <p className="font-black text-[var(--km-alert-text)]">Os valores da sacola foram atualizados.</p>
+                <p className="mt-1 text-[var(--km-ink)]">A tentativa anterior foi enviada com total de {formatPrice(replayQuoteConfirmation.originalTotal / 100)}. Confira esse envio antes de fazer outro pedido.</p>
+              </div>
+            )}
+            {errorMessage && !newSubmissionConfirmation && !replayQuoteConfirmation && (
               <div
                 className="mb-3 rounded-2xl border p-3 text-xs"
                 style={{
@@ -1348,7 +1388,7 @@ export default function CardapioDigital({
             )}
             {!requiresCartReview && (
               <div className="mb-2 flex items-baseline justify-between">
-                <span className="text-sm font-bold text-[var(--km-ink)]">Total</span>
+                <span className="text-sm font-bold text-[var(--km-ink)]">{replayQuoteConfirmation ? "Total atual da sacola" : "Total"}</span>
                 <span className="font-display text-xl font-black text-[var(--km-accent-text)] tabular-nums">
                   {formatPrice(estimatedTotal)}
                 </span>
@@ -1356,13 +1396,13 @@ export default function CardapioDigital({
             )}
             <button
               type="button"
-              onClick={requiresCartReview || newSubmissionConfirmation ? returnToCart : () => void handlePlaceOrder()}
+              onClick={requiresCartReview || newSubmissionConfirmation ? returnToCart : () => void handlePlaceOrder(null, replayQuoteConfirmation?.token)}
               disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && Boolean(paymentError || schedulePaymentError))}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-5 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
               id="btn-place-order-final"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
-              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : newSubmissionConfirmation ? "Voltar à sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : submissionUncertain ? "Conferir tentativa anterior" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
+              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : newSubmissionConfirmation ? "Voltar à sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : replayQuoteConfirmation || submissionUncertain ? "Conferir tentativa anterior" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
             </button>
           </footer>
         )}

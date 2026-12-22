@@ -1,6 +1,12 @@
 import type { CheckoutReview } from './checkoutReview';
 
+interface OrderPriceInputs {
+  taxa_entrega: number;
+  promocao_preco_esperado?: number;
+}
+
 export interface SubmittedOrderQuote {
+  priceInputs?: OrderPriceInputs;
   revisao_checkout: CheckoutReview | null;
   total_esperado_centavos: number;
 }
@@ -23,6 +29,7 @@ interface ResolveOrderSubmissionKeyInput {
   now: number;
   ttlMs: number;
   pending: PendingOrderSubmission | null;
+  onlyPending?: boolean;
   currentKey: string;
   currentFingerprint: string | null;
   createKey: () => string;
@@ -30,6 +37,36 @@ interface ResolveOrderSubmissionKeyInput {
 
 export function buildOrderSubmissionFingerprint(request: Record<string, unknown>): string {
   return JSON.stringify(request);
+}
+
+/** Compare only the buyer's choices; calculated values belong to the quote. */
+export function buildOrderIntentFingerprint(request: Record<string, unknown>): string {
+  const {
+    taxa_entrega, promocao_preco_esperado, frete_centavos, cupom_centavos, cashback_centavos, total_centavos,
+    cliente_documento, whatsapp_status_opt_in, ...intent
+  } = request;
+  return buildOrderSubmissionFingerprint(intent);
+}
+
+/** Older checkout versions kept these numeric inputs inside the fingerprint. */
+export function findPendingOrderIntent(submissions: PendingOrderSubmission[], intentFingerprint: string) {
+  for (const submission of submissions) {
+    try {
+      const stored = JSON.parse(submission.fingerprint) as Record<string, unknown>;
+      if (buildOrderIntentFingerprint(stored) !== intentFingerprint) continue;
+      const legacyPrice: OrderPriceInputs | undefined = typeof stored.taxa_entrega === 'number'
+        ? {
+            taxa_entrega: stored.taxa_entrega,
+            promocao_preco_esperado: typeof stored.promocao_preco_esperado === 'number'
+              ? stored.promocao_preco_esperado : undefined,
+          }
+        : undefined;
+      return { submission, priceInputs: submission.quote?.priceInputs ?? legacyPrice };
+    } catch {
+      // A stored entry that cannot be interpreted must not be reused.
+    }
+  }
+  return null;
 }
 
 export function pendingSubmissionBelongsToRestaurant(submission: PendingOrderSubmission, restaurantId: number): boolean {
@@ -102,10 +139,11 @@ export function resolveOrderSubmissionKey({
   now,
   ttlMs,
   pending,
+  onlyPending,
   currentKey,
   currentFingerprint,
   createKey,
-}: ResolveOrderSubmissionKeyInput): string {
+}: ResolveOrderSubmissionKeyInput): string | null {
   const pendingAge = pending === null ? Number.POSITIVE_INFINITY : now - pending.createdAt;
   const pendingIsFresh = pending !== null
     && Number.isFinite(pending.createdAt)
@@ -114,6 +152,7 @@ export function resolveOrderSubmissionKey({
   if (pendingIsFresh && pending.key && pending.fingerprint === fingerprint) {
     return pending.key;
   }
+  if (onlyPending) return null;
   if (currentKey && currentFingerprint === fingerprint) {
     return currentKey;
   }

@@ -234,9 +234,12 @@ test('reenvio de RT01 preserva revisão e chave mesmo após mudança no catálog
   expect(catalogReads).toBe(beforeRetry);
 });
 
-for (const action of ['editar e enviar nova compra', 'retomar a mesma compra após recarregar', 'voltar à sacola e recuperar a versão original', 'revalidar o catálogo antes da nova compra'] as const) {
+for (const action of ['editar e enviar nova compra', 'retomar a mesma compra após recarregar', 'conferir após recarregar com preço atualizado', 'não criar compra se a conferência expirar', 'voltar à sacola e recuperar a versão original', 'revalidar o catálogo antes da nova compra'] as const) {
 test(`após perder a resposta: ${action}`, async ({ page }) => {
-  const sent: Array<{ key: string; quantity: number }> = [];
+  const expiresDuringReview = action === 'não criar compra se a conferência expirar';
+  const currentPriceChanged = expiresDuringReview || action === 'conferir após recarregar com preço atualizado';
+  const reloadAfterTimeout = action === 'retomar a mesma compra após recarregar' || currentPriceChanged;
+  const sent: Array<{ key: string; quantity: number; body: Record<string, unknown> }> = [];
   let releaseFirstResponse: () => void;
   const lostResponse = new Promise<void>(resolve => { releaseFirstResponse = resolve; });
   let price = 10;
@@ -246,21 +249,23 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/cardapio-digital/public') {
       return route.fulfill({ json: {
+        revisao_checkout_versao: 1,
         restaurante: { id: 901, nome: 'Restaurante sintético', aceitando_pedidos: true,
           status_override: 'Forçado Aberto', retirada_ativa: true, formas_pagamento_aceitas: ['Dinheiro'] },
         categorias: [{ id: 1, nome: 'Lanches' }],
-        produtos: [{ id: 101, nome: 'Lanche local', preco: price, categoria_id: 1, grupos_modificadores: [] }],
+        produtos: [{ id: 101, nome: 'Lanche local', preco: price, categoria_id: 1, grupos_modificadores: [],
+          revisao_checkout: (price === 10 ? 'a' : 'b').repeat(64) }],
       } });
     }
     if (path === '/cardapio/pedidos' && route.request().method() === 'POST') {
       const key = route.request().headers()['x-idempotency-key'];
       const quantity = route.request().postDataJSON().itens[0].quantidade;
-      sent.push({ key, quantity });
+      sent.push({ key, quantity, body: route.request().postDataJSON() });
       if (!confirmed.has(key)) confirmed.set(key, {
         comanda_id: `local-${confirmed.size + 1}`, numero_pedido: 101 + confirmed.size, total: quantity * 10,
       });
       if (sent.length === 1) {
-        if (action === 'retomar a mesma compra após recarregar') await lostResponse;
+        if (reloadAfterTimeout) await lostResponse;
         await route.abort('failed').catch(() => {}); // O AbortController pode ter encerrado a rota.
         return;
       }
@@ -289,7 +294,7 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
 
   const submit = page.locator('#btn-place-order-final');
   await submit.click();
-  if (action === 'retomar a mesma compra após recarregar') {
+  if (reloadAfterTimeout) {
     try {
       await expect.poll(() => sent.length).toBe(1);
       await page.clock.fastForward(15_100);
@@ -300,11 +305,27 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
     // Excede a janela da antiga deduplicação por semelhança; a tentativa
     // pendente permanece pela identidade original após recarregar.
     await page.clock.fastForward(6 * 60 * 1_000);
+    if (currentPriceChanged) price = 12;
     await page.reload();
     await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
     await expect(cart).toContainText('Lanche local');
     await reviewOriginal();
+    if (currentPriceChanged) await expect(page.locator('#checkout-card')).toContainText(/R\$\s*12,00/);
     await submit.click();
+    if (currentPriceChanged) {
+      const alert = page.getByRole('alert');
+      await expect(alert).toContainText(/tentativa anterior.*R\$\s*10,00/i);
+      expect(sent).toHaveLength(1);
+      await expect(submit).toContainText('Conferir tentativa anterior');
+      await expect(page.getByRole('button', { name: 'Enviar como novo pedido' })).toHaveCount(0);
+      if (expiresDuringReview) await page.clock.fastForward(10 * 60 * 1_000);
+      await submit.click();
+      if (expiresDuringReview) {
+        await expect(page.locator('#checkout-submit-error')).toContainText('Nenhum novo pedido foi enviado');
+        expect(sent).toHaveLength(1);
+        return;
+      }
+    }
     await expect(page.locator('#checkout-card')).toContainText('Pedido #101');
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual(sent[0]);
