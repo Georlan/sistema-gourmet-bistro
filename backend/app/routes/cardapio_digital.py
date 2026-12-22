@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, ConfigDict, StrictInt
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.orm import Session, load_only, raiseload, lazyload
@@ -63,6 +63,7 @@ from ..schemas import (
 from ..websocket_manager import manager
 from ..services.plan_entitlements import ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY, resolve_plan_entitlements
 from ..services.restaurant_profile import apply_restaurant_profile_update
+from ..services.store_appearance import StoreAppearanceUpdate, assert_appearance_original
 from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
@@ -1019,22 +1020,7 @@ async def delete_product_asset(
     }
 
 
-@router.post(
-    "/assets/{asset_type}",
-    response_model=RestauranteConfigResponse,
-)
-async def upload_cardapio_asset(
-    asset_type: str,
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
-):
-    """Envia logo/banner validado ao bucket e salva somente no tenant autenticado."""
-    del current_user
-    if asset_type not in {"logo", "banner"}:
-        raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
-
+async def _store_cardapio_image(file: UploadFile, rest_id: int, asset_type: str) -> tuple[str, str]:
     content_type = file.content_type or ""
     try:
         content = await file.read(MAX_ASSET_SIZE + 1)
@@ -1045,14 +1031,8 @@ async def upload_cardapio_asset(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="O arquivo excede o limite máximo de 5 MB.",
         )
-    extension = _validate_asset_content(content_type, content)
+    _validate_asset_content(content_type, content)
 
-    rest_id = require_tenant_id()
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-    db.rollback()
     optimized = await _prepare_public_image(content, asset_type)
     content, content_type, extension = optimized.content, optimized.content_type, optimized.extension
 
@@ -1097,28 +1077,68 @@ async def upload_cardapio_asset(
         f"{storage_url}/storage/v1/object/public/cardapio-assets/"
         f"{quote(object_path, safe='/')}"
     )
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-    previous_url = (
-        (restaurante.logo_url or restaurante.cardapio_logo_path)
-        if asset_type == "logo"
-        else (restaurante.banner_url or restaurante.cardapio_banner_path)
-    )
-    previous_object_path = _storage_object_path(previous_url, rest_id, asset_type)
-    if asset_type == "logo":
-        restaurante.logo_url = public_url
-        restaurante.cardapio_logo_path = object_path
-    else:
-        restaurante.banner_url = public_url
-        restaurante.cardapio_banner_path = object_path
+    return object_path, public_url
 
-    db.commit()
-    db.refresh(restaurante)
+
+def _appearance_asset_refs(restaurant: Restaurante, kind: str) -> tuple[str | None, str | None]:
+    return getattr(restaurant, f"{kind}_url"), getattr(restaurant, f"cardapio_{kind}_path")
+
+
+def _set_appearance_asset(restaurant: Restaurante, kind: str, path: str | None, url: str | None) -> None:
+    setattr(restaurant, f"{kind}_url", url)
+    setattr(restaurant, f"cardapio_{kind}_path", path)
+
+
+def _appearance_asset_conflict() -> HTTPException:
+    return HTTPException(409, "A imagem mudou em outro acesso. Recarregue antes de continuar.")
+
+
+@router.post(
+    "/assets/{asset_type}",
+    response_model=RestauranteConfigResponse,
+)
+async def upload_cardapio_asset(
+    asset_type: str,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Alias legado para aplicar uma imagem, sem sobrescrever troca concorrente."""
+    del current_user
+    if asset_type not in {"logo", "banner"}:
+        raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
+
+    rest_id = require_tenant_id()
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    previous = _appearance_asset_refs(restaurant, asset_type)
+    db.rollback()
+    object_path, public_url = await _store_cardapio_image(file, rest_id, asset_type)
+    committing = False
+    try:
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+        if restaurant is None:
+            raise HTTPException(404, "Restaurante não encontrado.")
+        if previous != _appearance_asset_refs(restaurant, asset_type):
+            raise _appearance_asset_conflict()
+        _set_appearance_asset(restaurant, asset_type, object_path, public_url)
+        db.flush()
+        result = RestauranteConfigResponse.model_validate(restaurant)
+        committing = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        if not committing:
+            await _delete_storage_object_best_effort(object_path, rest_id, asset_type)
+        raise
+    old_url, old_path = previous
+    previous_object_path = _storage_object_path(old_url or old_path, rest_id, asset_type)
     if previous_object_path and previous_object_path != object_path:
         await _delete_storage_object_best_effort(previous_object_path, rest_id, asset_type)
     notify_cardapio_config_update(background_tasks, rest_id)
-    return restaurante
+    return result
 
 
 @router.delete(
@@ -1131,22 +1151,19 @@ async def delete_cardapio_asset(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
-    """Remove logo/banner apenas do tenant autenticado."""
+    """Alias legado de remoção explícita; não apaga nova referência concorrente."""
     del current_user
     if asset_type not in {"logo", "banner"}:
         raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
 
     rest_id = require_tenant_id()
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-    current_url = (
-        (restaurante.logo_url or restaurante.cardapio_logo_path)
-        if asset_type == "logo"
-        else (restaurante.banner_url or restaurante.cardapio_banner_path)
-    )
-    object_path = _storage_object_path(current_url, rest_id, asset_type)
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    previous = _appearance_asset_refs(restaurant, asset_type)
+    old_url, old_path = previous
+    object_path = _storage_object_path(old_url or old_path, rest_id, asset_type)
+    db.rollback()
     if object_path:
         delete_url = f"{_supabase_storage_url()}/storage/v1/object/cardapio-assets"
         try:
@@ -1160,41 +1177,92 @@ async def delete_cardapio_asset(
         except httpx.HTTPError as exc:
             logger.warning(
                 "Falha de rede ao remover %s do restaurante %s: %s.",
-                asset_type,
-                rest_id,
-                type(exc).__name__,
+                asset_type, rest_id, type(exc).__name__,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível remover a imagem.",
-            ) from exc
-
-        if response.status_code not in {
-            status.HTTP_200_OK,
-            status.HTTP_204_NO_CONTENT,
-            status.HTTP_404_NOT_FOUND,
-        }:
+            raise HTTPException(502, "Não foi possível remover a imagem.") from exc
+        if response.status_code not in {200, 204, 404}:
             logger.warning(
                 "Storage rejeitou remoção de %s do restaurante %s com HTTP %s.",
-                asset_type,
-                rest_id,
-                response.status_code,
+                asset_type, rest_id, response.status_code,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível remover a imagem.",
-            )
+            raise HTTPException(502, "Não foi possível remover a imagem.")
 
-    if asset_type == "logo":
-        restaurante.logo_url = None
-        restaurante.cardapio_logo_path = None
-    else:
-        restaurante.banner_url = None
-        restaurante.cardapio_banner_path = None
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    if previous != _appearance_asset_refs(restaurant, asset_type):
+        raise _appearance_asset_conflict()
+    _set_appearance_asset(restaurant, asset_type, None, None)
+    db.flush()
+    result = RestauranteConfigResponse.model_validate(restaurant)
     db.commit()
-    db.refresh(restaurante)
     notify_cardapio_config_update(background_tasks, rest_id)
-    return restaurante
+    return result
+
+
+@router.post("/publish", response_model=RestauranteConfigResponse)
+async def publish_store_appearance(
+    background_tasks: BackgroundTasks,
+    config: str = Form(...),
+    logo: UploadFile | None = File(None),
+    banner: UploadFile | None = File(None),
+    remove_logo: bool = Form(False),
+    remove_banner: bool = Form(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Stage new objects, then publish their references and profile in one transaction."""
+    del current_user
+    from pydantic import ValidationError
+    try:
+        update = StoreAppearanceUpdate.model_validate_json(config)
+    except ValidationError as exc:
+        raise HTTPException(422, "Configuração de publicação inválida.") from exc
+    allowed = {"original", "nome", "subtitulo", "sobre_nos", "endereco", "google_maps_url", "socials", "cor_primaria"}
+    if update.original is None or update.model_fields_set - allowed:
+        raise HTTPException(422, "Confira os dados originais de Loja e aparência antes de publicar.")
+    if (logo is not None and remove_logo) or (banner is not None and remove_banner):
+        raise HTTPException(422, "Escolha trocar ou remover cada imagem.")
+    rest_id = require_tenant_id()
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    assert_appearance_original(restaurant, update.original)
+    # Check the profile before Storage I/O, then release the read transaction.
+    apply_restaurant_profile_update(restaurant, update)
+    db.rollback()
+    staged: dict[str, tuple[str, str]] = {}
+    committing = False
+    try:
+        for kind, file in (("logo", logo), ("banner", banner)):
+            if file is not None:
+                staged[kind] = await _store_cardapio_image(file, rest_id, kind)
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+        if restaurant is None:
+            raise HTTPException(404, "Restaurante não encontrado.")
+        assert_appearance_original(restaurant, update.original)
+        apply_restaurant_profile_update(restaurant, update)
+        for kind, remove in (("logo", remove_logo), ("banner", remove_banner)):
+            if kind not in staged and not remove:
+                continue
+            path, url = staged[kind] if kind in staged else (None, None)
+            _set_appearance_asset(restaurant, kind, path, url)
+        db.flush()
+        result = RestauranteConfigResponse.model_validate(restaurant)
+        committing = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        # A failed COMMIT may have reached the server. Never delete a possibly active object.
+        if not committing:
+            for kind, (path, _url) in staged.items():
+                await _delete_storage_object_best_effort(path, rest_id, kind)
+        raise
+    notify_cardapio_config_update(background_tasks, rest_id)
+    # A versão anterior ainda pode ser lida do cache público. Só limpe objetos
+    # nunca publicados neste fluxo; a retirada física precisa respeitar a janela
+    # de cache e referências históricas.
+    return result
 
 
 @router.put("/config", response_model=RestauranteConfigResponse)
@@ -1202,7 +1270,7 @@ async def delete_cardapio_asset(
 @router.put("/", response_model=RestauranteConfigResponse)
 @router.post("/", response_model=RestauranteConfigResponse)
 def atualizar_config_cardapio_digital(
-    config_in: RestauranteConfigUpdate,
+    config_in: StoreAppearanceUpdate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
@@ -1219,13 +1287,14 @@ def atualizar_config_cardapio_digital(
             detail="Restaurante não identificado na sessão do usuário.",
         )
 
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
+    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).populate_existing().with_for_update().first()
     if not restaurante:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Restaurante não encontrado para atualização.",
         )
 
+    assert_appearance_original(restaurante, config_in.original)
     apply_restaurant_profile_update(restaurante, config_in)
     db.commit()
     db.refresh(restaurante)

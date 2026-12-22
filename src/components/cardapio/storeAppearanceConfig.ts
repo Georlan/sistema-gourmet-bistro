@@ -158,6 +158,23 @@ function normalizeHours(value: unknown): HourRow[] {
   return [];
 }
 
+export function readAppearanceAsset(data: Record<string, unknown>, kind: 'logo' | 'banner'): string | null {
+  // GET resolves legacy paths into *_url; the admin mutation response keeps both fields.
+  const reference = data[`${kind}_url`] || data[`cardapio_${kind}_path`];
+  return typeof reference === 'string' && reference ? reference : null;
+}
+
+export function appearanceOriginal(data: Record<string, unknown>) {
+  return {
+    ...Object.fromEntries(
+      ['nome', 'subtitulo', 'sobre_nos', 'endereco', 'google_maps_url', 'socials', 'cor_primaria']
+        .map(field => [field, data[field] ?? null]),
+    ),
+    logo_url: readAppearanceAsset(data, 'logo'),
+    banner_url: readAppearanceAsset(data, 'banner'),
+  };
+}
+
 export function normalizeConfig(data: Record<string, any>): StoreAppearanceConfig {
   return {
     id: Number.isFinite(Number(data?.id)) ? Number(data.id) : undefined,
@@ -167,8 +184,8 @@ export function normalizeConfig(data: Record<string, any>): StoreAppearanceConfi
     endereco: String(data?.endereco || ''),
     google_maps_url: String(data?.google_maps_url || ''),
     status_override: String(data?.status_override || 'Automático'),
-    logo_url: String(data?.logo_url || ''),
-    banner_url: String(data?.banner_url || ''),
+    logo_url: readAppearanceAsset(data, 'logo') || '',
+    banner_url: readAppearanceAsset(data, 'banner') || '',
     cor_primaria: normalizeConfigBrandColor(data?.cor_primaria, KOMA_MENU_PRIMARY),
     socials: normalizeSocials(data?.socials),
     horarios_funcionamento: normalizeHours(data?.horarios_funcionamento),
