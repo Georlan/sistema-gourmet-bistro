@@ -26,6 +26,7 @@ from ..services.online_payments.account_connection import (
     _expires_at, guard_receiver_change, MercadoPagoAccountConnectionError,
     ensure_receiver_available, receiver_connection_status, enable_menu_pix,
 )
+from ..services.online_payments.late_receipts import late_receipt_exists
 from ..services.online_payments.pagbank import oauth
 from ..services.online_payments.pagbank.webhook import (
     extract_webhook_identifiers, verify_pagbank_signature,
@@ -187,20 +188,23 @@ def reconciliation_queue(db: Session = Depends(get_db),
     rid = require_tenant_id()
     from ..services.online_payments.pending_review import _classify_intents_batch
 
-    intents = db.query(OnlinePaymentIntent).filter(
+    late_receipt = late_receipt_exists()
+    rows = db.query(OnlinePaymentIntent, late_receipt.label('late_receipt')).filter(
         OnlinePaymentIntent.restaurante_id == rid,
         OnlinePaymentIntent.provider == 'pagbank',
-        ((OnlinePaymentIntent.status.in_(('created', 'pending', 'error')))
-         | OnlinePaymentIntent.last_error.isnot(None)),
+        OnlinePaymentIntent.status.in_(('created', 'pending', 'error'))
+        | OnlinePaymentIntent.last_error.isnot(None)
+        | late_receipt,
     ).order_by(OnlinePaymentIntent.created_at).limit(100).all()
     classified_by_id = {
         item['id']: item
         for item in _classify_intents_batch(
-            db, restaurant_id=rid, intents=intents, current_shift_id=None
+            db, restaurant_id=rid, intents=[intent for intent, _ in rows], current_shift_id=None,
+            late_receipt_ids={intent.id for intent, late in rows if late},
         )
     }
     items = []
-    for row in intents:
+    for row, late in rows:
         extra = classified_by_id.get(row.id, {})
         items.append({
             'id': row.id,
@@ -220,7 +224,7 @@ def reconciliation_queue(db: Session = Depends(get_db),
             'expires_at': row.expires_at,
             'last_attempt_at': row.reconciliation_attempted_at,
             'last_error': row.last_error,
-            'requires_review': bool(row.last_error or (row.expires_at and
+            'requires_review': bool(late or row.last_error or (row.expires_at and
                 (row.expires_at.replace(tzinfo=datetime.timezone.utc) if row.expires_at.tzinfo is None else row.expires_at)
                 < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15))),
         })

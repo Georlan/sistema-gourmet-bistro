@@ -14,6 +14,7 @@ from ..security import require_permission
 from ..security import get_current_user
 from ..services.online_payments.direct_pix import normalize_key, merchant_text
 from ..services.online_payments.base import ProviderPayment
+from ..services.online_payments.late_receipts import has_late_receipt
 from ..services.online_payments.account_connection import (
     enable_menu_pix,
     guard_receiver_change,
@@ -264,12 +265,12 @@ def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = 
         if became_approved:
             queue_order_tracking_refresh(db, rest_id, str(intent.comanda_id))
             manager.queue_committed_broadcast(db, {'event':'tables_updated'},rest_id)
+        late_receipt = not became_approved and has_late_receipt(db, intent)
         db.commit()
     except (IntegrityError,OnlinePaymentConfigurationError,OnlinePaymentValidationError) as exc:
         db.rollback()
         raise HTTPException(409,'Recebimento já usado ou pedido indisponível para confirmação.') from exc
-    from ..services.online_payments.late_receipts import LATE_RECEIPT_MARKER
-    if LATE_RECEIPT_MARKER in (intent.last_error or ''):
+    if late_receipt:
         return {'status':'approved','already_confirmed':already_confirmed,
                 'late_receipt':True,'requires_manual_review':True}
     return {'status':'approved','already_confirmed':not became_approved}

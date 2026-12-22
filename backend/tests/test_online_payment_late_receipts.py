@@ -9,13 +9,15 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import create_engine
+from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy import create_engine, event
 
 from app.database import Base, SessionLocal, current_restaurante_id
 from app.models import (Restaurante, Usuario, CaixaTurno, Comanda, OnlinePaymentIntent,
                         Pagamento, PrintJob, IntegrationOutbox, DirectPixReceipt)
 from app.online_order_control_models import OnlineOrderOperationalAudit
+from app.routes.pagbank_payments import reconciliation_queue
+from app.routes.financial_cash_routes import ReconciledCloseRequest, fechar_turno_reconciliado
 from app.routes.direct_pix import confirm_receipt, cancel_pending, ReceiptConfirmation, PendingCancellation
 from app.services.online_payments.base import ProviderPayment
 from app.services.online_payments.service import OnlinePaymentService, OnlinePaymentValidationError
@@ -187,3 +189,169 @@ def test_postgres_concurrent_distinct_events_for_same_charge_record_one_receipt(
     assert db.query(DirectPixReceipt).filter_by(intent_id=intent_id).count() == 1
     assert db.query(OnlineOrderOperationalAudit).filter_by(restaurante_id=rid, action=ACTION).count() == 1
     assert db.query(Pagamento).filter_by(restaurante_id=rid).count() == db.query(PrintJob).filter_by(restaurante_id=rid).count() == 0
+
+def _close_shift(db, uid):
+    return fechar_turno_reconciliado(
+        ReconciledCloseRequest(declarado_dinheiro=Decimal("0")),
+        BackgroundTasks(),
+        db,
+        SimpleNamespace(id=uid, nome="Operator"),
+    )
+
+
+@pytest.mark.parametrize("status", ["pending", "created"])
+def test_confirmed_late_pix_allows_real_close_without_reposting_closed_order(late_env, status):
+    db, rid, uid, shift, order, intent, _ = late_env
+    order.fechada = True
+    intent.status = status
+    db.commit()
+    confirmation = confirm_receipt(
+        intent.id, ReceiptConfirmation(received_amount="10.05", checked_bank_statement=True),
+        db, SimpleNamespace(id=uid),
+    )
+    assert confirmation["late_receipt"]
+
+    result = _close_shift(db, uid)
+    assert result["status"] == shift.status == "fechado"
+    assert result["esperado_pix"] == result["vendas_brutas"] == 0
+    assert order.fechada and order.online_payment_status == "pending"
+    assert intent.status == status
+    assert db.query(Pagamento).filter_by(restaurante_id=rid).count() == 0
+    assert db.query(DirectPixReceipt).filter_by(restaurante_id=rid).count() == 1
+
+    payload = build_pending_review_payload(db, restaurant_id=rid)
+    assert payload["items"][0]["evidence_code"] == "late_receipt_confirmed"
+    assert payload["items"][0]["blocks_disconnect"]
+    assert not payload["summary"]["can_switch_receiver"]
+    assert shift_financial_pending_metrics(
+        db, restaurant_id=rid, current_shift_id=None,
+    )["pendencias_financeiras_count"] == 1
+
+
+@pytest.mark.parametrize(("provider", "expected_status"), [("direct_pix", 503), ("pagbank", 409)])
+def test_closed_order_without_bank_evidence_still_blocks_shift_close(late_env, provider, expected_status):
+    db, rid, uid, shift, order, intent, _ = late_env
+    order.fechada = True
+    intent.provider = provider
+    intent.external_payment_id = None
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        _close_shift(db, uid)
+    assert exc.value.status_code == expected_status
+    assert shift.status == "aberto"
+
+
+@pytest.mark.parametrize("status", ["pending", "cancelled"])
+def test_late_receipt_survives_diagnostic_overwrite_in_pending_and_history(late_env, status):
+    db, rid, uid, shift, order, intent, _ = late_env
+    order.fechada = True
+    intent.status = status
+    intent.provider = "pagbank"
+    db.commit()
+    account = SimpleNamespace(restaurante_id=rid, provider=intent.provider)
+    OnlinePaymentService.apply_provider_snapshot_in_session(
+        db, account=account, intent=intent, payment=_snapshot(intent),
+    )
+    db.commit()
+
+    # Provider-query failures update the transient diagnostic independently.
+    intent.last_error = "Consulta temporariamente indisponível"
+    intent.reconciliation_attempted_at = dt.datetime.now(dt.timezone.utc)
+    db.commit()
+
+    payload = build_pending_review_payload(db, restaurant_id=rid)
+    assert [item["id"] for item in payload["items"]] == [intent.id]
+    assert payload["history_items"] == []
+    assert payload["items"][0]["evidence_code"] == "late_receipt_confirmed"
+    assert payload["items"][0]["requires_manual_escalation"]
+    assert not payload["items"][0]["can_reconcile"]
+    assert not payload["summary"]["can_disconnect_pagbank"]
+    assert not payload["summary"]["can_switch_receiver"]
+    assert shift_financial_pending_metrics(
+        db, restaurant_id=rid, current_shift_id=shift.id,
+    )["pendencias_financeiras_count"] == 1
+
+
+def test_stale_provider_snapshot_cannot_overwrite_late_receipt_after_query_failure(late_env):
+    db, rid, uid, shift, order, intent, _ = late_env
+    order.fechada = True
+    intent.provider = "pagbank"
+    db.commit()
+    account = SimpleNamespace(restaurante_id=rid, provider=intent.provider)
+    OnlinePaymentService.apply_provider_snapshot_in_session(
+        db, account=account, intent=intent, payment=_snapshot(intent),
+    )
+    db.commit()
+    intent.last_error = "Consulta temporariamente indisponível"
+    db.commit()
+
+    _, applied = OnlinePaymentService.apply_provider_snapshot_in_session(
+        db, account=account, intent=intent, payment=_snapshot(intent, "cancelled"),
+    )
+    db.commit()
+    assert not applied
+    assert intent.status == order.online_payment_status == "pending"
+    assert intent.last_error == "Consulta temporariamente indisponível"
+    assert db.query(OnlineOrderOperationalAudit).filter_by(restaurante_id=rid, action=ACTION).count() == 1
+    assert db.query(Pagamento).filter_by(restaurante_id=rid).count() == 0
+
+def test_pagbank_late_receipt_without_error_stays_in_both_review_queues(late_env):
+    db, rid, uid, shift, order, intent, engine = late_env
+    order.fechada = True
+    intent.status = "cancelled"
+    intent.provider = "pagbank"
+    db.commit()
+    OnlinePaymentService.apply_provider_snapshot_in_session(
+        db, account=SimpleNamespace(restaurante_id=rid, provider="pagbank"),
+        intent=intent, payment=_snapshot(intent),
+    )
+    db.commit()
+    assert intent.last_error is None
+
+    controls = {}
+    for number, (status, last_error) in enumerate([
+        ("pending", None), ("error", "Consulta indisponível"), ("cancelled", None),
+    ], start=2):
+        control_order = Comanda(
+            id=f"late-order-{uuid.uuid4().hex}", restaurante_id=rid, garcom_id=uid,
+            numero_pedido=number, tipo="Retirada", fechada=status == "cancelled",
+            delivery_status="pendente", online_payment_status=status, valor_pago=0,
+        )
+        db.add(control_order)
+        db.flush()
+        control = OnlinePaymentIntent(
+            restaurante_id=rid, comanda_id=control_order.id, turno_id=shift.id,
+            provider="pagbank", status=status, method="pix", amount=10.05,
+            marketplace_fee=0, idempotency_key=f"late-{uuid.uuid4().hex}",
+            external_payment_id=f"ORDE_QA_{uuid.uuid4().hex}", last_error=last_error,
+        )
+        db.add(control)
+        db.flush()
+        controls[status] = control.id
+    db.commit()
+
+    selects = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        sql = statement.lstrip().upper()
+        if sql.startswith("SELECT") and not sql.startswith("SELECT SET_CONFIG("):
+            selects.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        financial = build_pending_review_payload(db, restaurant_id=rid)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+    assert [item["id"] for item in financial["history_items"]] == [controls["cancelled"]]
+    financial_by_id = {item["id"]: item for item in financial["items"]}
+    assert financial_by_id[intent.id]["evidence_code"] == "late_receipt_confirmed"
+
+    pagbank = reconciliation_queue(db=db, user=SimpleNamespace(id=uid))
+    pagbank_by_id = {item["id"]: item for item in pagbank["items"]}
+    assert set(pagbank_by_id) == {intent.id, controls["pending"], controls["error"]}
+    assert pagbank_by_id[intent.id]["requires_review"]
+    assert pagbank_by_id[intent.id]["requires_manual_escalation"]
+    assert not pagbank_by_id[intent.id]["can_reconcile"]
+    assert not pagbank_by_id[controls["pending"]]["requires_review"]
+    assert pagbank_by_id[controls["error"]]["requires_review"]
+    assert len(selects) <= 9

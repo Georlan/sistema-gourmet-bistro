@@ -7,28 +7,53 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from sqlalchemy import and_, exists
 from sqlalchemy.orm import Session
 
-from ...models import OnlinePaymentIntent
+from ...models import Comanda, OnlinePaymentIntent
 from ...online_order_control_models import OnlineOrderOperationalAudit
 from ...websocket_manager import manager
 
 LATE_RECEIPT_ACTION = "online_payment_late_receipt"
-# Tailwind scans repository text; keep this diagnostic value out of CSS candidates.
-LATE_RECEIPT_MARKER = "[" + "meta:stage=late_receipt" + "]"
 
 
-def late_receipt_audit(db: Session, intent: OnlinePaymentIntent):
-    return db.query(OnlineOrderOperationalAudit).filter(
-        OnlineOrderOperationalAudit.restaurante_id == intent.restaurante_id,
-        OnlineOrderOperationalAudit.action == LATE_RECEIPT_ACTION,
-        OnlineOrderOperationalAudit.after_data["intent_id"].as_string() == intent.id,
-    ).first()
+def _receipt_identity(restaurant_id, comanda_id, intent_id):
+    audit = OnlineOrderOperationalAudit
+    return (
+        audit.restaurante_id == restaurant_id,
+        audit.action == LATE_RECEIPT_ACTION,
+        audit.after_data["intent_id"].as_string() == intent_id,
+        audit.after_data["comanda_id"].as_string() == comanda_id,
+        audit.after_data["evidence_code"].as_string() == "late_receipt_confirmed",
+    )
+
+
+def late_receipt_exists():
+    """Correlated predicate for queries whose outer entity is OnlinePaymentIntent."""
+    return exists().where(*_receipt_identity(
+        OnlinePaymentIntent.restaurante_id, OnlinePaymentIntent.comanda_id, OnlinePaymentIntent.id,
+    )).correlate(OnlinePaymentIntent)
+
+
+def closed_comanda_has_late_receipt():
+    """Only an already-closed order with bank evidence is exempt from shift close."""
+    closed_comanda = exists().where(
+        Comanda.restaurante_id == OnlinePaymentIntent.restaurante_id,
+        Comanda.id == OnlinePaymentIntent.comanda_id,
+        Comanda.fechada.is_(True),
+    ).correlate(OnlinePaymentIntent)
+    return and_(closed_comanda, late_receipt_exists())
+
+
+def has_late_receipt(db: Session, intent: OnlinePaymentIntent) -> bool:
+    return bool(db.query(exists().where(*_receipt_identity(
+        intent.restaurante_id, intent.comanda_id, intent.id,
+    ))).scalar())
 
 
 def record_late_receipt(db: Session, *, intent: OnlinePaymentIntent, reason: str) -> None:
     """Caller holds the intent lock; preserve financial and operational snapshots."""
-    if late_receipt_audit(db, intent) is None:
+    if not has_late_receipt(db, intent):
         audit = OnlineOrderOperationalAudit(
             restaurante_id=intent.restaurante_id,
             action=LATE_RECEIPT_ACTION,
@@ -51,7 +76,3 @@ def record_late_receipt(db: Session, *, intent: OnlinePaymentIntent, reason: str
         # same transaction must observe this evidence before the final commit.
         db.flush([audit])
         manager.queue_committed_broadcast(db, {"event": "tables_updated"}, intent.restaurante_id)
-    intent.last_error = (
-        "Recebimento tardio confirmado. Revise a conciliação ou devolução no banco; "
-        "pedido e fechamento de caixa foram preservados. " + LATE_RECEIPT_MARKER
-    )
