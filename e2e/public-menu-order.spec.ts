@@ -218,7 +218,6 @@ test('bloqueio autoritativo encerra o checkout sem reenviar o pedido', async ({ 
   await page.getByRole('button', { name: /Retirada/ }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
 
@@ -583,7 +582,6 @@ test('visitante conclui retirada sem depender do WhatsApp em todos os tamanhos d
   await page.getByRole('button', { name: /Retirada/ }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: 'Confira seu pedido', exact: true })).toBeVisible();
@@ -636,7 +634,6 @@ test('visitante consegue revisar delivery com endereço sem OTP', async ({ page 
   await fillDeliveryAddress(page);
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
   const canonicalAddress = 'Rua das Flores, 123, Centro';
@@ -681,7 +678,6 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   await page.locator('#delivery-address-numero').fill('1001');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
   await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
@@ -754,7 +750,6 @@ test('delivery pausado mantém retirada abaixo do mínimo e cartão presencial',
   await page.getByPlaceholder('(00) 00000-0000').fill('85977776666');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Cartão de crédito', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await expect(page.locator('#checkout-card').getByText(/^Cartão de crédito\s*· na retirada$/)).toBeVisible();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
@@ -921,7 +916,6 @@ test('observação do produto chega à revisão e ao envio', async ({ page }) =>
   await page.getByRole('button', { name: /Retirada/ }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await expect(page.locator('#checkout-card').getByText('Obs.: Sem manjericão')).toBeVisible();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
@@ -992,7 +986,6 @@ test('default entrega e escolha manual sobrevivem ao fechamento da sacola e revi
   await page.getByPlaceholder('(00) 00000-0000').fill('85999999999');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Fechar revisão do pedido' }).click();
   await openCart(page);
@@ -1003,7 +996,6 @@ test('default entrega e escolha manual sobrevivem ao fechamento da sacola e revi
   await page.getByPlaceholder('(00) 00000-0000').fill('85999999999');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
   await expect.poll(() => orders.length).toBe(1);
@@ -1080,7 +1072,7 @@ test('mínimo é validado ao avançar e retirada ignora endereço de entrega', a
   await cart.locator('#btn-cart-switch-pickup').click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
   await cart.locator('#btn-confirm-order').click();
-  await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
 });
 
 for (const optedIn of [false, true]) {
@@ -1097,7 +1089,6 @@ for (const optedIn of [false, true]) {
     await page.getByRole('button', { name: /Retirada/ }).click();
     await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
     await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-    await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
     await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
     const checkbox = page.locator('#checkout-whatsapp-status-opt-in');
     await expect(checkbox).toBeVisible();

@@ -130,7 +130,7 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     await cart.getByRole('button', { name: 'Itens', exact: true }).click();
     await expect(cart.locator('[id^="cart-item-drift-"]')).toBeVisible();
 
-    await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
     await expect(cart.locator('#cart-checkout-error')).toContainText('O cardápio mudou desde a montagem');
     await expect(page.locator('#checkout-card')).toHaveCount(0);
@@ -145,7 +145,7 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
 
     await expect(cart.locator('[id^="cart-item-drift-"]')).toHaveCount(0);
     await expect(cart).toContainText('R$ 35,00');
-    await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
     await expect(page.locator('#checkout-card')).toBeVisible();
     await page.locator('#btn-place-order-final').click();
