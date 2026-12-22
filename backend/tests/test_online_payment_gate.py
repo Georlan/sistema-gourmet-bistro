@@ -507,7 +507,17 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         current_restaurante_id.reset(token)
 
 
-def test_pix_creation_approved_immediately_applies_financial_effects_once(monkeypatch):
+@pytest.mark.parametrize("print_failure", [False, True])
+def test_pix_creation_approved_immediately_applies_financial_effects_once(monkeypatch, print_failure):
+    from app.application.printing.acceptance import load_unqueued_first_prints
+    from app.application.printing.service import PrintingApplicationService, UniversalPrintingError
+
+    if print_failure:
+        def fail_print(*args, **kwargs):
+            raise UniversalPrintingError("Impressora QA indisponível", status_code=503)
+
+        monkeypatch.setattr(PrintingApplicationService, "request_print", fail_print)
+
     Base.metadata.create_all(bind=engine)
     rid = IMMEDIATE_APPROVAL_RESTAURANT_ID
     token = current_restaurante_id.set(rid)
@@ -552,6 +562,8 @@ def test_pix_creation_approved_immediately_applies_financial_effects_once(monkey
         account.access_token = "seller-access-token"
         account.webhook_secret = "webhook-secret"
         db.add_all([shift, account])
+        if print_failure:
+            db.add(OnlineOrderControl(restaurante_id=rid, auto_accept=True))
         db.commit()
 
         command = CreateOrderCommand(
@@ -618,6 +630,7 @@ def test_pix_creation_approved_immediately_applies_financial_effects_once(monkey
 
         assert settled.status == "approved"
         assert settled.external_payment_id == "mp-payment-9918"
+        assert OnlinePaymentService.public_payload(settled)["qr_code"] is None
         assert settled.pagamento_id is not None
         db.refresh(comanda)
         assert comanda.online_payment_status == "approved"
@@ -635,6 +648,11 @@ def test_pix_creation_approved_immediately_applies_financial_effects_once(monkey
             external_payment_id="mp-payment-9918",
         )
         assert applied_again is False
+        if print_failure:
+            db.refresh(comanda)
+            assert comanda.delivery_status == "aceito"
+            assert load_unqueued_first_prints(db, rid, [comanda.id]) == {comanda.id}
+            assert db.query(PrintJob).filter_by(restaurante_id=rid).count() == 0
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == rid).count() == 1
         assert db.query(IntegrationOutbox).filter(
             IntegrationOutbox.restaurante_id == rid,
@@ -642,7 +660,7 @@ def test_pix_creation_approved_immediately_applies_financial_effects_once(monkey
         ).count() == 1
     finally:
         db.rollback()
-        for model in (OnlinePaymentIntent, Pagamento, IntegrationOutbox, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
+        for model in (OnlineOrderOperationalAudit, OnlineOrderControl, OnlinePaymentIntent, Pagamento, IntegrationOutbox, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
             db.query(model).filter(model.restaurante_id == rid).delete(synchronize_session=False)
         db.query(Restaurante).filter(Restaurante.id == rid).delete(synchronize_session=False)
         db.commit()

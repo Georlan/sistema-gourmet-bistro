@@ -160,16 +160,12 @@ for (const theme of ['dark', 'light'] as const) {
 
       await navigateHorizontal(page, 'Horários e pedidos');
       await expect(page.getByRole('heading', { name: 'Pedidos online', exact: true })).toBeVisible();
-      await expect(page.getByText('Horário do estabelecimento', { exact: true })).toBeVisible();
-      const blocksDetails = page.locator('details').filter({ hasText: 'Bloqueios de clientes' });
-      await expect(blocksDetails).toBeVisible();
-      await blocksDetails.locator('summary').click();
-      await expect(page.getByRole('heading', { name: 'Clientes bloqueados', exact: true })).toBeVisible();
-      await expect(page.getByText('Histórico de bloqueios', { exact: true })).toBeVisible();
+      await expect(page.getByText('Horários do cardápio online', { exact: true })).toBeVisible();
+      await expect(page.locator('details').filter({ hasText: 'Bloqueios de clientes' })).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Entrega');
-      await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Adicionar bairro', exact: true })).toBeVisible();
       await expect(page.getByLabel('Valor por km da entrega')).toHaveCount(0);
@@ -211,7 +207,7 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   }
 
   await navigateHorizontal(page, 'Entrega');
-  await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -338,7 +334,7 @@ test('setup mantém horários e erro de save na tela sem voltar nem descartar', 
     return route.fulfill({ status: 500, json: { detail: 'Falha de teste ao salvar' } });
   });
   await page.goto('/?view=caixa');
-  await expect(page.getByRole('heading', { name: 'Horários do restaurante' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Horários do cardápio online' }).first()).toBeVisible();
   await page.getByLabel('Horário', { exact: true }).fill('18:00 - 01:00');
   await page.getByRole('button', { name: 'Salvar e voltar para implantação' }).click();
   await expect(page.getByText('Falha de teste ao salvar')).toBeVisible();

@@ -45,7 +45,7 @@ export interface CaixaOrdersWorkspaceProps {
     readonly onRetry?: () => void;
     readonly stale?: boolean;
     readonly drawerOpen: boolean;
-    readonly onAutomaticChange: (automatic: boolean) => void;
+    readonly onAutomaticChange?: (automatic: boolean) => void;
     readonly onDrawerChange: (open: boolean) => void;
   };
   readonly navigation: {
@@ -350,7 +350,7 @@ export function CaixaOrdersWorkspaceView({
 }) {
   const { query: searchQuery, onChange: setSearchQuery } = search;
   const { orders: deliveryOrders, pendingOrderIds, automatic: autoAccept, drawerOpen: isDrawerOpen,
-    onAutomaticChange: setAutoAccept, onDrawerChange: setIsDrawerOpen } = acceptance;
+    onDrawerChange: setIsDrawerOpen } = acceptance;
   const { stage: mobileOrdersStage, onStageChange: setMobileOrdersStage, filter, onFilterChange,
     expandedCardIds, onToggleCard: toggleCardExpansion } = navigation;
 
@@ -1116,19 +1116,36 @@ export function CaixaOrdersWorkspaceView({
           {acceptance.state === 'error' ? (
             <button type="button" className="orders-auto-accept" onClick={acceptance.onRetry}
               aria-label="Tentar consultar o aceite automático novamente">Rever aceite</button>
-          ) : <label className="orders-auto-accept">
-            <input
-              type="checkbox"
-              checked={autoAccept ?? false}
-              disabled={acceptance.stale || autoAccept === null || acceptance.state === 'loading' || acceptance.state === 'saving'}
-              onChange={(e) => setAutoAccept(e.target.checked)}
-              className={"sr-only peer"}
-              aria-label="Aceitar pedidos online automaticamente"
-            />
-            <span className="orders-switch" aria-hidden="true"><span /></span>
-            <span className="orders-auto-accept__label"><span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span><small aria-live="polite">{acceptance.state === 'loading' ? 'Lendo…'
-                : acceptance.state === 'saving' ? 'Salvando…' : autoAccept ? 'Ativo' : 'Manual'}</small></span>
-          </label>}
+          ) : (
+            <div
+              className="orders-auto-accept orders-auto-accept--readonly"
+              role="status"
+              data-readonly="true"
+              data-auto-accept={autoAccept === null ? 'unknown' : String(autoAccept)}
+              title="Alterar em Cardápio Online → Horários e pedidos"
+              aria-label={`Aceite automático: ${acceptance.state === 'loading' ? 'Lendo' : autoAccept ? 'Ativo' : 'Manual'}. Altere em Horários e pedidos`}
+              style={{
+                cursor: 'default',
+                borderRadius: '0.75rem',
+                border: `1px solid ${autoAccept ? 'var(--koma-success-border)' : 'var(--koma-border-default)'}`,
+                background: autoAccept ? 'var(--koma-success-bg)' : 'var(--koma-surface-raised)',
+                color: autoAccept ? 'var(--koma-success-text)' : 'var(--koma-text-secondary)',
+                padding: '0.35rem 0.6rem',
+              }}
+            >
+              {autoAccept ? (
+                <CheckCircle2 size={14} aria-hidden="true" className="shrink-0" />
+              ) : (
+                <Clock size={14} aria-hidden="true" className="shrink-0" />
+              )}
+              <span className="orders-auto-accept__label">
+                <span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span>
+                <small aria-live="polite">
+                  {acceptance.state === 'loading' ? 'Lendo…' : autoAccept ? 'Ativo' : 'Manual'}
+                </small>
+              </span>
+            </div>
+          )}
           {/* Bell button — opens floating drawer */}
           <button
             type="button"
