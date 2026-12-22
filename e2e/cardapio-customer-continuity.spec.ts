@@ -32,8 +32,6 @@ async function openContact(page: Page, id = 2, useSlug = false) {
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: /Retirada/i }).first().click();
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#input-guest-phone')).toBeVisible();
   return cart;
 }
@@ -66,6 +64,8 @@ test('post-purchase account invitation preserves the order and pre-fills registr
   const cart = await openContact(page);
   await cart.locator('#input-guest-name').fill('Ana Teste');
   await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.locator('#btn-place-order-final').click();
   await expect(page.locator('#checkout-card')).toContainText('Pedido #888');

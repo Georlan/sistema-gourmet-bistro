@@ -194,16 +194,16 @@ test.describe('B3.2/B3.3 — retomada segura do rascunho e simplificação do ch
     // Não deve existir botão duplicado "Continuar para pagamento" dentro da seção
     await expect(cart.locator('#cart-receive-methods-content').getByRole('button', { name: /Continuar/i })).toHaveCount(0);
 
-    // Avançar para Pagamento -> selecionar Pix (Pix próprio não exige e-mail)
-    await cart.locator('#btn-confirm-order').click();
-    await cart.getByRole('button', { name: 'Pix', exact: true }).click();
-    await expect(cart.locator('#cart-payment-methods-content').getByRole('button', { name: /Continuar/i })).toHaveCount(0);
-
     // Avançar para Contato
     await cart.locator('#btn-confirm-order').click();
     await expect(cart.locator('#input-customer-email')).toHaveCount(0);
     await cart.locator('#input-guest-phone').fill('85999999999');
     await cart.locator('#input-guest-name').fill('Cliente B3');
+    // Avançar para Pagamento -> selecionar Pix (Pix próprio não exige e-mail)
+    await cart.locator('#btn-confirm-order').click();
+    await cart.getByRole('button', { name: 'Pix', exact: true }).click();
+    await expect(cart.locator('#cart-payment-methods-content').getByRole('button', { name: /Continuar/i })).toHaveCount(0);
+
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
     // Revisão final: Pix próprio deve explicar confirmação manual do restaurante

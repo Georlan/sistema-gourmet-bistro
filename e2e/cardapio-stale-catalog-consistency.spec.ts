@@ -109,11 +109,11 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     const cart = await openCartDrawer(page);
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
-    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
     // O restaurante muda o preço (R$ 28 -> R$ 35) e adiciona grupo obrigatório após o item entrar na sacola.
@@ -130,7 +130,7 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     await cart.getByRole('button', { name: 'Itens', exact: true }).click();
     await expect(cart.locator('[id^="cart-item-drift-"]')).toBeVisible();
 
-    await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
     await expect(cart.locator('#cart-checkout-error')).toContainText('O cardápio mudou desde a montagem');
     await expect(page.locator('#checkout-card')).toHaveCount(0);
@@ -145,7 +145,7 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
 
     await expect(cart.locator('[id^="cart-item-drift-"]')).toHaveCount(0);
     await expect(cart).toContainText('R$ 35,00');
-    await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
     await expect(page.locator('#checkout-card')).toBeVisible();
     await page.locator('#btn-place-order-final').click();

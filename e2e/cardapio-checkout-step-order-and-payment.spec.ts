@@ -142,12 +142,17 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
 
     // Escolher Retirada e avançar para Pagamento
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
+    await expect(advance).toContainText('Continuar para contato');
+    await advance.click();
+    await expect(stepContact).toHaveAttribute('data-step-state', 'current');
+    await expect(cart.locator('#cart-identification-content')).toContainText('Cliente Identificado QA');
+    await expect(cart.locator('#cart-identification-content')).toContainText('(85) 99999-8888');
     await expect(advance).toContainText('Continuar para pagamento');
     await advance.click();
 
     // Pagamento abre SEM nada escolhido (mesmo com Dinheiro como primeira opção!)
     await expect(stepPayment).toHaveAttribute('data-step-state', 'current');
-    await expect(stepContact).toHaveAttribute('data-step-state', 'upcoming');
+    await expect(stepContact).toHaveAttribute('data-step-state', 'done');
     await expect(cart.locator('#payment-option-dinheiro')).toHaveAttribute('aria-pressed', 'false');
     await expect(cart.locator('#payment-option-pix')).toHaveAttribute('aria-pressed', 'false');
     await expect(cart.getByText('Precisa de troco?')).toHaveCount(0);
@@ -157,16 +162,9 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     await expect(cart.locator('#cart-checkout-error')).toContainText('Escolha uma forma de pagamento');
     await expect(cart.locator('#payment-option-dinheiro')).toBeFocused();
 
-    // Escolher Pix e avançar para Contato (cliente identificado já aparece preenchido)
+    // Escolher Pix e revisar
     await cart.locator('#payment-option-pix').click();
     await expect(cart.locator('#payment-option-pix')).toHaveAttribute('aria-pressed', 'true');
-    await expect(advance).toContainText('Continuar para contato');
-    await advance.click();
-
-    await expect(stepPayment).toHaveAttribute('data-step-state', 'done');
-    await expect(stepContact).toHaveAttribute('data-step-state', 'current');
-    await expect(cart.locator('#cart-identification-content')).toContainText('Cliente Identificado QA');
-    await expect(cart.locator('#cart-identification-content')).toContainText('(85) 99999-8888');
     await expect(advance).toContainText('Revisar pedido');
 
     await advance.click();
@@ -194,6 +192,9 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     const cart = await addItemAndOpenCart(page, 901, 'dark');
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
+    await cart.locator('#btn-confirm-order').click();
+    await cart.locator('#input-guest-name').fill('Maria QA');
+    await cart.locator('#input-guest-phone').fill('85988887777');
     await cart.locator('#btn-confirm-order').click();
 
     const debitBtn = cart.locator('#payment-option-cartao_debito');
@@ -234,7 +235,16 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     await cart.locator('#delivery-address-numero').fill('250');
     await cart.locator('#delivery-address-bairro').fill('Centro');
 
-    // 2 -> 3 (Pagamento: escolher Dinheiro + Troco)
+    // 2 -> 3 (Contato)
+    await advance.click();
+    // Tentar revisar sem contato foca o primeiro campo faltante (#input-guest-phone)
+    await advance.click();
+    await expect(cart.locator('#input-guest-phone')).toBeFocused();
+    await cart.locator('#input-guest-phone').fill('85988887777');
+    await advance.click();
+    await expect(cart.locator('#input-guest-name')).toBeFocused();
+    await cart.locator('#input-guest-name').fill('Maria QA');
+    // 3 -> 4 (Pagamento: escolher Dinheiro + Troco)
     await advance.click();
     await expect(cart.locator('#payment-option-dinheiro')).toHaveAttribute('aria-pressed', 'false');
     // Seleção via teclado (Tab/Focus + Enter)
@@ -253,15 +263,6 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     await cart.locator('#payment-change-for').fill('50');
     await expect(cart.locator('#cart-payment-methods-content')).toContainText('R$ 12,00');
 
-    // 3 -> 4 (Contato)
-    await advance.click();
-    // Tentar revisar sem contato foca o primeiro campo faltante (#input-guest-phone)
-    await advance.click();
-    await expect(cart.locator('#input-guest-phone')).toBeFocused();
-    await cart.locator('#input-guest-phone').fill('85988887777');
-    await advance.click();
-    await expect(cart.locator('#input-guest-name')).toBeFocused();
-    await cart.locator('#input-guest-name').fill('Maria QA');
 
     // Voltar para Receber e trocar Entrega -> Retirada (taxa zera, mas endereço, pagamento, troco e contato válidos são preservados!)
     await cart.locator('button[data-step-id="delivery"]').click();
@@ -273,13 +274,13 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
 
     // Avançar de volta: pagamento explícito (Dinheiro + R$ 50) e contato (Maria QA) continuam preservados
     await advance.click();
+    await expect(cart.locator('#input-guest-name')).toHaveValue('Maria QA');
+    await expect(cart.locator('#input-guest-phone')).toHaveValue('(85) 98888-7777');
+    await advance.click();
     await expect(cart.locator('#payment-option-dinheiro')).toHaveAttribute('aria-pressed', 'true');
     await expect(cart.locator('#payment-change-for')).toHaveValue('50');
     await expect(cart.locator('#cart-payment-methods-content')).toContainText('R$ 18,00');
 
-    await advance.click();
-    await expect(cart.locator('#input-guest-name')).toHaveValue('Maria QA');
-    await expect(cart.locator('#input-guest-phone')).toHaveValue('(85) 98888-7777');
 
     // Revisar pedido final
     await advance.click();
@@ -301,6 +302,7 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.locator('#btn-confirm-order').click();
+    await cart.locator('button[data-step-id="payment"]').click();
 
     await cart.locator('#payment-option-pix').click();
     await expect(cart.locator('#payment-option-pix')).toHaveAttribute('aria-pressed', 'true');
@@ -320,4 +322,25 @@ test.describe('Checkout do cardápio público — ordem de etapas e seleção ex
     await expect(cart.locator('#payment-option-pix')).toHaveCount(0);
     await expect(cart.locator('#payment-option-dinheiro')).toHaveAttribute('aria-pressed', 'false');
   });
+});
+
+test('reconhecimento tardio preserva o nome informado e o ponto de retirada', async ({ page }) => {
+  await setupMenuMocks(page, () => makeSyntheticMenu());
+  await page.route(API_ORIGIN + '/cardapio/clientes/reconhecer', r => r.fulfill({ json: { found: true } }));
+  const cart = await addItemAndOpenCart(page);
+  const advance = cart.locator('#btn-confirm-order');
+  await advance.click();
+  await cart.getByRole('button', { name: /Retirada/i }).first().click();
+  await expect(cart.getByText('Rua Sintética, 100 - Centro')).toBeVisible();
+  await advance.click();
+  await cart.locator('#input-guest-name').fill('Ana QA');
+  await cart.locator('#input-guest-phone').fill('85988887777');
+  await expect(cart.getByText(/Reconhecemos seu celular/)).toBeVisible();
+  await expect(cart.locator('#input-guest-name')).toHaveValue('Ana QA');
+  await advance.click();
+  await cart.locator('#payment-option-pix').click();
+  await expect(cart.getByText(/app do banco/)).toBeVisible();
+  await advance.click();
+  await expect(page.locator('#checkout-card')).toContainText('Ana QA');
+  await expect(page.locator('#checkout-card')).toContainText('Rua Sintética');
 });

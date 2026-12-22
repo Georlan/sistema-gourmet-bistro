@@ -238,11 +238,11 @@ test('Pix manual já existente mantém QR reaberto e confirmação única',async
   await consumer.getByRole('button',{name:/^Entrega\b/}).click();
   await consumer.locator('#delivery-address-logradouro').fill('Rua de teste');
   await consumer.locator('#delivery-address-numero').fill('10');
-  await cart.getByRole('button',{name:'Pagamento',exact:true}).click();
-  await consumer.getByRole('button',{name:'Pix',exact:true}).click();
   await cart.getByRole('button',{name:'Contato',exact:true}).click();
   await consumer.locator('#input-guest-name').fill('Cliente teste');
   await consumer.locator('#input-guest-phone').fill('85999999999');
+  await cart.getByRole('button',{name:'Pagamento',exact:true}).click();
+  await consumer.getByRole('button',{name:'Pix',exact:true}).click();
   await expect(consumer.locator('#input-customer-email')).toHaveCount(0);
   await consumer.getByRole('button',{name:'Revisar pedido',exact:true}).click();
   await consumer.getByRole('button',{name:'Enviar pedido',exact:true}).click();

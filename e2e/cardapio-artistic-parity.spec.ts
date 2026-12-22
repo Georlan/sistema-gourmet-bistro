@@ -402,10 +402,10 @@ test('consumo local não exige mesa ou endereço e envia uma única vez',async({
   await cart.getByRole('button',{name:/^Consumo local/}).click();
   await expect(cart.locator('#delivery-address-logradouro')).toHaveCount(0);
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
-  await cart.locator('#btn-confirm-order').click();
   await cart.locator('#input-guest-name').fill('Cliente local');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
   await cart.locator('#btn-confirm-order').click();
   await page.locator('#btn-place-order-final').click();
   await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
@@ -450,7 +450,6 @@ for (const firstField of ['phone','name'] as const) {
     await cart.getByRole('button',{name:/^Retirada/}).click();
     await cart.getByRole('button',{name:'Pagamento',exact:true}).click();
     await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
-    await cart.getByRole('button',{name:'Contato',exact:true}).click();
     await cart.locator('#btn-confirm-order').click();
     await page.locator('#btn-place-order-final').click();
     await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');

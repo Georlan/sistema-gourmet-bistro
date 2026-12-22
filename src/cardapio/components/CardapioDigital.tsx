@@ -1074,7 +1074,7 @@ export default function CardapioDigital({
                     <span className="truncate">{checkoutFulfillmentLabel(createdOrder.fulfillment || deliveryMethod)}</span>
                   </div>
                   <p className="mt-1 text-xs font-semibold leading-snug text-[var(--km-ink)] break-words">
-                    {createdOrder.fulfillment === "delivery" ? (createdOrder.delivery_address || "Entrega no endereço informado") : createdOrder.fulfillment === "dine_in" ? "Consumo no local" : "Retirada no balcão"}
+                    {createdOrder.fulfillment === "delivery" ? (createdOrder.delivery_address || "Entrega no endereço informado") : createdOrder.fulfillment === "dine_in" ? "Consumo no local" : activeBrand.address?.trim() || "Confirme o endereço de retirada com a loja"}
                   </p>
                 </div>
                 <div className="min-w-0 rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-3">
@@ -1211,7 +1211,7 @@ export default function CardapioDigital({
                   <div className="flex items-start gap-2 text-[var(--km-ink)]">
                     <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--km-muted)]" aria-hidden="true" />
                     <p className="font-semibold leading-snug">
-                      {deliveryMethod === "delivery" ? address : deliveryMethod === "dine_in" ? activeBrand.address || "Consumo no estabelecimento" : activeBrand.address || "Retirada no balcão do restaurante"}
+                      {deliveryMethod === "delivery" ? address : deliveryMethod === "dine_in" ? activeBrand.address || "Consumo no estabelecimento" : activeBrand.address?.trim() || "Endereço não informado. Confirme o local de retirada com a loja."}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-[var(--km-muted)]">

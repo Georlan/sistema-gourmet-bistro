@@ -151,16 +151,16 @@ test('2. Numeração de etapas na sacola: sem benefícios/cupons segue 1 a 4 seq
   // Chips no topo
   assert.match(html, /1\. Itens/);
   assert.match(html, /2\. Receber/);
-  assert.match(html, /3\. Pagamento/);
-  assert.match(html, /4\. Contato/);
-  assert.doesNotMatch(html, /5\. Contato/);
+  assert.match(html, /4\. Pagamento/);
+  assert.match(html, /3\. Contato/);
+  assert.doesNotMatch(html, /5\. Pagamento/);
   assert.doesNotMatch(html, /Cupom/);
 
   // Cabeçalhos das seções sincronizados com a numeração
   assert.match(html, /1\. Seu pedido/);
   assert.match(html, /2\. Como quer receber\?/);
-  assert.match(html, /3\. Como quer pagar\?/);
-  assert.match(html, /4\. Seu contato/);
+  assert.match(html, /4\. Como quer pagar\?/);
+  assert.match(html, /3\. Seu contato/);
 });
 
 test('3. Numeração de etapas na sacola: com cupons/benefícios segue 1 a 5 sequencial', () => {
@@ -194,15 +194,15 @@ test('3. Numeração de etapas na sacola: com cupons/benefícios segue 1 a 5 seq
   assert.match(html, /1\. Itens/);
   assert.match(html, /2\. Receber/);
   assert.match(html, /3\. Descontos/);
-  assert.match(html, /4\. Pagamento/);
-  assert.match(html, /5\. Contato/);
+  assert.match(html, /5\. Pagamento/);
+  assert.match(html, /4\. Contato/);
 
   // Cabeçalhos das seções sincronizados
   assert.match(html, /1\. Seu pedido/);
   assert.match(html, /2\. Como quer receber\?/);
   assert.match(html, /3\. Descontos &amp; Benefícios/);
-  assert.match(html, /4\. Como quer pagar\?/);
-  assert.match(html, /5\. Seu contato/);
+  assert.match(html, /5\. Como quer pagar\?/);
+  assert.match(html, /4\. Seu contato/);
 });
 
 test('4. Dock da vitrine V2: permanece montado com dockHidden={false} nas 4 abas e oculta com dockHidden={true}', () => {
