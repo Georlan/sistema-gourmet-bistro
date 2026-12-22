@@ -17,7 +17,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
-  ExternalLink,
   Loader2,
   PauseCircle,
   PlayCircle,
@@ -192,7 +191,6 @@ function openInitialSetup() {
 export function OnlineMenuOrdersSettings({
   apiBaseUrl,
   authHeaders,
-  publicMenuUrl,
   subscriptionBlocked = false,
   onSetupComplete,
   onSetupDirtyChange,
@@ -544,31 +542,6 @@ export function OnlineMenuOrdersSettings({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <header className="flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="min-w-0">
-          <h2
-            className="text-base font-bold text-koma-foreground"
-            style={{ fontFamily: 'var(--koma-font-display)' }}
-          >
-            {setupMode ? 'Horários do cardápio online' : 'Pedidos online'}
-          </h2>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-            O cardápio fica disponível para consulta e aceita pedidos quando o caixa está aberto e sincronizado. O horário cadastrado é apenas informativo.
-          </p>
-        </div>
-        {publicMenuUrl && (
-          <a
-            href={publicMenuUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
-          >
-            <ExternalLink size={14} aria-hidden="true" />
-            <span>Ver cardápio</span>
-          </a>
-        )}
-      </header>
-
       {!setupMode && (
         <section
           id="online-menu-availability-control"

@@ -50,8 +50,8 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   const subnav = page.getByRole('navigation', { name: 'Telas desta área' });
   await expect(subnav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
 
-  // 2. Duplicate "Ver cardápio" button is removed from Recebimento header
-  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+  // 2. Redundant header banner and duplicate "Ver cardápio" button are removed from Recebimento
+  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Ver cardápio' })).toHaveCount(0);
 
   // 3. Explicit channel scope: Cardápio online + Balcão e mesa + Recebimento online
@@ -83,7 +83,7 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   // 6. Direct link navigates back to Cardápio online -> Recebimento
   await summarySection.getByRole('button', { name: 'Gerenciar em Recebimento' }).click();
   await expect(subnav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Cardápio online', exact: true })).toBeVisible();
 });
 
 test('Atendimento summary hides Pix from active online checkout when pagamento_online_ativo is false', async ({ page }) => {

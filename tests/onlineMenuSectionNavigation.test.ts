@@ -98,7 +98,7 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
   assert.match(orders, /horarios_funcionamento/);
   assert.match(orders, /ONBOARDING_SETUP_MODE_KEY/);
   assert.match(orders, /Horários do cardápio online/);
-  assert.match(orders, /aceita pedidos quando o caixa está aberto e sincronizado/);
+  assert.doesNotMatch(orders, /O cardápio fica disponível para consulta e aceita pedidos quando o caixa está aberto e sincronizado/);
   assert.doesNotMatch(orders, /formas_pagamento_aceitas/);
   assert.doesNotMatch(orders, /tabela_taxas_bairros/);
   assert.doesNotMatch(orders, /\/caixa\/configuracoes/);
@@ -107,7 +107,9 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
 test('Entrega e retirada persists through ConfiguracaoRestaurante without summary repetition', () => {
   const delivery = source('../src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx');
   assert.match(delivery, /\/caixa\/configuracoes/);
-  assert.match(delivery, /Entrega e retirada/);
+  assert.match(delivery, /Taxas de Entrega por Bairro/);
+  assert.match(delivery, /Delivery ativo/);
+  assert.doesNotMatch(delivery, /Defina taxa padrão, bairros atendidos/);
   assert.match(delivery, /delivery_ativo/);
   assert.match(delivery, /pedido_minimo/);
   assert.match(delivery, /pedido_minimo_retirada/);
@@ -130,6 +132,7 @@ test('Recebimento edits channel methods as single source of truth while technica
   assert.match(payments, /pagamento_online_ativo/);
   assert.match(payments, /onManageIntegrations/);
   assert.match(payments, /InPersonPaymentChannelSection/);
+  assert.doesNotMatch(payments, /Defina as formas de pagamento aceitas por canal/);
   assert.doesNotMatch(payments, /Ver cardápio/);
   assert.doesNotMatch(payments, /MercadoPagoConnectionCard/);
   assert.match(channelPanel, /Balcão e mesa/);
@@ -162,6 +165,7 @@ test('QR & links derives one public URL and renders QR locally', () => {
   assert.match(qr, /navigator\.clipboard\.writeText/);
   assert.match(qr, /navigator\.share/);
   assert.match(qr, /download = 'koma-cardapio-qr\.svg'/);
+  assert.doesNotMatch(qr, /Endereço oficial único para mesa, balcão/);
   assert.doesNotMatch(qr, /quickchart|qrserver|googleapis|fetch\(/i);
 });
 

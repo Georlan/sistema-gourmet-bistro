@@ -21,6 +21,7 @@ export function useOnlineOrderAutoAcceptPolicy({
   const generation = useRef(0);
   const saving = useRef(false);
   const dirty = useRef(false);
+  const selfDispatching = useRef(false);
   const authorization = authHeaders.Authorization || '';
   const load = useCallback(async (force = false) => {
     if (saving.current) { dirty.current = true; return; }
@@ -44,6 +45,7 @@ export function useOnlineOrderAutoAcceptPolicy({
     setAutoAccept(null);
     void load();
     const handleControlUpdated = () => {
+      if (selfDispatching.current) return;
       invalidateOnlineOrdersControlCache();
       // Other subscribers invalidate this same cache synchronously. Start
       // after dispatch so both controls can join the same fresh request.
@@ -80,9 +82,17 @@ export function useOnlineOrderAutoAcceptPolicy({
             : 'Não foi possível atualizar o autoaceite.',
         );
       }
-      setAutoAccept(Boolean(payload?.auto_accept));
+      const persisted = Boolean(payload?.auto_accept);
+      setAutoAccept(persisted);
+      invalidateOnlineOrdersControlCache();
+      selfDispatching.current = true;
+      try {
+        window.dispatchEvent(new Event('koma_online_order_control_updated'));
+      } finally {
+        selfDispatching.current = false;
+      }
       showToast(
-        enabled
+        persisted
           ? 'Autoaceite ativado no restaurante.'
           : 'Autoaceite desativado no restaurante.',
         'success',

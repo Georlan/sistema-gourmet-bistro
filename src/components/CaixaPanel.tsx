@@ -991,7 +991,7 @@ export function CaixaPanel({
                 key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
                 onSalesRestriction={onSalesRestriction}
-                visible={activeTab === 'operacao'}
+                salesBannerVisible={activeTab === 'operacao'}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {

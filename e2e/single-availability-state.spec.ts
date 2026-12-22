@@ -54,13 +54,19 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
     await expect(page.locator('.orders-board')).toBeVisible();
 
-    // 1) Em Vendas, o aceite automático é somente leitura (sem checkbox/switch editável)
+    // 1) Em Vendas, o aceite automático usa o toggle nativo do KÔMA sincronizado com a API
     const vendasAutoAccept = page.locator('.orders-auto-accept');
+    const vendasToggle = vendasAutoAccept.locator('input[type="checkbox"]');
     await expect(vendasAutoAccept).toBeVisible();
-    await expect(vendasAutoAccept).toHaveAttribute('data-readonly', 'true');
     await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'false');
-    await expect(vendasAutoAccept.locator('input')).toHaveCount(0);
+    await expect(vendasToggle).not.toBeChecked();
     await expect(vendasAutoAccept).toContainText('Manual');
+
+    // Alternar direto em Vendas grava na API e reflete em Horários e pedidos
+    await vendasAutoAccept.click();
+    await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'true');
+    await expect(vendasToggle).toBeChecked();
+    await expect(vendasAutoAccept).toContainText('Ativo');
 
     // 2) Na lateral, o status é somente leitura ("Aberta") e navega para Horários e pedidos (sem abrir modal de pausa)
     if (isMobile) {
@@ -87,12 +93,13 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByTestId('online-availability-badge')).toHaveText('Pausada');
     await expect(page.locator('#online-menu-availability-control')).toHaveAttribute('data-availability-status', 'pausada');
 
-    // 4) Ativar aceite automático em Horários e pedidos
+    // 4) Horários e pedidos reflete imediatamente o aceite automático ativado em Vendas, e permite alternar de volta
     const autoAcceptSwitch = page.getByRole('switch', { name: 'Aceitar pedidos online automaticamente' });
-    await expect(autoAcceptSwitch).toHaveAttribute('aria-checked', 'false');
-    await autoAcceptSwitch.click();
     await expect(autoAcceptSwitch).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('online-auto-accept-state')).toHaveText('Ativo');
+    await autoAcceptSwitch.click();
+    await expect(autoAcceptSwitch).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('online-auto-accept-state')).toHaveText('Manual');
 
     // 5) Lateral reflete "Pausada"
     if (isMobile) {
@@ -101,12 +108,11 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('#online-orders-emergency-trigger:visible')).toHaveAttribute('data-availability-status', 'pausada');
     await expect(page.locator('#online-orders-emergency-trigger:visible')).toContainText('Pausada');
 
-    // 6) Voltar para Vendas reflete aceite automático "Ativo" em modo somente leitura
+    // 6) Voltar para Vendas reflete aceite automático "Manual" sincronizado no toggle nativo
     await page.getByRole('button', { name: /Vendas/ }).first().click();
     await expect(page.locator('.orders-board')).toBeVisible();
-    await expect(vendasAutoAccept).toHaveAttribute('data-readonly', 'true');
-    await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'true');
-    await expect(vendasAutoAccept).toContainText('Ativo');
-    await expect(vendasAutoAccept.locator('input')).toHaveCount(0);
+    await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'false');
+    await expect(vendasToggle).not.toBeChecked();
+    await expect(vendasAutoAccept).toContainText('Manual');
   });
 }
