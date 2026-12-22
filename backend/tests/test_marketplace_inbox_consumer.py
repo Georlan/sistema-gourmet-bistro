@@ -746,3 +746,29 @@ def test_pg17_koma_app_e2e_query_counts_and_reprocess(pg17_envs):
         )
         assert res_fixed.status == "completed"
         assert res_fixed.created is True
+
+
+@pytest.mark.parametrize("scenario", ["inactive", "revoked_during_fetch"])
+def test_placed_requires_active_merchant_before_and_after_fetch(scenario):
+    rid, merchant = _new_rid(), str(uuid.uuid4())
+    env = _seed_tenant(SessionLocal, rid=rid, merchant_id=merchant, active_binding=scenario != "inactive")
+    event = _make_event(merchant_id=merchant)
+    calls = []
+    with SessionLocal(restaurante_id=rid) as db:
+        binding = db.get(MarketplaceMerchantBinding, env["binding_id"])
+        binding.authorization_status = "authorized"
+        store_ifood_events(db, restaurant_id=rid, events=[event])
+        db.commit()
+
+        def fetch(provider, merchant_id, order_id):
+            calls.append((merchant_id, db.in_transaction()))
+            with SessionLocal(restaurante_id=rid) as other:
+                other.get(MarketplaceMerchantBinding, env["binding_id"]).active = False
+                other.commit()
+            return _make_intake(merchant_id=merchant_id, external_order_id=order_id, product_id=env["prod_id"])
+
+        results = consume_tenant_inbox(db, restaurant_id=rid, worker_id="qa", details_fetcher=fetch)
+        assert calls == ([] if scenario == "inactive" else [(merchant, False)])
+        assert [result.status for result in results] == ["needs_review"]
+        assert not db.query(ExternalOrderReference).filter_by(restaurante_id=rid).count()
+        assert not db.query(Comanda).filter_by(restaurante_id=rid).count()
