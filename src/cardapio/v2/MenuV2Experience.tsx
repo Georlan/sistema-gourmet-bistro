@@ -363,7 +363,9 @@ export default function MenuV2Experience({
     const fresh = section.items.filter(item => !featuredIds.has(item.id));
     if (fresh.length === section.items.length) return section;
     // A categoria continua acessível mesmo quando todos os seus produtos são destaques.
-    return { ...section, items: fresh.length ? fresh : section.items };
+    return { ...section, items: fresh.length
+      ? [...fresh, ...section.items.filter(item => featuredIds.has(item.id))]
+      : section.items };
   }), [sections, featuredIds, searchQuery]);
   const shiftSlide = (direction: number) => {
     const track = trackRef.current;
