@@ -389,13 +389,16 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await expect(active).toHaveText('Divulgação');
   await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toBeVisible();
 
-  for (const label of ['Fornecedores', 'Recebimento']) {
+  for (const { query, expectedLabel } of [
+    { query: 'Fornecedores', expectedLabel: 'Fornecedores' },
+    { query: 'Pagamentos', expectedLabel: 'Recebimento' },
+  ]) {
     const sidebar = page.locator('.cashier-sidebar:visible');
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     const search = sidebar.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
-    await search.fill(label);
+    await search.fill(query);
     await search.press('Enter');
-    await expect(active).toHaveText(label);
+    await expect(active).toHaveText(expectedLabel);
   }
   await navigate(page, 'Estoque & compras');
   await expect(active).toHaveText('Fornecedores');
