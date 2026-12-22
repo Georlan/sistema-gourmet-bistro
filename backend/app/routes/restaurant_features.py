@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db, require_tenant_id, tenant_session_scope
 from ..models import Usuario
+from ..timezone_utils import OPERATIONAL_TIMEZONE
 from ..security import get_current_user, require_permission
 from ..services.capabilities import has_capability
 from ..services.public_orders import resolve_restaurant_id
@@ -23,13 +24,17 @@ class FeatureToggleResponse(BaseModel):
     enabled: bool
 
 
+class PublicScheduleResponse(FeatureToggleResponse):
+    time_zone: str
+
+
 class FeatureToggleUpdate(BaseModel):
     enabled: bool
 
     model_config = ConfigDict(extra="forbid")
 
 
-@router.get("/public/scheduled-orders", response_model=FeatureToggleResponse)
+@router.get("/public/scheduled-orders", response_model=PublicScheduleResponse)
 def get_public_scheduled_orders_feature(
     restaurante_id: int,
     db: Session = Depends(get_db),
@@ -37,6 +42,7 @@ def get_public_scheduled_orders_feature(
     resolved_id = resolve_restaurant_id(str(restaurante_id), None, db)
     with tenant_session_scope(db, resolved_id):
         return {
+            "time_zone": OPERATIONAL_TIMEZONE.key,
             "enabled": has_capability(
                 db,
                 resolved_id,

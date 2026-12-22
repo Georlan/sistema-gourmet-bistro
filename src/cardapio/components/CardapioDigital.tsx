@@ -12,6 +12,7 @@ import { QRCodeSVG } from 'qrcode.react';
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { publicScheduleTimeZone, scheduleInputLimits, validateScheduledTime } from "../orderSchedule";
 import { containModalFocus } from "../../utils/modalFocus";
 import {
   AlertCircle,
@@ -141,8 +142,6 @@ interface CardapioDigitalProps {
 const PENDING_ORDER_STORAGE_KEY = "koma_pending_order_submission";
 const PENDING_ORDER_TTL_MS = 15 * 60 * 1000;
 const ORDER_REQUEST_TIMEOUT_MS = 15_000;
-const SCHEDULE_MIN_LEAD_MS = 30 * 60 * 1000;
-const SCHEDULE_MAX_HORIZON_MS = 7 * 24 * 60 * 60 * 1000;
 
 const createIdempotencyKey = () => createSecureIdempotencyKey("order");
 
@@ -151,16 +150,12 @@ const formatPrice = (value: number) => new Intl.NumberFormat("pt-BR", {
   currency: "BRL",
 }).format(value);
 
-const toLocalDateTimeInput = (date: Date) => {
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
-};
-
-const formatScheduledDate = (value?: string | null) => {
-  if (!value) return "";
+const formatScheduledDate = (value: string | null | undefined, timeZone: string | null) => {
+  if (!value || !timeZone) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return new Intl.DateTimeFormat("pt-BR", {
+    timeZone,
     weekday: "short",
     day: "2-digit",
     month: "2-digit",
@@ -230,7 +225,9 @@ export default function CardapioDigital({
   const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const customerWhatsAppStatusEnabled = activeBrand.customerWhatsAppStatusEnabled === true;
   const [whatsappStatusOptIn, setWhatsappStatusOptIn] = useState(initialPreferences?.whatsappStatusOptIn ?? false);
-  const [scheduledOrdersEnabled, setScheduledOrdersEnabled] = useState(false);
+  const [scheduleZone, setScheduleZone] = useState<string | null>(null);
+  const [scheduleAttempt, setScheduleAttempt] = useState(0);
+  const [scheduleChecked, setScheduleChecked] = useState(false);
   const [scheduleMode, setScheduleMode] = useState<"now" | "scheduled">(initialPreferences?.scheduleMode ?? "now");
   const [scheduledFor, setScheduledFor] = useState(initialPreferences?.scheduledFor ?? "");
   const isSubmittingRef = useRef(false);
@@ -249,45 +246,34 @@ export default function CardapioDigital({
     ? "Pedidos agendados usam pagamento no atendimento nesta versão. Selecione dinheiro ou cartão."
     : "";
 
-  const scheduleMin = toLocalDateTimeInput(new Date(Date.now() + SCHEDULE_MIN_LEAD_MS));
-  const scheduleMax = toLocalDateTimeInput(new Date(Date.now() + SCHEDULE_MAX_HORIZON_MS));
+  const scheduleLimits = scheduleZone && scheduleMode === "scheduled" ? scheduleInputLimits(scheduleZone) : null;
 
   useEffect(() => {
     const restauranteId = Number(activeBrand.id);
-    if (!Number.isInteger(restauranteId) || restauranteId <= 0) {
-      setScheduledOrdersEnabled(false);
-      setScheduleMode("now");
-      return;
-    }
-
-    let cancelled = false;
-    const loadFeature = async () => {
-      try {
-        const response = await fetch(
-          `${API_BASE_URL}/api/restaurant-features/public/scheduled-orders?restaurante_id=${restauranteId}`,
-          { cache: "no-store" },
-        );
-        const data = await response.json().catch(() => null);
-        const enabled = response.ok && data?.enabled === true;
-        if (cancelled) return;
-        setScheduledOrdersEnabled(enabled);
-        if (!enabled) {
-          setScheduleMode("now");
-          setScheduledFor("");
-        }
-      } catch {
-        if (!cancelled) {
-          setScheduledOrdersEnabled(false);
-          setScheduleMode("now");
-          setScheduledFor("");
-        }
-      }
-    };
-    void loadFeature();
+    setScheduleZone(null);
+    setScheduleChecked(false);
+    if (!Number.isInteger(restauranteId) || restauranteId <= 0) return;
+    const controller = new AbortController();
+    let active = true;
+    const timer = window.setTimeout(() => controller.abort(), 10_000);
+    void fetch(
+      `${API_BASE_URL}/api/restaurant-features/public/scheduled-orders?restaurante_id=${restauranteId}`,
+      { cache: "no-store", signal: controller.signal },
+    ).then(async (response) => {
+      const feature = response.ok ? await response.json() : null;
+      if (!controller.signal.aborted) setScheduleZone(publicScheduleTimeZone(feature));
+    }).catch(() => {
+      // Keep the customer's scheduled intent. Only an explicit choice can switch it to now.
+    }).finally(() => {
+      window.clearTimeout(timer);
+      if (active) setScheduleChecked(true);
+    });
     return () => {
-      cancelled = true;
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [activeBrand.id]);
+  }, [activeBrand.id, scheduleAttempt]);
 
   const readPendingSubmissions = (now: number) => {
     const raw = localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
@@ -383,25 +369,16 @@ export default function CardapioDigital({
       return;
     }
     if (scheduleMode === "scheduled") {
-      if (!scheduledOrdersEnabled) {
-        setErrorMessage("Este restaurante não está aceitando pedidos agendados.");
+      if (!scheduleZone) {
+        setErrorMessage("Não foi possível confirmar o agendamento. Confira a conexão ou escolha Agora.");
         return;
       }
-      const target = new Date(scheduledFor);
-      const targetMs = target.getTime();
-      if (!scheduledFor || Number.isNaN(targetMs)) {
-        setErrorMessage("Escolha a data e o horário do pedido.");
+      const target = validateScheduledTime(scheduledFor, scheduleZone);
+      if ("error" in target) {
+        setErrorMessage(target.error);
         return;
       }
-      if (targetMs < Date.now() + SCHEDULE_MIN_LEAD_MS - 60_000) {
-        setErrorMessage("Escolha um horário com pelo menos 30 minutos de antecedência.");
-        return;
-      }
-      if (targetMs > Date.now() + SCHEDULE_MAX_HORIZON_MS + 60_000) {
-        setErrorMessage("O pedido pode ser agendado com no máximo 7 dias de antecedência.");
-        return;
-      }
-      scheduledForIso = target.toISOString();
+      scheduledForIso = target.iso;
     }
 
     // Mesa não é inferida pelo Cardápio Online. Consumo local nasce sem mesa
@@ -906,7 +883,7 @@ export default function CardapioDigital({
   };
 
   const isCreatedOrderScheduled = Boolean(createdOrder?.scheduled_for);
-  const createdScheduleLabel = formatScheduledDate(createdOrder?.scheduled_for);
+  const createdScheduleLabel = formatScheduledDate(createdOrder?.scheduled_for, scheduleZone);
   const FulfillmentIcon = deliveryMethod === "delivery" ? Bike : deliveryMethod === "dine_in" ? Store : ShoppingBag;
   const PaymentIcon = paymentMethodDetail === "pix" ? QrCode : paymentMethodDetail === "dinheiro" ? Banknote : CreditCard;
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -1271,7 +1248,7 @@ export default function CardapioDigital({
                 </label>
               )}
 
-              {scheduledOrdersEnabled && (
+              {(scheduleZone || scheduleMode === "scheduled") && (
                 <section className="rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-4">
                   <div className="flex items-center gap-2">
                     <CalendarClock className="h-4 w-4 text-[var(--km-accent-text)]" />
@@ -1279,12 +1256,22 @@ export default function CardapioDigital({
                   </div>
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
                     <button type="button" onClick={() => { setScheduleMode("now"); setScheduledFor(""); setErrorMessage(""); }} className={`h-11 rounded-full border px-3 text-xs font-black transition cursor-pointer ${scheduleMode === "now" ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]" : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)]"}`}>Agora</button>
-                    <button type="button" onClick={() => { setScheduleMode("scheduled"); setErrorMessage(""); }} className={`h-11 rounded-full border px-3 text-xs font-black transition cursor-pointer ${scheduleMode === "scheduled" ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]" : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)]"}`}>Agendar</button>
+                    <button type="button" disabled={!scheduleZone} onClick={() => { setScheduleMode("scheduled"); setErrorMessage(""); }} className={`h-11 rounded-full border px-3 text-xs font-black transition cursor-pointer ${scheduleMode === "scheduled" ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]" : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)]"}`}>Agendar</button>
                   </div>
-                  {scheduleMode === "scheduled" && (
+                  {scheduleMode === "scheduled" && !scheduleZone && (
+                    <div className="mt-2 text-sm" role="status">
+                      {scheduleChecked ? (
+                        <>
+                          <p>Agendamento sem confirmação. Tente novamente ou escolha Agora.</p>
+                          <button type="button" className="min-h-11 font-bold underline" onClick={() => setScheduleAttempt(value => value + 1)}>Conferir agendamento</button>
+                        </>
+                      ) : "Conferindo agendamento…"}
+                    </div>
+                  )}
+                  {scheduleZone && scheduleLimits && (
                     <div className="mt-3">
-                      <label htmlFor="scheduled-order-time" className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[var(--km-muted)]">Data e horário</label>
-                      <input id="scheduled-order-time" type="datetime-local" min={scheduleMin} max={scheduleMax} value={scheduledFor} onChange={(event) => { setScheduledFor(event.target.value); setErrorMessage(""); }} className="h-11 w-full rounded-xl border border-[var(--km-line)] bg-[var(--km-input)] px-3 text-xs font-semibold text-[var(--km-ink)] outline-none focus:border-[var(--km-focus)]" />
+                      <label htmlFor="scheduled-order-time" className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[var(--km-muted)]">Horário da loja ({scheduleZone})</label>
+                      <input id="scheduled-order-time" type="datetime-local" min={scheduleLimits.min} max={scheduleLimits.max} value={scheduledFor} onChange={(event) => { setScheduledFor(event.target.value); setErrorMessage(""); }} className="h-11 w-full rounded-xl border border-[var(--km-line)] bg-[var(--km-input)] px-3 text-xs font-semibold text-[var(--km-ink)] outline-none focus:border-[var(--km-focus)]" />
                       <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--km-subtle)]">Entre 30 minutos e 7 dias.</p>
                       {schedulePaymentError && (
                         <p className="mt-2 text-xs font-bold" style={{ color: "var(--km-alert-text)" }}>
