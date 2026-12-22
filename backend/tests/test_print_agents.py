@@ -1386,8 +1386,21 @@ def test_historical_tests_are_not_reprinted_as_generic_jobs(source):
     assert retried.json()["retried_job_ids"] == ([original] if source == "teste_impressao" else [])
 
 
-def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
-    now = datetime.datetime.now(datetime.timezone.utc)
+@pytest.mark.parametrize("hour,minute", [(15, 0), (3, 3)])
+def test_print_monitor_reports_tenant_health_delays_and_spooler_state(monkeypatch, hour, minute):
+    from types import SimpleNamespace
+
+    now = datetime.datetime(2026, 12, 22, hour, minute, tzinfo=datetime.timezone.utc)
+
+    class MonitorClock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(print_agents_route, "datetime", SimpleNamespace(
+        datetime=MonitorClock, timedelta=datetime.timedelta, timezone=datetime.timezone,
+        time=datetime.time,
+    ))
     tenant_token = current_restaurante_id.set(2)
     db = TestingSessionLocal()
     try:
@@ -1546,7 +1559,11 @@ def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
 
     jobs = {job["id"]: job for job in payload["jobs"]}
     assert "job-1001" not in jobs
-    assert jobs["job-delayed-2"]["delayed"] is True
+    # Active queue spans local midnight; the legacy jobs list is day-scoped.
+    assert queue_jobs["job-delayed-2"]["delayed"] is True
+    assert queue_jobs["job-delayed-2"]["status"] == "pending"
+    if hour == 3:
+        assert "job-delayed-2" not in jobs
     assert jobs["job-printed-2"]["display_status"] == "spooler_accepted"
     assert jobs["job-printed-2"]["physical_confirmation"] == "not_available"
     assert jobs["job-printed-2"]["can_reprint"] is True
