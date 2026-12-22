@@ -207,27 +207,49 @@ test('círculo cromático funciona só por teclado, valida HEX, mantém contrast
   await expectNoHorizontalOverflow(page);
 });
 
-test('ações da versão publicada: abrir cardápio, copiar link e abrir/fechar QR Code', async ({ page }) => {
-  await openEditor(page, {
+test('Link/QR ficam exclusivos em Divulgação, Slogan vs Descrição são claros e Promoções não gera bloco em Loja', async ({ page }) => {
+  const { writes, getProfile } = await openEditor(page, {
     theme: 'dark',
     width: 390,
     height: 844,
   });
 
-  const openLink = page.getByRole('link', { name: 'Abrir cardápio publicado' });
-  await expect(openLink).toHaveAttribute('href', /\/c\/bistro-solar-qa$/);
+  // Item 1: Link e QR removidos de Loja e aparência
+  await expect(page.getByRole('link', { name: 'Abrir cardápio publicado' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copiar link', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'QR Code', exact: true })).toHaveCount(0);
 
+  // Item 2: sem card grande de Promoções em Loja e aparência
+  await expect(page.getByRole('heading', { name: 'Promoções, vitrine e benefícios' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cardápio → Promoções e vitrine' })).toBeVisible();
+
+  // Item 9: distinção clara entre Slogan e Descrição + cadastro único
+  await expect(page.getByText('Cadastro único da loja (atualiza o cardápio público, Minhas lojas e o painel).')).toBeVisible();
+  await expect(page.getByText('Frase curta exibida logo abaixo do nome no topo do cardápio.')).toBeVisible();
+  await expect(page.getByText(/Texto institucional exibido na aba .Sobre a loja. do cardápio\./)).toBeVisible();
+
+  // Item 10: explicação objetiva do salvamento conjunto
+  await expect(page.getByText(/Dados, logo, capa e cor são publicados juntos ao salvar/)).toBeVisible();
+
+  // Editar nome reflete no registro persistido
+  const nameInput = page.getByRole('textbox', { name: 'Nome público do restaurante', exact: true });
+  await nameInput.fill('Bistrô Solar Atualizado');
+  await expect(page.getByText(/Rascunho não publicado/)).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(getProfile().nome).toBe('Bistrô Solar Atualizado');
+  await expect(nameInput).toHaveValue('Bistrô Solar Atualizado');
+
+  // Link discreto direciona para Divulgação, fonte única de link e QR
+  await page.getByRole('button', { name: 'Ir para Divulgação (link e QR)' }).click();
+  await expect(page.getByRole('heading', { name: 'Link e QR Code', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveAttribute('href', /\/c\/bistro-solar-qa$/);
   await page.getByRole('button', { name: 'Copiar link', exact: true }).click();
   await expect(page.getByText(/Link copiado/i).first()).toBeVisible();
-
-  const qrBtn = page.getByRole('button', { name: 'QR Code', exact: true });
-  await qrBtn.click();
-  const qrDialog = page.getByRole('dialog', { name: 'QR Code do cardápio publicado' });
-  await expect(qrDialog).toBeVisible();
-  await expect(qrDialog.getByRole('img', { name: 'QR Code do cardápio publicado' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(qrDialog).not.toBeVisible();
-  await expect(qrBtn).toBeFocused();
+  await expect(page.locator('svg').filter({ has: page.locator('title', { hasText: 'QR Code do cardápio Kôma' }) })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Baixar QR em PNG', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Baixar QR em SVG', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Enviar no WhatsApp' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 

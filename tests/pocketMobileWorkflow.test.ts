@@ -262,7 +262,10 @@ test('online menu keeps edit and publish actions in their canonical editor witho
 
   assert.doesNotMatch(onlineShell, /Editar → Publicar → Conferir/);
   assert.doesNotMatch(onlineShell, />\s*1\. Editar|>\s*2\. Publicar|>\s*3\. Conferir/);
-  assert.match(editor, /Abrir cardápio publicado/);
+  assert.doesNotMatch(onlineShell, /Promoções, vitrine e benefícios/);
+  assert.doesNotMatch(editor, /Abrir cardápio publicado/);
+  assert.doesNotMatch(editor, /QRCodeSVG/);
+  assert.match(editor, /Ir para Divulgação \(link e QR\)/);
   assert.match(editor, /online-menu-editor__publish/);
   assert.match(editor, /Salvar e publicar/);
   assert.equal((qrLinks.match(/Abrir cardápio/g) ?? []).length, 1);

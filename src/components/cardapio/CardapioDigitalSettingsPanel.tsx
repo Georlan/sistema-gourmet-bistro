@@ -1,16 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
-  Copy,
-  Download,
   ExternalLink,
   Loader2,
-  QrCode,
   RefreshCw,
   Save,
-  X,
 } from 'lucide-react';
 import { useActionDialog } from '../shared/useActionDialog';
 import { buildMultipartUploadHeaders } from '../../utils/multipartUpload';
@@ -40,11 +36,12 @@ import styles from './CardapioAppearance.module.css';
 interface CardapioDigitalSettingsPanelProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
-  publicMenuUrl: string | null;
+  publicMenuUrl?: string | null;
   publicMenuUrlPending?: boolean;
   activeSection: CardapioDigitalSettingsSection;
   visible?: boolean;
   onSectionChange: (section: CardapioDigitalSettingsSection) => void;
+  onOpenSharing?: () => void;
   onSetupComplete?: () => Promise<void>;
   onSetupDirtyChange?: (dirty: boolean) => void;
   onSetupSavingChange?: (saving: boolean) => void;
@@ -58,23 +55,12 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function absolutePublicUrl(publicMenuUrl: string | null): string | null {
-  if (!publicMenuUrl) return null;
-  try {
-    return new URL(publicMenuUrl, window.location.origin).toString();
-  } catch {
-    return null;
-  }
-}
-
 export function CardapioDigitalSettingsPanel({
   apiBaseUrl,
   authHeaders,
-  publicMenuUrl,
-  publicMenuUrlPending = false,
   activeSection,
-  visible = true,
   onSectionChange,
+  onOpenSharing,
   onSetupComplete,
   onSetupDirtyChange,
   onSetupSavingChange,
@@ -104,22 +90,11 @@ export function CardapioDigitalSettingsPanel({
   const [instagramTouched, setInstagramTouched] = useState(false);
   const [instagramError, setInstagramError] = useState<string | null>(null);
 
-  // Published link copy & QR modal state
-  const [linkCopied, setLinkCopied] = useState(false);
-  const [shareFeedback, setShareFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const linkCopiedTimerRef = useRef<number | null>(null);
-  const qrDialogRef = useRef<HTMLDialogElement | null>(null);
-  const qrTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const qrSvgContainerRef = useRef<HTMLDivElement | null>(null);
-  const [qrOpen, setQrOpen] = useState(false);
-
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadedConfig, setHasLoadedConfig] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  const publicUrl = useMemo(() => absolutePublicUrl(publicMenuUrl), [publicMenuUrl]);
 
   const clearAssetDrafts = () => {
     Object.values(draftUrls.current).forEach((url) => {
@@ -136,18 +111,8 @@ export function CardapioDigitalSettingsPanel({
       Object.values(draftUrls.current).forEach((url) => {
         if (url) URL.revokeObjectURL(url);
       });
-      if (linkCopiedTimerRef.current !== null) {
-        window.clearTimeout(linkCopiedTimerRef.current);
-      }
     };
   }, []);
-
-  useEffect(() => {
-    if (!visible && qrDialogRef.current?.open) {
-      qrDialogRef.current.close();
-      setQrOpen(false);
-    }
-  }, [visible]);
 
   useEffect(() => {
     onSetupSavingChange?.(isSaving);
@@ -353,107 +318,6 @@ export function CardapioDigitalSettingsPanel({
     () => getValidInstagramProfileUrl(savedConfig?.socials.instagram),
     [savedConfig],
   );
-
-  const copyPublishedLink = async () => {
-    if (!publicUrl) return;
-    setShareFeedback(null);
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(publicUrl);
-      } else {
-        const helper = document.createElement('textarea');
-        helper.value = publicUrl;
-        helper.setAttribute('readonly', 'true');
-        helper.style.position = 'fixed';
-        helper.style.opacity = '0';
-        document.body.appendChild(helper);
-        helper.select();
-        const ok = document.execCommand('copy');
-        helper.remove();
-        if (!ok) throw new Error('copy_failed');
-      }
-      setLinkCopied(true);
-      setShareFeedback({ kind: 'success', text: 'Link copiado para a área de transferência.' });
-      if (linkCopiedTimerRef.current !== null) window.clearTimeout(linkCopiedTimerRef.current);
-      linkCopiedTimerRef.current = window.setTimeout(() => {
-        linkCopiedTimerRef.current = null;
-        setLinkCopied(false);
-      }, 2000);
-    } catch {
-      setShareFeedback({
-        kind: 'error',
-        text: 'Não foi possível copiar automaticamente. Abra o cardápio e copie o endereço do navegador.',
-      });
-    }
-  };
-
-  const openQrDialog = () => {
-    const dialog = qrDialogRef.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    setQrOpen(true);
-  };
-
-  const closeQrDialog = () => {
-    const dialog = qrDialogRef.current;
-    if (!dialog?.open) return;
-    dialog.close();
-  };
-
-  const downloadQrSvg = () => {
-    const svg = qrSvgContainerRef.current?.querySelector('svg');
-    if (!svg || !publicUrl) return;
-    const serialized = new XMLSerializer().serializeToString(svg);
-    const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-    const href = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = href;
-    anchor.download = 'koma-cardapio-qr.svg';
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(href);
-  };
-
-  const downloadQrPng = () => {
-    const svg = qrSvgContainerRef.current?.querySelector('svg');
-    if (!svg || !publicUrl) return;
-    const serialized = new XMLSerializer().serializeToString(svg);
-    const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-    const svgUrl = URL.createObjectURL(svgBlob);
-    const img = new Image();
-    img.onload = () => {
-      const size = 768;
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        URL.revokeObjectURL(svgUrl);
-        downloadQrSvg();
-        return;
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, size, size);
-      ctx.drawImage(img, 0, 0, size, size);
-      URL.revokeObjectURL(svgUrl);
-      canvas.toBlob((pngBlob) => {
-        if (!pngBlob) return;
-        const pngUrl = URL.createObjectURL(pngBlob);
-        const anchor = document.createElement('a');
-        anchor.href = pngUrl;
-        anchor.download = 'koma-cardapio-qr.png';
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        URL.revokeObjectURL(pngUrl);
-      }, 'image/png');
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(svgUrl);
-    };
-    img.src = svgUrl;
-  };
 
   const saveConfig = async () => {
     if (isSaving || preparing) return;
@@ -679,7 +543,7 @@ export function CardapioDigitalSettingsPanel({
               1. Dados da loja
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-              Nome, endereço e descrição exibidos no cabeçalho e nas informações da loja.
+              Cadastro único da loja (atualiza o cardápio público, Minhas lojas e o painel).
             </p>
           </div>
 
@@ -697,16 +561,23 @@ export function CardapioDigitalSettingsPanel({
             </label>
 
             {!onSetupComplete && (
-              <label className="sm:col-span-2">
-                <FieldLabel>Slogan / frase curta</FieldLabel>
+              <div className="sm:col-span-2">
+                <label htmlFor="store-profile-slogan">
+                  <FieldLabel>Slogan</FieldLabel>
+                </label>
                 <input
+                  id="store-profile-slogan"
+                  aria-describedby="store-profile-slogan-hint"
                   value={config.subtitulo}
                   onChange={(event) => updateConfig('subtitulo', event.target.value)}
                   maxLength={180}
                   className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                   placeholder="Ex.: Pizza artesanal no forno a lenha"
                 />
-              </label>
+                <p id="store-profile-slogan-hint" className="mt-1.5 text-xs text-koma-muted">
+                  Frase curta exibida logo abaixo do nome no topo do cardápio.
+                </p>
+              </div>
             )}
 
             <label className={onSetupComplete ? 'sm:col-span-2' : undefined}>
@@ -735,20 +606,29 @@ export function CardapioDigitalSettingsPanel({
             )}
 
             {!onSetupComplete && (
-              <label className="sm:col-span-2">
-                <FieldLabel>Descrição / sobre o restaurante</FieldLabel>
+              <div className="sm:col-span-2">
+                <label htmlFor="store-profile-description">
+                  <FieldLabel>Descrição</FieldLabel>
+                </label>
                 <textarea
+                  id="store-profile-description"
+                  aria-describedby="store-profile-description-hint"
                   value={config.sobre_nos}
                   onChange={(event) => updateConfig('sobre_nos', event.target.value)}
                   maxLength={900}
                   rows={3}
                   className="w-full resize-y rounded-xl border border-koma-border bg-koma-input px-3.5 py-2.5 text-sm leading-relaxed text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                  placeholder="Conte em poucas linhas o que torna o restaurante especial."
+                  placeholder="Conte brevemente a história, especialidades ou diferenciais da casa."
                 />
-                <span className="mt-1 block text-right text-xs tabular-nums text-koma-muted">
-                  {config.sobre_nos.length}/900
-                </span>
-              </label>
+                <div className="mt-1.5 flex items-center justify-between gap-3">
+                  <p id="store-profile-description-hint" className="text-xs text-koma-muted">
+                    Texto institucional exibido na aba &ldquo;Sobre a loja&rdquo; do cardápio.
+                  </p>
+                  <span className="shrink-0 text-xs tabular-nums text-koma-muted">
+                    {config.sobre_nos.length}/900
+                  </span>
+                </div>
+              </div>
             )}
           </div>
         </section>
@@ -938,13 +818,18 @@ export function CardapioDigitalSettingsPanel({
                 </p>
               ) : hasUnsavedChanges ? (
                 <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
-                  Rascunho com alterações não publicadas. A versão anterior continua no ar até você publicar.
+                  Rascunho não publicado · a versão anterior continua no ar até você salvar.
                 </p>
               ) : (
                 <p className="mt-1 text-xs text-koma-muted">
                   {onSetupComplete
                     ? 'Confira os dados acima para salvar e avançar.'
                     : 'Versão atual no ar · nenhuma alteração pendente no rascunho.'}
+                </p>
+              )}
+              {!onSetupComplete && (
+                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-koma-muted">
+                  Dados, logo, capa e cor são publicados juntos ao salvar. Enquanto estiver em rascunho ou se ocorrer falha, a versão atual no ar e o rascunho permanecem intactos.
                 </p>
               )}
             </div>
@@ -1000,161 +885,23 @@ export function CardapioDigitalSettingsPanel({
             </div>
           </div>
 
-          {!setupMode && (
-            <div className="mt-4 border-t border-koma-border pt-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <span className="block text-xs font-semibold text-koma-foreground">
-                    Cardápio no ar
-                  </span>
-                  {publicMenuUrlPending ? (
-                    <span role="status" className="mt-0.5 block text-xs text-koma-muted">
-                      Buscando link publicado…
-                    </span>
-                  ) : publicUrl ? (
-                    <code
-                      className="mt-0.5 block truncate text-xs text-koma-muted"
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                      title={publicUrl}
-                    >
-                      {publicUrl.replace(/^https?:\/\//, '')}
-                    </code>
-                  ) : (
-                    <span className="mt-0.5 block text-xs text-koma-muted">
-                      Link público indisponível
-                    </span>
-                  )}
-                </div>
-
-                {publicUrl && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={publicUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={styles.secondaryAction}
-                    >
-                      <ExternalLink size={14} aria-hidden="true" />
-                      <span>Abrir cardápio publicado</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => void copyPublishedLink()}
-                      className={styles.secondaryAction}
-                    >
-                      {linkCopied ? (
-                        <CheckCircle2 size={14} aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )}
-                      <span>{linkCopied ? 'Link copiado' : 'Copiar link'}</span>
-                    </button>
-                    <button
-                      ref={qrTriggerRef}
-                      type="button"
-                      aria-haspopup="dialog"
-                      aria-expanded={qrOpen}
-                      onClick={openQrDialog}
-                      className={styles.secondaryAction}
-                    >
-                      <QrCode size={14} aria-hidden="true" />
-                      <span>QR Code</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {shareFeedback && (
-                <p
-                  role={shareFeedback.kind === 'error' ? 'alert' : 'status'}
-                  className="mt-2.5 text-xs font-semibold"
-                  style={{
-                    color:
-                      shareFeedback.kind === 'error'
-                        ? 'var(--koma-danger-text)'
-                        : 'var(--koma-success-text)',
-                  }}
-                >
-                  {shareFeedback.text}
-                </p>
-              )}
+          {!setupMode && onOpenSharing && (
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-koma-border pt-3">
+              <span className="text-xs text-koma-muted">
+                Link público, QR Code e convite pronto ficam na aba Divulgação.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSharing}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-koma-foreground underline underline-offset-4 transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+              >
+                <span>Ir para Divulgação (link e QR)</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
             </div>
           )}
         </section>
       </fieldset>
-
-      {!setupMode && publicUrl && (
-        <dialog
-          ref={qrDialogRef}
-          aria-labelledby="published-menu-qr-title"
-          className={styles.qrDialog}
-          onClose={() => {
-            setQrOpen(false);
-            qrTriggerRef.current?.focus({ preventScroll: true });
-          }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3
-                id="published-menu-qr-title"
-                className="text-base font-bold text-koma-foreground"
-                style={{ fontFamily: 'var(--koma-font-display)' }}
-              >
-                QR Code do cardápio publicado
-              </h3>
-              <p className="mt-1 text-xs text-koma-muted">
-                Aponte a câmera ou baixe para balcão, mesa e embalagens.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={closeQrDialog}
-              aria-label="Fechar QR Code"
-              className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-panel text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-            >
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div
-            ref={qrSvgContainerRef}
-            className="mx-auto my-4 grid w-fit place-items-center rounded-2xl border border-koma-border bg-koma-card p-3"
-          >
-            <QRCodeSVG
-              value={publicUrl}
-              size={196}
-              level="M"
-              marginSize={3}
-              bgColor="#ffffff"
-              fgColor="#090a0f"
-              title="QR Code do cardápio publicado"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={downloadQrPng}
-              className={styles.profilePublish}
-              style={{
-                background: 'var(--koma-action-bg)',
-                color: 'var(--koma-action-text)',
-              }}
-            >
-              <Download size={14} aria-hidden="true" />
-              <span>Baixar PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={downloadQrSvg}
-              className={styles.secondaryAction}
-            >
-              <Download size={14} aria-hidden="true" />
-              <span>Baixar SVG</span>
-            </button>
-          </div>
-        </dialog>
-      )}
 
       {actionDialog.dialog}
     </div>

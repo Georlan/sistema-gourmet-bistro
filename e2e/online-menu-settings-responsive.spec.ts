@@ -102,12 +102,13 @@ async function openOnlineMenu(page: Page, theme: 'dark' | 'light') {
 }
 
 for (const activation of ['clique', 'Enter', 'Space'] as const) {
-  test(`atalho Abrir Promoções e vitrine transfere o foco por ${activation}`, async ({ page }) => {
+  test(`atalho Cardápio → Promoções e vitrine transfere o foco por ${activation}`, async ({ page }) => {
     await setup(page, activation === 'clique' ? 'light' : 'dark');
     await page.goto('/?view=caixa');
     await expect(page.locator('.cashier-topbar')).toBeVisible();
     await navigate(page, 'Cardápio online');
-    const shortcut = page.getByRole('button', { name: 'Abrir Promoções e vitrine' });
+    await expect(page.getByRole('heading', { name: 'Promoções, vitrine e benefícios' })).toHaveCount(0);
+    const shortcut = page.getByRole('button', { name: 'Cardápio → Promoções e vitrine' });
     if (activation === 'clique') await shortcut.click();
     else await shortcut.press(activation);
 
@@ -253,12 +254,14 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Baixar QR em PNG' })).toHaveCount(0);
   await navigateHorizontal(page, 'Loja e aparência');
-  const unavailable = page.getByText('Link público indisponível', { exact: true });
-  await expect(unavailable).toBeVisible();
+  const goToSharing = page.getByRole('button', { name: 'Ir para Divulgação (link e QR)' });
+  await expect(goToSharing).toBeVisible();
   await expect(page.getByRole('link', { name: 'Abrir cardápio publicado' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copiar link', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'QR Code', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
-  expect(await unavailable.evaluate(element => {
+  expect(await goToSharing.evaluate(element => {
     const bounds = element.getBoundingClientRect();
     return bounds.left >= 0 && bounds.right <= window.innerWidth && element.scrollWidth <= element.clientWidth;
   })).toBe(true);
