@@ -79,6 +79,7 @@ test('Pix pendente permite contato e ações sem enviar código',async({page})=>
 test('operador libera no Kanban sem simular recebimento e confirma o Pix posteriormente',async({page})=>{
   await open(page,true);
   let released=false;
+  let releaseRequests=0;
   let releasePayload:Record<string,unknown>|undefined;
   let confirmations=0;
   await page.route('**/payments/direct-pix/pending',route=>route.fulfill({json:[{
@@ -86,6 +87,7 @@ test('operador libera no Kanban sem simular recebimento e confirma o Pix posteri
     released_unpaid:released,customer_reported:false
   }]}));
   await page.route('**/payments/direct-pix/unpaid-intent/release-unpaid',route=>{
+    releaseRequests++;
     releasePayload=route.request().postDataJSON();
     released=true;
     return route.fulfill({json:{status:'pending',released_unpaid:true,already_released:false}});
@@ -102,13 +104,14 @@ test('operador libera no Kanban sem simular recebimento e confirma o Pix posteri
   await panel.getByRole('button',{name:/#47 · Cliente teste/}).click();
   await expect(panel).toContainText('O pedido vai para o preparo no Kanban. O Pix continua pendente.');
   await panel.getByRole('button',{name:'Aceitar sem confirmar Pix'}).click();
-  expect(releasePayload).toEqual({acknowledge_payment_pending:true});
+  await expect.poll(()=>releasePayload).toEqual({acknowledge_payment_pending:true});
   expect(confirmations).toBe(0);
   await expect(panel.getByText('Na operação · Pix pendente')).toBeVisible();
   await expect(panel.getByRole('button',{name:'Aceitar sem confirmar Pix'})).toHaveCount(0);
   await panel.getByLabel('Conferi o Pix na conta bancária').check();
   await panel.getByRole('button',{name:'Confirmar Pix recebido'}).click();
-  expect(confirmations).toBe(1);
+  await expect.poll(()=>confirmations).toBe(1);
+  expect(releaseRequests).toBe(1);
 });
 
 test('Caixa vazio reduz consultas Pix e evento financeiro recupera nova pendência imediatamente',async({page})=>{

@@ -14,7 +14,8 @@ from ...online_order_control_models import OnlineOrderOperationalAudit
 from ...websocket_manager import manager
 
 LATE_RECEIPT_ACTION = "online_payment_late_receipt"
-LATE_RECEIPT_MARKER = "[meta:stage=late_receipt]"
+# Tailwind scans repository text; keep this diagnostic value out of CSS candidates.
+LATE_RECEIPT_MARKER = "[" + "meta:stage=late_receipt" + "]"
 
 
 def late_receipt_audit(db: Session, intent: OnlinePaymentIntent):

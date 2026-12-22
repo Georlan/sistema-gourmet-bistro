@@ -294,7 +294,14 @@ jobs:
           DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_payments_test
           MIGRATION_DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_payments_test
           KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
-        run: python -m pytest -q -ra -x backend/tests/test_payment_item_concurrency_postgres.py
+          LATE_RECEIPTS_TEST_POSTGRES_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_payments_test
+        run: |
+          set -euo pipefail
+          python -m pytest -q -ra -x backend/tests/test_payment_item_concurrency_postgres.py backend/tests/test_online_payment_late_receipts.py | tee /tmp/koma-payment-boundaries.log
+          if grep -Eq '[0-9]+ skipped' /tmp/koma-payment-boundaries.log; then
+            echo "PostgreSQL payment boundaries must run without skips."
+            exit 1
+          fi
 
       - name: Verify SaaS tariff approvals and refund reconciliation
         if: steps.pg_domains.outputs.saas_billing == 'true'

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi import HTTPException
@@ -26,8 +27,10 @@ ACTION = "online_payment_late_receipt"
 @pytest.fixture
 def late_env():
     url = os.getenv("LATE_RECEIPTS_TEST_POSTGRES_URL")
-    if url and ("127.0.0.1" not in url or "koma_c_test" not in url):
-        raise RuntimeError("Only disposable local PostgreSQL is allowed")
+    if url:
+        target = urlsplit(url)
+        if target.hostname != "127.0.0.1" or target.path != "/koma_payments_test":
+            raise RuntimeError("Only disposable local PostgreSQL koma_payments_test is allowed")
     engine = create_engine(url or "sqlite:///:memory:")
     if not url:
         Base.metadata.create_all(engine)
@@ -93,7 +96,7 @@ def test_late_approval_is_recorded_once_without_operational_or_cash_effects(late
         db.commit()
     assert (intent.status, order.fechada, order.delivery_status, order.online_payment_status, shift.status) == before
     assert Decimal(str(order.valor_pago)) == Decimal("0")
-    assert db.query(Pagamento).count() == db.query(PrintJob).count() == db.query(IntegrationOutbox).count() == 0
+    assert db.query(Pagamento).filter_by(restaurante_id=rid).count() == db.query(PrintJob).filter_by(restaurante_id=rid).count() == db.query(IntegrationOutbox).filter_by(restaurante_id=rid).count() == 0
     rows = db.query(OnlineOrderOperationalAudit).filter_by(restaurante_id=rid, action=ACTION).all()
     assert len(rows) == 1
     assert rows[0].after_data["amount_cents"] == 1005
@@ -122,7 +125,7 @@ def test_static_pix_cancelled_receipt_can_be_reviewed_after_lost_response(late_e
     assert order.fechada and order.delivery_status == "recusado" and order.online_payment_status == "cancelled"
     with pytest.raises(HTTPException, match="tardio"):
         cancel_pending(intent.id, PendingCancellation(checked_no_receipt=True), db, SimpleNamespace(id=uid))
-    assert db.query(Pagamento).count() == db.query(PrintJob).count() == 0
+    assert db.query(Pagamento).filter_by(restaurante_id=rid).count() == db.query(PrintJob).filter_by(restaurante_id=rid).count() == 0
 
 
 def test_two_snapshots_before_commit_keep_one_durable_audit(late_env):
