@@ -33,6 +33,9 @@ export function AssignGroup({ group, products, categories, save, close }: {
     const searchable = normalizeChoice([label(p), categoryOf(p), p.id].filter(Boolean).join(' '));
     return tokens.every(token => searchable.includes(token));
   });
+  const hiddenDirectCount = tokens.length
+    ? ids.size - matches.filter(product => ids.has(product.id)).length
+    : 0;
   useEffect(() => {
     const el = dialog.current!;
     const opener = document.activeElement as HTMLElement;
@@ -103,6 +106,11 @@ export function AssignGroup({ group, products, categories, save, close }: {
       </div>
       <div aria-live="polite" className="max-h-28 overflow-auto">
         <strong className="text-koma-foreground">Vínculos diretos marcados: {ids.size}</strong>
+        {hiddenDirectCount > 0 && (
+          <p className="text-xs text-koma-secondary">
+            {hiddenDirectCount} {hiddenDirectCount === 1 ? 'vínculo marcado' : 'vínculos marcados'} fora da busca.
+          </p>
+        )}
         {changes.length === 0 && <p className="text-xs text-koma-secondary">Marque ou desmarque um produto para revisar a mudança.</p>}
         {changes.map(p => <p key={p.id}>{ids.has(p.id) ? 'Adicionar' : 'Remover vínculo direto'} · {label(p)}{!ids.has(p.id) && inherited.has(p.id) ? ' (continua recebendo pela categoria ou família)' : ''}</p>)}
       </div>
