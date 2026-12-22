@@ -494,6 +494,13 @@
 @media (min-width: 768px) {
   .cashier-shell:has(.kds-workspace[data-focus="true"]) .group\/sidebar-wrapper { width: 100%; }
 }
+@media (min-width: 1024px) {
+  .kds-workspace__toolbar { width: min(100%, 32rem); }
+  .kds-workspace__tickets > .kds-ticket:only-child {
+    grid-column: 1 / -1;
+    width: min(100%, 38rem);
+  }
+}
 @media (max-width: 359px) {
   .kds-workspace__toolbar { padding: .2rem; gap: .12rem; }
   .kds-workspace__filters { gap: .05rem; }
