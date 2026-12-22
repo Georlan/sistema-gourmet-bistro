@@ -2,7 +2,6 @@ import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
   CreditCard,
   Link2,
@@ -101,6 +100,11 @@ interface IfoodSettingsPayload {
     review: PaymentMappingEntry[];
   };
   internal_methods: InternalMethodOption[];
+}
+
+function pendingUnit(connection: IfoodSettingsPayload['connection'] | undefined) {
+  return connection?.state === 'aguardando_autorizacao' && connection.authorization_status === 'pending'
+    ? connection.merchant_id : null;
 }
 
 function hasTestCatalogQueue(
@@ -235,7 +239,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setData(payload);
       setOnboarding(request);
       setOnboardingCnpj(formatCnpj(request.cnpj));
-      setOnboardingMerchantId(request.merchant_id || '');
+      setOnboardingMerchantId(pendingUnit(payload.connection) || request.merchant_id || '');
       setMerchantId(payload.connection.merchant_id || '');
       setMerchantName(payload.connection.merchant_name || '');
       setEnvironment(payload.connection.environment || 'test');
@@ -309,6 +313,8 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         throw new Error('Atualize o status antes de enviar novamente.');
       }
       setOnboarding(body);
+      setOnboardingCnpj(formatCnpj(body.cnpj));
+      setOnboardingMerchantId(pendingUnit(conn) || body.merchant_id || '');
       setFeedback('Solicitação de conexão registrada.');
     } catch (err) {
       setOnboardingError(err instanceof Error ? err.message : 'Erro ao solicitar conexão com o iFood.');
@@ -338,6 +344,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       }
       const updated = body as IfoodSettingsPayload;
       setData(updated);
+      setOnboardingMerchantId(pendingUnit(updated.connection) || '');
       setFeedback(
         updated.connection.state === 'aguardando_autorizacao'
           ? 'Solicitação registrada no KÔMA. Nenhuma autorização foi enviada ao iFood.'
@@ -363,7 +370,10 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       if (!resp.ok) {
         throw new Error(body?.detail || 'Não foi possível desconectar a loja.');
       }
+      currentLoad.current?.abort();
+      setCatalogLoading(false);
       setData(body as IfoodSettingsPayload);
+      setOnboardingMerchantId('');
       setMerchantId('');
       setMerchantName('');
       setCatalogPending([]);
@@ -534,38 +544,33 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
 
   const status = onboarding?.status;
   const pending = status && status !== 'not_started' && !isIfoodOnboardingTerminal(status);
-  const hasLegacy = Boolean(conn?.merchant_id && conn.state !== 'nao_conectado');
-  const canRequest = status && !hasLegacy && (!pending || status === 'received');
+  const legacyPendingId = pendingUnit(conn);
+  const ambiguous = (conn?.state === 'acao_necessaria' && !conn.merchant_id)
+    || Boolean(legacyPendingId && pending && onboarding?.merchant_id && legacyPendingId !== onboarding.merchant_id);
+  const hasLegacy = Boolean(conn?.merchant_id && conn.state !== 'nao_conectado' && !legacyPendingId);
+  const fromFiscalProfile = status === 'not_started' && Boolean(onboarding?.cnpj);
+  const canRequest = status && !ambiguous && !hasLegacy && (!pending || status === 'received');
   const blocked = stale || loading || saving || onboardingSaving;
-
-  const channelStatus = !data ? 'Consultando situação…'
-    : stale ? 'Situação não confirmada'
+  const channelStatus = stale ? 'Situação não confirmada'
+    : !data ? 'Consultando situação…'
+    : ambiguous ? 'Unidade não confirmada'
     : hasLegacy && conn?.environment === 'test' ? 'Ambiente de teste'
     : hasLegacy && productionReleased ? 'Vínculo autorizado em produção'
     : hasLegacy ? 'Produção NÃO liberada'
-    : pending ? IFOOD_ONBOARDING_STATUS_LABELS[status] : 'Não conectado';
-  const nextStep = hasLegacy
-    ? conn?.state === 'aguardando_autorizacao'
-      ? 'Aprove o acesso no Portal do Parceiro e atualize a situação.'
-      : conn?.state === 'acao_necessaria'
+    : pending ? IFOOD_ONBOARDING_STATUS_LABELS[status]
+    : legacyPendingId ? 'Unidade salva no KÔMA' : 'Não conectado';
+  const nextStep = stale ? 'Atualize a situação para continuar.'
+    : hasLegacy
+      ? conn?.state === 'acao_necessaria' || conn?.state === 'aguardando_autorizacao'
         ? 'Confira as permissões de Eventos e Pedidos no Portal do Parceiro e atualize a situação.'
         : productionReleased
           ? 'Confira o último evento em Sincronização. A autorização por si só não confirma o recebimento.'
           : 'O ambiente de teste não recebe pedidos reais. Confira os vínculos em Produtos.'
-    : status ? IFOOD_ONBOARDING_NEXT_STEPS[status] : '';
-
-  if (!data && stale) {
-    return (
-      <section className="rounded-2xl border border-koma-border bg-koma-panel p-4">
-        <h3 className="font-display font-semibold text-koma-foreground">Integração com iFood</h3>
-        <p role="alert" className="mt-2 text-sm text-koma-muted">Não foi possível consultar a integração.</p>
-        <button type="button" disabled={loading} onClick={() => void loadSettings()}
-          className="mt-3 min-h-11 rounded-xl border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground">
-          Tentar novamente
-        </button>
-      </section>
-    );
-  }
+      : legacyPendingId && !pending
+        ? 'Nenhuma solicitação foi enviada ao portal. Confira o CNPJ e o ID da unidade antes de solicitar a conexão.'
+        : fromFiscalProfile
+          ? 'Confira o CNPJ do perfil fiscal. Se tiver o ID da unidade no iFood, informe abaixo.'
+          : status ? IFOOD_ONBOARDING_NEXT_STEPS[status] : '';
 
   return (
     <div className="space-y-3" aria-busy={loading}>
@@ -576,8 +581,8 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           <p className="text-sm font-medium text-koma-secondary" role="status">{channelStatus}</p>
         </div>
         <button type="button" onClick={() => void loadSettings()} disabled={loading || saving || onboardingSaving}
-          aria-label="Atualizar situação do iFood" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-panel text-sm font-semibold text-koma-foreground sm:px-3">
-          <RefreshCw size={16} aria-hidden="true" /><span className="hidden sm:inline">Atualizar</span>
+          aria-label={!data && stale ? 'Tentar novamente' : 'Atualizar situação do iFood'} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-panel text-sm font-semibold text-koma-foreground sm:px-3">
+          <RefreshCw size={16} aria-hidden="true" /><span className="hidden sm:inline">{!data && stale ? 'Tentar novamente' : 'Atualizar'}</span>
         </button>
       </section>
 
@@ -594,6 +599,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               key={id}
               type="button"
               aria-pressed={section === id}
+              disabled={!data || (ambiguous && id !== 'sync')}
               onClick={() => {
                 setSection(id);
                 setConfirmDisconnect(false);
@@ -627,7 +633,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           className="rounded-xl border p-3 text-sm text-koma-foreground"
           style={{ background: 'var(--koma-danger-bg)', borderColor: 'var(--koma-danger-border)' }}
         >
-          {error}
+          {!data && stale ? 'Não foi possível consultar a integração. Tente atualizar a situação.' : error}
         </p>
       )}
       {feedback && (
@@ -640,17 +646,22 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         </p>
       )}
 
-      {!data && <p className="min-h-44 rounded-2xl border border-koma-border bg-koma-panel p-4 text-sm text-koma-muted">Consultando a unidade e a solicitação…</p>}
-      {data && <fieldset disabled={blocked} className="min-w-0">
+      {!data && !stale && <p className="min-h-44 rounded-2xl border border-koma-border bg-koma-panel p-4 text-sm text-koma-muted">Consultando a unidade e a solicitação…</p>}
+      {data && ambiguous && (
+        <p role="alert" className="rounded-xl border border-koma-border bg-koma-panel p-4 text-sm text-koma-foreground">
+          {legacyPendingId ? 'O ID da solicitação diverge da unidade salva.' : 'Há mais de uma unidade.'} Confira os vínculos com o suporte.
+        </p>
+      )}
+      {data && (!ambiguous || section === 'sync') && <fieldset disabled={blocked} className="min-w-0">
       {section === 'connection' && (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,21rem)] lg:gap-8">
-            <div className="min-w-0 space-y-3">
+            <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
               <h3 className="font-display text-base font-bold text-koma-foreground">
                 {hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
               </h3>
               <p className="max-w-prose text-sm text-koma-secondary">{nextStep}</p>
-              {onboarding?.merchant_id && pending && (
+              {onboarding?.merchant_id && pending && !canRequest && (
                 <p className="text-sm text-koma-muted">Unidade • {onboarding.merchant_id}</p>
               )}
               {onboardingError && <p role="alert" className="text-sm text-koma-danger-text">{onboardingError}</p>}
@@ -658,14 +669,14 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 <form onSubmit={handleRequestOnboarding} className="grid max-w-xl gap-3">
                   <label className="space-y-1 text-sm font-semibold text-koma-foreground">
                     <span>CNPJ da loja</span>
-                    <input type="text" inputMode="numeric" maxLength={18} value={onboardingCnpj}
+                    <input type="text" inputMode="numeric" maxLength={18} value={onboardingCnpj} readOnly={fromFiscalProfile}
                       onChange={e => setOnboardingCnpj(formatCnpj(normalizeCnpjDigits(e.target.value)))}
                       placeholder="00.000.000/0001-00" required
                       className="block min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-base font-normal" />
                   </label>
                   <label className="space-y-1 text-sm font-semibold text-koma-foreground">
-                    <span>ID da unidade no iFood {onboarding?.merchant_id ? '' : '(opcional)'}</span>
-                    <input type="text" value={onboardingMerchantId} required={Boolean(onboarding?.merchant_id)}
+                    <span>ID da unidade no iFood {legacyPendingId || onboarding?.merchant_id ? '' : '(opcional)'}</span>
+                    <input type="text" value={onboardingMerchantId} readOnly={Boolean(legacyPendingId)} required={Boolean(legacyPendingId || onboarding?.merchant_id)}
                       onChange={e => setOnboardingMerchantId(e.target.value)}
                       placeholder="UUID do Portal do Parceiro" autoComplete="off"
                       className="block min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-base font-normal" />
@@ -695,17 +706,8 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </p>
           )}
 
-          {conn?.state === 'acao_necessaria' && (
-            <p
-              className="rounded-xl border p-3 text-sm text-koma-foreground"
-              style={{ background: 'var(--koma-danger-bg)', borderColor: 'var(--koma-danger-border)' }}
-            >
-              Verifique a autorização da loja no Portal do Parceiro antes de retomar.
-            </p>
-          )}
-
           {(!pending || hasLegacy) && <details open={hasLegacy} className="border-t border-koma-border">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-koma-foreground">Configuração manual da unidade</summary>
+          <summary className="list-item min-h-11 cursor-pointer py-3 text-sm font-semibold text-koma-foreground">Configuração manual da unidade</summary>
           <form onSubmit={handleSaveConnection} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="space-y-1 text-xs">
               <span className="font-semibold text-koma-foreground">ID da loja no iFood</span>

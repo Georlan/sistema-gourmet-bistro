@@ -255,6 +255,8 @@ test('loja existente solicita conexão na seção Conexão sem quebrar o manual'
   if (testInfo.project.use.hasTouch) await tab.tap();
   else await page.getByRole('tab', { name: 'Pagamentos' }).press('ArrowRight');
   await expect(page.getByRole('heading', { name: 'iFood', exact: true })).toBeVisible();
+  const logo = page.getByRole('region', { name: 'Resumo operacional iFood' }).locator('img');
+  await expect.poll(() => logo.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
   await expect(page.getByText('Não conectado', { exact: true })).toBeVisible();
   await expect(page.getByText(/Conector ativo/)).toHaveCount(0);
 
@@ -280,4 +282,119 @@ test('loja existente solicita conexão na seção Conexão sem quebrar o manual'
   await nav.getByRole('button', { name: 'Sincronização' }).click();
   await expect(page.getByRole('heading', { name: 'Histórico e estado de sincronização' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+});
+
+test('falha de retomada não oferece cadastro duplicado e vínculo verificado permanece inativo', async ({ page }) => {
+  await page.addInitScript(token => localStorage.setItem('koma_ifood_onboarding_resume_token', token), RESUME_TOKEN);
+  let fail = true;
+  await page.route('**/api/ifood-onboarding/requests/current', route => fail
+    ? route.fulfill({ status: 503, json: { detail: 'Consulta indisponível' } })
+    : route.fulfill({ json: {
+      id: 'qa-inativo', status: 'verified_ready_for_test', merchant_id: MERCHANT_ID,
+      restaurant_name: 'Restaurante QA',
+    } }));
+  await page.goto('/comecar');
+  await expect(page.getByRole('alert')).toContainText('Consulta indisponível');
+  await expect(page.getByLabel('Nome da loja no iFood')).toHaveCount(0);
+  fail = false;
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(page.getByText(/recebimento de pedidos continua desligado/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Salvar ID|Solicitar conexão|Liberar/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('canal e solicitação carregam juntos em paralelo, com falha recuperável e sem ação antecipada', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let pending = true;
+  let failure = true;
+  const requested = new Set<string>();
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const delayed = info.project.use.hasTouch ? 'onboarding' : 'ifood';
+  for (const name of ['ifood', 'onboarding']) {
+    const path = '**/api/integracoes/canais/ifood' + (name === 'onboarding' ? '/onboarding' : '');
+    await page.route(path, async route => {
+      requested.add(name);
+      if (pending && delayed === name) await slow;
+      if (failure && name === delayed) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: name === 'ifood'
+        ? { provider: 'ifood', connection: { state: 'nao_conectado', environment: 'test', authorized_modules: {} },
+            payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [] }
+        : { status: 'not_started', cnpj: '11222333000181' } });
+    });
+  }
+  await page.goto('/?view=caixa&go=config_integracoes');
+  const tab = page.getByRole('tab', { name: /Canais/ });
+  await tab.click();
+  await expect.poll(() => requested.size).toBe(2);
+  await expect(page.getByText('Consultando a unidade e a solicitação…')).toBeVisible();
+  const action = page.getByRole('button', { name: 'Solicitar conexão iFood' });
+  await expect(action).toHaveCount(0);
+  pending = false;
+  release();
+  await expect(page.getByRole('alert')).toContainText('Não foi possível consultar a integração');
+  await expect(action).toHaveCount(0);
+  failure = false;
+  const started = performance.now();
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(action).toBeEnabled();
+  await expect(page.getByLabel('CNPJ da loja')).toHaveValue('11.222.333/0001-81');
+  info.annotations.push({ type: 'Tempo até solicitar depois de tentar novamente', description: Math.round(performance.now() - started) + ' ms' });
+  failure = true;
+  await page.getByRole('button', { name: 'Atualizar situação do iFood' }).click();
+  await expect(page.getByRole('alert')).toContainText('desatualizados');
+  await expect(action).toBeDisabled();
+  await expect(page.getByLabel('CNPJ da loja')).toHaveValue('11.222.333/0001-81');
+});
+
+test('ambiguidade bloqueia ações e intenção única exige a mesma unidade sem antecipar aprovação', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let ambiguous = true;
+  let status = 'not_started';
+  const writes: unknown[] = [];
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: ambiguous ? 'acao_necessaria' : 'aguardando_autorizacao',
+      merchant_id: ambiguous ? null : MERCHANT_ID,
+      authorization_status: ambiguous ? 'not_connected' : 'pending',
+      environment: 'test', authorized_modules: {}, module_limitations: [],
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route => {
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().postDataJSON());
+      status = 'received';
+    }
+    const started = status !== 'not_started';
+    return route.fulfill({ json: { id: started ? 'qa-unidade' : null, status,
+      merchant_id: started ? MERCHANT_ID : null, cnpj: '11222333000181' } });
+  });
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  const panel = page.getByRole('tabpanel');
+  const refresh = panel.getByRole('button', { name: 'Atualizar situação do iFood' });
+  await expect(panel.getByRole('alert')).toContainText('Há mais de uma unidade');
+  await expect(panel.locator('form')).toHaveCount(0);
+  expect(writes).toEqual([]);
+  ambiguous = false;
+  await refresh.click();
+  await expect(panel.getByText(/Nenhuma solicitação foi enviada ao portal/)).toBeVisible();
+  const merchant = panel.getByLabel('ID da unidade no iFood');
+  await expect(merchant).toHaveValue(MERCHANT_ID);
+  await expect(merchant).not.toBeEditable();
+  await expect(panel.getByLabel('CNPJ da loja')).not.toBeEditable();
+  await panel.getByRole('button', { name: 'Solicitar conexão iFood' }).click();
+  await expect(panel.getByText('Solicitação recebida', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Nossa equipe vai solicitar/)).toBeVisible();
+  await expect(panel.getByText('Desconectar loja')).toHaveCount(0);
+  expect(writes).toMatchObject([{ cnpj: '11222333000181', merchant_id: MERCHANT_ID }]);
+  status = 'verifying';
+  await refresh.click();
+  await expect(panel.getByText('Aprovação registrada', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Aguarde a verificação manual/)).toBeVisible();
+  await expect(panel.locator('form')).toHaveCount(0);
 });

@@ -61,6 +61,7 @@ export function IfoodStartPath() {
   const errorRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<IfoodOnboardingPublicForm>(EMPTY_FORM);
   const [request, setRequest] = useState<IfoodOnboardingPublicView | null>(null);
+  const [stale, setStale] = useState(false);
   const [resuming, setResuming] = useState<boolean>(() => Boolean(readIfoodResumeToken()));
   const [merchantDraft, setMerchantDraft] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -78,6 +79,7 @@ export function IfoodStartPath() {
       return;
     }
     setResuming(true);
+    setStale(false);
     setError(null);
     setFeedback(null);
     try {
@@ -104,6 +106,7 @@ export function IfoodStartPath() {
       setMerchantDraft(view.merchant_id || '');
     } catch (failure) {
       if (signal?.aborted) return;
+      setStale(true);
       const msg = failure instanceof Error ? failure.message : '';
       setError(
         !msg || /failed to fetch|networkerror|load failed/i.test(msg)
@@ -323,7 +326,7 @@ export function IfoodStartPath() {
           )}
         </div>
 
-        {canEditIfoodMerchantId(status) && !resuming && Boolean(readIfoodResumeToken()) && (
+        {canEditIfoodMerchantId(status) && !stale && !resuming && Boolean(readIfoodResumeToken()) && (
           <form onSubmit={saveMerchantId} className="space-y-3">
             <label className="block min-w-0 text-sm">
               <span className={labelClassName}>
@@ -355,7 +358,7 @@ export function IfoodStartPath() {
             <button
               type="button"
               onClick={startNewRequest}
-              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#0bd6ad] px-4 py-2 text-xs font-bold text-[#041410] transition hover:bg-[var(--koma-action-hover)]"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-xs font-bold text-[var(--koma-action-text)] transition hover:bg-[var(--koma-action-hover)]"
             >
               Enviar nova solicitação
             </button>
@@ -508,7 +511,7 @@ export function IfoodStartPath() {
       <button
         type="submit"
         disabled={isSubmitting}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0bd6ad] px-5 py-3.5 text-sm font-bold text-[#041410] transition hover:bg-[var(--koma-action-hover)] disabled:opacity-60"
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-5 py-3.5 text-sm font-bold text-[var(--koma-action-text)] transition hover:bg-[var(--koma-action-hover)] disabled:opacity-60"
       >
         {isSubmitting ? 'Enviando solicitação…' : 'Solicitar conexão com o iFood'}
         <ArrowRight size={18} />

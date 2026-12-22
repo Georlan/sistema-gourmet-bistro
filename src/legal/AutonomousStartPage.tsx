@@ -251,7 +251,7 @@ export function AutonomousStartPage() {
   };
 
   return (
-    <div data-koma-theme={theme} className="min-h-dvh bg-koma-page font-sans text-koma-foreground [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)]">
+    <div className="min-h-dvh bg-koma-page font-sans text-koma-foreground [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)]">
       <header className="border-b border-koma-border bg-koma-shell">
         <div className="mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:min-h-16">
           <a href="/" aria-label="Voltar para o KÔMA" className="flex min-h-11 items-center">
@@ -488,7 +488,7 @@ export function AutonomousStartPage() {
                               onClick={() => toggleOrderType(option.id)}
                               className={`rounded-lg border px-3 py-1.5 font-semibold ${
                                 selected
-                                  ? 'border-[var(--koma-focus-ring)] bg-[#0bd6ad]/15 text-koma-foreground'
+                                  ? 'border-[var(--koma-focus-ring)] bg-[var(--koma-accent-soft)] text-koma-foreground'
                                   : 'border-koma-border bg-koma-panel text-koma-secondary'
                               }`}
                             >
@@ -636,7 +636,7 @@ export function AutonomousStartPage() {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0bd6ad] px-5 py-3.5 text-sm font-bold text-[#041410] transition hover:bg-[var(--koma-action-hover)] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-5 py-3.5 text-sm font-bold text-[var(--koma-action-text)] transition hover:bg-[var(--koma-action-hover)] disabled:opacity-60"
           >
             {isSubmitting ? 'Preparando restaurante...' : 'Criar restaurante em preparação'}
             <ArrowRight size={18} />

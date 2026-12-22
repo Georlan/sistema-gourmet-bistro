@@ -102,7 +102,7 @@ export function SuperAdminIfoodOnboardingTab() {
 
   const cancel = () => {
     setPending(null);
-    trigger.current?.focus();
+    requestAnimationFrame(() => trigger.current?.focus());
   };
 
   const submitAction = async (event: React.FormEvent) => {
