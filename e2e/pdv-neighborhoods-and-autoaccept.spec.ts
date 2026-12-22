@@ -372,7 +372,7 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   await expect.poll(() => Boolean(socket)).toBe(true);
 
   const autoAcceptIndicator = page.locator('.orders-auto-accept');
-  await expect(autoAcceptIndicator).toHaveAttribute('data-readonly', 'true');
+  await expect(autoAcceptIndicator.locator('input[type="checkbox"]')).toBeChecked();
   await expect(autoAcceptIndicator).toHaveAttribute('data-auto-accept', 'true');
   await expect(page.locator('.orders-auto-accept__label small')).toHaveText('Ativo');
 
