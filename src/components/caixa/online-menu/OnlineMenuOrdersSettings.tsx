@@ -550,7 +550,7 @@ export function OnlineMenuOrdersSettings({
             className="text-base font-bold text-koma-foreground"
             style={{ fontFamily: 'var(--koma-font-display)' }}
           >
-            {setupMode ? 'Horários do restaurante' : 'Pedidos online'}
+            {setupMode ? 'Horários do cardápio online' : 'Pedidos online'}
           </h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
             O cardápio fica disponível para consulta e aceita pedidos quando o caixa está aberto e sincronizado. O horário cadastrado é apenas informativo.
@@ -811,10 +811,10 @@ export function OnlineMenuOrdersSettings({
                 className="text-sm font-bold text-koma-foreground"
                 style={{ fontFamily: 'var(--koma-font-display)' }}
               >
-                Horário do estabelecimento
+                Horários do cardápio online
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                Agrupe dias com o mesmo horário, como “Terça a domingo”. Para passar da meia-noite, use “18:00 - 01:00”. Dias fechados podem ficar fora da lista.
+                Agenda exibida no cardápio online. Agrupe dias com o mesmo horário, como “Terça a domingo”. Para passar da meia-noite, use “18:00 - 01:00”. Dias fechados podem ficar fora da lista.
               </p>
             </div>
           </div>

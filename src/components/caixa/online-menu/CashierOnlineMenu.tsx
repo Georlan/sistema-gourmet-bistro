@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { usePublicMenuIdentity } from './usePublicMenuSlug';
 import { ArrowRight, ChevronDown, Lock } from 'lucide-react';
 import { CardapioDigitalSettingsPanel } from '../../cardapio/CardapioDigitalSettingsPanel';
@@ -9,7 +9,6 @@ import { OnlineMenuOrdersSettings } from './OnlineMenuOrdersSettings';
 import { OnlineMenuPaymentSettings } from './OnlineMenuPaymentSettings';
 import { OnlineMenuQrLinks } from './OnlineMenuQrLinks';
 import { OnlineOrderCapacitySettings } from './OnlineOrderCapacitySettings';
-import { OnlineOrderCustomerBlocks } from './OnlineOrderCustomerBlocks';
 
 interface Props {
   apiBaseUrl: string;
@@ -45,7 +44,6 @@ const sectionBySubTab = {
   cardapio_digital: 'perfil',
   cardapio_perfil: 'perfil',
   cardapio_pedidos: 'pedidos',
-  cardapio_bloqueios: 'bloqueios',
   cardapio_marca: 'marca',
   cardapio_entrega: 'entrega',
   cardapio_pagamentos: 'pagamentos',
@@ -63,27 +61,18 @@ export default function CashierOnlineMenu({
   const { slug: configuredSlug, pending: publicMenuIdentityPending } = usePublicMenuIdentity(apiBaseUrl, authorization, restaurantId, hasOnlineMenu);
 
   const activeSection = sectionBySubTab[activeSubTab as keyof typeof sectionBySubTab] ?? 'perfil';
-  const activeKey: OnlineMenuSection = activeSection === 'marca'
-    ? 'perfil'
-    : activeSection === 'bloqueios'
-      ? 'pedidos'
-      : activeSection;
-  const blocksDetailsRef = useRef<HTMLDetailsElement | null>(null);
+  const activeKey: OnlineMenuSection = activeSection === 'marca' ? 'perfil' : activeSection;
   const [capacityOpen, setCapacityOpen] = useState(false);
-  const [blocksOpen, setBlocksOpen] = useState(activeSection === 'bloqueios');
   const [visitedSections, setVisitedSections] = useState<OnlineMenuSection[]>([activeKey]);
+  useEffect(() => {
+    if (activeSubTab !== 'cardapio_bloqueios') return;
+    setActiveTab('clientes');
+    setActiveSubTab('bloqueios');
+  }, [activeSubTab, setActiveSubTab, setActiveTab]);
+
   useEffect(() => {
     setVisitedSections(previous => previous.includes(activeKey) ? previous : [...previous, activeKey]);
   }, [activeKey]);
-
-  useEffect(() => {
-    if (activeSection !== 'bloqueios') return;
-    setBlocksOpen(true);
-    const node = blocksDetailsRef.current;
-    if (!node) return;
-    node.open = true;
-    node.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [activeSection]);
 
   if (!hasOnlineMenu) return (
         <div
@@ -160,40 +149,8 @@ export default function CashierOnlineMenu({
             </div>
           )}
         </details>
-
-        <details
-          ref={blocksDetailsRef}
-          open={blocksOpen}
-          onToggle={(event) => setBlocksOpen(event.currentTarget.open)}
-          className="group rounded-2xl border border-koma-border bg-koma-panel"
-        >
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 sm:px-5">
-            <div>
-              <strong
-                className="block text-sm text-koma-foreground"
-                style={{ fontFamily: 'var(--koma-font-display)' }}
-              >
-                Bloqueios de clientes
-              </strong>
-              <span className="mt-1 block text-xs leading-relaxed text-koma-muted">
-                Veja quem está impedido de pedir online, libere quando necessário e acompanhe o histórico.
-              </span>
-            </div>
-            <ChevronDown
-              size={16}
-              className="shrink-0 text-koma-muted transition-transform duration-200 group-open:rotate-180"
-            />
-          </summary>
-          {blocksOpen && (
-            <div className="border-t border-koma-border px-4 py-4 sm:px-5">
-              <OnlineOrderCustomerBlocks apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
-            </div>
-          )}
-        </details>
       </div>
   );
-  // Compatibility map entry preserved for legacy route checks; rendered inline inside `pedidos`.
-  contents.bloqueios = <OnlineOrderCustomerBlocks apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />;
 
   contents.entrega = <OnlineMenuDeliverySettings apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} publicMenuUrl={publicMenuUrl} />;
 

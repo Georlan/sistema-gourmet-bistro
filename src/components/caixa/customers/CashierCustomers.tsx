@@ -49,6 +49,7 @@ import { CustomerResultsWorkspace } from './CustomerResultsWorkspace';
 import { CustomerSatisfactionPanel } from './CustomerSatisfactionPanel';
 import { useCustomerSatisfaction } from './useCustomerSatisfaction';
 import { mapCustomers } from './useCashierCustomers';
+import { OnlineOrderCustomerBlocks } from '../online-menu/OnlineOrderCustomerBlocks';
 
 const formatarTelefoneTabela = (tel?: string) => {
   if (!tel) return '-';
@@ -68,7 +69,7 @@ const ultimaCompraLabel = (dias?: number | null) => {
   return `há ${dias} dias`;
 };
 
-export type CrmWorkspaceTab = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados';
+export type CrmWorkspaceTab = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados' | 'bloqueios';
 
 interface Props {
   apiBaseUrl: string;
@@ -111,8 +112,10 @@ export default function CashierCustomers({
   const beneficiosSection = ['cupons', 'cupom', 'promocoes', 'descontos'].includes(activeSubTab) || (!hasLoyalty && hasCoupons) ? 'cupons' : 'fidelidade';
   const crmTab: CrmWorkspaceTab = ['fidelidade', 'cupons', 'cupom', 'promocoes', 'descontos', 'beneficios'].includes(activeSubTab)
     ? 'beneficios'
-    : ['clientes', 'campanhas', 'resultados'].includes(activeSubTab)
-      ? activeSubTab as CrmWorkspaceTab : 'oportunidades';
+    : ['bloqueios', 'cardapio_bloqueios', 'clientes_bloqueados'].includes(activeSubTab)
+      ? 'bloqueios'
+      : ['clientes', 'campanhas', 'resultados'].includes(activeSubTab)
+        ? activeSubTab as CrmWorkspaceTab : 'oportunidades';
   const handleSelectCrmTab = (nextTab: CrmWorkspaceTab) => {
     setActiveSubTab(nextTab === 'beneficios' ? (hasLoyalty ? 'fidelidade' : 'cupons') : nextTab);
   };
@@ -123,10 +126,12 @@ export default function CashierCustomers({
   const [visitedBenefits, setVisitedBenefits] = useState(false);
   const [visitedFidelity, setVisitedFidelity] = useState(false);
   const [visitedCoupons, setVisitedCoupons] = useState(false);
+  const [visitedBlocks, setVisitedBlocks] = useState(crmTab === 'bloqueios');
   useEffect(() => {
     if (activeTab !== 'clientes') return;
     setVisitedRelationship(true);
     if (crmTab === 'campanhas') setVisitedCampaigns(true);
+    if (crmTab === 'bloqueios') setVisitedBlocks(true);
     if (crmTab === 'beneficios') {
       setVisitedBenefits(true);
       if (beneficiosSection === 'fidelidade') setVisitedFidelity(true);
@@ -715,7 +720,7 @@ export default function CashierCustomers({
     handleSelectCrmTab('campanhas');
   };
 
-  if (activeTab === 'clientes' && !hasCustomerSnapshot) {
+  if (activeTab === 'clientes' && crmTab !== 'bloqueios' && !hasCustomerSnapshot) {
     return (
       <div
         className="rounded-2xl border border-koma-border bg-koma-panel p-8 text-center"
@@ -1656,6 +1661,15 @@ export default function CashierCustomers({
                   onOpenRegisterModal={handleOpenSatisfactionModal}
                 />
               </section>
+            </div>
+          )}
+
+          {/* =====================================================================
+              ABA 6: BLOQUEIOS (Clientes impedidos de pedir online e histórico)
+             ===================================================================== */}
+          {(crmTab === 'bloqueios' || visitedBlocks) && (
+            <div hidden={crmTab !== 'bloqueios'} style={{ display: crmTab === 'bloqueios' ? undefined : 'none' }} className="space-y-4 animate-fade-in">
+              <OnlineOrderCustomerBlocks apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
             </div>
           )}
         </div>

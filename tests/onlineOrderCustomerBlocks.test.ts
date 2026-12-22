@@ -4,12 +4,16 @@ import test from 'node:test';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('Pedidos online expõe gestão e histórico de clientes bloqueados sem ficar escondido', () => {
+test('Relacionamento expõe gestão e histórico de clientes bloqueados fora de Horários e pedidos', () => {
   const onlineMenu = source('../src/components/caixa/online-menu/CashierOnlineMenu.tsx');
-  assert.match(onlineMenu, /OnlineOrderCustomerBlocks/);
-  assert.match(onlineMenu, /cardapio_bloqueios: 'bloqueios'/);
-  assert.match(onlineMenu, /contents\.bloqueios/);
-  assert.match(onlineMenu, /<OnlineOrderCustomerBlocks apiBaseUrl=\{apiBaseUrl\} authHeaders=\{authHeaders\} \/>/);
+  assert.doesNotMatch(onlineMenu, /OnlineOrderCustomerBlocks/);
+  assert.doesNotMatch(onlineMenu, /Bloqueios de clientes/);
+  assert.match(onlineMenu, /activeSubTab !== 'cardapio_bloqueios'/);
+
+  const customers = source('../src/components/caixa/customers/CashierCustomers.tsx');
+  assert.match(customers, /OnlineOrderCustomerBlocks/);
+  assert.match(customers, /crmTab === 'bloqueios'/);
+  assert.match(customers, /<OnlineOrderCustomerBlocks apiBaseUrl=\{apiBaseUrl\} authHeaders=\{authHeaders\} \/>/);
 });
 
 test('gestão de bloqueios usa apenas as rotas autenticadas canônicas', () => {
