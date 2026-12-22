@@ -393,7 +393,9 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
   const newOrder = nav.getByRole('button', { name: /Novo pedido/ });
   await expect(newOrder).toBeDisabled();
-  await expect(newOrder.getByText('Novo pedido', { exact: true })).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(newOrder.getByText('Novo pedido', { exact: true })).toHaveCSS('text-decoration-line', 'none');
+  await expect(newOrder).toHaveAttribute('title', 'Bloqueado por falta de pagamento');
+  await expect(newOrder.locator('svg.lucide-lock')).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Pedidos', exact: true })).toBeEnabled();
   await expect(nav.getByRole('button', { name: 'Salão', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: /Pedido #700.*ver detalhes/ }).first()).toBeEnabled();
