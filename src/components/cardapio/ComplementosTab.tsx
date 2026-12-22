@@ -114,6 +114,7 @@ function StoreComplements({
   const [precoNovoAdicional, setPrecoNovoAdicional] = useState('5');
   const [precoNovoOvo, setPrecoNovoOvo] = useState('2');
   const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -341,7 +342,7 @@ function StoreComplements({
 
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (saveInFlight.current) return;
     const reviewed = confirmed.current;
     confirmed.current = false;
     if (!nome.trim()) {
@@ -372,8 +373,10 @@ function StoreComplements({
       });
       if(similar.length) {setMatches(similar); return;}
     }
+    // The disabled button only takes effect after React renders again.
+    saveInFlight.current = true;
+    setSaving(true);
     try {
-      setSaving(true);
       const payload = {
         grupo_origem_id: grupoOrigemId || null,
         preco_novo_adicional: grupoOrigemId ? Number(precoNovoAdicional) : null,
@@ -445,6 +448,7 @@ function StoreComplements({
         'error',
       );
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   };
@@ -761,8 +765,8 @@ function StoreComplements({
       </section>}
       {isModalOpen && (
         <dialog ref={dialogRef} aria-modal="true" aria-labelledby={dialogTitleId}
-          onCancel={event => { event.preventDefault(); if (!saving) setIsModalOpen(false); }}
-          onClose={() => { if (!dialogRef.current?.open && !saving) setIsModalOpen(false); }}
+          onCancel={event => { event.preventDefault(); if (!saveInFlight.current) setIsModalOpen(false); }}
+          onClose={() => { if (!dialogRef.current?.open && !saveInFlight.current) setIsModalOpen(false); }}
           onKeyDown={event => {
             if (event.key !== 'Tab') return;
             const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex="0"]'))
