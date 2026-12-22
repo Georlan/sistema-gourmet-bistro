@@ -75,7 +75,6 @@ import "./komaMenu.css";
 
 export interface MenuV2ExperienceProps {
   activeBrand: BrandConfig;
-  appearancePreview?: boolean;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   selectedCategory: string;
@@ -111,12 +110,8 @@ export interface MenuV2ExperienceProps {
   onDockNavigate?: (tab: "home" | "orders" | "bag" | "account") => void;
 }
 
-function readInitialThemeMode(appearancePreview = false): MenuThemeMode {
+function readInitialThemeMode(): MenuThemeMode {
   if (typeof window === "undefined") return "dark";
-  if (appearancePreview && typeof document !== "undefined") {
-    const docTheme = document.documentElement.getAttribute("data-koma-theme");
-    if (docTheme === "light" || docTheme === "dark") return docTheme;
-  }
   const params = new URLSearchParams(window.location?.search || "");
   const urlTheme = params.get("tema");
   if (urlTheme === "light" || urlTheme === "dark") return urlTheme;
@@ -133,7 +128,6 @@ function readInitialThemeMode(appearancePreview = false): MenuThemeMode {
 
 export default function MenuV2Experience({
   activeBrand,
-  appearancePreview = false,
   searchQuery,
   setSearchQuery,
   selectedCategory,
@@ -167,7 +161,7 @@ export default function MenuV2Experience({
   activeDockTab = "home",
   onDockNavigate,
 }: MenuV2ExperienceProps) {
-  const [themeMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode(appearancePreview));
+  const [themeMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode());
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -228,7 +222,7 @@ export default function MenuV2Experience({
   }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds]);
 
   useEffect(() => {
-    if (appearancePreview || typeof document === "undefined") return;
+    if (typeof document === "undefined") return;
     const root = document.documentElement;
     const vars = themeTokens.vars;
     root.setAttribute("data-koma-theme", themeMode);
@@ -258,7 +252,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore storage access errors
     }
-  }, [themeMode, themeTokens, appearancePreview]);
+  }, [themeMode, themeTokens]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {
@@ -267,7 +261,6 @@ export default function MenuV2Experience({
   };
 
   const handleShare = useCallback(async () => {
-    if (appearancePreview) return;
     const url = window.location.href;
     if (navigator.share) {
       try {
@@ -289,7 +282,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore clipboard failure
     }
-  }, [activeBrand.name, appearancePreview, onNotify]);
+  }, [activeBrand.name, onNotify]);
 
   const activePromotions = useActivePromotions(activeBrand.promotions);
   const fulfillment = useMemo(() => getFulfillmentAvailability(activeBrand), [activeBrand]);
@@ -385,7 +378,7 @@ export default function MenuV2Experience({
   const isManualScrollRef = useRef(false);
 
   useEffect(() => {
-    if (appearancePreview || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     let rafId = 0;
 
     const updateActiveCategory = () => {
@@ -421,7 +414,7 @@ export default function MenuV2Experience({
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [appearancePreview, groupedCategories]);
+  }, [groupedCategories]);
 
   useEffect(() => {
     const track = catTrackRef.current;
@@ -755,7 +748,7 @@ export default function MenuV2Experience({
             </div>
 
             {(whatsappUrl || instagramUrl) && (
-              <nav className="km-store-socials km-mobile-only-flex" aria-label="Redes sociais do restaurante">
+              <nav className="km-store-socials km-mobile-only-flex" aria-label="Contatos do restaurante">
                 {whatsappUrl && (
                   <a
                     id="btn-whatsapp-mobile"
@@ -764,6 +757,7 @@ export default function MenuV2Experience({
                     rel="noopener noreferrer"
                     className="km-soft-icon-btn"
                     aria-label="Falar no WhatsApp"
+                    title="WhatsApp"
                   >
                     <Phone size={17} aria-hidden="true" />
                   </a>
@@ -775,7 +769,8 @@ export default function MenuV2Experience({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="km-soft-icon-btn"
-                    aria-label="Instagram do restaurante"
+                    aria-label="Abrir Instagram do restaurante"
+                    title="Instagram"
                   >
                     <Instagram size={17} aria-hidden="true" />
                   </a>

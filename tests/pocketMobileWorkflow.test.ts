@@ -262,7 +262,7 @@ test('online menu keeps edit and publish actions in their canonical editor witho
 
   assert.doesNotMatch(onlineShell, /Editar → Publicar → Conferir/);
   assert.doesNotMatch(onlineShell, />\s*1\. Editar|>\s*2\. Publicar|>\s*3\. Conferir/);
-  assert.match(editor, /Ver como cliente/);
+  assert.match(editor, /Abrir cardápio publicado/);
   assert.match(editor, /online-menu-editor__publish/);
   assert.match(editor, /Salvar e publicar/);
   assert.equal((qrLinks.match(/Abrir cardápio/g) ?? []).length, 1);

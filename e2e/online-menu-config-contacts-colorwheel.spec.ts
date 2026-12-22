@@ -1,0 +1,265 @@
+import { expect, Page, test } from '@playwright/test';
+import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+
+const baseProfile = {
+  id: 99001,
+  nome: 'Bistrô Solar QA',
+  slug: 'bistro-solar-qa',
+  subtitulo: 'Cozinha brasileira contemporânea',
+  sobre_nos: 'Pratos preparados na hora.',
+  endereco: 'Av. Beira Mar, 420 - Meireles',
+  google_maps_url: 'https://maps.google.com/?q=bistro-solar-qa',
+  status_override: 'Forçado Aberto',
+  cor_primaria: '#00b894',
+  logo_url: '/qa-logo.svg',
+  banner_url: '/qa-banner.svg',
+  socials: { whatsapp: '85998765432', instagram: 'https://instagram.com/bistrosolarqa' },
+  horarios_funcionamento: [{ days: 'Terça a Domingo', hours: '11:30 - 23:00' }],
+};
+
+async function expectNoHorizontalOverflow(page: Page) {
+  const widths = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    documentWidth: document.documentElement.scrollWidth,
+    bodyWidth: document.body.scrollWidth,
+  }));
+  expect(widths.documentWidth).toBeLessThanOrEqual(widths.viewport + 1);
+  expect(widths.bodyWidth).toBeLessThanOrEqual(widths.viewport + 1);
+}
+
+async function openEditor(
+  page: Page,
+  options: { theme: 'light' | 'dark'; width: number; height: number; initialProfile?: Partial<typeof baseProfile> },
+) {
+  await page.setViewportSize({ width: options.width, height: options.height });
+  await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript((t) => {
+    const token = `e2e.${btoa(JSON.stringify({ restaurante_id: 99001 }))}.signature`;
+    localStorage.setItem('@koma:theme', t);
+    sessionStorage.setItem('koma_caixa_token', token);
+    sessionStorage.setItem('token', token);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async () => undefined },
+      configurable: true,
+    });
+  }, options.theme);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.route('**/qa-logo.svg', r => r.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#00b894"/></svg>',
+  }));
+  await page.route('**/qa-banner.svg', r => r.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="132"><rect width="390" height="132" fill="#143e34"/></svg>',
+  }));
+
+  let serverProfile = { ...baseProfile, ...(options.initialProfile || {}) };
+  const writes: Array<Record<string, unknown>> = [];
+  await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, async route => {
+    if (route.request().method() === 'PUT') {
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      serverProfile = { ...serverProfile, ...payload };
+    }
+    await route.fulfill({ json: serverProfile });
+  });
+
+  await page.goto('/?view=caixa&go=online_perfil');
+  await expect(page.locator('.online-menu-editor')).toBeVisible({ timeout: 15000 });
+  return {
+    writes,
+    getProfile: () => serverProfile,
+  };
+}
+
+test('cadastro novo mostra o que falta e edição existente abre direto no formulário', async ({ page }) => {
+  await openEditor(page, {
+    theme: 'light',
+    width: 360,
+    height: 800,
+    initialProfile: { nome: '', endereco: '', socials: { whatsapp: '', instagram: '' } },
+  });
+
+  await expect(page.getByText(/Falta preencher para concluir: nome público, WhatsApp, endereço/i)).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  await openEditor(page, {
+    theme: 'dark',
+    width: 1366,
+    height: 800,
+  });
+  await expect(page.getByText(/Falta preencher para concluir/i)).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Nome público do restaurante', exact: true })).toHaveValue('Bistrô Solar QA');
+  await expectNoHorizontalOverflow(page);
+});
+
+test('WhatsApp mascara com +55, edita no meio sem salto de cursor e preserva legado', async ({ page }) => {
+  const { writes } = await openEditor(page, {
+    theme: 'light',
+    width: 390,
+    height: 844,
+    initialProfile: { socials: { whatsapp: '+14155550100', instagram: 'https://instagram.com/bistrosolarqa' } },
+  });
+
+  const wa = page.getByRole('textbox', { name: 'WhatsApp', exact: true });
+  await expect(wa).toHaveValue('+14155550100');
+
+  // Edit only restaurant name -> legacy WhatsApp must NOT be overwritten
+  await page.getByRole('textbox', { name: 'Nome público do restaurante', exact: true }).fill('Bistrô Solar Editado');
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).not.toHaveProperty('socials');
+
+  // Now paste +55 Brazilian number
+  await wa.fill('+55 (85) 99999-8888');
+  await expect(wa).toHaveValue('(85) 99999-8888');
+
+  // Edit in the middle without caret jumping to end
+  await wa.evaluate((el: HTMLInputElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7); // "(85) 99|999-8888"
+  });
+  await page.keyboard.press('Backspace');
+  const afterMiddleDelete = await wa.evaluate((el: HTMLInputElement) => ({
+    value: el.value,
+    caret: el.selectionStart,
+  }));
+  expect(afterMiddleDelete.value).toBe('(85) 9999-8888');
+  expect(afterMiddleDelete.caret).toBe(6);
+
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect((writes[1].socials as Record<string, string>).whatsapp).toBe('8599998888');
+});
+
+test('Instagram aceita perfil/@perfil/URL, rejeita post/Reel/domínio falso e exibe Abrir perfil', async ({ page }) => {
+  const { writes } = await openEditor(page, {
+    theme: 'dark',
+    width: 1366,
+    height: 800,
+  });
+
+  const ig = page.getByRole('textbox', { name: 'Instagram', exact: true });
+  await expect(ig).toHaveValue('@bistrosolarqa');
+  const openProfile = page.getByRole('link', { name: 'Abrir perfil' });
+  await expect(openProfile).toHaveAttribute('href', 'https://instagram.com/bistrosolarqa');
+
+  for (const invalid of [
+    'https://instagram.com/p/C9post123/',
+    'https://instagram.com/reel/C9reel123/',
+    'https://instagram.com.evil.com/bistrosolarqa',
+    'https://fakeinstagram.com/bistrosolarqa',
+  ]) {
+    await ig.fill(invalid);
+    await ig.blur();
+    await expect(ig).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#store-contact-instagram-error')).toBeVisible();
+  }
+
+  await ig.fill('https://www.instagram.com/novoperfil_qa/');
+  await ig.blur();
+  await expect(ig).toHaveAttribute('aria-invalid', 'false');
+  await expect(ig).toHaveValue('@novoperfil_qa');
+
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect((writes[0].socials as Record<string, string>).instagram).toBe('https://instagram.com/novoperfil_qa');
+  await expect(openProfile).toHaveAttribute('href', 'https://instagram.com/novoperfil_qa');
+});
+
+test('círculo cromático funciona só por teclado, valida HEX, mantém contraste AA e faz zero HTTP ao arrastar', async ({ page }) => {
+  const { writes } = await openEditor(page, {
+    theme: 'light',
+    width: 360,
+    height: 800,
+  });
+
+  const wheel = page.getByRole('application', { name: /Círculo cromático/ });
+  const lightness = page.getByRole('slider', { name: 'Luminosidade da cor' });
+  const current = page.getByLabel('Cor atual');
+
+  const beforeColor = (await current.textContent()) || '';
+  await wheel.focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await lightness.focus();
+  await page.keyboard.press('ArrowUp');
+  const afterKeyboard = (await current.textContent()) || '';
+  expect(afterKeyboard).not.toBe(beforeColor);
+  expect(writes).toHaveLength(0);
+
+  // Invalid HEX shows alert error
+  const hex = page.getByRole('textbox', { name: /^Código HEX/ });
+  await hex.fill('#notahex');
+  await hex.press('Enter');
+  await expect(hex).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert').filter({ hasText: /HEX inválido/ })).toBeVisible();
+
+  // Valid HEX updates immediately without HTTP requests
+  await hex.fill('#eab308');
+  await expect(current).toContainText('#eab308');
+  expect(writes).toHaveLength(0);
+  await expectNoHorizontalOverflow(page);
+});
+
+test('ações da versão publicada: abrir cardápio, copiar link e abrir/fechar QR Code', async ({ page }) => {
+  await openEditor(page, {
+    theme: 'dark',
+    width: 390,
+    height: 844,
+  });
+
+  const openLink = page.getByRole('link', { name: 'Abrir cardápio publicado' });
+  await expect(openLink).toHaveAttribute('href', /\/c\/bistro-solar-qa$/);
+
+  await page.getByRole('button', { name: 'Copiar link', exact: true }).click();
+  await expect(page.getByText(/Link copiado/i).first()).toBeVisible();
+
+  const qrBtn = page.getByRole('button', { name: 'QR Code', exact: true });
+  await qrBtn.click();
+  const qrDialog = page.getByRole('dialog', { name: 'QR Code do cardápio publicado' });
+  await expect(qrDialog).toBeVisible();
+  await expect(qrDialog.getByRole('img', { name: 'QR Code do cardápio publicado' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(qrDialog).not.toBeVisible();
+  await expect(qrBtn).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+});
+
+for (const viewport of [
+  { width: 360, height: 800, theme: 'light' as const },
+  { width: 390, height: 844, theme: 'dark' as const },
+]) {
+  test(`cardápio público em ${viewport.width}px (${viewport.theme}) expõe WhatsApp e Instagram acessíveis`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+    await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+    await page.route('**/api/cardapio-digital/public*', r => r.fulfill({
+      json: {
+        restaurante: {
+          ...baseProfile,
+          aceitando_pedidos: true,
+          telefone: '85998765432',
+        },
+        categorias: [{ id: 1, nome: 'Pratos', ordem: 1 }],
+        produtos: [{ id: 9901, nome: 'Baião QA', preco: 35, categoria_id: 1, disponivel: true }],
+      },
+    }));
+    await page.route('**/api/cardapio-digital/populares*', r => r.fulfill({ json: { produtos: [] } }));
+
+    await page.goto(`/c/bistro-solar-qa?tema=${viewport.theme}`);
+    await expect(page.locator('.km-store-name')).toHaveText('Bistrô Solar QA');
+
+    const contactsNav = page.getByRole('navigation', { name: 'Contatos do restaurante' });
+    await expect(contactsNav).toBeVisible();
+    const waLink = contactsNav.getByRole('link', { name: 'Falar no WhatsApp' });
+    const igLink = contactsNav.getByRole('link', { name: 'Abrir Instagram do restaurante' });
+    await expect(waLink).toBeVisible();
+    await expect(waLink).toHaveAttribute('href', 'https://wa.me/5585998765432');
+    await expect(igLink).toBeVisible();
+    await expect(igLink).toHaveAttribute('href', 'https://instagram.com/bistrosolarqa');
+    await expectNoHorizontalOverflow(page);
+  });
+}

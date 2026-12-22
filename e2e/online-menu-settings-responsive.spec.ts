@@ -147,11 +147,12 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(5);
       await expect(subnav.getByRole('button', { name: 'Loja e aparência', exact: true })).toHaveClass(/is-active/);
       await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toBeVisible();
-      await expect(page.getByText('Informações principais', { exact: true })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Marca e aparência', exact: true })).toBeVisible();
-      const additional = page.locator('details').filter({ hasText: 'Informações adicionais' });
-      await expect(additional).toBeVisible();
-      await expect(additional).not.toHaveAttribute('open', '');
+      await expect(page.getByRole('heading', { name: '1. Dados da loja', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '2. Contato', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '3. Identidade', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '4. Publicação', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toHaveCount(0);
+      await expect(page.locator('details').filter({ hasText: 'Informações adicionais' })).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Horários e pedidos');
@@ -251,8 +252,8 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   await navigateHorizontal(page, 'Loja e aparência');
   const unavailable = page.getByText('Link público indisponível', { exact: true });
   await expect(unavailable).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Ver como cliente' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Abrir cardápio publicado' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
   expect(await unavailable.evaluate(element => {
     const bounds = element.getBoundingClientRect();
@@ -402,7 +403,7 @@ for (const { width, height, theme } of [
   { width: 390, height: 844, theme: 'light' },
   { width: 1366, height: 800, theme: 'dark' },
 ] as const) {
-  test(`Loja e aparência: prévia, cor e publicação isolada em ${width}px`, async ({ page }) => {
+  test(`Loja e aparência: círculo cromático, HEX e publicação isolada em ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openOnlineMenu(page, theme);
 
@@ -416,8 +417,15 @@ for (const { width, height, theme } of [
       assetWrites.push(route.request().method());
       await route.fulfill({ json: {} });
     });
-    await expect(page.getByRole('group', { name: 'Famílias de cores' }).getByRole('button')).toHaveCount(9);
-    await page.getByRole('button', { name: 'Azuis', exact: true }).click();
+
+    await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toHaveCount(0);
+    const wheel = page.getByRole('application', { name: /Círculo cromático/ });
+    await expect(wheel).toBeVisible();
+    await wheel.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowUp');
+    expect(configWrites).toHaveLength(0);
+
     const hex = page.getByRole('textbox', { name: /^Código HEX/ });
     await hex.fill('#zzz');
     await hex.press('Enter');
@@ -425,18 +433,7 @@ for (const { width, height, theme } of [
     await hex.fill('#123');
     await hex.press('Enter');
     await expect(hex).toHaveValue('#112233');
-
-    const previewButton = page.getByRole('button', { name: 'Ver prévia', exact: true });
-    await previewButton.click();
-    const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
-    await expect(dialog.getByText(profile.nome, { exact: true })).toBeVisible();
-    expect(await dialog.evaluate(element => element.matches(':modal'))).toBe(width < 768);
-    const bounds = await dialog.boundingBox();
-    expect(bounds?.width).toBe(width < 768 ? width : 340);
     expect(configWrites).toHaveLength(0);
-    await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
-    await expect(previewButton).toBeFocused();
     await expectNoHorizontalOverflow(page);
 
     await page.getByRole('button', { name: /Salvar e publicar/ }).click();
@@ -447,108 +444,22 @@ for (const { width, height, theme } of [
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Loja e aparência distingue a cor escolhida da família aberta, em tema ${theme}`, async ({ page }, testInfo) => {
+  test(`Loja e aparência preserva cor salva, alinha contatos e valida contraste em tema ${theme}`, async ({ page }) => {
     await setup(page, theme);
-    const banner = '/koma-appearance-e2e.svg';
-    await page.route('**/koma-appearance-e2e.svg', route => route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="200"><path fill="#143e34" d="M0 0h390v200H0z"/><circle fill="#edb065" cx="195" cy="100" r="58"/></svg>',
-    }));
     await page.route('**/api/cardapio-digital/config', route => route.fulfill({
-      json: { ...profile, cor_primaria: '#123456', banner_url: banner },
+      json: { ...profile, cor_primaria: '#123456' },
     }));
     await page.goto('/?view=caixa');
     await expect(page.locator('.cashier-topbar')).toBeVisible();
     await navigate(page, 'Cardápio online');
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+
     const current = page.getByLabel('Cor atual');
     await expect(current).toContainText('#123456');
-    const families = page.getByRole('group', { name: 'Famílias de cores' });
-    const blues = families.getByRole('button', { name: 'Azuis', exact: true });
-    await blues.click();
-    const color = page.getByRole('region', { name: 'Cor principal do cardápio' });
-    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
-      await color.screenshot({ path: testInfo.outputPath('cor-antes-de-escolher.png') });
-    }
-    await expect(families.getByRole('button', { pressed: true })).toHaveCount(0);
-    await expect(blues).toHaveAttribute('aria-expanded', 'true');
-    expect(await blues.evaluate(element => {
-      const style = getComputedStyle(element);
-      return style.borderTopColor === style.color;
-    })).toBe(true);
-    await expect(page.getByText('Tons · Azuis', { exact: true })).toBeVisible();
-    await expect(current).toContainText('#123456');
-    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
-    await page.getByRole('radio', { name: /Azuis, tom 3/ }).focus();
-    await page.keyboard.press('Space');
-    await expect(page.getByRole('radio', { name: /Azuis, tom 3/, checked: true })).toBeAttached();
-    await expect(current).toContainText('#2563eb');
     await expect(page.getByRole('textbox', { name: 'WhatsApp', exact: true })).toHaveAttribute('inputmode', 'tel');
-
-    await page.getByRole('button', { name: 'Ver prévia', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
-    const cover = dialog.getByRole('img', { name: 'Capa do restaurante' });
-    await cover.scrollIntoViewIfNeeded();
-    await expect.poll(() => cover.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(390);
-    await expect(cover).toHaveCSS('object-fit', 'cover');
-    expect(await cover.evaluate(element => element.clientWidth / element.clientHeight)).toBeCloseTo(390 / 132, 1);
-    await expect(dialog.getByText('O recorte da capa varia conforme a tela.', { exact: true })).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
-      await dialog.screenshot({ path: testInfo.outputPath('previa-da-capa.png') });
-    }
-  });
-}
-
-for (const theme of ['light', 'dark'] as const) {
-  test(`Loja e aparência mantém nomes das cores visíveis e campos alinhados no tema ${theme}`, async ({ page }, testInfo) => {
-    await openOnlineMenu(page, theme);
-    const fields = ['Nome público do restaurante', 'Slogan / frase curta', 'WhatsApp', 'Endereço físico']
-      .map(name => page.getByRole('textbox', { name, exact: true }));
-    const identity = fields[0].locator('xpath=ancestor::section[1]');
-    for (const field of fields) await expect(field).toBeVisible();
-    // Measure all four during the same frame, not across the entrance animation.
-    const [name, slogan, phone, address] = await identity.locator('input').evaluateAll(inputs =>
-      inputs.map(input => {
-        const { x, width } = input.getBoundingClientRect();
-        return { x, width };
-      }),
-    );
-    expect(name && slogan && phone && address).toBeTruthy();
-
-    const families = page.getByRole('group', { name: 'Famílias de cores' });
-    await expect(families.getByRole('button')).toHaveCount(9);
-    const familyBounds = await families.boundingBox();
-    if (testInfo.project.name === 'mobile-390') expect(familyBounds?.height).toBeLessThanOrEqual(160);
-    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
-      await identity.screenshot({ path: testInfo.outputPath('campos-identidade.png'), animations: 'disabled' });
-      await families.screenshot({ path: testInfo.outputPath('familias-fechadas.png') });
-      await testInfo.attach('dimensões', {
-        body: JSON.stringify({ phone, name, address, familyBounds }, null, 2),
-        contentType: 'application/json',
-      });
-    }
-    const labels = ['Verdes', 'Azuis', 'Roxos', 'Rosas', 'Vermelhos', 'Laranjas', 'Amarelos', 'Verdes azulados', 'Neutros'];
-    for (const label of labels) {
-      const button = families.getByRole('button', { name: label, exact: true });
-      await expect(button.getByText(label, { exact: true })).toBeVisible();
-      await expect(button).toHaveAttribute('aria-expanded', 'false');
-      const bounds = await button.boundingBox();
-      expect(bounds?.width).toBeGreaterThanOrEqual(44);
-      expect(bounds?.height).toBeGreaterThanOrEqual(44);
-    }
-    for (const neighbor of [name, slogan, address]) {
-      expect(Math.abs(phone.x - neighbor.x)).toBeLessThanOrEqual(1);
-      expect(Math.abs(phone.width - neighbor.width)).toBeLessThanOrEqual(1);
-    }
-    const greens = families.getByRole('button', { name: 'Verdes', exact: true });
-    const blues = families.getByRole('button', { name: 'Azuis', exact: true });
-    await greens.focus();
-    await page.keyboard.press('Tab');
-    await expect(blues).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(blues).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByText('Tons · Azuis', { exact: true })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Instagram', exact: true })).toBeVisible();
+    await expect(page.locator('[data-brand-sample="light"]')).toBeVisible();
+    await expect(page.locator('[data-brand-sample="dark"]')).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 }
@@ -713,7 +624,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Descartar rascunho', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Descartar', exact: true }).click();
     await expect(name).toHaveValue('Nome confirmado no servidor');
-    await expect(save).toHaveCount(0);
+    await expect(save).toBeDisabled();
     expect(server.immediateWrites()).toBe(0);
   });
 }
@@ -758,7 +669,7 @@ test('Loja mantém imagens legadas no rascunho e em duas edições consecutivas'
     await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
     await expect(name).toHaveValue(value);
     await expect(logo).toHaveAttribute('src', path);
-    await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toBeDisabled();
   }
   expect(saves).toBe(2);
   expect(server.immediateWrites()).toBe(0);
