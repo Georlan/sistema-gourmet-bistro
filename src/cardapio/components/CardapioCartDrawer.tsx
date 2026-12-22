@@ -526,7 +526,10 @@ export default function CardapioCartDrawer({
   // Upselling suggestions usando motor determinístico de recomendações complementares
   const upsellSuggestions = useMemo(() => {
     if (!allProducts || allProducts.length === 0) return [];
-    const cartProductIds = cart.map((item) => item.product.id);
+    const cartProductIds = cart.flatMap(item => [
+      item.product.id, ...(item.promotionParts?.map(part => part.product.id) ?? []),
+    ]);
+    const inCart = new Set(cartProductIds.map(String));
     const manualIds = brandConfig?.cartRecommendationSkuIds;
     const candidates = manualIds?.length
       ? manualIds.map((skuId) => allProducts.find((product) => String(product.id) === skuId))
@@ -535,11 +538,13 @@ export default function CardapioCartDrawer({
           catalog: allProducts,
           cartProductIds,
           limit: 12,
-          excludeCartItems: false,
+          excludeCartItems: true,
         });
     // The cart and artistic showcase must use the same family card and real SKUs.
-    return resolvePairingDisplay(allProducts, candidates, restaurantId, 4)
-      .filter((item) => item.isAvailable !== false);
+    return resolvePairingDisplay(allProducts, candidates, restaurantId, candidates.length)
+      .filter(item => item.isAvailable !== false && !inCart.has(String(item.id))
+        && !(isGroupedProduct(item) && item.variants.some(v => inCart.has(String(v.id)))))
+      .slice(0, 4);
   }, [allProducts, cart, restaurantId, brandConfig?.cartRecommendationSkuIds]);
 
   const emptyCartSuggestions = useMemo(() => {
@@ -1413,18 +1418,18 @@ export default function CardapioCartDrawer({
                             </p>
                           )}
                           {item.quantity > 1 && <p className="mt-1 text-[11px] text-[var(--km-muted)] tabular-nums">{formatPrice(unitPrice)} cada</p>}
-                          <strong className="mt-1.5 block font-display text-sm font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(lineTotal)}</strong>
+                          <strong className="mt-1.5 block text-base font-bold text-[var(--km-ink)] tabular-nums">{formatPrice(lineTotal)}</strong>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-2.5">
-                          <button type="button" onClick={() => onRemoveItem(item.id)} className="grid h-8 w-8 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer" aria-label={`Remover ${item.product.name}`}>
+                          <button type="button" onClick={() => onRemoveItem(item.id)} className="grid h-11 w-11 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer" aria-label={`Remover ${item.product.name}`}>
                             <Trash2 className="h-4 w-4" />
                           </button>
                           <div className="flex items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] p-0.5">
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
                               <Minus className="h-3 w-3" />
                             </button>
                             <span className="min-w-[22px] text-center text-xs font-black text-[var(--km-ink)] tabular-nums">{item.quantity}</span>
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
                               <Plus className="h-3 w-3" />
                             </button>
                           </div>
@@ -1695,7 +1700,7 @@ export default function CardapioCartDrawer({
                                   setIsBairroPickerOpen(true);
                                 }}
                                 aria-label="Limpar bairro"
-                                className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
+                                className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
@@ -1705,7 +1710,7 @@ export default function CardapioCartDrawer({
                               id="btn-select-bairro"
                               onClick={() => setIsBairroPickerOpen((open) => !open)}
                               aria-label={isBairroPickerOpen ? "Fechar lista de bairros" : "Ver bairros atendidos"}
-                              className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
+                              className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
                             >
                               <ChevronDown className={`h-4 w-4 transition-transform ${isBairroPickerOpen ? "rotate-180 text-[var(--km-accent-text)]" : ""}`} />
                             </button>
@@ -1806,14 +1811,14 @@ export default function CardapioCartDrawer({
                   <button
                     type="button"
                     onClick={() => navigateToStep("cart-discounts")}
-                    aria-expanded={activeSection === "cart-discounts"}
+                    aria-expanded={activeSection === "cart-discounts" || (couponsEnabled && activeSection === "cart-items")}
                     aria-controls="cart-discounts-content"
                     className={SECTION_HEADING_BTN}
                   >
                     {getStepHeading("cart-discounts", "Descontos")}
                   </button>
                 </h3>
-                <div id="cart-discounts-content" hidden={activeSection !== "cart-discounts"}>
+                <div id="cart-discounts-content" hidden={activeSection !== "cart-discounts" && !(couponsEnabled && activeSection === "cart-items")}>
 
                 {/* Coupon Box */}
                 {couponsEnabled && (appliedCoupon ? (
@@ -2186,10 +2191,11 @@ export default function CardapioCartDrawer({
 
             {/* Footer Summary & Action */}
             <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-3 sm:px-5 sm:pt-5 md:pb-5">
-              <div className="space-y-1 text-xs">
-                {(deliveryMethod === "delivery" || couponDiscount > 0 || cashbackDiscount > 0) && (
-                  <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
-                )}
+              <details className="space-y-1 text-xs" open>
+                <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--km-ink)]">
+                  Resumo · Total estimado <strong className="float-right tabular-nums">{formatPrice(total)}</strong>
+                </summary>
+                <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
                 {deliveryMethod === "delivery" && (
                   <div className="flex justify-between text-[var(--km-muted)]">
                     <span>Taxa de entrega</span>
@@ -2210,11 +2216,7 @@ export default function CardapioCartDrawer({
                     <span className="tabular-nums">- {formatPrice(cashbackDiscount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-[var(--km-line-subtle)] pt-2 text-sm font-black text-[var(--km-ink)]">
-                  <span>Total estimado</span>
-                  <span className="font-display text-lg font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(total)}</span>
-                </div>
-              </div>
+              </details>
               {cartCatalogDrift.size > 0 && (
                 <div
                   className={`mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold ${ALERT_SURFACE}`}

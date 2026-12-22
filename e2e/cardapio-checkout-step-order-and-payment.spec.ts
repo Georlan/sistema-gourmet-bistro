@@ -367,3 +367,17 @@ test('a consulta atrasada do CEP respeita os campos editados durante a busca', a
   await expect(cart.locator('#delivery-address-numero')).toHaveValue('20');
   await expect(cart.locator('#delivery-address-bairro')).toHaveValue('Centro');
 });
+
+test('sacola mantém o total recolhido e exclui o próprio item da recomendação manual', async ({ page }) => {
+  await setupMenuMocks(page, () => {
+    const menu = makeSyntheticMenu();
+    Object.assign(menu.restaurante, { recomendacoes_sacola_ids: ['9101', '9102'] });
+    menu.produtos.push({ ...menu.produtos[0], id: 9102, nome: 'Batatas' });
+    return menu;
+  });
+  const cart = await addItemAndOpenCart(page);
+  await cart.locator('summary').click();
+  await expect(cart.locator('summary')).toContainText('32,00');
+  await expect(cart.getByText('Batatas', { exact: true })).toBeVisible();
+  await expect(cart.getByText('Smash Duplo QA', { exact: true })).toHaveCount(0);
+});

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import NumberFlow from "@number-flow/react";
 import {
   ArrowUpRight,
   Bike,
@@ -1152,25 +1151,11 @@ export default function MenuV2Experience({
             onClick={onCartToggle}
             aria-label={`Ver sacola com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
           >
-            <span className="km-bag-fab__icon" aria-hidden="true">
-              <MenuBagGlyph className="w-4 h-4" />
-              <span className="km-bag-fab__badge km-tabular">
-                <NumberFlow value={cartCount} />
-              </span>
-            </span>
-            <span className="km-bag-fab__label">Ver sacola</span>
-            <span className="km-bag-fab__dot" aria-hidden="true">·</span>
-            <span className="km-bag-fab__total km-tabular">
-              {typeof window !== "undefined" && typeof document !== "undefined" ? (
-                <NumberFlow
-                  value={cartTotal}
-                  format={{ style: "currency", currency: "BRL" }}
-                  locales="pt-BR"
-                />
-              ) : (
-                formatMenuPrice(cartTotal)
-              )}
-            </span>
+            <span key={cartCount} className="km-bag-count">{cartCount} {cartCount === 1 ? "item" : "itens"}</span>
+            <span aria-hidden="true">•</span>
+            <span className="km-bag-fab__total km-tabular">{formatMenuPrice(cartTotal)}</span>
+            <span aria-hidden="true">•</span>
+            <span>Ver sacola</span>
           </button>
         </div>
       )}
