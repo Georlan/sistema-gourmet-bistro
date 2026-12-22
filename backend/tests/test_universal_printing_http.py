@@ -672,21 +672,45 @@ def test_scheduled_print_failure_preserves_order_and_recovers_original_once(monk
         assert 'REIMPRESSÃO' not in job.payload_text
 
 
-@pytest.mark.parametrize('paid,expected', [(0, 'A COBRAR: R$ 8,27'), (3.11, 'A COBRAR: R$ 5,16'), (8.27, 'PAGO')])
-def test_production_receipt_uses_canonical_balance_in_cents(paid, expected):
+@pytest.mark.parametrize(
+    ("paid", "online_status", "expected", "excluded"),
+    [
+        (0, None, "A COBRAR: R$ 8,27", "NÃO COBRAR"),
+        (3.11, None, "A COBRAR: R$ 5,16", "NÃO COBRAR"),
+        (8.27, None, "NÃO COBRAR", "A COBRAR:"),
+        (3.11, "approved", "SALDO A CONFERIR: R$ 5,16", "NÃO COBRAR"),
+        (8.26, "approved", "SALDO A CONFERIR: R$ 0,01", "NÃO COBRAR"),
+        (8.27, "approved", "NÃO COBRAR", "SALDO A CONFERIR:"),
+    ],
+)
+def test_production_receipt_uses_canonical_balance_in_cents(
+    paid, online_status, expected, excluded,
+):
     with SessionLocal(restaurante_id=TENANT_ID) as db:
         order = db.get(Comanda, COMMAND_ID)
-        order.tipo = 'Delivery'
+        order.tipo = "Delivery"
         order.delivery_taxa = 4.37
         order.valor_desconto_cupom = 1.10
         order.valor_pago = paid
+        if online_status:
+            order.online_payment_status = online_status
+            order.delivery_forma_pagamento = "pix"
         db.commit()
-    response = client.post('/impressao', headers=_headers(), json={
-        'source_type': 'pedido', 'source_id': COMMAND_ID, 'action': 'imprimir',
-        'idempotency_key': 'balance-in-cents',
-    })
+    payload = {
+        "source_type": "pedido",
+        "source_id": COMMAND_ID,
+        "action": "imprimir",
+        "idempotency_key": "balance-in-cents",
+    }
+    response = client.post("/impressao", headers=_headers(), json=payload)
     assert response.status_code == 200, response.text
     [job] = _jobs()
     assert expected in job.payload_text
-    if paid == 8.27:
-        assert 'A COBRAR:' not in job.payload_text
+    assert excluded not in job.payload_text
+    if online_status == "approved":
+        assert "VALOR PAGO:" in job.payload_text
+        assert "A COBRAR:" not in job.payload_text
+    repeated = client.post("/impressao", headers=_headers(), json=payload)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["job_ids"] == response.json()["job_ids"] == [job.id]
+    assert len(_jobs()) == 1
