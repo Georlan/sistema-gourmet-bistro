@@ -31,4 +31,24 @@ O [B7 no Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-ofici
   3. **Verificação Caixa/Kanban:** confirmar chegada como `pendente`, aceite manual, preparo/pronto/despacho, revisão de recebimentos (`payment_needs_review`) e ausência de cobrança duplicada.
   4. **Reversão segura:** parar o worker, remover `KOMA_IFOOD_PILOT_ENABLED`, inativar apenas o `MarketplaceMerchantBinding` da loja piloto (sem apagar inbox/outbox/pedidos) e conciliar eventos em voo no Portal do Parceiro.
 
+## Onboarding em dois caminhos (backend em revisão, 22/12/2026)
+
+Fluxo implementado no backend (frontend ainda não existe; nada publicado nem ativado):
+
+- **Loja nova (pré-tenant):** `POST /api/ifood-onboarding/requests` com contato, nome do restaurante, CNPJ (só dígitos, com dígito verificador) e `merchant_id` opcional. Retorna token de retomada opaco (só o hash SHA-256 é guardado; expira em 14 dias). Retomada por `GET/PATCH /api/ifood-onboarding/requests/current` com header `X-Resume-Token` (PATCH só enquanto pendente, para informar/corrigir o `merchant_id`). Pré-cadastro **não reserva CNPJ nem merchant**: solicitações pendentes iguais coexistem, inclusive unidades da mesma rede.
+- **Restaurante existente:** `GET/POST /api/integracoes/canais/ifood/onboarding` (`configuracoes:administrar`, escopo do tenant; CNPJ pré-preenchido do perfil fiscal quando houver). Com `merchant_id`, registra também a intenção pendente no binding existente — formulário nunca concede autorização.
+- **Operador:** `GET /api/super-admin/ifood-onboarding` e `POST /api/super-admin/ifood-onboarding/{id}/transitions` (`platform:integrations:manage`), evidência obrigatória em toda ação:
+  1. `mark_requested` — solicitação registrada no Portal do Parceiro (Order+Events) → `awaiting_store_approval`. Quem aprova é o dono da loja, no Portal dele.
+  2. `verify` — exige `merchant_id` exato + evidência da autorização no Portal. Merchant já ativo em outro tenant, ou e-mail já existente no caminho novo, viram `conflict` para revisão (sem expor a outra loja; o operador pode repetir informando `target_restaurante_id` explícito). Loja nova é provisionada só em preparação (`defer_trial=True`, termos `not_contracted`, sem plano comercial escolhido na UI e sem cobrança/trial novo; o motor de provisionamento grava o plano interno padrão `pro`). Binding nasce `authorized`, módulos events/order conforme evidência, `active=False`, `auto_accept=False`: pronto para teste, **sem receber pedidos**. Replay de `verify` não provisiona nem duplica binding.
+  3. `release_operational` — só de `verified_ready_for_test`, com evidência do checklist; ativa o binding mantendo `auto_accept=False`.
+  4. `reject` / `conflict` / `revoke` — saídas com evidência; `revoke` inativa o binding e cancela a solicitação.
+- Estados: `received → awaiting_store_approval → verifying → verified_ready_for_test → operational_released`; saídas `rejected`/`expired`/`conflict`/`cancelled`. Expiração preguiçosa derruba pendente vencida ao ser lida.
+
+Dependências e limites:
+
+- [ ] **Merchant/Catalog não homologados:** não há vínculo automático de loja nem cardápio pronto a partir do onboarding; módulos catalog/financial/shipping nunca são marcados como autorizados por este fluxo. A autorização continua manual no Portal do Parceiro e a conferência de catálogo/de-para segue o roteiro do piloto.
+- [ ] **Migração `20261222b7onb1`** (`ifood_onboarding_requests`, RLS tenant próprio ou contexto 0 do operador/pré-tenant, sem DELETE para `koma_app`, função `koma_internal.ifood_active_binding_owner` só com ids): fazer rebase se o PR #1915 (expurgo/watchdog/receptor) trouxer migração nova antes do merge, para manter um único head.
+- [ ] **Ativação do dono da loja nova:** o token de convite do admin gerado pelo provisionamento não é retornado nem guardado no onboarding (segredo fora); a entrega do acesso segue o fluxo existente de convite/recuperação — definir esse passo antes de abrir o caminho público.
+- [ ] **Frontend** dos dois caminhos (formulário público com retomada, tela do tenant e fila do operador) e prova em PostgreSQL com `koma_app` sem `BYPASSRLS` antes de qualquer ativação comercial. Nunca pedir senha do iFood em nenhum passo.
+
 [Runbook do piloto](piloto-ifood-food.md) · [Contratos](contratos-ifood.md).

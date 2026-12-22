@@ -24,10 +24,22 @@ import {
 } from '../domain/expressOnboardingParser';
 import { KOMA_OPERATIONAL_APP_URL, resolveKomaHost } from '../domain/komaHost';
 import { getOperatorSession, saveOperatorSession } from '../utils/authSession';
+import { readIfoodResumeToken } from '../domain/ifoodOnboarding';
+import { IfoodStartPath } from './IfoodStartPath';
 import './legal.css';
 import './planSubscriptionFlow.css';
 
 type StartMode = 'guided' | 'express';
+type StartPath = 'zero' | 'ifood';
+
+function readInitialPath(): StartPath {
+  if (typeof window === 'undefined') return 'zero';
+  const raw = new URLSearchParams(window.location.search).get('caminho')?.toLowerCase();
+  if (raw === 'ifood') return 'ifood';
+  if (raw === 'zero') return 'zero';
+  // Retomada automática: quem já solicitou conexão volta direto ao status.
+  return readIfoodResumeToken() ? 'ifood' : 'zero';
+}
 
 if (typeof window !== 'undefined' && resolveKomaHost().surface === 'landing') {
   const destination = new URL(KOMA_OPERATIONAL_APP_URL);
@@ -86,6 +98,7 @@ function generateIdempotencyKey(): string {
 }
 
 export function AutonomousStartPage() {
+  const [path, setPath] = useState<StartPath>(readInitialPath);
   const [mode, setMode] = useState<StartMode>('guided');
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>(readInitialPlan);
   const [segmentChoice, setSegmentChoice] = useState<string>('pizzaria');
@@ -252,13 +265,52 @@ export function AutonomousStartPage() {
             CADASTRO AUTÔNOMO · SEM BUROCRACIA
           </span>
           <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-white" style={{ fontFamily: 'var(--koma-font-display, "Space Grotesk", sans-serif)' }}>
-            Prepare seu restaurante em menos de 1 minuto.
+            {path === 'ifood'
+              ? 'Conecte sua loja do iFood ao KÔMA.'
+              : 'Prepare seu restaurante em menos de 1 minuto.'}
           </h1>
           <p className="mt-2 text-sm text-[#9aa7a1]">
-            Monte suas categorias, horários e cardápio direto no celular antes de qualquer contratação. Os 7 dias grátis só começam depois que tudo estiver pronto.
+            {path === 'ifood'
+              ? 'Solicite a conexão da loja que já vende no iFood. A aprovação é no Portal do Parceiro e o recebimento não liga sozinho.'
+              : 'Monte suas categorias, horários e cardápio direto no celular antes de qualquer contratação. Os 7 dias grátis só começam depois que tudo estiver pronto.'}
           </p>
         </div>
 
+        <div className="mb-5 grid grid-cols-2 gap-2" role="tablist" aria-label="Caminho de entrada">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={path === 'zero'}
+            onClick={() => { setPath('zero'); setError(null); }}
+            className={`rounded-xl border px-3 py-3 text-left transition ${
+              path === 'zero'
+                ? 'border-[#0bd6ad] bg-[#0bd6ad]/10 text-white'
+                : 'border-white/10 bg-[#0b0f0d] text-[#9aa7a1] hover:border-white/25 hover:text-white'
+            }`}
+          >
+            <span className="block text-sm font-bold">Começando do zero</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed">Ainda não vendo no iFood; quero montar minha loja no KÔMA.</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={path === 'ifood'}
+            onClick={() => { setPath('ifood'); setError(null); }}
+            className={`rounded-xl border px-3 py-3 text-left transition ${
+              path === 'ifood'
+                ? 'border-[#0bd6ad] bg-[#0bd6ad]/10 text-white'
+                : 'border-white/10 bg-[#0b0f0d] text-[#9aa7a1] hover:border-white/25 hover:text-white'
+            }`}
+          >
+            <span className="block text-sm font-bold">Já vendo no iFood</span>
+            <span className="mt-0.5 block text-[11px] leading-relaxed">Quero conectar minha loja do iFood ao KÔMA.</span>
+          </button>
+        </div>
+
+        {path === 'ifood' ? (
+          <IfoodStartPath onStartFromScratch={() => { setPath('zero'); setError(null); }} />
+        ) : (
+        <>
         <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#0b0f0d] p-1.5" role="tablist" aria-label="Modo de criação">
           <button
             type="button"
@@ -608,6 +660,8 @@ export function AutonomousStartPage() {
             <ArrowRight size={18} />
           </button>
         </form>
+        </>
+        )}
       </main>
     </div>
   );

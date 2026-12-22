@@ -15,6 +15,17 @@ import {
   Store,
   Unplug,
 } from 'lucide-react';
+import {
+  buildIfoodOnboardingTenantPayload,
+  formatCnpj,
+  IFOOD_ONBOARDING_NEXT_STEPS,
+  IFOOD_ONBOARDING_STATUS_LABELS,
+  ifoodOnboardingErrorMessage,
+  isValidMerchantId,
+  isValidNumericCnpj,
+  normalizeCnpjDigits,
+  type IfoodOnboardingTenantView,
+} from '../../../domain/ifoodOnboarding';
 
 interface Props {
   apiBaseUrl: string;
@@ -223,6 +234,12 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const [selectedLocalByPath, setSelectedLocalByPath] = useState<Record<string, string>>({});
   const [linkSearch, setLinkSearch] = useState('');
   const merchantInputRef = useRef<HTMLInputElement | null>(null);
+  // Onboarding iFood (loja existente): bloco localizado na seção Conexão.
+  const [onboarding, setOnboarding] = useState<IfoodOnboardingTenantView | null>(null);
+  const [onboardingCnpj, setOnboardingCnpj] = useState('');
+  const [onboardingMerchantId, setOnboardingMerchantId] = useState('');
+  const [onboardingSaving, setOnboardingSaving] = useState(false);
+  const [onboardingError, setOnboardingError] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -275,6 +292,64 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+
+  const loadOnboarding = useCallback(async () => {
+    try {
+      const resp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/onboarding`, {
+        headers: authHeaders,
+      });
+      if (!resp.ok) return; // bloco é complementar; o fluxo manual segue intacto
+      const payload = (await resp.json().catch(() => null)) as IfoodOnboardingTenantView | null;
+      if (!payload || typeof payload.status !== 'string') return;
+      setOnboarding(payload);
+      setOnboardingCnpj((prev) => prev || (payload.cnpj ? formatCnpj(payload.cnpj) : ''));
+      setOnboardingMerchantId((prev) => prev || payload.merchant_id || '');
+    } catch {
+      // Sem onboarding acessível, mantém apenas o vínculo manual existente.
+    }
+  }, [apiBaseUrl, authHeaders]);
+
+  useEffect(() => {
+    void loadOnboarding();
+  }, [loadOnboarding]);
+
+  const handleRequestOnboarding = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (onboardingSaving) return;
+    setOnboardingError(null);
+    if (!isValidNumericCnpj(onboardingCnpj)) {
+      setOnboardingError('CNPJ inválido: confira os 14 dígitos do CNPJ da loja.');
+      return;
+    }
+    const merchant = onboardingMerchantId.trim() || merchantId.trim();
+    if (merchant && !isValidMerchantId(merchant)) {
+      setOnboardingError('ID da unidade inválido: use o formato UUID do Portal do Parceiro ou deixe em branco.');
+      return;
+    }
+    setOnboardingSaving(true);
+    try {
+      const resp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/onboarding`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(buildIfoodOnboardingTenantPayload({
+          cnpj: onboardingCnpj,
+          merchantId: merchant,
+          merchantName,
+        })),
+      });
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        throw new Error(ifoodOnboardingErrorMessage(body, 'Não foi possível solicitar a conexão com o iFood.'));
+      }
+      setOnboarding(body as IfoodOnboardingTenantView);
+      setFeedback('Solicitação de conexão registrada. A aprovação é no Portal do Parceiro; o recebimento não liga sozinho.');
+    } catch (err) {
+      setOnboardingError(err instanceof Error ? err.message : 'Erro ao solicitar conexão com o iFood.');
+    } finally {
+      setOnboardingSaving(false);
+    }
+  };
 
   const handleSaveConnection = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -743,6 +818,74 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             <p className="text-xs leading-relaxed text-koma-muted">
               Credenciais da aplicação ficam protegidas no servidor do KÔMA (nunca exibidas aqui). Registre o ID da loja e confirme a aprovação no Portal do Parceiro.
             </p>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-koma-border bg-koma-card p-3.5" aria-label="Onboarding iFood">
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-koma-foreground">Conectar pelo onboarding iFood</h4>
+              <p className="text-xs leading-relaxed text-koma-muted">
+                Solicite a conexão desta loja já cadastrada. A aprovação é feita pelo dono no Portal
+                do Parceiro do iFood — nunca informe a senha do iFood aqui — e o recebimento de
+                pedidos não liga sozinho.
+              </p>
+            </div>
+            {onboarding && (
+              <div className="rounded-xl border border-koma-border bg-koma-panel p-3">
+                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-koma-muted">
+                  {IFOOD_ONBOARDING_STATUS_LABELS[onboarding.status] || onboarding.status}
+                </span>
+                <p className="mt-1 text-sm text-koma-foreground">
+                  {IFOOD_ONBOARDING_NEXT_STEPS[onboarding.status] || onboarding.next_step || ''}
+                </p>
+              </div>
+            )}
+            {onboardingError && (
+              <p role="alert" className="rounded-xl border p-3 text-sm text-koma-foreground" style={{ background: 'var(--koma-danger-bg)', borderColor: 'var(--koma-danger-border)' }}>
+                {onboardingError}
+              </p>
+            )}
+            <form onSubmit={handleRequestOnboarding} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="space-y-1 text-xs">
+                <span className="font-semibold text-koma-foreground">CNPJ da loja</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={onboardingCnpj}
+                  onChange={(e) => setOnboardingCnpj(formatCnpj(normalizeCnpjDigits(e.target.value)))}
+                  placeholder="00.000.000/0001-00"
+                  required
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground outline-none focus:border-[var(--koma-focus-ring)]"
+                />
+              </label>
+              <label className="space-y-1 text-xs sm:col-span-2">
+                <span className="font-semibold text-koma-foreground">ID da unidade no iFood (opcional)</span>
+                <input
+                  type="text"
+                  value={onboardingMerchantId}
+                  onChange={(e) => setOnboardingMerchantId(e.target.value)}
+                  placeholder={merchantId ? 'Reaproveita o ID atual se ficar em branco' : 'UUID da unidade, se já tiver'}
+                  autoComplete="off"
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 font-mono text-xs text-koma-foreground outline-none focus:border-[var(--koma-focus-ring)]"
+                />
+              </label>
+              <div className="flex flex-wrap gap-2 sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={onboardingSaving || !onboardingCnpj.trim()}
+                  className="inline-flex min-h-11 items-center rounded-xl border px-5 py-2 text-xs font-bold transition hover:opacity-90 disabled:opacity-50"
+                  style={{ background: 'var(--koma-success-bg)', borderColor: 'var(--koma-success-border)', color: 'var(--koma-success-text)' }}
+                >
+                  {onboardingSaving ? 'Solicitando...' : onboarding && onboarding.status !== 'not_started' ? 'Atualizar solicitação iFood' : 'Solicitar conexão iFood'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadOnboarding()}
+                  className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-panel px-4 py-2 text-xs font-semibold text-koma-foreground"
+                >
+                  Atualizar status
+                </button>
+              </div>
+            </form>
           </div>
 
           {conn?.merchant_id && (
