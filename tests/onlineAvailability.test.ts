@@ -125,6 +125,27 @@ test('aberta quando não bloqueada, não pausada e dentro do horário (ou sem gr
   assert.equal(withoutSchedule.status, 'aberta');
 });
 
+test('política autoritativa da API (aceitandoPedidos / cash_open / cash_closed) prevalece sobre grade informativa', () => {
+  const cashOpenOutsideHours = deriveOnlineAvailability({
+    paused: false,
+    aceitandoPedidos: true,
+    origemDisponibilidade: 'cash_open',
+    horariosFuncionamento: [{ days: 'Segunda a Sexta', hours: '18:00 - 23:00' }],
+    now: WED_14_00,
+  });
+  assert.equal(cashOpenOutsideHours.status, 'aberta');
+
+  const cashClosedDuringHours = deriveOnlineAvailability({
+    paused: false,
+    aceitandoPedidos: false,
+    origemDisponibilidade: 'cash_closed',
+    horariosFuncionamento: [{ days: 'Segunda a Sexta', hours: '11:00 - 22:00' }],
+    now: WED_14_00,
+  });
+  assert.equal(cashClosedDuringHours.status, 'fechada_horario');
+  assert.match(cashClosedDuringHours.detail, /abertura do caixa/i);
+});
+
 test('isScheduleOpenNow avalia faixas de dias, virada de meia-noite, formato objeto e JSON string', () => {
   // Dentro do intervalo normal
   assert.equal(

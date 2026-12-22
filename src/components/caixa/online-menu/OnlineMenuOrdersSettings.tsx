@@ -43,6 +43,7 @@ type OrdersConfig = {
   status_override: string;
   horarios_funcionamento: HourRow[];
   origem_disponibilidade: string | null;
+  aceitando_pedidos: boolean | null;
 };
 
 type OperationalControlState = {
@@ -158,6 +159,7 @@ function normalizeConfig(data: Record<string, unknown>): OrdersConfig {
     status_override: String(data.status_override || 'Automático'),
     horarios_funcionamento: normalizeHours(data.horarios_funcionamento),
     origem_disponibilidade: typeof data.origem_disponibilidade === 'string' ? data.origem_disponibilidade : null,
+    aceitando_pedidos: typeof data.aceitando_pedidos === 'boolean' ? data.aceitando_pedidos : null,
   };
 }
 
@@ -200,6 +202,7 @@ export function OnlineMenuOrdersSettings({
     status_override: 'Automático',
     horarios_funcionamento: [],
     origem_disponibilidade: null,
+    aceitando_pedidos: null,
   });
   const [controlData, setControlData] = useState<OperationalControlState | null>(null);
   const [controlLoadState, setControlLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -290,11 +293,28 @@ export function OnlineMenuOrdersSettings({
       invalidateOnlineOrdersControlCache();
       void loadControl(true);
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void loadControl(true);
+    };
     window.addEventListener('koma_online_order_control_updated', onControlUpdated);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('koma_online_order_control_updated', onControlUpdated);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [loadControl, setupMode]);
+
+  useEffect(() => {
+    if (setupMode || !controlData?.paused || !controlData.pause_until) return;
+    const deadline = Date.parse(controlData.pause_until);
+    if (!Number.isFinite(deadline)) return;
+    const delay = Math.max(0, Math.min(2_147_483_647, deadline - Date.now()));
+    const timer = window.setTimeout(() => {
+      invalidateOnlineOrdersControlCache();
+      void loadControl(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [setupMode, controlData?.paused, controlData?.pause_until, loadControl]);
 
   useEffect(() => {
     if (!pauseDialogOpen) return;
@@ -323,6 +343,7 @@ export function OnlineMenuOrdersSettings({
         statusOverride: config.status_override,
         horariosFuncionamento: config.horarios_funcionamento,
         origemDisponibilidade: config.origem_disponibilidade,
+        aceitandoPedidos: config.aceitando_pedidos,
       }),
     [
       subscriptionBlocked,
@@ -332,6 +353,7 @@ export function OnlineMenuOrdersSettings({
       config.status_override,
       config.horarios_funcionamento,
       config.origem_disponibilidade,
+      config.aceitando_pedidos,
     ],
   );
 

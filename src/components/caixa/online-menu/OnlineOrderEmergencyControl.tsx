@@ -48,6 +48,7 @@ type MenuScheduleSnapshot = {
   status_override?: string | null;
   horarios_funcionamento?: unknown;
   origem_disponibilidade?: string | null;
+  aceitando_pedidos?: boolean | null;
 };
 
 export interface OnlineOrderEmergencyControlProps {
@@ -203,6 +204,7 @@ export function OnlineOrderEmergencyControl({
         statusOverride: menuConfig?.status_override,
         horariosFuncionamento: menuConfig?.horarios_funcionamento,
         origemDisponibilidade: menuConfig?.origem_disponibilidade,
+        aceitandoPedidos: typeof menuConfig?.aceitando_pedidos === 'boolean' ? menuConfig.aceitando_pedidos : null,
       }),
     [
       subscriptionBlocked,
@@ -212,6 +214,7 @@ export function OnlineOrderEmergencyControl({
       menuConfig?.status_override,
       menuConfig?.horarios_funcionamento,
       menuConfig?.origem_disponibilidade,
+      menuConfig?.aceitando_pedidos,
     ],
   );
 

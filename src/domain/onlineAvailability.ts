@@ -248,11 +248,15 @@ function isForcedClosedOverride(statusOverride: string | null | undefined): bool
  * 4. aberta
  */
 export function deriveOnlineAvailability(input: OnlineAvailabilityInput): OnlineAvailabilityState {
-  const origem = normalizeText(input.origemDisponibilidade);
+  const origem = String(input.origemDisponibilidade ?? '').trim().toLowerCase();
   const pauseReason = input.pauseReason ? String(input.pauseReason).trim() || null : null;
   const pauseUntil = input.pauseUntil ? String(input.pauseUntil).trim() || null : null;
 
-  if (input.subscriptionBlocked === true || origem === 'subscription_blocked') {
+  if (
+    input.subscriptionBlocked === true
+    || origem === 'subscription_blocked'
+    || origem === 'provisional_preparation'
+  ) {
     return {
       status: 'bloqueada_assinatura',
       label: AVAILABILITY_LABELS.bloqueada_assinatura,
@@ -289,17 +293,23 @@ export function deriveOnlineAvailability(input: OnlineAvailabilityInput): Online
       ? input.scheduleOpen
       : isScheduleOpenNow(input.horariosFuncionamento, input.now);
 
-  const closedBySchedule =
+  const hasAuthoritativeAcceptance = typeof input.aceitandoPedidos === 'boolean';
+  const closedByPolicy =
     origem === 'schedule'
     || origem === 'forced_closed'
+    || origem === 'cash_closed'
     || isForcedClosedOverride(input.statusOverride)
-    || evaluatedSchedule === false;
+    || (hasAuthoritativeAcceptance && input.aceitandoPedidos === false)
+    || (!hasAuthoritativeAcceptance && evaluatedSchedule === false);
 
-  if (closedBySchedule) {
+  if (closedByPolicy) {
     return {
       status: 'fechada_horario',
       label: AVAILABILITY_LABELS.fechada_horario,
-      detail: 'Fora do horário de funcionamento configurado.',
+      detail:
+        origem === 'cash_closed'
+          ? 'Fechada até a abertura do caixa.'
+          : 'Fora do horário de funcionamento configurado.',
       tone: 'neutral',
       tokens: AVAILABILITY_TOKENS_BY_STATUS.fechada_horario,
       acceptingOrders: false,
