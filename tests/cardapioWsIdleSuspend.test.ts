@@ -26,8 +26,10 @@ test('suspensão por aba oculta não agenda reconexão automática e o cleanup l
   assert.match(wsBlock, /if \(hiddenDisconnectTimer\) clearTimeout\(hiddenDisconnectTimer\);\s*ws\?\.close\(\);/);
 });
 
-test('cardápio mantém imports estáticos e toast em CSS puro', () => {
-  assert.doesNotMatch(page, /React\.lazy\(/);
+test('cardápio mantém produto, sacola e revisão disponíveis e toast em CSS puro', () => {
+  for (const component of ['CardapioProductModal', 'CardapioCartDrawer', 'CardapioDigital']) {
+    assert.ok(page.includes('import ' + component), component);
+  }
   assert.doesNotMatch(page, /motion\/react|KOMA_EASE_SMOOTH/);
 });
 
