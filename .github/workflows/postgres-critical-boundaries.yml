@@ -374,7 +374,10 @@ jobs:
           set -o pipefail
           python -m pytest -q -ra -x backend/tests/test_modifier_create_intent.py | tee /tmp/koma-modifier-create-intent-pg.log
           grep -Eq '^[0-9]+ passed' /tmp/koma-modifier-create-intent-pg.log
-          ! grep -Eq '[0-9]+ skipped' /tmp/koma-modifier-create-intent-pg.log
+          if grep -Eq '[0-9]+ skipped' /tmp/koma-modifier-create-intent-pg.log; then
+            echo "Modifier creation boundary tests must run without skips."
+            exit 1
+          fi
           python -m pytest -q -ra -x backend/tests/test_store_appearance_publication.py | tee /tmp/koma-appearance-publication-pg.log
           grep -Eq '^[0-9]+ passed' /tmp/koma-appearance-publication-pg.log
           ! grep -Eq '[0-9]+ skipped' /tmp/koma-appearance-publication-pg.log
