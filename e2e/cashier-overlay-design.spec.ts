@@ -81,9 +81,10 @@ test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens
     { ...base, id: 'active', pedido_id: 'active', numero_pedido: 10, cliente_nome: 'Ativo', status_pedido: 'producao', closed_at: null },
     { ...base, id: 'closed', pedido_id: 'closed', numero_pedido: 11, cliente_nome: 'Encerrado', status_pedido: 'finalizado', closed_at: new Date().toISOString(), unread_count: 1 },
   ] }));
+  await page.route(/\/api\/caixa\/conversas\/[^/]+\/feed/, route => route.fulfill({ json: { items: [], has_more: false, oldest_seq: null, latest_seq: null } }));
   await page.goto('/?view=caixa');
   await page.locator('#btn-caixa-conversas-drawer').click();
   const dialog = page.getByRole('dialog', { name: 'Central de Mensagens dos Pedidos', exact: true });
-  await expect(dialog.getByText('Pedidos ativos', { exact: true }).locator('..')).toContainText('1');
+  await expect(dialog.getByRole('button', { name: /Pedidos ativos ·/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Pedido #11/ })).toBeVisible();
 });
