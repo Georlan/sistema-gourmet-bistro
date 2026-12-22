@@ -745,6 +745,14 @@ def process_claimed_event(
         if db.in_transaction():
             db.rollback()
         try:
+            # Um evento já reservado pode sobreviver à revogação. Não buscar
+            # dados do cliente sem vínculo. A gravação revalida após a rede.
+            if _resolve_active_binding(
+                db, restaurant_id=event.restaurante_id,
+                provider=provider_clean, merchant_id=event.merchant_id,
+            ) is None:
+                raise UnauthorizedMarketplaceMerchantError("Vínculo ausente ou inativo.")
+            db.rollback()
             intake = details_fetcher(provider_clean, event.merchant_id, event.order_id)
         except Exception as exc:
             return _handle_failure(
