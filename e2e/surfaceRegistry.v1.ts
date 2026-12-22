@@ -44,7 +44,7 @@ export const operatorSections = {
   cardapio: ['Produtos', 'Complementos', 'Preparo/impressão'],
   estoque: ['Estoque', 'Compras', 'Inventário', 'Fornecedores'],
   clientes: ['Lista', 'Busca', 'Detalhe'],
-  cardapioOnline: ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Pagamentos', 'Divulgação'],
+  cardapioOnline: ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação'],
   relatorios: ['Visão geral', 'Recebimentos', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe', 'Entregas'],
   equipe: ['Pessoas', 'Funções/permissões', 'Entregadores'],
   configuracoes: ['Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial'],

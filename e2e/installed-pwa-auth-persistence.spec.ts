@@ -111,7 +111,7 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   const closeReopened = await mockOperationalApi(reopened, token);
   await reopened.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   await expect(reopened.getByRole('navigation', { name: 'Telas desta área' })
-    .getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+    .getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(reopened.getByLabel('E-MAIL')).toHaveCount(0);
   await expect.poll(() => reopened.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || 'null')?.user?.restaurante_id)).toBe(7);
 

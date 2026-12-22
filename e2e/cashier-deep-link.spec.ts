@@ -148,7 +148,7 @@ test('pending onboarding allows the normal online_entrega deep link', async ({ p
   await expect(page).not.toHaveURL(/[?&]go=/);
 });
 
-test('canonical support link survives server-rejected session and opens Pagamentos after login', async ({ page }) => {
+test('canonical support link survives server-rejected session and opens Recebimento after login', async ({ page }) => {
   await installLoginAndCashierRoutes(page, { rejectSavedSession: true });
   await page.addInitScript(() => {
     if (sessionStorage.getItem('fixture-dl-initialized')) return;
@@ -166,7 +166,7 @@ test('canonical support link survives server-rejected session and opens Pagament
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
 
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
-  await expect(nav.getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page).not.toHaveURL(/[?&]go=/);
   expect(await page.evaluate(() => sessionStorage.getItem('koma_pending_go'))).toBeNull();
 });
@@ -227,7 +227,7 @@ test('cold external tab preserves its own destination after reload without shari
   await expect(external.getByLabel('E-MAIL')).toBeVisible();
   await external.reload();
   await loginQa(external);
-  await expect(external.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(external.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Entrega', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
@@ -278,7 +278,7 @@ test('expired local session opens login and never selects a restaurant from the 
   const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');
   await loginQa(page);
   expect((await loginRequest).postDataJSON()).not.toHaveProperty('restaurante_id');
-  await expect(page.getByRole('heading', { name: 'Pagamentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || '{}').user?.restaurante_id)).toBe(99001);
 });
 
@@ -304,7 +304,7 @@ test('stable path works without a query, survives login and cannot choose a rest
   const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');
   await loginQa(page);
   expect((await loginRequest).postDataJSON()).not.toHaveProperty('restaurante_id');
-  const payments = page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pagamentos', exact: true });
+  const payments = page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Recebimento', exact: true });
   await expect(payments).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
   await page.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');

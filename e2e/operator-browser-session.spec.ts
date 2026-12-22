@@ -150,7 +150,7 @@ async function enter(page: Page, id: number, remember: boolean) {
 }
 
 async function expectPayments(page: Page, tenantId: number) {
-  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || '{}').user?.restaurante_id)).toBe(tenantId);
 }
 test('nuvem: nova aba retoma conta única, contexto separado pede login, e Sair revoga a lembrança', async ({ page, context, browser }) => {
