@@ -21,6 +21,7 @@ interface Props {
   hasOnlineMenu: boolean;
   hasLoyalty: boolean;
   hasCoupons: boolean;
+  subscriptionBlocked?: boolean;
 }
 
 const readRestaurantIdFromAuthorization = (authorization?: string): number | null => {
@@ -55,7 +56,7 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, subscriptionBlocked = false,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
@@ -128,6 +129,7 @@ export default function CashierOnlineMenu({
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
+          subscriptionBlocked={subscriptionBlocked}
         />
 
         <details
