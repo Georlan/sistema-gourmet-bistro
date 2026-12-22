@@ -29,8 +29,8 @@ test('checkout omite descontos e saldo legado sem capacidades, inclusive enquant
   for (const capabilities of [undefined, { coupons: false, loyalty: false, cashback: false }]) {
     const html = cart(capabilities);
     assert.doesNotMatch(html, /cart-discounts|Código do cupom|Saldo de Cashback|Pix é pago agora/);
-    assert.match(html, /3\. Como quer pagar/);
-    assert.match(html, /4\. Seu contato/);
+    assert.match(html, /4\. Como quer pagar/);
+    assert.match(html, /3\. Seu contato/);
   }
 });
 
@@ -39,29 +39,29 @@ test('checkout distingue cupom de cashback com e sem saldo, mantendo numeração
   assert.match(couponOnly, /cart-discounts/);
   assert.match(couponOnly, /Código do cupom/);
   assert.doesNotMatch(couponOnly, /Saldo de Cashback/);
-  assert.match(couponOnly, /4\. Como quer pagar/);
+  assert.match(couponOnly, /5\. Como quer pagar/);
 
   const couponAndCashbackZero = cart({ coupons: true, loyalty: true, cashback: true }, 0);
   assert.match(couponAndCashbackZero, /cart-discounts/);
   assert.match(couponAndCashbackZero, /Código do cupom/);
   assert.doesNotMatch(couponAndCashbackZero, /Saldo de Cashback/);
-  assert.match(couponAndCashbackZero, /4\. Como quer pagar/);
+  assert.match(couponAndCashbackZero, /5\. Como quer pagar/);
 
   const couponAndCashbackPositive = cart({ coupons: true, loyalty: true, cashback: true }, 20);
   assert.match(couponAndCashbackPositive, /cart-discounts/);
   assert.match(couponAndCashbackPositive, /Código do cupom/);
   assert.match(couponAndCashbackPositive, /Saldo de Cashback/);
-  assert.match(couponAndCashbackPositive, /4\. Como quer pagar/);
+  assert.match(couponAndCashbackPositive, /5\. Como quer pagar/);
 
   const cashbackOnlyWithBalance = cart({ coupons: false, loyalty: true, cashback: true }, 20);
   assert.match(cashbackOnlyWithBalance, /cart-discounts/);
   assert.doesNotMatch(cashbackOnlyWithBalance, /Código do cupom/);
   assert.match(cashbackOnlyWithBalance, /Saldo de Cashback/);
-  assert.match(cashbackOnlyWithBalance, /4\. Como quer pagar/);
+  assert.match(cashbackOnlyWithBalance, /5\. Como quer pagar/);
 
   const cashbackOnlyZeroBalance = cart({ coupons: false, loyalty: true, cashback: true }, 0);
   assert.doesNotMatch(cashbackOnlyZeroBalance, /cart-discounts|Código do cupom|Saldo de Cashback/);
-  assert.match(cashbackOnlyZeroBalance, /3\. Como quer pagar/);
+  assert.match(cashbackOnlyZeroBalance, /4\. Como quer pagar/);
 });
 
 test('painel de benefícios mostra apenas a modalidade habilitada sem esconder fidelidade quando não há cupom', () => {
