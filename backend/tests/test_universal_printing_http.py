@@ -632,3 +632,61 @@ def test_concurrent_recovery_clicks_share_the_same_original_job(monkeypatch):
     assert first.json()["job_ids"] == second.json()["job_ids"] == [original.id]
     assert original.status == "pending"
     assert _active_print_failure() is False
+
+
+@pytest.mark.parametrize('partial_job', [False, True])
+def test_scheduled_print_failure_preserves_order_and_recovers_original_once(monkeypatch, partial_job):
+    from app.scheduled_models import ScheduledOrder
+    from app.services.scheduled_orders import schedule_order_in_session
+
+    target = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    monkeypatch.setattr('app.services.scheduled_orders.validate_schedule_request', lambda *a, **kw: target)
+    real_print = PrintingApplicationService.request_print
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        order.delivery_status = 'pendente'
+        order.lancamentos[0].status = 'pendente'
+        db.commit()
+
+    def unavailable(db, intent):
+        if partial_job:
+            assert real_print(db, intent)
+        raise UniversalPrintingError('QA: agendado sem impressão', status_code=500)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(PrintingApplicationService, 'request_print', staticmethod(unavailable))
+        with SessionLocal(restaurante_id=TENANT_ID) as db:
+            schedule_order_in_session(db, restaurante_id=TENANT_ID, comanda_id=COMMAND_ID, scheduled_for=target)
+            db.commit()
+            assert db.query(Comanda).filter_by(restaurante_id=TENANT_ID).count() == 1
+            assert db.query(ScheduledOrder).filter_by(restaurante_id=TENANT_ID).count() == 1
+            assert db.get(Comanda, COMMAND_ID).delivery_status == 'pendente'
+    assert _jobs() == []
+    for _ in range(2):
+        recovered = client.post(f'/comandas/{COMMAND_ID}/imprimir-recibo',
+            params={'recuperar_primeira_via': True}, headers=_headers())
+        assert recovered.status_code == 200, recovered.text
+        [job] = _jobs()
+        assert recovered.json()['job_ids'] == [job.id]
+        assert 'PEDIDO AGENDADO' in job.payload_text
+        assert 'REIMPRESSÃO' not in job.payload_text
+
+
+@pytest.mark.parametrize('paid,expected', [(0, 'A COBRAR: R$ 8,27'), (3.11, 'A COBRAR: R$ 5,16'), (8.27, 'PAGO')])
+def test_production_receipt_uses_canonical_balance_in_cents(paid, expected):
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        order.tipo = 'Delivery'
+        order.delivery_taxa = 4.37
+        order.valor_desconto_cupom = 1.10
+        order.valor_pago = paid
+        db.commit()
+    response = client.post('/impressao', headers=_headers(), json={
+        'source_type': 'pedido', 'source_id': COMMAND_ID, 'action': 'imprimir',
+        'idempotency_key': 'balance-in-cents',
+    })
+    assert response.status_code == 200, response.text
+    [job] = _jobs()
+    assert expected in job.payload_text
+    if paid == 8.27:
+        assert 'A COBRAR:' not in job.payload_text

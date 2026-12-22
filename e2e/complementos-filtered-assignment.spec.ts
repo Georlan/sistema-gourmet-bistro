@@ -110,3 +110,52 @@ test('vincular indica marcas fora da busca e preserva a seleção entre filtros 
   await expect(modal.getByRole('button', { name: 'Confirmar (0)' })).toBeDisabled();
   expect(writes).toHaveLength(1);
 });
+
+
+for (const theme of ['light', 'dark']) {
+  test(`edição concorrente preserva a configuração salva e o rascunho em ${theme}`, async ({ page }) => {
+    await page.addInitScript(theme => localStorage.setItem('@koma:theme', theme), theme);
+    const section = await setup(page);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+    let saved = { ...sauces };
+    await page.route('**/cardapio/modificadores/grupos', route => route.fulfill({ json: [saved, extras] }));
+    const writes: any[] = [];
+    await page.route('**/cardapio/modificadores/grupos/sauces', route => {
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      expect(payload.configuracao_original.nome).toBe(writes.length === 1 ? sauces.nome : 'Molhos revistos');
+      expect(payload.configuracao_original.max_selecoes).toBe(writes.length === 1 ? 2 : 1);
+      if (writes.length === 1) return route.fulfill({ status: 409, json: {
+        detail: 'O grupo mudou em outro acesso. Feche e reabra o cadastro antes de salvar.',
+      } });
+      saved = { ...saved, ...payload };
+      return route.fulfill({ json: saved });
+    });
+    const row = (name: string) => section.getByRole('listitem').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    const opener = row(sauces.nome).getByRole('button', { name: 'Editar', exact: true });
+    await opener.click();
+    const editor = page.getByRole('dialog', { name: 'Editar Grupo de Complementos' });
+    const name = editor.getByPlaceholder('Ex: Queijos e Cremosos, Molhos, Ponto da Carne');
+    await expect(name).toBeFocused();
+    await name.fill('Rascunho local');
+    saved = { ...sauces, nome: 'Molhos revistos', max_selecoes: 1 };
+    await editor.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
+    await expect(page.getByText('O grupo mudou em outro acesso. Feche e reabra o cadastro antes de salvar.', { exact: true })).toBeVisible();
+    await expect(name).toHaveValue('Rascunho local');
+    expect(saved.nome).toBe('Molhos revistos');
+    expect(saved.max_selecoes).toBe(1);
+    expect(await editor.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await name.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await page.reload();
+    await row(saved.nome).getByRole('button', { name: 'Editar', exact: true }).click();
+    await expect(name).toHaveValue(saved.nome);
+    await name.fill('Molhos conferidos');
+    await editor.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(row('Molhos conferidos')).toBeVisible();
+    expect(writes).toHaveLength(2);
+    expect(saved.max_selecoes).toBe(1);
+  });
+}
