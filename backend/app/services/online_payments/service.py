@@ -547,16 +547,39 @@ class OnlinePaymentService:
                 # sobrescrever o estado posterior da comanda (ex: pedido já estornado).
                 return locked_intent, False
         if locked_intent.status in UNPAID_TERMINAL_STATUSES:
-            if mapped == "approved":
-                raise OnlinePaymentValidationError(
-                    "Pagamento aprovado após encerramento definitivo da cobrança."
-                )
-            return locked_intent, False
+            if mapped != "approved":
+                return locked_intent, False
 
         comanda = db.query(Comanda).filter(
             Comanda.restaurante_id == account.restaurante_id,
             Comanda.id == locked_intent.comanda_id,
         ).populate_existing().with_for_update().one()
+        if mapped == "approved":
+            shift = db.query(CaixaTurno).filter(
+                CaixaTurno.restaurante_id == account.restaurante_id,
+                CaixaTurno.id == locked_intent.turno_id,
+            ).with_for_update().first()
+            if shift is None:
+                raise OnlinePaymentOriginalShiftError(
+                    "Pagamento aprovado sem o turno de caixa original para conciliação."
+                )
+            # A local QR deadline does not prove bank expiry or when money moved.
+            # Preserve tracking/recovery of an otherwise active, valid payment.
+            if locked_intent.status in UNPAID_TERMINAL_STATUSES or comanda.fechada or shift.status != "aberto":
+                from .late_receipts import record_late_receipt
+
+                record_late_receipt(
+                    db, intent=locked_intent,
+                    reason="closed_shift" if shift.status != "aberto" else (
+                        "closed_order" if comanda.fechada else "expired_or_cancelled_charge"
+                    ),
+                )
+                return locked_intent, False
+        # Once bank evidence has been captured, a stale pending/cancelled snapshot
+        # cannot erase the reconciliation exception or reactivate the order.
+        from .late_receipts import LATE_RECEIPT_MARKER
+        if LATE_RECEIPT_MARKER in (locked_intent.last_error or ""):
+            return locked_intent, False
         was_released_unpaid = comanda.online_payment_status == "pending_released"
         locked_intent.status = mapped
         locked_intent.last_error = None
@@ -586,19 +609,6 @@ class OnlinePaymentService:
 
         approval_effects_applied = pagamento is None
         if pagamento is None:
-            shift = db.query(CaixaTurno).filter(
-                CaixaTurno.restaurante_id == account.restaurante_id,
-                CaixaTurno.id == locked_intent.turno_id,
-            ).with_for_update().first()
-            if shift is None:
-                raise OnlinePaymentOriginalShiftError(
-                    "Pagamento aprovado sem o turno de caixa original para conciliação."
-                )
-            if shift.status != "aberto":
-                raise OnlinePaymentOriginalShiftError(
-                    "Pagamento aprovado para Pix vinculado a turno já encerrado."
-                )
-
             pagamento = Pagamento(
                 id=str(uuid.uuid4()),
                 restaurante_id=account.restaurante_id,

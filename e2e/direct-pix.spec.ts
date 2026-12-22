@@ -10,6 +10,21 @@ async function open(page:Page,pending=false) {
   await page.goto('/?view=caixa');
   await expect(page.locator('.orders-board')).toBeVisible();
 }
+test('recebimento tardio dirige à revisão financeira sem prometer retomada no Kanban',async({page})=>{
+  await open(page,true);
+  await page.getByRole('button',{name:/Conferir Pix/}).click();
+  const panel=page.getByRole('dialog',{name:/Pix manual/});
+  await panel.getByRole('button',{name:/#47 · Cliente teste/}).click();
+  await page.route('**/payments/direct-pix/intent-test/confirm',route=>route.fulfill({json:{
+    status:'approved',late_receipt:true,requires_manual_review:true,
+  }}));
+  await page.route('**/payments/direct-pix/pending',route=>route.fulfill({json:[]}));
+  await panel.getByRole('checkbox',{name:'Conferi o Pix na conta bancária'}).check();
+  await panel.getByRole('button',{name:'Confirmar Pix recebido'}).click();
+  await expect(panel.getByRole('status')).toContainText('Recebimento tardio registrado');
+  await expect(panel.getByRole('status')).toContainText('Pedido e fechamento foram preservados');
+  await expect(panel.getByRole('status')).not.toContainText('segue no Kanban');
+});
 test('Pix recebido exige conferência bancária e nunca código de pedido',async({page})=>{
   await open(page,true);
   await page.getByRole('button',{name:/Conferir Pix/}).click();

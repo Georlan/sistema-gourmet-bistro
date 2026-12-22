@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ...models import (
@@ -25,6 +25,7 @@ from ...online_order_control_models import OnlineOrderOperationalAudit
 from ...timezone_utils import to_operational_local_time, to_utc
 from ...websocket_manager import manager
 from ..order_chat_service import queue_order_tracking_refresh
+from .late_receipts import LATE_RECEIPT_MARKER
 
 logger = logging.getLogger("koma.online_payments.pending_review")
 
@@ -81,6 +82,11 @@ _SAFE_TOKEN_RE = re.compile(r"[A-Za-z0-9._:-]{1,80}\Z")
 
 def _money(value: object) -> Decimal:
     return Decimal(str(value or "0")).quantize(MONEY)
+
+
+def _needs_review():
+    return or_(OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES),
+               func.coalesce(OnlinePaymentIntent.last_error, "").contains(LATE_RECEIPT_MARKER))
 
 
 def _iso_utc(value: datetime.datetime | None) -> str | None:
@@ -401,6 +407,13 @@ def _build_reason_copy(
     provider_code = parsed["provider_code"]
     provider_param = parsed["provider_parameter"]
 
+    if evidence_code == "late_receipt_confirmed":
+        return (
+            "Recebimento tardio confirmado · revisão necessária",
+            "O recebimento foi registrado uma única vez. Pedido, impressão e fechamento de caixa foram preservados.",
+            f"Confira o recebimento no {provider_label} e regularize a conciliação ou devolução bancária. Não refaça o pedido nem confirme outro pagamento para compensar.",
+        )
+
     if situation == "approved":
         return (
             "Pagamento confirmado",
@@ -488,10 +501,17 @@ def classify_intent(
     can_direct_pix_cancel = False
     requires_manual_escalation = False
 
-    if intent.status == "approved":
+    late_receipt = parsed["stage"] == "late_receipt"
+    if late_receipt:
+        situation = "uncertain"
+        requires_manual_escalation = True
+        evidence_code = "late_receipt_confirmed"
+        evidence_summary = "Recebimento bancário confirmado após encerramento da janela operacional; liquidação ou devolução ainda exige revisão."
+    elif intent.status == "approved":
         situation = "approved"
     elif intent.status in CLOSED_TERMINAL_STATUSES:
         situation = "closed_after_review"
+        can_direct_pix_confirm = intent.provider == "direct_pix" and intent.status in {"cancelled", "expired", "rejected"}
     elif intent.provider == "direct_pix":
         if intent.status == "error":
             situation = "uncertain"
@@ -583,7 +603,7 @@ def classify_intent(
         allowed_actions.append("escalate_manual_review")
 
     recommended_action = allowed_actions[0] if allowed_actions else "none"
-    blocks_disconnect = intent.status in UNRESOLVED_STATUSES
+    blocks_disconnect = late_receipt or intent.status in UNRESOLVED_STATUSES
     order_number = comanda.numero_pedido if comanda is not None else None
 
     return {
@@ -756,7 +776,7 @@ def shift_financial_pending_metrics(
         db.query(OnlinePaymentIntent.turno_id, OnlinePaymentIntent.amount)
         .filter(
             OnlinePaymentIntent.restaurante_id == restaurant_id,
-            OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES),
+            _needs_review(),
         )
         .all()
     )
@@ -807,7 +827,7 @@ def build_pending_review_payload(
         db.query(OnlinePaymentIntent)
         .filter(
             OnlinePaymentIntent.restaurante_id == restaurant_id,
-            OnlinePaymentIntent.status.in_(UNRESOLVED_STATUSES),
+            _needs_review(),
         )
         .order_by(OnlinePaymentIntent.created_at.desc(), OnlinePaymentIntent.id.asc())
         .limit(200)
@@ -820,7 +840,7 @@ def build_pending_review_payload(
             db.query(OnlinePaymentIntent)
             .filter(
                 OnlinePaymentIntent.restaurante_id == restaurant_id,
-                OnlinePaymentIntent.status.notin_(UNRESOLVED_STATUSES),
+                ~_needs_review(),
             )
             .order_by(OnlinePaymentIntent.updated_at.desc(), OnlinePaymentIntent.id.asc())
             .limit(30)

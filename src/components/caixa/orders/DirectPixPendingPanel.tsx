@@ -112,7 +112,9 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
       if(action==='release-unpaid'){
         setSelected(current=>current?{...current,released_unpaid:true}:null);
       } else {
-        if(action==='confirm') setResolvedMessage('Pix confirmado. O pedido segue no Kanban até ser fechado.');
+        if(action==='confirm') setResolvedMessage(payload.late_receipt
+          ? 'Recebimento tardio registrado. Revise a conciliação ou devolução em Integrações. Pedido e fechamento foram preservados.'
+          : 'Pix confirmado. O pedido segue no Kanban até ser fechado.');
         setSelected(null);setChecked(false);setNotReceived(false);
       }
       refreshPendingRef.current?.();onRefreshOrders();

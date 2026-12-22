@@ -425,16 +425,17 @@ def test_approved_pix_is_never_reassigned_from_closed_shift(db, monkeypatch):
         .one()
     )
 
-    with pytest.raises(
-        OnlinePaymentConfigurationError,
-        match="turno já encerrado",
-    ):
-        OnlinePaymentService.reconcile_provider_payment(
+    for _ in range(2):
+        _, applied = OnlinePaymentService.reconcile_provider_payment(
             db,
             account=account,
             external_payment_id=intent.external_payment_id,
         )
-    db.rollback()
+        assert applied is False
+    from app.online_order_control_models import OnlineOrderOperationalAudit
+    late = db.query(OnlineOrderOperationalAudit).filter_by(
+        restaurante_id=RID, action="online_payment_late_receipt").all()
+    assert len(late) == 1 and late[0].after_data["amount_cents"] == 2500
 
     persisted_intent = (
         db.query(OnlinePaymentIntent)
