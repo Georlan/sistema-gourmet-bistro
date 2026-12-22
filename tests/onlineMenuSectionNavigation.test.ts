@@ -19,11 +19,12 @@ test('Cardápio online espelha as 5 funções canônicas na navegação responsi
   assert.ok(recebimentoChild?.searchAliases?.includes('recebimento'));
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
-    ['online_marca', 'online_bloqueios'],
+    ['online_marca'],
   );
   assert.deepEqual(getCashierNavigationTarget('online_perfil'), { tab: 'cardapio_digital', subTab: 'cardapio_perfil' });
   assert.deepEqual(getCashierNavigationTarget('online_marca'), { tab: 'cardapio_digital', subTab: 'cardapio_marca' });
-  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'cardapio_digital', subTab: 'cardapio_bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('clientes_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
   assert.deepEqual(getCashierNavigationTarget('online_entrega'), { tab: 'cardapio_digital', subTab: 'cardapio_entrega' });
   assert.deepEqual(getCashierNavigationTarget('online_pagamentos'), { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' });
   assert.deepEqual(getCashierNavigationTarget('online_divulgacao'), { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' });
@@ -96,21 +97,29 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
   assert.match(orders, /status_override/);
   assert.match(orders, /horarios_funcionamento/);
   assert.match(orders, /ONBOARDING_SETUP_MODE_KEY/);
-  assert.match(orders, /Horário do estabelecimento/);
+  assert.match(orders, /Horários do cardápio online/);
   assert.match(orders, /aceita pedidos quando o caixa está aberto e sincronizado/);
   assert.doesNotMatch(orders, /formas_pagamento_aceitas/);
   assert.doesNotMatch(orders, /tabela_taxas_bairros/);
   assert.doesNotMatch(orders, /\/caixa\/configuracoes/);
 });
 
-test('Entrega & áreas persists through ConfiguracaoRestaurante instead of profile config', () => {
+test('Entrega e retirada persists through ConfiguracaoRestaurante without summary repetition', () => {
   const delivery = source('../src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx');
   assert.match(delivery, /\/caixa\/configuracoes/);
+  assert.match(delivery, /Entrega e retirada/);
   assert.match(delivery, /delivery_ativo/);
   assert.match(delivery, /pedido_minimo/);
+  assert.match(delivery, /pedido_minimo_retirada/);
   assert.match(delivery, /frete_gratis_valor/);
   assert.match(delivery, /tabela_taxas_bairros/);
+  assert.match(delivery, /Pedido mínimo para entrega \(R\$\)/);
+  assert.match(delivery, /Pedido mínimo para retirada/);
+  assert.match(delivery, /Frete grátis a partir de \(R\$\)/);
+  assert.doesNotMatch(delivery, /Resumo das regras de entrega/);
+  assert.doesNotMatch(delivery, /currencyFormatter\.format\(fixedFeeAmount\)/);
   assert.doesNotMatch(delivery, /\/api\/cardapio-digital\/config/);
+  assert.equal((delivery.match(/Frete grátis a partir de \(R\$\)/g) || []).length, 1);
 });
 
 test('Recebimento edits channel methods as single source of truth while technical provider management stays in Sistema', () => {

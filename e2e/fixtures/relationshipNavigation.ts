@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-export type RelationshipDestination = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados' | 'fidelidade' | 'cupons';
+export type RelationshipDestination = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados' | 'bloqueios' | 'fidelidade' | 'cupons';
 
 const labels: Record<Exclude<RelationshipDestination, 'fidelidade' | 'cupons'>, string> = {
   oportunidades: 'Hoje',
@@ -8,6 +8,7 @@ const labels: Record<Exclude<RelationshipDestination, 'fidelidade' | 'cupons'>, 
   campanhas: 'Campanhas',
   beneficios: 'Benefícios',
   resultados: 'Resultados',
+  bloqueios: 'Bloqueios',
 };
 
 export async function navigateRelationship(page: Page, requested: RelationshipDestination): Promise<void> {

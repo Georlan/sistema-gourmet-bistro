@@ -1150,3 +1150,71 @@ def test_17_reconcile_cooldown_and_18_cash_close_without_counting_unpaid_pix(iso
     finally:
         current_restaurante_id.reset(token)
         session.close()
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "approved_before_timeout", "refused", "pending"])
+def test_public_pix_replay_only_reads_original_intent(isolated_env, monkeypatch, outcome):
+    """Chave repetida consulta a mesma compra, inclusive sem ID externo ou após recusa."""
+
+    engine, client = isolated_env
+    _seed_shift(engine)
+    account = _seed_bank_account(engine)
+    monkeypatch.setattr(OnlinePaymentService, "active_account", lambda *_: account)
+    calls = []
+
+    def create_pix(self, **kwargs):
+        calls.append(kwargs["idempotency_key"])
+        if outcome == "refused":
+            raise PagBankError("Email recusado", status_code=400, reason="customer_email_rejected")
+        payment = ProviderPayment(
+            external_id="charge-1",
+            external_reference=kwargs["external_reference"],
+            amount=kwargs["amount"],
+            status="pending" if outcome == "pending" else "approved",
+            qr_code="qa-only",
+        )
+        if outcome == "pending":
+            return payment
+        if outcome == "approved_before_timeout":
+            # Simula webhook confirmado em outra transação antes do erro de transporte.
+            with SessionLocal(bind=engine) as db:
+                intent = db.query(OnlinePaymentIntent).filter_by(id=payment.external_reference).one()
+                OnlinePaymentService.apply_provider_snapshot_in_session(
+                    db, intent=intent, account=account, payment=payment,
+                )
+                db.commit()
+        raise PagBankError("Timeout", error_stage="create_uncertain", retryable=True)
+
+    monkeypatch.setattr(PagBankProvider, "create_pix", create_pix)
+    payload = {
+        "restaurante_id": RID_A,
+        "cliente_nome": "Comprador Teste",
+        "cliente_telefone": "11999990001",
+        "cliente_email": "buyer@example.test",
+        "cliente_documento": "12345678909",
+        "tipo_pedido": "retirada",
+        "itens": [{"produto_id": f"prod-{RID_A}", "quantidade": 1}],
+        "forma_pagamento": "online",
+        "forma_pagamento_detalhe": "pix",
+        "idempotency_key": "pix-replay-public-qa",
+    }
+    original = client.post("/cardapio/pedidos", json=payload)
+    assert original.status_code == {"refused": 422, "pending": 201}.get(outcome, 502), original.text
+    replay = client.post("/cardapio/pedidos", json=payload)
+    assert replay.status_code == 201, replay.text
+    result = replay.json()
+    expected_status = {
+        "timeout": "error", "refused": "cancelled", "pending": "pending", "approved_before_timeout": "approved",
+    }[outcome]
+    assert result["pagamento"]["status"] == expected_status
+    assert result["pagamento"]["qr_code"] == ("qa-only" if outcome == "pending" else None)
+    token = current_restaurante_id.set(RID_A)
+    try:
+        with SessionLocal(bind=engine) as db:
+            intent = db.query(OnlinePaymentIntent).filter_by(restaurante_id=RID_A).one()
+            assert result["comanda_id"] == intent.comanda_id
+            assert db.query(Comanda).filter_by(restaurante_id=RID_A).one().id == intent.comanda_id
+            assert calls == [f"koma-online-{intent.id}"]
+            assert db.query(Pagamento).filter_by(restaurante_id=RID_A).count() == int(outcome == "approved_before_timeout")
+    finally:
+        current_restaurante_id.reset(token)

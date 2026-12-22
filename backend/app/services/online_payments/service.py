@@ -759,10 +759,14 @@ class OnlinePaymentService:
             from .pagbank.provider import PagBankError
             from .pending_review import format_intent_error, log_payment_event
 
+            # O webhook pode ter confirmado a cobrança enquanto o POST expirava.
+            # Só a intenção ainda em criação pertence ao tratamento desta falha.
             persisted = db.query(OnlinePaymentIntent).filter(
                 OnlinePaymentIntent.restaurante_id == intent.restaurante_id,
                 OnlinePaymentIntent.id == intent.id,
-            ).first()
+                OnlinePaymentIntent.status == "created",
+                OnlinePaymentIntent.external_payment_id.is_(None),
+            ).with_for_update().first()
             if persisted is not None:
                 persisted.last_error = format_intent_error(exc)
                 error_stage = getattr(exc, "error_stage", None)
@@ -909,6 +913,7 @@ class OnlinePaymentService:
     @staticmethod
     def public_payload(intent: OnlinePaymentIntent) -> dict:
         is_direct_pix = intent.provider == "direct_pix"
+        can_pay = intent.status in {"created", "pending"}
         return {
             "status": intent.status,
             "cobranca_online": True,
@@ -925,9 +930,9 @@ class OnlinePaymentService:
                 if is_direct_pix and intent.reconciliation_attempted_at
                 else None
             ),
-            "qr_code": intent.qr_code,
-            "qr_code_base64": intent.qr_code_base64,
-            "ticket_url": intent.ticket_url,
+            "qr_code": intent.qr_code if can_pay else None,
+            "qr_code_base64": intent.qr_code_base64 if can_pay else None,
+            "ticket_url": intent.ticket_url if can_pay else None,
             "expira_em": intent.expires_at.isoformat() if intent.expires_at else None,
         }
 

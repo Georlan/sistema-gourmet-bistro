@@ -26,12 +26,12 @@ test('sem turno não oferece ações e o aceite espera a política da loja', asy
   await expect(page.getByTestId('cashier-shift-blocker')).toBeVisible();
   await expect(page.locator('.orders-toolbar')).toHaveCount(0);
   shift.release();
-  const toggle = page.getByRole('checkbox', { name: /Aceitar pedidos online/ });
-  await expect(toggle).toBeDisabled();
-  await expect(page.locator('.orders-auto-accept')).not.toContainText('Manual');
+  const indicator = page.locator('.orders-auto-accept');
+  await expect(indicator).toHaveAttribute('data-readonly', 'true');
+  await expect(indicator).not.toContainText('Manual');
   control.release();
-  await expect(toggle).toBeChecked();
-  await expect(toggle).toBeEnabled();
+  await expect(indicator).toHaveAttribute('data-auto-accept', 'true');
+  await expect(indicator).toContainText('Ativo');
 });
 
 test('a leitura anterior ao aviso não reverte a política atual', async ({ page }) => {
@@ -46,15 +46,15 @@ test('a leitura anterior ao aviso não reverte a política atual', async ({ page
   });
   await page.goto('/?view=caixa');
   await started.wait;
-  const toggle = page.locator('.orders-auto-accept input');
-  await expect(toggle).toBeAttached();
+  const indicator = page.locator('.orders-auto-accept');
+  await expect(indicator).toBeAttached();
   await page.evaluate(() => window.dispatchEvent(new Event('koma_online_order_control_updated')));
-  await expect(toggle).toBeChecked();
+  await expect(indicator).toHaveAttribute('data-auto-accept', 'true');
   const stale = page.waitForResponse('**/api/online-orders/control');
   slow.release();
   await (await stale).finished();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(toggle).toBeChecked();
+  await expect(indicator).toHaveAttribute('data-auto-accept', 'true');
 });
 
 test('voltar de Preparo conserva a fila e a rolagem, sem reler pedidos', async ({ page }) => {

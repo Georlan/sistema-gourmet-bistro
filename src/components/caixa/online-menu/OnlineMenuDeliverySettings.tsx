@@ -340,11 +340,6 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
     );
   }
 
-  const fixedFeeAmount = Math.max(0, parseMoneyValue(config.taxa_entrega_fixa) || 0);
-  const minOrderAmount = Math.max(0, parseMoneyValue(config.pedido_minimo) || 0);
-  const freeShippingAmount = Math.max(0, parseMoneyValue(config.frete_gratis_valor) || 0);
-  const configuredNeighborhoodCount = config.tabela_taxas_bairros.filter((row) => row.bairro.trim()).length;
-
   return (
     <div className="space-y-4 animate-fade-in">
       <header className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
@@ -369,34 +364,14 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
               <Truck size={18} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2
-                  className="text-base font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  Entrega e taxas
-                </h2>
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                  style={
-                    config.delivery_ativo
-                      ? {
-                          background: 'var(--koma-success-bg)',
-                          borderColor: 'var(--koma-success-border)',
-                          color: 'var(--koma-success-text)',
-                        }
-                      : {
-                          background: 'var(--koma-surface-card)',
-                          borderColor: 'var(--koma-border-default)',
-                          color: 'var(--koma-text-muted)',
-                        }
-                  }
-                >
-                  {config.delivery_ativo ? 'Aceitando delivery' : 'Delivery pausado'}
-                </span>
-              </div>
+              <h2
+                className="text-base font-bold text-koma-foreground"
+                style={{ fontFamily: 'var(--koma-font-display)' }}
+              >
+                Entrega e retirada
+              </h2>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-                Defina a taxa padrão, exceções por bairro, pedido mínimo e faixa de frete grátis exibidas no cardápio online.
+                Defina taxa padrão, bairros atendidos, pedido mínimo de entrega e retirada e frete grátis exibidos no cardápio online.
               </p>
             </div>
           </div>
@@ -442,36 +417,6 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
             )}
           </div>
         </div>
-
-        <dl
-          aria-label="Resumo das regras de entrega"
-          className="mt-4 grid grid-cols-2 gap-2.5 border-t border-koma-border pt-3.5 lg:grid-cols-4"
-        >
-          <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2.5">
-            <dt className="text-[11px] font-medium text-koma-muted">Taxa padrão</dt>
-            <dd className="mt-0.5 text-sm font-bold text-koma-foreground tabular-nums">
-              {fixedFeeAmount === 0 ? 'Grátis (R$ 0,00)' : currencyFormatter.format(fixedFeeAmount)}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2.5">
-            <dt className="text-[11px] font-medium text-koma-muted">Bairros cadastrados</dt>
-            <dd className="mt-0.5 text-sm font-bold text-koma-foreground tabular-nums">
-              {configuredNeighborhoodCount} {configuredNeighborhoodCount === 1 ? 'bairro' : 'bairros'}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2.5">
-            <dt className="text-[11px] font-medium text-koma-muted">Pedido mínimo</dt>
-            <dd className="mt-0.5 text-sm font-bold text-koma-foreground tabular-nums">
-              {minOrderAmount === 0 ? 'Sem mínimo' : currencyFormatter.format(minOrderAmount)}
-            </dd>
-          </div>
-          <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2.5">
-            <dt className="text-[11px] font-medium text-koma-muted">Frete grátis</dt>
-            <dd className="mt-0.5 text-sm font-bold text-koma-foreground tabular-nums">
-              {freeShippingAmount === 0 ? 'Não configurado' : `A partir de ${currencyFormatter.format(freeShippingAmount)}`}
-            </dd>
-          </div>
-        </dl>
       </header>
 
       <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
@@ -573,7 +518,7 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
             <div className="rounded-xl border border-dashed border-koma-border bg-koma-card p-4 text-center">
               <p className="text-xs font-semibold text-koma-foreground">Nenhum bairro específico cadastrado.</p>
               <p className="mt-1 text-xs text-koma-muted">
-                Todos os pedidos usarão a taxa padrão configurada acima ({currencyFormatter.format(fixedFeeAmount)}).
+                Todos os pedidos usarão a taxa padrão configurada acima.
               </p>
             </div>
           ) : filteredNeighborhoods.length === 0 ? (
@@ -692,7 +637,7 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
             className="text-sm font-bold text-koma-foreground"
             style={{ fontFamily: 'var(--koma-font-display)' }}
           >
-            Pedido mínimo e frete grátis
+            Pedido mínimo, retirada e frete grátis
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-koma-muted">
             Deixe em zero ou vazio para não exigir valor mínimo nem aplicar faixa de entrega grátis.
@@ -702,7 +647,7 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
             <label className="block">
-              <FieldLabel>Pedido mínimo (R$)</FieldLabel>
+              <FieldLabel>Pedido mínimo para entrega (R$)</FieldLabel>
               <div className="relative">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-koma-muted">
                   R$
@@ -731,14 +676,15 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
                 </span>
               ) : (
                 <span className="mt-1.5 block text-xs leading-relaxed text-koma-muted">
-                  {config.pedido_minimo_retirada
-                    ? 'Valor mínimo aplicado para entrega e retirada no balcão.'
-                    : 'Valor mínimo aplicado apenas aos pedidos de entrega.'}
+                  Valor mínimo exigido no subtotal para pedidos de entrega.
                 </span>
               )}
             </label>
+          </div>
 
-            <label className="mt-3 flex min-h-11 cursor-pointer select-none items-center gap-2.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2">
+          <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
+            <FieldLabel>Pedido mínimo para retirada</FieldLabel>
+            <label className="flex min-h-11 cursor-pointer select-none items-center gap-2.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2">
               <input
                 type="checkbox"
                 checked={Boolean(config.pedido_minimo_retirada)}
@@ -747,13 +693,18 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
                 style={{ accentColor: 'var(--koma-action-bg)' }}
               />
               <span className="text-xs font-semibold text-koma-foreground">
-                Exigir valor mínimo também para retirada no balcão
+                Exigir o mesmo pedido mínimo na retirada no balcão
               </span>
             </label>
+            <span className="mt-1.5 block text-xs leading-relaxed text-koma-muted">
+              {config.pedido_minimo_retirada
+                ? 'Ativo: pedidos de retirada seguem o valor mínimo configurado para entrega.'
+                : 'Desativado: pedidos para retirada no balcão não exigem valor mínimo.'}
+            </span>
           </div>
 
-          <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
-            <label className="block">
+          <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 sm:col-span-2">
+            <label className="block max-w-sm">
               <FieldLabel>Frete grátis a partir de (R$)</FieldLabel>
               <div className="relative">
                 <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-koma-muted">
@@ -783,7 +734,7 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
                 </span>
               ) : (
                 <span className="mt-1.5 block text-xs leading-relaxed text-koma-muted">
-                  Pedidos cujo subtotal atingir este valor recebem entrega gratuita.
+                  Pedidos de entrega cujo subtotal atingir este valor recebem entrega gratuita.
                 </span>
               )}
             </label>
