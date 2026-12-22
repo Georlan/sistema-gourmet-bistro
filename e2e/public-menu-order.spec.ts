@@ -238,7 +238,6 @@ async function openCart(page: Page) {
     await trigger.click();
   }
   await expect(page.getByRole('heading', { name: 'Sua sacola', exact: true })).toBeVisible();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
 }
 
 test('sacola abre no primeiro toque real pela navegação móvel', async ({ page }, testInfo) => {
@@ -462,6 +461,13 @@ test('retomada por notificação não disputa o controle do dock com a sacola', 
   await expect(page.locator('#orders-drawer-panel')).toBeHidden();
 });
 
+async function openReceiving(page: Page) {
+  await page.locator('[data-step-id=contact]').click();
+  await page.locator('#input-guest-phone').fill('85999999999');
+  await page.locator('#input-guest-name').fill('Maria QA');
+  await page.locator('[data-step-id=delivery]').click();
+}
+
 async function fillDeliveryAddress(page: Page) {
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
   await page.locator('#delivery-address-bairro').fill('Centro');
@@ -517,20 +523,12 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
   }
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden');
 
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
-  await page.getByRole('button', { name: /^Entrega\b/ }).click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
-  await page.locator('#btn-confirm-order').click();
-  const address = page.locator('#delivery-address-logradouro');
-  await expect(address).toBeFocused();
-  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe o logradouro.');
-  await fillDeliveryAddress(page);
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const phone = page.locator('#input-guest-phone');
   await expect(phone).toBeFocused();
   await expect(phone).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe um celular válido com DDD.');
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe um celular válido com DDD e seu nome.');
 
   await phone.fill('85999999999');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
@@ -541,18 +539,24 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
   await expect(page.locator('#cart-checkout-error')).toHaveText('Informe seu nome para o restaurante identificar o pedido.');
 
   await name.fill('Cliente Teste');
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
+  await page.getByRole('button', { name: /^Entrega\b/ }).click();
+  await page.locator('#btn-confirm-order').click();
+  const address = page.locator('#delivery-address-logradouro');
+  await expect(address).toBeFocused();
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe o logradouro.');
+  await fillDeliveryAddress(page);
+  await page.locator('#btn-confirm-order').click();
   await page.locator('#btn-confirm-order').click();
   await expect(page.locator('#payment-option-pix')).toBeFocused();
   await expect(page.locator('#cart-checkout-error')).toHaveText('Escolha uma forma de pagamento disponível para este restaurante.');
 
   await page.locator('#payment-option-pix').click();
-  await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#btn-confirm-order').click();
   const email = page.locator('#input-customer-email');
   await expect(email).toBeFocused();
   await expect(email).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe um e-mail válido para gerar o pagamento Pix.');
+  await expect(page.locator('#cart-checkout-error')).toHaveText('Informe um e-mail válido para gerar o Pix.');
 
   await page.locator('#btn-close-cart').click();
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
@@ -711,6 +715,9 @@ test('consulta de CEP ignora resposta antiga que chega fora de ordem', async ({ 
   await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
   await page.locator('#btn-fast-add-101').click();
   await openCart(page);
+  await page.locator('[data-step-id=contact]').click();
+  await page.locator('#input-guest-phone').fill('85999999999');
+  await page.locator('#input-guest-name').fill('Maria QA');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
   await page.getByRole('button', { name: /^Entrega\b/ }).click();
   const cep = page.locator('#delivery-address-cep');
@@ -738,6 +745,10 @@ test('delivery pausado mantém retirada abaixo do mínimo e cartão presencial',
   await page.locator('#btn-fast-add-101').click();
   await openCart(page);
 
+  await page.locator('[data-step-id=contact]').click();
+  await page.locator('#input-guest-phone').fill('85999999999');
+  await page.locator('#input-guest-name').fill('Maria QA');
+  await page.locator('[data-step-id=delivery]').click();
   const deliveryButton = page.getByRole('button', { name: /^Entrega\b/ });
   await expect(deliveryButton).toBeDisabled();
   await expect(deliveryButton).toContainText('Indisponível no momento');
@@ -968,12 +979,14 @@ test('default entrega e escolha manual sobrevivem ao fechamento da sacola e revi
   await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
   await page.locator('#btn-fast-add-101').click();
   await openCart(page);
+  await openReceiving(page);
   const delivery = page.getByRole('button', { name: /^Entrega\b/ });
   const pickup = page.getByRole('button', { name: /Retirada/ });
   await expect(delivery).toHaveAttribute('aria-pressed', 'true');
   await pickup.click();
   await page.getByRole('button', { name: 'Fechar sacola' }).click();
   await openCart(page);
+  await page.locator('[data-step-id=delivery]').click();
   await expect(pickup).toHaveAttribute('aria-pressed', 'true');
   await delivery.click();
   await page.getByRole('button', { name: 'Fechar sacola' }).click();
@@ -989,6 +1002,7 @@ test('default entrega e escolha manual sobrevivem ao fechamento da sacola e revi
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Fechar revisão do pedido' }).click();
   await openCart(page);
+  await page.locator('[data-step-id=delivery]').click();
   await expect(pickup).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByPlaceholder('Como devemos chamar você?').fill('Ana Teste');
@@ -1018,6 +1032,7 @@ test('configuração assíncrona não seleciona retirada antes de carregar', asy
   release();
   await page.locator('#btn-fast-add-101').click();
   await openCart(page);
+  await openReceiving(page);
   await expect(page.getByRole('button', { name: /^Entrega\b/ })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -1030,16 +1045,17 @@ test('avançar valida entrega e troco antes da revisão, preservando os dados', 
   const cart = page.locator('#cart-drawer-container');
   const advance = cart.locator('#btn-confirm-order');
   await advance.click();
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await cart.locator('#input-guest-name').fill('Cliente Teste');
+  await cart.getByPlaceholder('(00) 00000-0000').fill('85999999999');
+  await advance.click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
   await expect(cart.locator('#cart-payment-methods-content')).toBeHidden();
+  await advance.click();
   await expect(cart.locator('#delivery-address-logradouro')).toBeFocused();
   await cart.locator('#delivery-address-logradouro').fill('Rua Teste');
   await cart.locator('#delivery-address-numero').fill('12');
   await cart.locator('#delivery-address-bairro').fill('Centro');
-  await advance.click();
-  await expect(cart.locator('#cart-identification-content')).toBeVisible();
-  await cart.locator('#input-guest-name').fill('Cliente Teste');
-  await cart.getByPlaceholder('(00) 00000-0000').fill('85999999999');
   await advance.click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
   await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
@@ -1070,9 +1086,13 @@ test('mínimo é validado ao avançar e retirada ignora endereço de entrega', a
   await openCart(page);
   await expect(cart).toContainText('Pizza Margherita');
   await cart.locator('#btn-cart-switch-pickup').click();
+  await cart.locator('[data-step-id=contact]').click();
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#input-guest-name').fill('Maria QA');
+  await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
   await cart.locator('#btn-confirm-order').click();
-  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
 });
 
 for (const optedIn of [false, true]) {

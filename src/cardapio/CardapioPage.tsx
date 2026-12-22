@@ -1,3 +1,4 @@
+import { clearCheckoutDraft } from "./checkoutDraft";
 import { mapPublicMenuBrand, KOMA_PRIMARY, KOMA_BACKGROUND } from "./mapPublicMenuBrand";
 import { useActionDialog } from '../components/shared/useActionDialog';
 import { clearGuestCheckoutContact } from "./guestCheckoutSession";
@@ -129,7 +130,12 @@ export default function CardapioPage() {
   const storedOrdersRef = useRef(storedOrders);
   storedOrdersRef.current = storedOrders;
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
-  const [pixModalOrder, setPixModalOrder] = useState<StoredOrder | null>(null);
+  const [pixModalId, setPixModalId] = useState<string | null>(null);
+  const pixModalOrder = storedOrders.find(order => order.id === pixModalId
+    && resolveOrderState(order).phase === "payment_pending" && ["pending", "created"].includes(order.pagamento?.status || ""));
+  useEffect(() => {
+    if (pixModalId && !pixModalOrder) setPixModalId(null);
+  }, [pixModalId, pixModalOrder]);
   const [user, setUser] = useState<CustomerProfile | null>(null);
   const [customerToken, setCustomerToken] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -214,7 +220,7 @@ export default function CardapioPage() {
     setPromotionModalOrigin(null);
     setIsStoreInfoOpen(false);
     setIsBenefitsOpen(false);
-    setPixModalOrder(null);
+    setPixModalId(null);
     setIsCartOpen(tab === "bag");
     setIsOrdersDrawerOpen(tab === "orders");
     setIsAuthOpen(tab === "account" && !user);
@@ -474,6 +480,7 @@ export default function CardapioPage() {
     if (!activeBrand?.id) return;
     if (hydratedDraftBrandId !== String(activeBrand.id)) return;
     const method = fulfillmentChoice?.restaurantId === activeBrand.id ? fulfillmentChoice.method : null;
+    if (!cart.length) clearCheckoutDraft(activeBrand.id);
     saveCartDraft(activeBrand.id, cart, method);
   }, [activeBrand?.id, hydratedDraftBrandId, cart, fulfillmentChoice]);
 
@@ -631,7 +638,7 @@ export default function CardapioPage() {
     ].filter(Boolean).length;
 
     if (pixModalOrder) {
-      setPixModalOrder(null);
+      setPixModalId(null);
     } else if (isAuthOpen) {
       setIsAuthOpen(false);
     } else if (selectedProduct) {
@@ -1101,6 +1108,7 @@ export default function CardapioPage() {
       void closeCustomerBrowserSession(activeBrand.id).catch(() => {
         // The local sign-out marker blocks silent reauthentication if offline.
       });
+      clearCheckoutDraft(activeBrand.id);
       clearGuestCheckoutContact(activeBrand.id);
       clearCustomerSession(activeBrand.id);
     }
@@ -1299,7 +1307,7 @@ export default function CardapioPage() {
         storedOrders={homeOrders}
         storedOrdersCount={storedOrders.length}
         onSelectOrderId={setSelectedOrderId}
-        onPayPixClick={(order) => setPixModalOrder(order)}
+        onPayPixClick={(order) => setPixModalId(order.id)}
         onRefreshOrders={() => {
           if (activeBrand?.id) void checkActiveOrders(Number(activeBrand.id));
         }}
@@ -1347,7 +1355,7 @@ export default function CardapioPage() {
       {(isCartOpen || cart.length > 0 || productModalOrigin?.surface === "cart" || promotionModalOrigin?.surface === "cart") && (
         <div hidden={!isCartOpen}>
           <CardapioCartDrawer
-            key={activeBrand.id}
+            key={JSON.stringify([activeBrand.id, user?.id])}
             cart={cart}
             isOpen={isCartOpen}
             restaurantId={activeBrand.id}
@@ -1598,7 +1606,7 @@ export default function CardapioPage() {
           id="page-pix-payment-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              setPixModalOrder(null);
+              setPixModalId(null);
             }
           }}
         >
@@ -1623,7 +1631,7 @@ export default function CardapioPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setPixModalOrder(null);
+                  setPixModalId(null);
                 }}
                 className="grid h-8 w-8 place-items-center rounded-xl border border-koma-border text-koma-secondary hover:text-white"
                 aria-label="Fechar modal Pix"
@@ -1659,7 +1667,6 @@ export default function CardapioPage() {
               apiBaseUrl={API_BASE_URL}
               onReported={(nextPayment) => {
                 const updatedPayment = { ...pixModalOrder.pagamento, ...nextPayment };
-                setPixModalOrder((current) => (current ? { ...current, pagamento: updatedPayment } : current));
                 handleOrderPaymentUpdated(pixModalOrder.id, updatedPayment);
               }}
             />

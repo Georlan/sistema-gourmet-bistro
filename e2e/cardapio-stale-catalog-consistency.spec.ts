@@ -107,11 +107,11 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     await page.locator('#btn-add-to-cart-action').click();
 
     const cart = await openCartDrawer(page);
-    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
-    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
@@ -130,8 +130,7 @@ test.describe('B3 — produto alterado após entrar na sacola', () => {
     await cart.getByRole('button', { name: 'Itens', exact: true }).click();
     await expect(cart.locator('[id^="cart-item-drift-"]')).toBeVisible();
 
-    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
+    await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await expect(cart.locator('#cart-checkout-error')).toContainText('O cardápio mudou desde a montagem');
     await expect(page.locator('#checkout-card')).toHaveCount(0);
 

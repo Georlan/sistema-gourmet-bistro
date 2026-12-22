@@ -390,10 +390,10 @@ test.describe('Missão Final Cardápio V2', () => {
 
     await page.locator('#mobile-nav-cart').click();
     await cartDrawer.locator('#btn-confirm-order').click();
-    await cartDrawer.getByRole('button', { name: /Retirada/i }).first().click();
-    await cartDrawer.locator('#btn-confirm-order').click();
     await cartDrawer.locator('#input-guest-phone').fill('85999991111');
     await cartDrawer.locator('#input-guest-name').fill('Maria Dock');
+    await cartDrawer.locator('#btn-confirm-order').click();
+    await cartDrawer.getByRole('button', { name: /Retirada/i }).first().click();
     await cartDrawer.locator('#btn-confirm-order').click();
     await cartDrawer.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cartDrawer.locator('#btn-confirm-order').click();
@@ -796,6 +796,9 @@ test.describe('Missão Final Cardápio V2', () => {
 
     let cart = await openBag(page);
     await cart.locator('#btn-confirm-order').click();
+    await cart.locator('#input-guest-phone').fill('85999990000');
+    await cart.locator('#input-guest-name').fill('Visitante Persistente');
+    await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
 
     // Reload mantendo sacola completa (item com adicionais, promoção e modalidade Retirada) sem login
@@ -810,8 +813,6 @@ test.describe('Missão Final Cardápio V2', () => {
     // Conclui pedido anônimo para testar persistência de pedido ativo após reload
     await cart.locator('#btn-confirm-order').click();
     await cart.locator('#btn-confirm-order').click();
-    await cart.locator('#input-guest-phone').fill('85999990000');
-    await cart.locator('#input-guest-name').fill('Visitante Persistente');
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.locator('#btn-confirm-order').click();

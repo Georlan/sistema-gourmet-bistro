@@ -7,6 +7,7 @@ export interface CheckoutFormPreferences {
 }
 
 export interface CheckoutBenefitReview {
+  target?: 'cart-items' | 'cart-identification' | 'cart-receive-methods' | 'cart-payment-methods' | 'cart-discounts';
   items?: boolean;
   delivery?: boolean;
   coupon?: boolean;
@@ -83,4 +84,9 @@ export function buildCheckoutReview(
   const promotion = snapshot.promocoes?.find(offer => String(offer.id) === promotionId)?.revisao_checkout;
   if (promotionId && !promotion) throw new Error('A promoção mudou. Volte à sacola e revise a montagem.');
   return { versao: 1, linhas: lines, promocao: promotion, ...accepted };
+}
+
+/** Same reviewed cents for cash change, the review screen and the submitted expected total. */
+export function checkoutTotal(items: number, freight: number, coupon: number, cashback: number) {
+  return Math.max(0, cents(items) + cents(freight) - cents(coupon) - cents(cashback)) / 100;
 }
