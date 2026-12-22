@@ -83,6 +83,74 @@ function buildSummary(items: PendingItem[], activeReceiver: 'pagbank' | 'direct_
 }
 
 for (const theme of ['dark', 'light'] as const) {
+  test(`recebimento tardio preserva pedido encerrado e permanece para revisão (${theme})`, async ({ page }) => {
+    await mockCashierBackend(page);
+    await seedCashierSession(page);
+    await page.addInitScript(value => {
+      localStorage.setItem('@koma:theme', value);
+      sessionStorage.setItem('koma_active_tab', 'impressao_salao');
+      sessionStorage.setItem('koma_active_subtab', 'integracoes');
+    }, theme);
+    let received = false;
+    const item: PendingItem = {
+      id: 'late-static', comanda_id: 'late-order', order_number: 204,
+      amount: '10.05', created_at: '2026-12-21T12:00:00Z', created_at_local: '2026-12-21T09:00:00-03:00',
+      provider: 'direct_pix', provider_label: 'Pix com chave própria', status: 'cancelled',
+      comanda_open: false, turno_id: 42, shift_scope: 'previous_shift', situation: 'closed_after_review',
+      situation_label: 'Operação encerrada após revisão', blocks_disconnect: false,
+      reason_title: 'Tentativa encerrada após revisão', reason_detail: 'Pix estático permanece pagável no banco.',
+      evidence_code: 'none', evidence_summary: '', provider_code: null, provider_request_id: null,
+      http_status: null, has_external_id: true, external_payment_id_ref: 'direct:late-static',
+      reconciliation_attempted_at: null, expires_at: null, can_reconcile: false, can_close_creation_failure: false,
+      can_direct_pix_confirm: true, can_direct_pix_cancel: false, requires_manual_escalation: false,
+      escalation_guidance: null, allowed_actions: ['confirm_direct_pix'], recommended_action: 'confirm_direct_pix', review_history: [],
+    };
+    await page.route('**/payments/pending-review*', route => route.fulfill({ json: {
+      summary: buildSummary(received ? [item] : [], 'direct_pix'),
+      items: received ? [item] : [], history_items: received ? [] : [item],
+    } }));
+    await page.route('**/payments/direct-pix/late-static/confirm', route => {
+      expect(route.request().postDataJSON()).toMatchObject({received_amount:'10.05', checked_bank_statement:true});
+      received = true;
+      Object.assign(item, {
+        situation: 'uncertain', situation_label: 'Pagamento em situação incerta', blocks_disconnect: true,
+        evidence_code: 'late_receipt_confirmed', can_direct_pix_confirm: false, requires_manual_escalation: true,
+        reason_title: 'Recebimento tardio confirmado · revisão necessária',
+        reason_detail: 'O recebimento foi registrado uma única vez. Pedido, impressão e fechamento de caixa foram preservados.',
+        escalation_guidance: 'Confira o recebimento no banco e regularize a conciliação ou devolução bancária.',
+        allowed_actions: ['escalate_manual_review'], recommended_action: 'escalate_manual_review',
+      });
+      return route.fulfill({json:{status:'approved',already_confirmed:false,late_receipt:true,requires_manual_review:true}});
+    });
+    await page.goto('/?view=caixa&pagbank=cancelled');
+    const trigger = page.getByRole('button', { name: /Central de pendências/ }).first();
+    await trigger.click();
+    const dialog = page.getByRole('dialog', {name:'Central de pendências financeiras'});
+    await dialog.getByRole('tab', {name:/Histórico revisado/}).click();
+    const confirm = dialog.getByRole('button', {name:'Confirmar recebimento no extrato'});
+    await confirm.focus();
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Enter');
+    const approve = dialog.getByRole('button', {name:'Aprovar recebimento'});
+    await expect(approve).toBeDisabled();
+    await dialog.getByRole('checkbox', {name:/Conferi no extrato/}).check();
+    await approve.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('status')).toContainText('Recebimento tardio registrado');
+    await dialog.getByRole('tab', {name:/Pendências ativas/}).click();
+    await expect(dialog.getByText('Recebimento tardio confirmado · revisão necessária')).toBeVisible();
+    await expect(dialog.getByText('Comanda encerrada', {exact:false})).toBeVisible();
+    await expect(dialog.getByRole('button', {name:'Confirmar recebimento no extrato'})).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.reload();
+    await page.getByRole('button', {name:/Central de pendências/}).first().click();
+    await expect(page.getByText('Recebimento tardio confirmado · revisão necessária')).toBeVisible();
+    expect(item.status).toBe('cancelled');
+    expect(item.comanda_open).toBe(false);
+  });
+}
+
+for (const theme of ['dark', 'light'] as const) {
   test(`central de pendências resolve bloqueio de desconexão e libera Pix próprio (${theme})`, async ({ page }) => {
     test.setTimeout(90_000); // CI shared runners may bootstrap the authenticated cashier more slowly.
     await mockCashierBackend(page);

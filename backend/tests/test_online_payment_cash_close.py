@@ -425,16 +425,17 @@ def test_approved_pix_is_never_reassigned_from_closed_shift(db, monkeypatch):
         .one()
     )
 
-    with pytest.raises(
-        OnlinePaymentConfigurationError,
-        match="turno já encerrado",
-    ):
-        OnlinePaymentService.reconcile_provider_payment(
+    for _ in range(2):
+        _, applied = OnlinePaymentService.reconcile_provider_payment(
             db,
             account=account,
             external_payment_id=intent.external_payment_id,
         )
-    db.rollback()
+        assert applied is False
+    from app.online_order_control_models import OnlineOrderOperationalAudit
+    late = db.query(OnlineOrderOperationalAudit).filter_by(
+        restaurante_id=RID, action="online_payment_late_receipt").all()
+    assert len(late) == 1 and late[0].after_data["amount_cents"] == 2500
 
     persisted_intent = (
         db.query(OnlinePaymentIntent)
@@ -446,3 +447,37 @@ def test_approved_pix_is_never_reassigned_from_closed_shift(db, monkeypatch):
     assert db.query(Pagamento).filter(Pagamento.restaurante_id == RID).count() == 0
     assert newer.status == "aberto"
     assert command.id == persisted_intent.comanda_id
+
+def test_close_records_first_late_provider_confirmation_without_cancelling(db, monkeypatch):
+    shift = _open_shift(db)
+    command, intent = _pending_pix(
+        db, suffix="late5", age_minutes=6, external_payment_id="9941005", shift=shift,
+    )
+    command.fechada = True
+    db.commit()
+
+    class ApprovedProvider:
+        def __init__(self, _access_token):
+            pass
+
+        def get_payment(self, external_payment_id):
+            return ProviderPayment(
+                external_id=external_payment_id,
+                status="approved",
+                amount=Decimal("25.00"),
+                external_reference=intent.id,
+            )
+
+        def cancel_payment(self, _external_payment_id):
+            raise AssertionError("Não tente cancelar um recebimento confirmado.")
+
+    monkeypatch.setattr("app.services.online_payments.service.MercadoPagoProvider", ApprovedProvider)
+    result = fechar_turno_reconciliado(
+        _close_request(), BackgroundTasks(), db=db,
+        current_user=db.query(Usuario).filter(Usuario.id == USER_ID).one(),
+    )
+
+    assert result["status"] == shift.status == "fechado"
+    assert result["esperado_pix"] == 0
+    assert command.fechada and command.online_payment_status == intent.status == "pending"
+    assert db.query(Pagamento).filter_by(restaurante_id=RID).count() == 0
