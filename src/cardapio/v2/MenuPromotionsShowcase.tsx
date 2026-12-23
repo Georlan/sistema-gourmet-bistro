@@ -160,7 +160,8 @@ export function MenuPromotionsShowcase({
               && Array.isArray(promo.componentes)
               && promo.componentes.length === 1
               && Array.isArray(promo.componentes[0])
-              && promo.componentes[0].length === 1;
+              && promo.componentes[0].length === 1
+              && (!promo.quantidades?.length || (promo.quantidades.length === 1 && Number(promo.quantidades[0]) === 1));
             const linkedOriginalPrice = isItemDiscount
               ? productPriceById.get(String(promo.componentes[0][0])) ?? null
               : null;

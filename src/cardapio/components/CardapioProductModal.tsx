@@ -547,8 +547,10 @@ export default function CardapioProductModal({
   const effectivePriceInfo = useMemo(
     () => (needsVariantSelection
       ? getCatalogDisplayEffectivePrice(product)
-      : getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice)),
-    [effectiveProduct.price, effectiveProduct.promotionalPrice, needsVariantSelection, product],
+      : getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice, {
+          allowZeroPromo: effectiveProduct.em_oferta === true,
+        })),
+    [effectiveProduct.price, effectiveProduct.promotionalPrice, effectiveProduct.em_oferta, needsVariantSelection, product],
   );
 
   const extrasPerUnit = useMemo(
@@ -1124,7 +1126,9 @@ export default function CardapioProductModal({
                 {product.variants.map((v) => {
                   const isSelected = v.id === selectedVariantId;
                   const isAvail = v.isAvailable;
-                  const variantPriceInfo = getEffectiveProductPrice(v.product.price, v.product.promotionalPrice);
+                  const variantPriceInfo = getEffectiveProductPrice(v.product.price, v.product.promotionalPrice, {
+                    allowZeroPromo: v.product.em_oferta === true,
+                  });
                   const mandatoryExtraOffset = Math.max(0, v.price - variantPriceInfo.effectivePrice);
                   const variantOriginalPrice =
                     variantPriceInfo.hasDiscount && variantPriceInfo.originalPrice != null

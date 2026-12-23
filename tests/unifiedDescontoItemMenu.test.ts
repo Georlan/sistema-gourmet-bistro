@@ -9,6 +9,8 @@ register('./helpers/staticAssetsLoader.mjs', import.meta.url);
 
 const { mapPublicMenuBrand } = await import('../src/cardapio/mapPublicMenuBrand.ts');
 const { MenuPromotionsShowcase } = await import('../src/cardapio/v2/MenuPromotionsShowcase.tsx');
+const { getEffectiveProductPrice } = await import('../src/domain/productMerchandising.ts');
+const { getCardapioCartItemUnitPrice, getCatalogDisplayEffectivePrice } = await import('../src/cardapio/cartPricing.ts');
 
 function buildPayload(overrides: Record<string, unknown> = {}): PublicMenuPayload {
   return {
@@ -135,4 +137,79 @@ test('MenuPromotionsShowcase keeps desconto_item clickable for closed-store cons
   // combo card stays disabled when closed
   assert.match(html, /disabled=""[^>]*aria-label="Combo Duplo por R\$ 22,00/);
   assert.match(html, />Fechado</);
+});
+
+test('getEffectiveProductPrice honors zero-price only for active em_oferta offers', () => {
+  const regularZero = getEffectiveProductPrice(18, 0);
+  assert.equal(regularZero.hasDiscount, false);
+  assert.equal(regularZero.effectivePrice, 18);
+
+  const offerZero = getEffectiveProductPrice(18, 0, { allowZeroPromo: true });
+  assert.equal(offerZero.hasDiscount, true);
+  assert.equal(offerZero.effectivePrice, 0);
+  assert.equal(offerZero.originalPrice, 18);
+  assert.equal(offerZero.discountPercent, 100);
+
+  const displayZero = getCatalogDisplayEffectivePrice({
+    id: 'p-free',
+    name: 'Brinde Oferta',
+    description: '',
+    price: 18,
+    promotionalPrice: 0,
+    em_oferta: true,
+    image: '',
+    category: 'Lanches',
+  });
+  assert.equal(displayZero.hasDiscount, true);
+  assert.equal(displayZero.effectivePrice, 0);
+
+  const cartUnitZero = getCardapioCartItemUnitPrice({
+    product: {
+      id: 'p-free',
+      name: 'Brinde Oferta',
+      description: '',
+      price: 18,
+      promotionalPrice: 0,
+      em_oferta: true,
+      image: '',
+      category: 'Lanches',
+    },
+    selectedOptions: {},
+  });
+  assert.equal(cartUnitZero, 0);
+});
+
+test('MenuPromotionsShowcase keeps multi-unit desconto_item (quantidades: [3]) disabled when closed', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(MenuPromotionsShowcase, {
+      orderingEnabled: false,
+      closedReason: 'Loja fechada agora.',
+      formatPrice: (price: number) => `R$ ${price.toFixed(2).replace('.', ',')}`,
+      promotionCatalogProducts: [
+        {
+          id: 'p-1',
+          name: 'Salgado',
+          description: '',
+          price: 8,
+          image: '',
+          category: 'Salgados',
+        },
+      ],
+      promotions: [
+        {
+          id: 'promo-multi',
+          nome: 'Leve 3 Salgados',
+          descricao: '',
+          tipo: 'desconto_item',
+          preco: 20,
+          componentes: [['p-1']],
+          quantidades: [3],
+        },
+      ],
+    }),
+  );
+
+  assert.match(html, /disabled=""[^>]*aria-label="Leve 3 Salgados por R\$ 20,00/);
+  assert.match(html, />Fechado</);
+  assert.doesNotMatch(html, /Ver detalhes/);
 });
