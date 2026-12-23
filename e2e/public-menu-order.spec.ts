@@ -660,6 +660,9 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   test.skip(testInfo.project.name !== 'desktop-1366', 'Fluxo de CEP coberto uma vez por matriz.');
   const capturedOrders: CapturedOrder[] = [];
   await mockPublicMenuBackend(page, capturedOrders);
+  await page.route('https://viacep.com.br/ws/60000000/json/', route => route.fulfill({ json: {
+    cep: '60000-000', logradouro: 'Rua Antiga', bairro: 'Centro', localidade: 'Fortaleza', uf: 'CE',
+  } }));
   await page.route('https://viacep.com.br/ws/60165121/json/', route => route.fulfill({ json: {
     cep: '60165-121', logradouro: 'Avenida Beira Mar', bairro: 'Meireles',
     localidade: 'Fortaleza', uf: 'CE',
@@ -676,10 +679,19 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   await page.getByRole('button', { name: /^Entrega\b/ }).click();
   const toggleCep = page.locator('#delivery-address-toggle-cep');
   if (await toggleCep.isVisible().catch(() => false)) await toggleCep.click();
+  await page.locator('#delivery-address-cep').fill('60000000');
+  await expect(page.locator('#delivery-address-logradouro')).toHaveValue('Rua Antiga');
   await page.locator('#delivery-address-cep').fill('60165121');
 
   await expect(page.locator('#delivery-address-logradouro')).toHaveValue('Avenida Beira Mar');
   await expect(page.locator('#delivery-address-bairro')).toHaveValue('Meireles');
+  await page.locator('#delivery-address-logradouro').fill('Rua corrigida');
+  await page.locator('#delivery-address-cep').fill('60000000');
+  await expect(page.locator('[data-postal-code-status=found]')).toContainText('Rua Antiga');
+  await expect(page.locator('#delivery-address-logradouro')).toHaveValue('Rua corrigida');
+  await page.locator('#delivery-address-cep').fill('60165121');
+  await expect(page.locator('[data-postal-code-status=found]')).toContainText('Avenida Beira Mar');
+  await page.locator('#delivery-address-logradouro').fill('Avenida Beira Mar');
   await page.locator('#delivery-address-numero').fill('1001');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Pagamento', exact: true }).click();
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Dinheiro', exact: true }).click();

@@ -22,6 +22,17 @@ export default function PostalCodeLookupStatus({
   const [suggestion, setSuggestion] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'found' | 'unavailable'>('idle');
   const requestSequence = useRef(0);
+  // Apenas o preenchimento desta montagem pode ser substituído por outro CEP.
+  // Qualquer edição geográfica ou confirmação de área devolve o controle à pessoa.
+  const autoFilled = useRef<DeliveryAddressDraft | null>(null);
+  useEffect(() => {
+    const previous = autoFilled.current;
+    if (previous && (value.area_id || value.latitude != null || value.longitude != null
+      || value.logradouro !== previous.logradouro || value.bairro !== previous.bairro
+      || value.cidade !== previous.cidade || value.uf !== previous.uf)) {
+      autoFilled.current = null;
+    }
+  }, [value]);
   const onChangeRef = useRef(onChange);
   const valueRef = useRef(value);
   onChangeRef.current = onChange;
@@ -50,21 +61,24 @@ export default function PostalCodeLookupStatus({
         const current = valueRef.current;
         if (normalizePostalCode(current.cep) !== postalCode) return;
         // A consulta nunca desfaz uma edição, inclusive durante o debounce.
-        if (current !== initial || current.logradouro || current.bairro || current.cidade || current.uf) {
+        const populated = current.logradouro || current.bairro || current.cidade || current.uf;
+        if (current !== initial || current.area_id || (populated && !autoFilled.current)) {
           setSuggestion([address.street, address.neighborhood, address.city, address.state].filter(Boolean).join(', '));
           setStatus('found');
           return;
         }
-        onChangeRef.current({
+        const next = {
           ...current,
-          logradouro: address.street || current.logradouro,
-          bairro: address.neighborhood || current.bairro,
-          cidade: address.city || current.cidade,
-          uf: address.state || current.uf,
+          logradouro: address.street || '',
+          bairro: address.neighborhood || '',
+          cidade: address.city || '',
+          uf: address.state || '',
           cep: address.postalCode,
           latitude: null,
           longitude: null,
-        });
+        };
+        autoFilled.current = next;
+        onChangeRef.current(next);
         setStatus('found');
       } catch {
         if (sequence === requestSequence.current && !controller.signal.aborted) {
