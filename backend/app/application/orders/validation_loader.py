@@ -36,6 +36,7 @@ from ...models import (
 )
 from ...services.coupon_eligibility import customer_matches_targeted_coupon
 from .checkout_review import modifier_group_terms, product_review
+from ...promotions import active_item_discounts_by_product
 from .pricing_loader import effective_product_price
 
 
@@ -158,6 +159,7 @@ class ValidationDataLoader:
                 db, restaurante_id, prods,
             )
 
+            active_discounts = active_item_discounts_by_product(config, prods)
             for p in prods:
                 group_ids = grupos_by_prod.get(str(p.id), ())
                 limits = dict(limits_by_product.get(str(p.id), {}))
@@ -165,7 +167,7 @@ class ValidationDataLoader:
                     group = groups_by_id.get(group_id)
                     if group and group.validar_limites_no_pedido:
                         limits.setdefault(group_id, (group.min_selecoes, group.max_selecoes, "tipos"))
-                price = effective_product_price(p)
+                price = effective_product_price(p, active_discounts.get(str(p.id)))
                 revision = None
                 if include_checkout_revision:
                     groups = []

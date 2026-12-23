@@ -122,12 +122,12 @@ def promotion_status(promotion: dict, *, now: datetime | None = None) -> str:
         return "encerrada"  # Configuração inválida nunca concede preço promocional.
 
 
-def active_promotions(config: Any, products: list[Any]) -> list[dict]:
+def active_promotions(config: Any, products: list[Any], *, now: datetime | None = None) -> list[dict]:
     """Exibe somente ofertas ativas cujos componentes são vendáveis."""
     products_by_id = {str(product.id): product for product in products if product.ativo}
     visible: list[dict] = []
     for promotion in getattr(config, "promocoes", None) or []:
-        if promotion_status(promotion) != "ativa":
+        if promotion_status(promotion, now=now) != "ativa":
             continue
         if not is_valid_promotion_structure(promotion):
             continue
@@ -151,6 +151,75 @@ def active_promotions(config: Any, products: list[Any]) -> list[dict]:
             "fim_em": promotion.get("fim_em"),
         })
     return visible
+
+
+def active_item_discounts_by_product(
+    config: Any,
+    products: list[Any] | None = None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, dict]:
+    """Resolve a promoção ``desconto_item`` ativa por produto no instante ``now``.
+
+    Regra de precedência explícita:
+    - Apenas promoções ``tipo == "desconto_item"`` com ``ativo == True``,
+      estrutura válida, exatamente 1 produto vinculado em ``componentes``
+      (1 slot com 1 id) e janela ``inicio_em <= now < fim_em`` (quando
+      definida) são elegíveis. Promoções pausadas, arquivadas, agendadas
+      (futuras), encerradas (expiradas) ou com datas inválidas são ignoradas.
+    - Enquanto ativa, a promoção ``desconto_item`` tem precedência sobre o
+      ``preco_promocional`` manual do produto (promo-first), revertendo
+      automaticamente ao preço próprio do produto ao encerrar/pausar.
+    - Se houver mais de uma oferta ``desconto_item`` ativa para o mesmo
+      produto, vence o menor preço válido (desempate pela primeira encontrada).
+    """
+    raw_promotions = (
+        config
+        if isinstance(config, list)
+        else getattr(config, "promocoes", None) or []
+    )
+    active_product_ids: set[str] | None = None
+    if products is not None:
+        active_product_ids = {
+            str(product.id) for product in products if getattr(product, "ativo", True)
+        }
+
+    resolved: dict[str, dict] = {}
+    for promotion in raw_promotions:
+        if not isinstance(promotion, dict):
+            continue
+        if normalize_promotion_type(promotion) != "desconto_item":
+            continue
+        if promotion_status(promotion, now=now) != "ativa":
+            continue
+        if not is_valid_promotion_structure(promotion):
+            continue
+        parts = promotion.get("componentes") or []
+        if len(parts) != 1 or not isinstance(parts[0], list) or len(parts[0]) != 1:
+            continue
+        quantities = normalize_promotion_quantities(promotion)
+        if not quantities or quantities[0] != 1:
+            continue
+        product_id = str(parts[0][0]).strip()
+        if not product_id:
+            continue
+        if active_product_ids is not None and product_id not in active_product_ids:
+            continue
+        try:
+            promo_price = money(promotion["preco"])
+        except ValueError:
+            continue
+        candidate = {
+            "id": str(promotion.get("id") or ""),
+            "nome": str(promotion.get("nome") or ""),
+            "preco": promo_price,
+            "inicio_em": promotion.get("inicio_em"),
+            "fim_em": promotion.get("fim_em"),
+        }
+        existing = resolved.get(product_id)
+        if existing is None or promo_price < existing["preco"]:
+            resolved[product_id] = candidate
+    return resolved
 
 
 def _to_cents(value: Decimal) -> int:

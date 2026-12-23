@@ -12,6 +12,20 @@ const currencyFormatter = new Intl.NumberFormat("pt-BR", {
   currency: "BRL",
 });
 
+const validityDateFormatter = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit",
+  month: "2-digit",
+});
+
+function formatOfferValidityShort(fimEm?: string | null): string | null {
+  if (!fimEm || typeof fimEm !== "string") return null;
+  const trimmed = fimEm.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= Date.now()) return null;
+  return `Válida até ${validityDateFormatter.format(new Date(parsed))}`;
+}
+
 export const formatMenuPrice = (value: number): string => currencyFormatter.format(value);
 
 interface MenuProductCardProps {
@@ -43,9 +57,13 @@ const MenuProductCard = React.memo(function MenuProductCard({
   const effectiveClosedReason =
     closedReason?.trim() || "Estabelecimento fechado para pedidos no momento.";
   const isGrouped = isGroupedProduct(product);
-  const badgeLabel = featureLabel || getProductBadgeLabel(product.selo);
-  const catalogSignal = getProductCatalogSignalLabel(product.category);
   const priceInfo = getCatalogDisplayEffectivePrice(product);
+  const badgeLabel = featureLabel || getProductBadgeLabel(product.selo);
+  const offerBadgeLabel = product.em_oferta && priceInfo.hasDiscount ? (product.oferta_selo || "Oferta") : null;
+  const offerValidityLabel = product.em_oferta && priceInfo.hasDiscount
+    ? formatOfferValidityShort(product.oferta_fim_em)
+    : null;
+  const catalogSignal = getProductCatalogSignalLabel(product.category);
 
   const formattedEffective = formatMenuPrice(priceInfo.effectivePrice);
   const formattedOriginal =
@@ -115,9 +133,10 @@ const MenuProductCard = React.memo(function MenuProductCard({
 
       <div className="km-product-card__info">
         <h3 className="km-product-card__title">{product.name}</h3>
-        {(!available || badgeLabel || catalogSignal || product.destaque) && (
+        {(!available || offerBadgeLabel || badgeLabel || catalogSignal || product.destaque) && (
           <div className="km-product-card__signal">
             {!available && <span className="km-badge km-badge--muted">Esgotado</span>}
+            {available && offerBadgeLabel && <span className="km-badge km-badge--accent">{offerBadgeLabel}</span>}
             {available && badgeLabel && <span className="km-badge">{badgeLabel}</span>}
             {available && !badgeLabel && catalogSignal && (
               <span className="km-badge" title="Sinal publicado na categoria do catálogo">{catalogSignal}</span>
@@ -130,6 +149,10 @@ const MenuProductCard = React.memo(function MenuProductCard({
 
         {product.description && (
           <p className="km-product-card__desc">{product.description}</p>
+        )}
+
+        {available && offerValidityLabel && (
+          <p className="text-[11px] font-medium text-[var(--km-muted)] km-tabular">{offerValidityLabel}</p>
         )}
 
         <div className="km-product-card__price-row">

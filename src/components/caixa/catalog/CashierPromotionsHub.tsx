@@ -144,7 +144,7 @@ export default function CashierPromotionsHub({
         <div className="flex items-center gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-3 text-xs text-koma-muted">
           <Percent size={15} className="shrink-0 text-koma-secondary" aria-hidden="true" />
           <span>
-            Para baixar o preço de um item, abra <strong className="text-koma-foreground">Produtos → Venda</strong>.
+            Enquanto ativa, uma oferta de <strong className="text-koma-foreground">Desconto em item</strong> atualiza o preço do produto automaticamente em todo o cardápio.
           </span>
         </div>
       )}

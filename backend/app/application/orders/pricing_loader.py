@@ -7,6 +7,7 @@ Mantém a separação entre I/O e computação de domínio.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Sequence
@@ -22,30 +23,119 @@ from ...domain.orders.pricing import (
 )
 from ...domain.orders.quote import OrderQuote
 from ...domain.orders.types import FulfillmentType, normalize_to_fulfillment
-from ...models import Cliente, Comanda, Cupom, GrupoModificador, OpcaoModificador, Produto
+from ...models import Cliente, Comanda, ConfiguracaoRestaurante, Cupom, GrupoModificador, OpcaoModificador, Produto
+from ...promotions import active_item_discounts_by_product
 
 
-def effective_product_price(produto: object | None) -> Decimal:
-    """Retorna o preço efetivo autoritativo de um produto.
+@dataclass(frozen=True)
+class ResolvedProductOffer:
+    regular_price: Decimal
+    effective_price: Decimal
+    promo_price: Decimal | None
+    em_oferta: bool
+    oferta_id: str | None
+    oferta_nome: str | None
+    oferta_selo: str | None
+    oferta_fim_em: str | None
+    source: str
+    manual_promo_conflict: bool
 
-    Usa ``preco_promocional`` somente quando está preenchido, é não-negativo
-    e estritamente menor que ``preco``; caso contrário retorna ``preco``.
-    """
-    if produto is None:
-        return Decimal("0.00")
-    regular_raw = getattr(produto, "preco", None)
-    regular = to_money_decimal(regular_raw if regular_raw is not None else 0.0)
-    promo_raw = getattr(produto, "preco_promocional", None)
+
+def _parse_valid_manual_promo(regular_raw: object, promo_raw: object) -> Decimal | None:
     if promo_raw is None:
-        return regular
+        return None
     try:
         promo_dec = Decimal(str(promo_raw))
         regular_dec = Decimal(str(regular_raw if regular_raw is not None else 0.0))
     except (InvalidOperation, TypeError, ValueError):
-        return regular
+        return None
     if promo_dec.is_finite() and regular_dec.is_finite() and Decimal("0") <= promo_dec < regular_dec:
         return to_money_decimal(promo_dec)
-    return regular
+    return None
+
+
+def resolve_effective_product_offer(
+    produto: object | None,
+    active_item_discount: dict | None = None,
+) -> ResolvedProductOffer:
+    """Resolve preço efetivo e metadados de oferta para um produto.
+
+    Precedência (promo-first enquanto ativa):
+    1. Se houver ``desconto_item`` ativa vinculada ao produto com preço
+       não-negativo e estritamente menor que ``preco``, ela prevalece sobre
+       qualquer ``preco_promocional`` manual do produto. Se o produto também
+       tiver ``preco_promocional`` manual válido, ``manual_promo_conflict=True``.
+    2. Caso contrário (sem promoção ativa, pausada, agendada ou encerrada),
+       usa o ``preco_promocional`` manual válido do produto, se houver.
+    3. Caso contrário, retorna o ``preco`` regular do produto.
+    """
+    if produto is None:
+        return ResolvedProductOffer(
+            regular_price=Decimal("0.00"),
+            effective_price=Decimal("0.00"),
+            promo_price=None,
+            em_oferta=False,
+            oferta_id=None,
+            oferta_nome=None,
+            oferta_selo=None,
+            oferta_fim_em=None,
+            source="regular",
+            manual_promo_conflict=False,
+        )
+    regular_raw = getattr(produto, "preco", None)
+    regular = to_money_decimal(regular_raw if regular_raw is not None else 0.0)
+    manual_promo = _parse_valid_manual_promo(regular_raw, getattr(produto, "preco_promocional", None))
+
+    if active_item_discount:
+        campaign_price = _parse_valid_manual_promo(regular_raw, active_item_discount.get("preco"))
+        if campaign_price is not None:
+            return ResolvedProductOffer(
+                regular_price=regular,
+                effective_price=campaign_price,
+                promo_price=campaign_price,
+                em_oferta=True,
+                oferta_id=str(active_item_discount.get("id") or "") or None,
+                oferta_nome=str(active_item_discount.get("nome") or "") or None,
+                oferta_selo="Oferta",
+                oferta_fim_em=active_item_discount.get("fim_em"),
+                source="desconto_item",
+                manual_promo_conflict=manual_promo is not None,
+            )
+
+    if manual_promo is not None:
+        return ResolvedProductOffer(
+            regular_price=regular,
+            effective_price=manual_promo,
+            promo_price=manual_promo,
+            em_oferta=False,
+            oferta_id=None,
+            oferta_nome=None,
+            oferta_selo=None,
+            oferta_fim_em=None,
+            source="manual",
+            manual_promo_conflict=False,
+        )
+
+    return ResolvedProductOffer(
+        regular_price=regular,
+        effective_price=regular,
+        promo_price=None,
+        em_oferta=False,
+        oferta_id=None,
+        oferta_nome=None,
+        oferta_selo=None,
+        oferta_fim_em=None,
+        source="regular",
+        manual_promo_conflict=False,
+    )
+
+
+def effective_product_price(
+    produto: object | None,
+    active_item_discount: dict | None = None,
+) -> Decimal:
+    """Retorna o preço efetivo autoritativo de um produto."""
+    return resolve_effective_product_offer(produto, active_item_discount).effective_price
 
 
 class PricingDataLoader:
@@ -71,6 +161,7 @@ class PricingDataLoader:
         # 1. Carregar produtos
         prod_ids = {str(it.get("produto_id")) for it in itens_solicitados if it.get("produto_id")}
         products_map: dict[str, Produto] = {}
+        active_discounts: dict[str, dict] = {}
         if prod_ids:
             prods = (
                 db.query(Produto)
@@ -81,6 +172,12 @@ class PricingDataLoader:
                 .all()
             )
             products_map = {str(p.id): p for p in prods}
+            config = (
+                db.query(ConfiguracaoRestaurante)
+                .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
+                .first()
+            )
+            active_discounts = active_item_discounts_by_product(config, prods)
 
         # 2. Carregar modificadores
         all_mod_ids = set()
@@ -119,7 +216,7 @@ class PricingDataLoader:
             pid = str(it.get("produto_id"))
             prod = products_map.get(pid)
             prod_name = prod.nome if prod else f"Produto {pid}"
-            base_price = effective_product_price(prod)
+            base_price = effective_product_price(prod, active_discounts.get(pid))
             quantity = it.get("quantidade") or 1
 
             mod_inputs: list[ModifierPricingInput] = []

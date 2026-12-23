@@ -4,8 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Union, Literal
-from ..application.orders.pricing_loader import effective_product_price
-from ..promotions import active_promotions
+from ..application.orders.pricing_loader import (
+    effective_product_price,
+    resolve_effective_product_offer,
+)
+from ..promotions import active_item_discounts_by_product, active_promotions
 from ..catalog_menu_membership import matches_any_menu
 from ..catalog_addons import (
     effective_modifier_payloads_by_product,
@@ -204,11 +207,19 @@ class EdicaoLoteResponse(BaseModel):
 def _serialize_product_with_modifiers(
     product: Produto, modifier_payloads: dict[str, list[dict]],
     family_metadata: dict[str, dict] | None = None,
+    active_item_discount: dict | None = None,
 ) -> dict:
     payload = ProdutoResponse.model_validate(product).model_dump()
     payload["grupos_modificadores"] = modifier_payloads.get(str(product.id), [])
     if family_metadata:
         payload.update(family_metadata.get(str(product.id), {}))
+    resolved = resolve_effective_product_offer(product, active_item_discount)
+    payload["em_oferta"] = resolved.em_oferta
+    payload["oferta_preco"] = float(resolved.promo_price) if resolved.em_oferta and resolved.promo_price is not None else None
+    payload["oferta_id"] = resolved.oferta_id
+    payload["oferta_nome"] = resolved.oferta_nome
+    payload["oferta_fim_em"] = resolved.oferta_fim_em
+    payload["manual_promo_conflict"] = resolved.manual_promo_conflict
     return payload
 
 
@@ -427,7 +438,14 @@ def get_produtos(db: Session = Depends(get_db), current_user: Usuario = Depends(
     products = ordered_products(products)
     modifier_payloads = effective_modifier_payloads_by_product(db, rest_id, products)
     family_metadata = family_metadata_for_products(db, rest_id, products)
-    return [_serialize_product_with_modifiers(product, modifier_payloads, family_metadata) for product in products]
+    config = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id).first()
+    active_discounts = active_item_discounts_by_product(config, products)
+    return [
+        _serialize_product_with_modifiers(
+            product, modifier_payloads, family_metadata, active_discounts.get(str(product.id)),
+        )
+        for product in products
+    ]
 
 @router.get("/catalogo", response_model=CatalogoResponse)
 def get_catalogo(
@@ -467,10 +485,14 @@ def get_catalogo(
     cardapio_ativo_id = config.cardapio_ativo_id if config else None
     cardapio_ativo_nome = next((c.nome for c in cardapios if c.id == cardapio_ativo_id), None) if cardapio_ativo_id else None
 
+    active_discounts = active_item_discounts_by_product(config, products)
+
     return {
         "categorias": categorias,
         "produtos": [
-            _serialize_product_with_modifiers(product, modifier_payloads, family_metadata)
+            _serialize_product_with_modifiers(
+                product, modifier_payloads, family_metadata, active_discounts.get(str(product.id)),
+            )
             for product in products
         ],
         "cardapio_ativo_id": cardapio_ativo_id,

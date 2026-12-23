@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, load_only, raiseload, lazyload
 from ..promotions import (
     MAX_PROMOTION_TOTAL_ITEMS,
     MAX_SLOT_QUANTITY,
+    active_item_discounts_by_product,
     active_promotions,
     money,
     normalize_gift_name,
@@ -28,7 +29,7 @@ from ..promotions import (
     promotion_status,
 )
 from ..application.orders.checkout_review import modifier_group_terms, product_review, promotion_review
-from ..application.orders.pricing_loader import effective_product_price
+from ..application.orders.pricing_loader import resolve_effective_product_offer
 from ..catalog_addons import effective_modifier_payloads_by_product
 from ..services.catalog_family_metadata import family_metadata_for_products
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category
@@ -477,8 +478,10 @@ def _public_category_payload(category: Categoria) -> dict:
 def _public_product_payload(
     product: Produto, modifier_groups: Optional[list[dict]] = None,
     *, marmitaria: bool = False, family_metadata: dict | None = None,
+    active_item_discount: dict | None = None,
 ) -> dict:
-    promo_price = getattr(product, "preco_promocional", None)
+    resolved_offer = resolve_effective_product_offer(product, active_item_discount)
+    promo_price = resolved_offer.promo_price
     group_terms = [
         modifier_group_terms(
             group["id"], group["tipo"], group["min_selecoes"], group["max_selecoes"],
@@ -494,13 +497,18 @@ def _public_product_payload(
         "destaque": bool(getattr(product, "destaque", False)),
         "selo": getattr(product, "selo", None),
         "preco_promocional": float(promo_price) if promo_price is not None else None,
+        "em_oferta": resolved_offer.em_oferta,
+        "oferta_selo": resolved_offer.oferta_selo,
+        "oferta_fim_em": resolved_offer.oferta_fim_em,
+        "oferta_id": resolved_offer.oferta_id,
+        "oferta_nome": resolved_offer.oferta_nome,
         "imagem_url": product.imagem or "",
         "imagens_galeria": product.imagens_galeria or [],
         "categoria_id": product.categoria_id,
         "cardapio_id": product.cardapio_id,
         "grupos_modificadores": modifier_groups or [],
         "revisao_checkout": product_review(
-            product.restaurante_id, product.id, effective_product_price(product), group_terms,
+            product.restaurante_id, product.id, resolved_offer.effective_price, group_terms,
         ),
         "marmitaria": marmitaria,
         "ordem_exibicao": product.ordem_exibicao,
@@ -606,6 +614,8 @@ def obter_produtos_cardapio_digital(
                 return bool(p.marmitaria_tamanho or (cat and size_category(cat)))
             return True
 
+        active_discounts = active_item_discounts_by_product(configuracao, produtos)
+
         return [
             {
                 **_public_product_payload(
@@ -613,6 +623,7 @@ def obter_produtos_cardapio_digital(
                     modifier_payloads.get(str(product.id), []),
                     marmitaria=is_product_marmita(product),
                     family_metadata=family_metadata.get(str(product.id)),
+                    active_item_discount=active_discounts.get(str(product.id)),
                 ),
                 "ativo": True,
             }
@@ -676,6 +687,7 @@ def obter_cardapio_publico(
         # Os produtos exclusivos só são disponibilizados às etapas de ofertas ativas.
         products_regular = [product for product in produtos if not product.somente_promocao]
         active_offers = active_promotions(configuracao, produtos)
+        active_discounts = active_item_discounts_by_product(configuracao, produtos)
         referenced_special_ids = {
             str(pid) for offer in active_offers for slot in offer['componentes'] for pid in slot
         }
@@ -723,6 +735,7 @@ def obter_cardapio_publico(
                     modifier_payloads.get(str(product.id), []),
                     marmitaria=is_product_marmita(product),
                     family_metadata=family_metadata.get(str(product.id)),
+                    active_item_discount=active_discounts.get(str(product.id)),
                 )
                 for product in products_regular
             ],
@@ -732,6 +745,7 @@ def obter_cardapio_publico(
                     modifier_payloads.get(str(product.id), []),
                     marmitaria=is_product_marmita(product),
                     family_metadata=family_metadata.get(str(product.id)),
+                    active_item_discount=active_discounts.get(str(product.id)),
                 ) for product in exclusive_parts
             ],
             "promocoes": [

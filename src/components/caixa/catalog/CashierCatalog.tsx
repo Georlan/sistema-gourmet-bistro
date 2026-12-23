@@ -2158,6 +2158,36 @@ export default function CashierCatalog({
 
                   {!hasVariants && (
                     <div className="space-y-1.5 sm:col-span-2">
+                      {editingProduct?.em_oferta && editingProduct.oferta_preco != null && (
+                        <div
+                          role="status"
+                          className="rounded-xl border px-3 py-2 text-xs leading-relaxed"
+                          style={{
+                            background: 'var(--koma-success-bg)',
+                            borderColor: 'var(--koma-success-border)',
+                            color: 'var(--koma-success-text)',
+                          }}
+                        >
+                          <p className="font-semibold">
+                            Em oferta ativa ·{' '}
+                            {Number(editingProduct.oferta_preco).toLocaleString('pt-BR', {
+                              style: 'currency',
+                              currency: 'BRL',
+                            })}
+                            {editingProduct.oferta_fim_em && Number.isFinite(Date.parse(editingProduct.oferta_fim_em))
+                              ? ` até ${new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(new Date(editingProduct.oferta_fim_em))}`
+                              : ''}
+                          </p>
+                          <p className="mt-0.5 opacity-90">
+                            Enquanto esta promoção estiver ativa, o cardápio exibe e cobra este valor automaticamente.
+                          </p>
+                          {(editingProduct.manual_promo_conflict || prodFormPrecoPromocional !== '') && (
+                            <p className="mt-1 font-medium">
+                              Atenção: o preço promocional manual está substituído pela oferta ativa e volta a valer quando ela encerrar ou for pausada.
+                            </p>
+                          )}
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="product-promo-price"

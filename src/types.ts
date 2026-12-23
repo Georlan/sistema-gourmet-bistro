@@ -17,6 +17,12 @@ export interface Product {
   destaque?: boolean;
   selo?: ProductBadge | null;
   preco_promocional?: number | null;
+  em_oferta?: boolean;
+  oferta_preco?: number | null;
+  oferta_id?: string | null;
+  oferta_nome?: string | null;
+  oferta_fim_em?: string | null;
+  manual_promo_conflict?: boolean;
   preco: number;
   descricao: string;
   imagem?: string;
