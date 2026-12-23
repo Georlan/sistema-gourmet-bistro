@@ -184,11 +184,11 @@ export default function CardapioBenefitsDrawer({
         <header className="shrink-0 border-b border-koma-border px-4 pb-3 pt-4 sm:px-5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-400">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]">
                 <Gift className="h-5 w-5" />
               </span>
               <div>
-                <p className="text-[9px] font-black uppercase tracking-[0.16em] text-emerald-400">Vantagens da casa</p>
+                <p className="text-[9px] font-black uppercase tracking-[0.16em] text-[var(--km-accent-text)]">Vantagens da casa</p>
                 <h2 className="mt-0.5 text-base font-black text-koma-foreground">Benefícios para voltar</h2>
                 <p className="mt-1 text-[10px] leading-relaxed text-koma-muted">Ofertas e saldos do cliente reunidos sem pesar o carregamento do cardápio.</p>
               </div>
@@ -211,7 +211,7 @@ export default function CardapioBenefitsDrawer({
                 onClick={() => setActiveTab(id)}
                 className={`flex h-10 items-center justify-center gap-1.5 rounded-xl px-2 text-[10px] font-black transition ${
                   selectedTab === id
-                    ? "bg-emerald-500 text-white shadow-lg shadow-emerald-950/30"
+                    ? "bg-[var(--km-accent)] text-[var(--km-on-accent)] shadow-sm"
                     : "text-koma-muted hover:bg-koma-raised hover:text-koma-foreground"
                 }`}
               >
@@ -224,7 +224,7 @@ export default function CardapioBenefitsDrawer({
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 no-scrollbar">
           {isLoading ? (
             <div className="flex min-h-48 items-center justify-center gap-2 text-xs font-semibold text-koma-muted">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" /> Carregando vantagens…
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--km-accent-text)]" /> Carregando vantagens…
             </div>
           ) : error ? (
             <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-xs leading-relaxed text-amber-300">
@@ -244,7 +244,7 @@ export default function CardapioBenefitsDrawer({
                   <TicketPercent className="mx-auto h-7 w-7 text-koma-subtle" />
                   <p className="mt-3 text-xs font-black text-koma-foreground">Nenhuma oferta pública ativa agora.</p>
                   <p className="mt-1 text-[10px] leading-relaxed text-koma-muted">Quando o restaurante liberar uma condição especial, ela aparece aqui.</p>
-                  <button type="button" onClick={onClose} className="mt-4 min-h-11 w-full rounded-xl bg-emerald-500 px-4 text-xs font-black text-white">Voltar ao cardápio</button>
+                  <button type="button" onClick={onClose} className="mt-4 min-h-11 w-full rounded-xl bg-[var(--km-accent)] px-4 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)]">Voltar ao cardápio</button>
                 </div>
               ) : data.cupons.map((coupon) => {
                 const expiry = formatDate(coupon.valido_ate);
@@ -252,17 +252,17 @@ export default function CardapioBenefitsDrawer({
                   ? `${formatNumber(coupon.valor_desconto)}% de economia`
                   : `${formatCurrency(coupon.valor_desconto)} de economia`;
                 return (
-                  <article key={coupon.codigo} className="rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.09] to-koma-card p-4">
+                  <article key={coupon.codigo} className="rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <span className="text-[9px] font-black uppercase tracking-[0.14em] text-emerald-400">Oferta disponível</span>
+                        <span className="text-[9px] font-black uppercase tracking-[0.14em] text-[var(--km-accent-text)]">Oferta disponível</span>
                         <h3 className="mt-1 text-sm font-black text-koma-foreground">{headline}</h3>
-                        <code className="mt-2 inline-block rounded-lg border border-koma-border bg-black/20 px-2.5 py-1.5 text-xs font-black tracking-wider text-emerald-300">{coupon.codigo}</code>
+                        <code className="mt-2 inline-block rounded-lg border border-koma-border bg-black/20 px-2.5 py-1.5 text-xs font-black tracking-wider text-[var(--km-accent-text)]">{coupon.codigo}</code>
                       </div>
                       <button
                         type="button"
                         onClick={() => void copyCoupon(coupon.codigo)}
-                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-[9px] font-black text-koma-secondary transition hover:border-emerald-500/30 hover:text-emerald-400"
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-[9px] font-black text-koma-secondary transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-accent-text)]"
                         aria-label={`Copiar código ${coupon.codigo}`}
                       >
                         {copiedCode === coupon.codigo ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -275,15 +275,15 @@ export default function CardapioBenefitsDrawer({
                       {expiry && <p>Disponível até {expiry}.</p>}
                       <p>O desconto é conferido na sacola antes de finalizar.</p>
                     </div>
-                    <button type="button" onClick={() => onUseCoupon(coupon.codigo)} className="mt-4 min-h-11 w-full rounded-xl bg-emerald-500 px-4 text-xs font-black text-white">Usar na sacola</button>
+                    <button type="button" onClick={() => onUseCoupon(coupon.codigo)} className="mt-4 min-h-11 w-full rounded-xl bg-[var(--km-accent)] px-4 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)]">Usar na sacola</button>
                   </article>
                 );
               })}
             </section>
           ) : selectedTab === "credit" ? (
             <section id="cardapio-benefits-credit">
-              <div className="rounded-3xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.13] to-koma-card p-5">
-                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-emerald-400">Crédito para a próxima compra</p>
+              <div className="rounded-3xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-5">
+                <p className="text-[9px] font-black uppercase tracking-[0.14em] text-[var(--km-accent-text)]">Crédito para a próxima compra</p>
                 {user ? (
                   <>
                     <p className="mt-2 text-3xl font-black tracking-tight text-koma-foreground">{formatCurrency(Number(user.cashback || 0))}</p>
@@ -295,7 +295,7 @@ export default function CardapioBenefitsDrawer({
                     <button
                       type="button"
                       onClick={onAuthClick}
-                      className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 text-xs font-black text-white"
+                      className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--km-accent)] text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)]"
                     >
                       <LogIn className="h-4 w-4" /> Entrar na minha conta
                     </button>
@@ -307,7 +307,7 @@ export default function CardapioBenefitsDrawer({
                 <h3 className="text-xs font-black text-koma-foreground">Como funciona aqui</h3>
                 {cashbackEnabled ? (
                   <p className="mt-2 text-[10px] leading-relaxed text-koma-muted">
-                    Compras elegíveis geram <strong className="text-emerald-400">{formatNumber(program?.taxa_conversao || 0)}%</strong> do valor em crédito. O saldo disponível pode ser usado no checkout.
+                    Compras elegíveis geram <strong className="text-[var(--km-accent-text)]">{formatNumber(program?.taxa_conversao || 0)}%</strong> do valor em crédito. O saldo disponível pode ser usado no checkout.
                   </p>
                 ) : (
                   <p className="mt-2 text-[10px] leading-relaxed text-koma-muted">
@@ -331,7 +331,7 @@ export default function CardapioBenefitsDrawer({
                     <button
                       type="button"
                       onClick={onAuthClick}
-                      className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 text-xs font-black text-white"
+                      className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--km-accent)] text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)]"
                     >
                       <LogIn className="h-4 w-4" /> Entrar na minha conta
                     </button>
