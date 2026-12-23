@@ -525,7 +525,7 @@ export default function MenuV2Experience({
                 }}
               />
               <svg
-                viewBox="0 0 440 44"
+                viewBox="0 0 440 24"
                 preserveAspectRatio="none"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -533,7 +533,7 @@ export default function MenuV2Experience({
                 aria-hidden="true"
               >
                 <path
-                  d="M0 18C72 44 148 36 220 20C292 4 368 -2 440 24V44H0V18Z"
+                  d="M0 10C110 24 330 0 440 12V24H0V10Z"
                   fill="var(--km-page)"
                 />
               </svg>
@@ -541,7 +541,7 @@ export default function MenuV2Experience({
           )}
 
           <div className="km-hero-topbar">
-            <button type="button" className="km-wave-btn" onClick={onStoreInfoClick}>
+            <button type="button" className="km-wave-btn km-desktop-only-btn" onClick={onStoreInfoClick}>
               <Clock3 size={16} aria-hidden="true" />
               <span className="sr-only">Taxas de entrega e horários</span>
               <span aria-hidden="true" className="text-xs font-semibold">Taxas e horários</span>
@@ -690,7 +690,7 @@ export default function MenuV2Experience({
                 </span>
                 {fulfillment.delivery && activeBrand.deliveryEstimate && <span>· {activeBrand.deliveryEstimate}</span>}
                 {fulfillment.delivery && activeBrand.taxaEntregaPadrao != null && <span>· {activeBrand.tipoTaxaEntrega === "fixa"
-                  ? activeBrand.taxaEntregaPadrao ? formatMenuPrice(activeBrand.taxaEntregaPadrao) : "Entrega grátis"
+                  ? activeBrand.taxaEntregaPadrao ? `Entrega ${formatMenuPrice(activeBrand.taxaEntregaPadrao)}` : "Entrega grátis"
                   : "Taxa por endereço"}</span>}
               </div>
             </div>
@@ -727,6 +727,14 @@ export default function MenuV2Experience({
 
           <div className="km-store-actions-row">
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="km-fees-link km-mobile-only-btn"
+                onClick={onStoreInfoClick}
+              >
+                <Clock3 size={13} aria-hidden="true" />
+                <span>Taxas e horários</span>
+              </button>
               {(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty) && onBenefitsClick && (
                 <button
                   type="button"
