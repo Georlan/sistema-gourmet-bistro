@@ -1205,6 +1205,8 @@ export default function MenuV2Experience({
             onQueryChange={setSearchQuery}
             onClose={closeSearch}
             products={activeBrand.products}
+            promotions={activePromotions}
+            onSelectPromotion={onPromotionSelect}
             getProductCartQuantity={getProductCartQuantity}
             onSelectProduct={onSelectProduct as any}
             onFastAdd={onFastAdd as any}

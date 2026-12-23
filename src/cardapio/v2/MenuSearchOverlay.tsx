@@ -1,9 +1,9 @@
 import "./menuSearch.css";
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import { ArrowLeft, X } from "lucide-react";
-import { Product } from "../CardapioTypes";
+import { ArrowLeft, Tag, X } from "lucide-react";
+import { CatalogPromotion, Product } from "../CardapioTypes";
 import { smartSearchMatch } from "../../domain";
-import MenuProductCard from "./MenuProductCard";
+import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import { MenuSearchGlyph } from "./MenuSvgAssets";
 
 interface MenuSearchOverlayProps {
@@ -13,6 +13,8 @@ interface MenuSearchOverlayProps {
   onQueryChange: (value: string) => void;
   onClose: () => void;
   products: Product[];
+  promotions?: CatalogPromotion[];
+  onSelectPromotion?: (promo: CatalogPromotion) => void;
   getProductCartQuantity: (productId: string) => number;
   onSelectProduct: (product: Product) => void;
   onFastAdd: (product: Product, event?: React.MouseEvent) => void;
@@ -26,6 +28,8 @@ export default function MenuSearchOverlay({
   onQueryChange,
   onClose,
   products,
+  promotions = [],
+  onSelectPromotion,
   getProductCartQuantity,
   onSelectProduct,
   onFastAdd,
@@ -62,11 +66,30 @@ export default function MenuSearchOverlay({
     );
   }, [open, products, query]);
 
+  const matchingPromotions = useMemo(() => {
+    if (!open || !onSelectPromotion) return [];
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    return promotions.filter(
+      (promo) =>
+        smartSearchMatch(promo.nome, trimmed)
+        || smartSearchMatch(promo.descricao || "", trimmed)
+        || smartSearchMatch(promo.brinde_nome || "", trimmed),
+    );
+  }, [open, promotions, query, onSelectPromotion]);
+
+  const totalMatches = results.length + matchingPromotions.length;
+
   const selectSearchResult = useCallback((product: Product) => {
     // Details take focus themselves; this is a handoff, not a dismissal.
     onClose();
     onSelectProduct(product);
   }, [onClose, onSelectProduct]);
+
+  const selectPromotionResult = useCallback((promo: CatalogPromotion) => {
+    onClose();
+    onSelectPromotion?.(promo);
+  }, [onClose, onSelectPromotion]);
 
   if (!open) return null;
 
@@ -109,11 +132,11 @@ export default function MenuSearchOverlay({
       <div className="km-search-overlay__body">
         <p className="km-search-overlay__meta">
           {query.trim()
-            ? `${results.length} ${results.length === 1 ? "item encontrado" : "itens encontrados"}`
+            ? `${totalMatches} ${totalMatches === 1 ? "resultado encontrado" : "resultados encontrados"}`
             : "Sugestões do cardápio"}
         </p>
 
-        {results.length === 0 ? (
+        {totalMatches === 0 ? (
           <div className="km-search-empty">
             <p className="km-search-empty__title">Nenhum item encontrado</p>
             <p className="km-search-empty__desc">
@@ -121,17 +144,44 @@ export default function MenuSearchOverlay({
             </p>
           </div>
         ) : (
-          <div className="km-product-grid">
-            {results.map((product) => (
-              <MenuProductCard
-                key={product.id}
-                product={product}
-                cartQuantity={getProductCartQuantity(product.id)}
-                onSelectProduct={selectSearchResult}
-                onFastAdd={onFastAdd as any}
-                onFastRemove={onFastRemove as any}
-              />
-            ))}
+          <div className="flex flex-col gap-3">
+            {matchingPromotions.length > 0 && (
+              <div className="flex flex-col gap-2" aria-label="Ofertas encontradas">
+                {matchingPromotions.map((promo) => (
+                  <button
+                    key={promo.id}
+                    type="button"
+                    onClick={() => selectPromotionResult(promo)}
+                    className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-card)] px-3.5 py-2.5 text-left transition hover:bg-[var(--km-raised)] cursor-pointer"
+                  >
+                    <span className="min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--km-accent-text)]">
+                        <Tag size={11} aria-hidden="true" />
+                        {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta"}
+                      </span>
+                      <strong className="block truncate text-sm font-bold text-[var(--km-ink)]">{promo.nome}</strong>
+                    </span>
+                    <span className="shrink-0 text-sm font-extrabold text-[var(--km-ink)] km-tabular">
+                      {formatMenuPrice(promo.preco)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {results.length > 0 && (
+              <div className="km-product-grid">
+                {results.map((product) => (
+                  <MenuProductCard
+                    key={product.id}
+                    product={product}
+                    cartQuantity={getProductCartQuantity(product.id)}
+                    onSelectProduct={selectSearchResult}
+                    onFastAdd={onFastAdd as any}
+                    onFastRemove={onFastRemove as any}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
