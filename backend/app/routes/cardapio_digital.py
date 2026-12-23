@@ -1541,9 +1541,18 @@ def atualizar_promocao(
 
 
 @router.get("/cep/{cep}")
-def consultar_cep_publico(cep: str):
-    """Consulta CEP com cache em servidor e fallback ViaCEP -> BrasilAPI."""
-    from ..services.public_geo_cache import lookup_postal_code_cached
+def consultar_cep_publico(cep: str, request: Request):
+    """Consulta CEP com rate limit por IP, cache positivo/negativo e fallback ViaCEP -> BrasilAPI."""
+    from ..services.public_geo_cache import check_public_geo_rate_limit, lookup_postal_code_cached
+
+    client_ip = (request.client.host if request.client else "") or "unknown"
+    allowed, retry_after = check_public_geo_rate_limit("cep", client_ip, limit=30, window_seconds=60.0)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas consultas de CEP. Aguarde alguns segundos e tente novamente.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     result = lookup_postal_code_cached(cep)
     if not result:
@@ -1552,9 +1561,18 @@ def consultar_cep_publico(cep: str):
 
 
 @router.get("/localizacao")
-def sugerir_localizacao_publica(lat: float, lon: float):
-    """Geocodificação reversa aproximada (~110 m) com cache no servidor, sem expor IP do cliente."""
-    from ..services.public_geo_cache import reverse_geocode_cached
+def sugerir_localizacao_publica(lat: float, lon: float, request: Request):
+    """Geocodificação reversa aproximada (~110 m) com rate limit por IP e cache positivo/negativo."""
+    from ..services.public_geo_cache import check_public_geo_rate_limit, reverse_geocode_cached
+
+    client_ip = (request.client.host if request.client else "") or "unknown"
+    allowed, retry_after = check_public_geo_rate_limit("geo", client_ip, limit=20, window_seconds=60.0)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas consultas de localização. Aguarde alguns segundos e escolha o bairro manualmente.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     result = reverse_geocode_cached(lat, lon)
     if not result:

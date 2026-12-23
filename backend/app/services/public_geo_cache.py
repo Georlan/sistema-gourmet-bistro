@@ -19,8 +19,11 @@ from urllib.parse import urlencode
 import httpx
 
 _CEP_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 dias
+_CEP_NEGATIVE_TTL_SECONDS = 10 * 60  # 10 min para evitar martelar provedor em CEP inválido
 _GEO_TTL_SECONDS = 24 * 60 * 60      # 24 horas
+_GEO_NEGATIVE_TTL_SECONDS = 5 * 60   # 5 min para evitar martelar Nominatim em falha/oceano
 _MAX_CACHE_ENTRIES = 4096
+_MAX_RATE_ENTRIES = 8192
 _HTTP_TIMEOUT = 3.5
 
 _UF_RE = re.compile(r"^[A-Z]{2}$")
@@ -29,6 +32,32 @@ _CEP_RE = re.compile(r"^\d{8}$")
 _lock = threading.Lock()
 _cep_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 _geo_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_rate_buckets: OrderedDict[str, list[float]] = OrderedDict()
+
+
+def check_public_geo_rate_limit(
+    scope: str,
+    client_ip: str,
+    limit: int = 30,
+    window_seconds: float = 60.0,
+) -> tuple[bool, int]:
+    """Rate limit leve em janela deslizante por IP/escopo. Retorna (permitido, retry_after_s)."""
+    key = f"{scope}:{client_ip or 'unknown'}"
+    now = time.monotonic()
+    cutoff = now - window_seconds
+    with _lock:
+        timestamps = [ts for ts in _rate_buckets.get(key, ()) if ts > cutoff]
+        if len(timestamps) >= limit:
+            retry_after = max(1, int(round(window_seconds - (now - timestamps[0]))))
+            _rate_buckets[key] = timestamps
+            _rate_buckets.move_to_end(key)
+            return False, retry_after
+        timestamps.append(now)
+        _rate_buckets[key] = timestamps
+        _rate_buckets.move_to_end(key)
+        while len(_rate_buckets) > _MAX_RATE_ENTRIES:
+            _rate_buckets.popitem(last=False)
+        return True, 0
 
 
 def _cache_get(store: OrderedDict[str, tuple[float, dict[str, Any]]], key: str) -> dict[str, Any] | None:
@@ -71,12 +100,15 @@ def lookup_postal_code_cached(raw_cep: str) -> dict[str, Any] | None:
 
     cached = _cache_get(_cep_cache, cep)
     if cached is not None:
+        if cached.get("_miss"):
+            return None
         return {**cached, "cached": True}
 
     result = _fetch_viacep(cep) or _fetch_brasilapi(cep)
     if result:
         _cache_set(_cep_cache, cep, result, _CEP_TTL_SECONDS)
         return {**result, "cached": False}
+    _cache_set(_cep_cache, cep, {"_miss": True}, _CEP_NEGATIVE_TTL_SECONDS)
     return None
 
 
@@ -149,12 +181,15 @@ def reverse_geocode_cached(lat: float, lon: float) -> dict[str, Any] | None:
 
     cached = _cache_get(_geo_cache, grid_key)
     if cached is not None:
+        if cached.get("_miss"):
+            return None
         return {**cached, "cached": True}
 
     result = _fetch_nominatim(lat_r, lon_r) or _fetch_bigdatacloud(lat_r, lon_r)
     if result:
         _cache_set(_geo_cache, grid_key, result, _GEO_TTL_SECONDS)
         return {**result, "cached": False}
+    _cache_set(_geo_cache, grid_key, {"_miss": True}, _GEO_NEGATIVE_TTL_SECONDS)
     return None
 
 
