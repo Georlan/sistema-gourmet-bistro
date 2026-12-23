@@ -77,6 +77,7 @@ for (const theme of ['light', 'dark']) {
     await confirm.click();
     await expect(bairro).toHaveValue('São José');
     await expect(cart.locator('#delivery-address-cidade')).toHaveValue('Natal');
+    await cart.locator('#delivery-address-toggle-cep').click();
     await cart.locator('#delivery-address-cep').fill('60000000');
     await expect.poll(() => cepCalls).toBe(1);
     await gps.click();

@@ -674,6 +674,8 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   await page.getByPlaceholder('(00) 00000-0000').fill('85988887777');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
   await page.getByRole('button', { name: /^Entrega\b/ }).click();
+  const toggleCep = page.locator('#delivery-address-toggle-cep');
+  if (await toggleCep.isVisible().catch(() => false)) await toggleCep.click();
   await page.locator('#delivery-address-cep').fill('60165121');
 
   await expect(page.locator('#delivery-address-logradouro')).toHaveValue('Avenida Beira Mar');
@@ -719,6 +721,8 @@ test('consulta de CEP ignora resposta antiga que chega fora de ordem', async ({ 
   await page.locator('#input-guest-name').fill('Maria QA');
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Receber', exact: true }).click();
   await page.getByRole('button', { name: /^Entrega\b/ }).click();
+  const toggleCep2 = page.locator('#delivery-address-toggle-cep');
+  if (await toggleCep2.isVisible().catch(() => false)) await toggleCep2.click();
   const cep = page.locator('#delivery-address-cep');
   await cep.fill('60000000');
   await expect.poll(() => requestedPostalCodes).toContain('60000000');
