@@ -508,12 +508,28 @@
   padding: .35rem 1rem .6rem !important;
 }
 .cashier-shell .cashier-subnav__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 2.5rem;
   border-color: transparent;
   border-radius: .75rem;
   font-family: var(--koma-font-body);
   font-weight: 550;
   font-size: .85rem;
+}
+.cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) {
+  color: color-mix(in srgb, var(--koma-text-muted) 56%, var(--koma-surface-panel));
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  cursor: not-allowed;
+}
+.cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) .cashier-subnav__label {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+[data-koma-theme="light"] .cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) {
+  color: color-mix(in srgb, var(--koma-text-muted) 68%, var(--koma-surface-panel));
 }
 .cashier-shell .cashier-subnav__button.is-active {
   background: var(--kc-chrome-selected);
@@ -557,7 +573,7 @@
 [data-koma-theme="dark"] :is(.cashier-shell, .cashier-checkout) { --koma-surface-canvas: #14251c; --koma-surface-card: #2c493b; --koma-surface-raised: #385746; --koma-border-default: #5c7c68; }
 
 .cashier-shell .cashier-subnav__arrow.is-unneeded { display: none; }
-.cashier-shell .cashier-subnav__button:hover:not(.is-active) { background: var(--koma-surface-raised); color: var(--koma-text-primary); }
+.cashier-shell .cashier-subnav__button:hover:not(.is-active):not(:disabled) { background: var(--koma-surface-raised); color: var(--koma-text-primary); }
 .cashier-theme-toggle__symbols { position: relative; display: block; width: 20px; height: 20px; }
 .cashier-theme-toggle__symbols svg { position: absolute; inset: 0; transition: opacity 180ms ease, transform 220ms ease; }
 .cashier-theme-toggle__symbols[data-theme="dark"] .cashier-theme-toggle__moon,

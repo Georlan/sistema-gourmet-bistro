@@ -29,6 +29,14 @@ for (const theme of ['dark', 'light']) {
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     }
+    const autoAccept = toolbar.locator('.orders-auto-accept');
+    await expect(autoAccept).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(autoAccept).toHaveCSS('border-top-width', '0px');
+    expect((await autoAccept.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const inactiveStage = toolbar.locator('.orders-mobile-stages .orders-filter-button[aria-selected="false"]').first();
+    await expect(inactiveStage).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(inactiveStage).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+    expect((await inactiveStage.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: test.info().outputPath(`header-${theme}.png`) });
     await toolbar.getByRole('button', { name: /Novos pedidos/ }).click();
     await expect(page.getByRole('dialog', { name: 'Novos pedidos', exact: true })).toBeVisible();

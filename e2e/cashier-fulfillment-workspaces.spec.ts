@@ -1288,8 +1288,9 @@ for (const layout of mobileLaneCases) {
       return points.every((a, i) => a.x >= 0 && a.x + a.width <= layout.width && a.height >= 43
         && points.slice(i + 1).every(b => !(a.x + a.width > b.x + 1 && b.x + b.width > a.x + 1 && a.y + a.height > b.y + 1 && b.y + b.height > a.y + 1)));
     }).toBe(true);
+    await expect(toolbar.locator('.orders-mobile-stages')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const tab of await tabs.all()) {
-      await expect(tab).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await expect(tab).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
       await tab.click();
       await expect(tab).toHaveAttribute('aria-selected', 'true');
     }

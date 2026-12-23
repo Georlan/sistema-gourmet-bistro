@@ -395,11 +395,14 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
   const newOrder = nav.getByRole('button', { name: /Novo pedido/ });
   await expect(newOrder).toBeDisabled();
-  await expect(newOrder.getByText('Novo pedido', { exact: true })).toHaveCSS('text-decoration-line', 'none');
+  await expect(newOrder.getByText('Novo pedido', { exact: true })).toHaveCSS('text-decoration-line', 'line-through');
   await expect(newOrder).toHaveAttribute('title', 'Bloqueado por falta de pagamento');
-  await expect(newOrder.locator('svg.lucide-lock')).toBeVisible();
+  await expect(newOrder.locator('svg.lucide-lock')).toHaveCount(0);
+  const salao = nav.getByRole('button', { name: 'Salão', exact: true });
   await expect(nav.getByRole('button', { name: 'Pedidos', exact: true })).toBeEnabled();
-  await expect(nav.getByRole('button', { name: 'Salão', exact: true })).toBeEnabled();
+  await expect(salao).toBeEnabled();
+  const [newOrderBox, salaoBox] = await Promise.all([newOrder.boundingBox(), salao.boundingBox()]);
+  expect(Math.abs(newOrderBox!.y - salaoBox!.y)).toBeLessThanOrEqual(2);
   await expect(page.getByRole('button', { name: /Pedido #700.*ver detalhes/ }).first()).toBeEnabled();
   const mobileDock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
   if (await mobileDock.isVisible()) {
