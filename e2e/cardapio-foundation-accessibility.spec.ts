@@ -16,8 +16,8 @@ async function openMenu(page: Page, theme: 'dark' | 'light' = 'dark') {
     await page.getByRole('button', { name: 'Mudar para modo claro' }).click();
   }
   await expect(page.locator('#koma-artistic-canvas')).toHaveAttribute('data-koma-theme', theme);
-  await expect(page.locator('#btn-hero-fast-add-201')).toHaveCSS('color',
-    theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(4, 21, 20)');
+  // A cor de ação vem da paleta da loja. Valide a legibilidade real em ambos os temas.
+  await expect.poll(() => contrast(page.locator('#btn-hero-fast-add-201'))).toBeGreaterThanOrEqual(4.5);
 }
 
 async function capture(page: Page, info: TestInfo, name: string) {

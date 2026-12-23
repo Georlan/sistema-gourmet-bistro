@@ -218,10 +218,10 @@ for (const balance of [0, 6]) {
     if (balance > 0) {
       await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
       await expect(cart.getByText('Saldo de Cashback')).toBeVisible();
-      await expect(cart.locator('#cart-payment-methods h3')).toContainText('4.');
+      await expect(cart.locator('#cart-payment-methods h3')).toContainText('5.');
     } else {
       await expect(cart.locator('#cart-discounts')).toHaveCount(0);
-      await expect(cart.locator('#cart-payment-methods h3')).toContainText('3.');
+      await expect(cart.locator('#cart-payment-methods h3')).toContainText('4.');
     }
   });
 }
@@ -244,7 +244,7 @@ for (const balance of [0, 6]) {
     await expect(cart).toBeVisible();
     await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
     await expect(cart.getByLabel('Código do cupom')).toBeVisible();
-    await expect(cart.locator('#cart-payment-methods h3')).toContainText('4.');
+    await expect(cart.locator('#cart-payment-methods h3')).toContainText('5.');
     if (balance > 0) {
       await expect(cart.getByText('Saldo de Cashback')).toBeVisible();
     } else {

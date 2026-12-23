@@ -97,7 +97,7 @@ test('B3: navegação por etapas respeita movimento reduzido sem perder modalida
     const original = Element.prototype.scrollIntoView;
     (window as Window & { b3ScrollModes?: string[] }).b3ScrollModes = [];
     Element.prototype.scrollIntoView = function (options?: boolean | ScrollIntoViewOptions) {
-      if (this.id === 'cart-receive-methods' && typeof options === 'object') {
+      if (this.id === 'cart-identification' && typeof options === 'object') {
         (window as Window & { b3ScrollModes?: string[] }).b3ScrollModes?.push(options.behavior || 'auto');
       }
       return original.call(this, options);
@@ -106,14 +106,16 @@ test('B3: navegação por etapas respeita movimento reduzido sem perder modalida
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.locator('#btn-confirm-order').click();
-  await expect(page.locator('#cart-receive-methods-content')).toBeVisible();
+  await expect(page.locator('#cart-identification-content')).toBeVisible();
+  await expect(page.locator('#cart-identification')).toBeFocused();
   await expect.poll(() => page.evaluate(() => (window as Window & { b3ScrollModes?: string[] }).b3ScrollModes?.at(-1))).toBe('smooth');
 
   await page.getByRole('button', { name: 'Itens', exact: true }).click();
   await expect(page.locator('#cart-items-content')).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.locator('#btn-confirm-order').click();
-  await expect(page.locator('#cart-receive-methods-content')).toBeVisible();
+  await expect(page.locator('#cart-identification-content')).toBeVisible();
+  await expect(page.locator('#cart-identification')).toBeFocused();
   await expect.poll(() => page.evaluate(() => (window as Window & { b3ScrollModes?: string[] }).b3ScrollModes?.at(-1))).toBe('auto');
 });
 
@@ -130,13 +132,20 @@ test('B3: a barra inferior conserva botões clicáveis sem interceptar toque em 
     if (path.endsWith('/populares')) return route.fulfill({ json: { produtos: [] } });
     return route.fulfill({ json: {} });
   });
-  for (const width of [320, 390]) {
+  for (const width of [320, 390, 640]) {
     await page.setViewportSize({width, height: 720});
     await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
     const card = page.locator('#product-card-301');
     await expect(card).toBeVisible();
     const nav = page.locator('.km-dock-wrap');
-    await expect(nav).toHaveCSS('pointer-events', 'none');
+    // Verifica a região de toque ao redor da barra no navegador.
+    expect(await nav.evaluate(el => {
+      const rect = el.querySelector('nav')!.getBoundingClientRect();
+      const y = (rect.top + rect.bottom) / 2;
+      const x = (rect.left + rect.right) / 2;
+      return [[rect.left - 4, y], [rect.right + 4, y], [x, rect.top - 2], [x, rect.bottom + 2]]
+        .every(([px, py]) => !el.contains(document.elementFromPoint(px, py)));
+    })).toBe(true);
     await expect(page.locator('#mobile-nav-cart')).toHaveCSS('pointer-events', 'auto');
     await card.click();
     await expect(page.locator('#product-details-modal')).toBeVisible();
@@ -145,6 +154,13 @@ test('B3: a barra inferior conserva botões clicáveis sem interceptar toque em 
     await expect(page.locator('#product-details-modal')).toBeHidden();
     await page.locator('#mobile-nav-cart').click();
     await expect(page.locator('#cart-drawer-container')).toBeVisible();
+    // Com a sacola aberta, as margens pertencem ao fundo do diálogo, nunca à vitrine.
+    await expect.poll(() => page.evaluate(() => {
+      const y = innerHeight - 40;
+      return [[4, y], [innerWidth - 4, y], [innerWidth / 2, innerHeight - 3]]
+        .every(([x, y]) => document.elementFromPoint(x, y)?.id === 'cart-overlay');
+    })).toBe(true);
+    await expect(page.locator('#mobile-nav-cart')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('#cart-drawer-container')).toBeHidden();
   }
