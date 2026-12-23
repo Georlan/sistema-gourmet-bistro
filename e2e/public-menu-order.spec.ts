@@ -278,7 +278,7 @@ test('sacola abre no primeiro toque real pela navegação móvel', async ({ page
   await expect(page.locator('#btn-cart-header')).toBeHidden();
 });
 
-test('dock permanece tocável com a sacola aberta pelo próprio atalho', async ({ page }, testInfo) => {
+test('dock oculta com a sacola aberta e volta tocável ao fechá-la', async ({ page }, testInfo) => {
   test.skip(!['mobile-360', 'mobile-390', 'mobile-412', 'mobile-430'].includes(testInfo.project.name), 'Toque mobile real.');
   await mockPublicMenuBackend(page, []);
   await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
@@ -290,9 +290,13 @@ test('dock permanece tocável com a sacola aberta pelo próprio atalho', async (
     for (const tab of ['orders', 'account', 'home'] as const) {
       await dock.locator('#mobile-nav-cart').tap();
       await expect(cart).toBeVisible();
+      await expect(dock).toBeHidden();
       const overlay = (await page.locator('#cart-overlay').boundingBox())!;
-      const nav = (await dock.boundingBox())!;
-      expect(overlay.y + overlay.height).toBeLessThanOrEqual(nav.y);
+      const viewportHeight = await page.evaluate(() => window.innerHeight);
+      expect(overlay.y + overlay.height).toBeGreaterThanOrEqual(viewportHeight - 1);
+      await page.locator('#btn-close-cart').tap();
+      await expect(cart).toBeHidden();
+      await expect(dock).toBeVisible();
       const button = dock.locator(`#mobile-nav-${tab}`);
       const box = (await button.boundingBox())!;
       const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -319,22 +323,31 @@ test('dock mantém uma superfície ativa e preserva a sacola ao alternar por toq
   const orders = page.locator('#orders-drawer-panel');
   const auth = page.locator('#auth-modal-overlay');
   const dock = page.locator('#koma-art-dock');
+  const closeCart = page.locator('#btn-close-cart');
   const tapTab = async (tab: string) => {
     const button = dock.locator(`#mobile-nav-${tab}`);
     await button.tap();
-    await expect(button).toHaveAttribute('aria-current', 'page');
+    if (tab !== 'cart') {
+      await expect(button).toHaveAttribute('aria-current', 'page');
+    }
   };
   await page.getByRole('button', { name: 'Ver sacola com 1 item' }).tap();
   await expect(cart).toBeVisible();
+  await expect(dock).toBeHidden();
   await expect(orders).toBeHidden();
+  await closeCart.tap();
+  await expect(dock).toBeVisible();
   for (let i = 0; i < 3; i++) {
     await tapTab('orders');
     await expect(orders.getByText('Nenhum pedido por aqui ainda')).toBeVisible();
     await expect(cart).toBeHidden();
     await tapTab('cart');
     await expect(cart).toBeVisible();
+    await expect(dock).toBeHidden();
     await expect(orders).toBeHidden();
     await expect(cart.getByRole('heading', { name: '1× Pizza Margherita', exact: true })).toBeVisible();
+    await closeCart.tap();
+    await expect(dock).toBeVisible();
     await tapTab('account');
     await expect(auth).toBeVisible();
     await expect(cart).toBeHidden();
@@ -347,11 +360,14 @@ test('dock mantém uma superfície ativa e preserva a sacola ao alternar por toq
   await orders.getByRole('button', { name: 'Fechar', exact: true }).tap();
   await tapTab('cart');
   await expect(cart).toBeVisible();
-  await page.locator('#btn-close-cart').tap();
+  await expect(dock).toBeHidden();
+  await closeCart.tap();
+  await expect(dock).toBeVisible();
   await tapTab('orders');
   await expect(orders).toBeVisible();
   await tapTab('cart');
   await expect(cart).toBeVisible();
+  await expect(dock).toBeHidden();
   await expect(orders).toBeHidden();
   await expect(cart.getByRole('heading', { name: '1× Pizza Margherita', exact: true })).toBeVisible();
   expect(capturedOrders).toHaveLength(0);
@@ -363,6 +379,8 @@ test('dock aceita toque bruto nas bordas e alternância rápida sem perder açõ
   await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
   await page.locator('#btn-fast-add-101').tap();
   await expect(page.locator('#mobile-nav-cart')).toBeVisible();
+  const dock = page.locator('#koma-art-dock');
+  const cart = page.locator('#cart-drawer-container');
   const tabs = ['home', 'orders', 'cart', 'account'] as const;
   const points = Object.fromEntries(await Promise.all(tabs.map(async tab => {
     const b = (await page.locator(`#mobile-nav-${tab}`).boundingBox())!;
@@ -377,6 +395,13 @@ test('dock aceita toque bruto nas bordas e alternância rápida sem perder açõ
     await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
   };
   const check = async (tab: typeof tabs[number]) => {
+    if (tab === 'cart') {
+      await expect(cart).toBeVisible({ timeout: 2000 });
+      await expect(dock).toBeHidden({ timeout: 2000 });
+      await page.locator('#btn-close-cart').tap();
+      await expect(dock).toBeVisible({ timeout: 2000 });
+      return;
+    }
     await expect(page.locator(`#mobile-nav-${tab}`)).toHaveAttribute('aria-current','page',{timeout:1000});
     await expect(page.locator('#cart-drawer-container:visible, #orders-drawer-panel:visible, #auth-modal-overlay:visible')).toHaveCount(tab === 'home' ? 0 : 1, { timeout: 2000 });
   };
@@ -391,8 +416,8 @@ test('dock aceita toque bruto nas bordas e alternância rápida sem perder açõ
     }
   }
   await tap('cart');
-  await check('cart');
-  await expect(page.locator('#cart-drawer-container').getByRole('heading',{name:'1× Pizza Margherita'})).toBeVisible();
+  await expect(cart.getByRole('heading',{name:'1× Pizza Margherita'})).toBeVisible();
+  await expect(dock).toBeHidden();
   await cdp.detach();
 });
 
@@ -421,14 +446,20 @@ test('dock mantém alvo fixo e recebe cada toque consecutivo inclusive na margem
     return [tab,{x:rect.x+rect.width/2,y:rect.y+rect.height/2}];
   })));
   const cdp=await page.context().newCDPSession(page);
-  const sequence = ['orders','orders','cart','cart','orders','cart','home','orders','cart','account','home'] as const;
+  const sequence = ['orders','orders','home','orders','account','home'] as const;
   for(const [i,tab] of sequence.entries()) {
-    const point = i < 4 ? {x:b.x+b.width*(tabs.indexOf(tab)+0.5)/4,y:b.y+3} : centers[tab];
+    const point = i < 2 ? {x:b.x+b.width*(tabs.indexOf(tab)+0.5)/4,y:b.y+3} : centers[tab];
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   }
   await expect.poll(()=>page.evaluate(()=> (window as any).__dockTouchClicks)).toEqual(sequence.map(t=>`mobile-nav-${t}`));
   await expect(page.locator('#mobile-nav-home')).toHaveAttribute('aria-current','page');
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[centers.cart]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(page.locator('#cart-drawer-container')).toBeVisible();
+  await expect(dock).toBeHidden();
+  await page.locator('#btn-close-cart').tap();
+  await expect(dock).toBeVisible();
   expect(await page.evaluate(()=>window.visualViewport?.scale)).toBe(1);
   await expect(page.locator('#cart-drawer-container:visible, #orders-drawer-panel:visible, #auth-modal-overlay:visible')).toHaveCount(0);
   await cdp.detach();
@@ -452,11 +483,15 @@ test('retomada por notificação não disputa o controle do dock com a sacola', 
   await page.locator('#btn-fast-add-101').tap();
   await page.getByRole('button', { name: 'Ver sacola com 1 item' }).tap();
   await expect(page.locator('#cart-drawer-container')).toBeVisible();
+  await expect(page.locator('#koma-art-dock')).toBeHidden();
   await expect(page.locator('#orders-drawer-panel')).toBeHidden();
+  await page.locator('#btn-close-cart').tap();
+  await expect(page.locator('#koma-art-dock')).toBeVisible();
   await page.locator('#mobile-nav-orders').tap();
   await expect(page.locator('#orders-drawer-panel')).toBeVisible();
   await page.locator('#mobile-nav-cart').tap();
   await expect(page.locator('#cart-drawer-container')).toBeVisible();
+  await expect(page.locator('#koma-art-dock')).toBeHidden();
   await expect(page.locator('#orders-drawer-panel')).toBeHidden();
 });
 
