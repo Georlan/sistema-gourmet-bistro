@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCardDestination, getCardUrgency, getOrderLaneWeight } from '../src/components/caixa/orders/cashierCardPresentation';
 
-test('operational destination uses persisted neighborhood and labeled reference, never city or CEP', () => {
-  const address = 'Rua Teste, 42, Casa 2, Centro, Limoeiro do Norte - CE, CEP 62930-000, Ref.: Portão azul';
-  assert.equal(getCardDestination({ endereco: address, deliveryNeighborhood: 'Centro' }), 'Centro · Portão azul');
-  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Limoeiro do Norte - CE, CEP 62930-000' }), 'Rua Teste, 42');
-  assert.equal(getCardDestination({ endereco: 'Local não estruturado, Limoeiro do Norte, CEP 62930-000' }), 'Ver endereço no detalhe');
-  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Ref.: Portão azul' }), 'Portão azul');
-  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42', deliveryNeighborhood: 'Centro' }), 'Centro');
+test('operational destination preserves the complete local address, removing only the city/UF', () => {
+  const address = 'Rua Teste, 42, Casa 2, Centro, Limoeiro do Norte - CE, CEP 62930-000, Ref.: Portão azul, perto da praça';
+  assert.equal(getCardDestination({ endereco: address, deliveryNeighborhood: 'Centro' }), 'Rua Teste, 42, Casa 2, Centro, CEP 62930-000, Ref.: Portão azul, perto da praça');
+  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Limoeiro do Norte - CE, CEP 62930-000' }), 'Rua Teste, 42, CEP 62930-000');
+  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Centro, Limoeiro do Norte, CEP 62930-000', deliveryNeighborhood: 'Centro' }), 'Rua Teste, 42, Centro, CEP 62930-000');
+  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Ref.: Portão azul' }), 'Rua Teste, 42, Ref.: Portão azul');
+  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42', deliveryNeighborhood: 'Centro' }), 'Rua Teste, 42, Centro');
+  assert.equal(getCardDestination({ endereco: 'Sítio Pedra Branca, casa verde, ao lado da escola' }), 'Sítio Pedra Branca, casa verde, ao lado da escola');
+  assert.equal(getCardDestination({ endereco: 'Rua Teste, 42, Centro, Ref.: Ao lado da rodoviária de Limoeiro - CE', deliveryNeighborhood: 'Centro' }), 'Rua Teste, 42, Centro, Ref.: Ao lado da rodoviária de Limoeiro - CE');
 });
 
 test('age uses existing 15/25 minute bands, differentiates old orders and respects future preparation', () => {

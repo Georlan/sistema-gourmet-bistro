@@ -18,8 +18,6 @@ PUBLIC_CLIENT_EVENTS = {
     "config_updated",
     "catalog_updated",
     "store_status_changed",
-    "order_status_updated",
-    "order_updated",
 }
 
 class ConnectionManager:
