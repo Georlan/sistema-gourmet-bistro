@@ -63,7 +63,7 @@ for (const [profile, category, product] of [
     await expect.poll(() => activeChip.evaluate(button => {
       const highlight = getComputedStyle(button.parentElement!, '::before');
       return highlight.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-        Math.abs(parseFloat(highlight.width) - button.offsetWidth) <= 1 &&
+        Math.abs(parseFloat(highlight.width) - button.getBoundingClientRect().width) <= 1 &&
         button.getBoundingClientRect().height >= 44;
     })).toBe(true);
     await nav.getByRole('button', { name: category, exact: true }).click();
