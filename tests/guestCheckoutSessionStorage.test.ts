@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { EMPTY_DELIVERY_ADDRESS } from '../src/domain/deliveryAddress';
 
 const makeStorage = () => {
   const values = new Map<string, string>();
@@ -28,7 +29,7 @@ const installStorage = () => {
   return { localStorage, sessionStorage };
 };
 
-test('guest checkout contact is saved only in sessionStorage', async () => {
+test('guest checkout contact and address persist per restaurant in localStorage and sessionStorage without GPS', async () => {
   const { localStorage, sessionStorage } = installStorage();
   const { saveGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
 
@@ -37,77 +38,88 @@ test('guest checkout contact is saved only in sessionStorage', async () => {
     phone: '(85) 99999-1111',
     email: 'QA@EXAMPLE.COM ',
     address: 'Rua QA, 123',
+    deliveryAddress: {
+      ...EMPTY_DELIVERY_ADDRESS,
+      logradouro: 'Rua QA',
+      numero: '123',
+      bairro: 'Centro',
+      cidade: 'Fortaleza',
+      uf: 'CE',
+      latitude: -3.73,
+      longitude: -38.52,
+    },
   });
 
   const key = 'koma_guest_checkout:7';
-  assert.equal(localStorage.getItem(key), null);
-  assert.deepEqual(JSON.parse(sessionStorage.getItem(key) || '{}'), {
-    name: 'Cliente QA',
-    phone: '85999991111',
-    email: 'qa@example.com',
-    address: '',
-  });
+  const storedLocal = JSON.parse(localStorage.getItem(key) || '{}');
+  const storedSession = JSON.parse(sessionStorage.getItem(key) || '{}');
+  assert.deepEqual(storedLocal, storedSession);
+  assert.equal(storedLocal.name, 'Cliente QA');
+  assert.equal(storedLocal.phone, '85999991111');
+  assert.equal(storedLocal.email, 'qa@example.com');
+  assert.equal(storedLocal.deliveryAddress.logradouro, 'Rua QA');
+  assert.equal(storedLocal.deliveryAddress.numero, '123');
+  assert.equal(storedLocal.deliveryAddress.bairro, 'Centro');
+  assert.equal(storedLocal.deliveryAddress.latitude, null);
+  assert.equal(storedLocal.deliveryAddress.longitude, null);
 });
 
-test('legacy localStorage guest checkout contact migrates once and is erased durably', async () => {
+test('guest contact restores across tabs from localStorage and stays isolated by restaurant', async () => {
   const { localStorage, sessionStorage } = installStorage();
-  const { loadGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
-  const key = 'koma_guest_checkout:11';
+  const { saveGuestCheckoutContact, loadGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
 
-  localStorage.setItem(key, JSON.stringify({
-    name: 'Antigo',
+  saveGuestCheckoutContact(11, {
+    name: 'Maria Recorrente',
     phone: '85988887777',
-    email: 'antigo@example.com',
-    address: 'Rua Antiga',
-  }));
+    email: '',
+    address: 'Rua das Flores, 42',
+    deliveryAddress: {
+      ...EMPTY_DELIVERY_ADDRESS,
+      logradouro: 'Rua das Flores',
+      numero: '42',
+      bairro: 'Aldeota',
+    },
+  });
 
+  // Simula nova aba com sessionStorage vazio
+  sessionStorage.clear();
   const loaded = loadGuestCheckoutContact(11);
-  assert.equal(localStorage.getItem(key), null);
-  assert.equal(sessionStorage.getItem(key) !== null, true);
+  assert.equal(loaded?.name, 'Maria Recorrente');
   assert.equal(loaded?.phone, '85988887777');
-  assert.equal(loaded?.address, '');
+  assert.equal(loaded?.deliveryAddress?.logradouro, 'Rua das Flores');
+  assert.equal(loaded?.deliveryAddress?.numero, '42');
+  assert.equal(loadGuestCheckoutContact(99), null);
+  assert.equal(localStorage.getItem('koma_guest_checkout:11') !== null, true);
 });
 
-test('clearing guest checkout contact erases both current and legacy storage', async () => {
+test('clearing guest checkout contact erases both localStorage and sessionStorage', async () => {
   const { localStorage, sessionStorage } = installStorage();
-  const { clearGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
+  const { saveGuestCheckoutContact, clearGuestCheckoutContact, loadGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
   const key = 'koma_guest_checkout:5';
 
-  localStorage.setItem(key, 'legacy');
-  sessionStorage.setItem(key, 'current');
+  saveGuestCheckoutContact(5, {
+    name: 'Ana',
+    phone: '85999991111',
+    email: '',
+    address: 'Rua A, 10',
+  });
   clearGuestCheckoutContact(5);
 
   assert.equal(localStorage.getItem(key), null);
   assert.equal(sessionStorage.getItem(key), null);
+  assert.equal(loadGuestCheckoutContact(5), null);
 });
 
-test('cart drawer no longer reads or writes guest PII through localStorage directly', () => {
+test('cart drawer reads and writes guest data only through guestCheckoutSession helpers', () => {
   const source = readFileSync('src/cardapio/components/CardapioCartDrawer.tsx', 'utf8');
   assert.match(source, /loadGuestCheckoutContact/);
   assert.match(source, /saveGuestCheckoutContact/);
+  assert.match(source, /clearGuestCheckoutContact/);
   assert.doesNotMatch(source, /localStorage\./);
   assert.doesNotMatch(source, /koma_guest_checkout/);
 });
 
-
-test('guest checkout never restores a previous delivery address', async () => {
-  const { sessionStorage } = installStorage();
-  const { loadGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
-  const key = 'koma_guest_checkout:12';
-
-  sessionStorage.setItem(key, JSON.stringify({
-    name: 'Cliente recorrente',
-    phone: '85999990000',
-    email: '',
-    address: 'Avenida Antiga, 999',
-  }));
-
-  const loaded = loadGuestCheckoutContact(12);
-  assert.equal(loaded?.address, '');
-});
-
-
-test('retired 90-day data is purged rather than used for guest checkout', async () => {
+test('retired 90-day key is purged rather than restored', async () => {
   const { localStorage, sessionStorage } = installStorage();
   const { loadGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
   localStorage.setItem('koma_remembered_contact:7', JSON.stringify({
@@ -117,21 +129,6 @@ test('retired 90-day data is purged rather than used for guest checkout', async 
   assert.equal(loadGuestCheckoutContact(7), null);
   assert.equal(localStorage.getItem('koma_remembered_contact:7'), null);
   assert.equal(sessionStorage.getItem('koma_guest_checkout:7'), null);
-});
-
-test('visitor contact remains within its tab and restaurant', async () => {
-  const { sessionStorage, localStorage } = installStorage();
-  const { saveGuestCheckoutContact, loadGuestCheckoutContact, clearGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
-  const contact = { name: 'Ana', phone: '85999991111', email: '', address: '' };
-  saveGuestCheckoutContact(7, contact);
-  assert.deepEqual(loadGuestCheckoutContact(7), contact);
-  assert.equal(loadGuestCheckoutContact(8), null);
-  assert.equal(localStorage.getItem('koma_remembered_contact:7'), null);
-  sessionStorage.clear();
-  assert.equal(loadGuestCheckoutContact(7), null);
-  saveGuestCheckoutContact(7, contact);
-  clearGuestCheckoutContact(7);
-  assert.equal(loadGuestCheckoutContact(7), null);
 });
 
 test('blocked browser storage never crashes auth prefill', async () => {

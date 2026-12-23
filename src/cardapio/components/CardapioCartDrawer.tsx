@@ -1,5 +1,5 @@
 import { checkoutTotal } from "../checkoutReview";
-import { loadCheckoutDraft, saveCheckoutDraft } from "../checkoutDraft";
+import { clearCheckoutDraft, loadCheckoutDraft, saveCheckoutDraft } from "../checkoutDraft";
 import type { CheckoutBenefitReview } from '../checkoutReview';
 /**
  * @license
@@ -58,7 +58,7 @@ import {
 } from "../v2/KomaVisualAssets";
 import { formatBrazilianPhone, normalizeBrazilianPhone } from "../customerSession";
 import { isValidCpf, isValidCnpj } from "../../legal/taxId";
-import { loadGuestCheckoutContact, saveGuestCheckoutContact } from "../guestCheckoutSession";
+import { clearGuestCheckoutContact, hasStoredDeliveryAddress, loadGuestCheckoutContact, saveGuestCheckoutContact } from "../guestCheckoutSession";
 import {
   isCompleteBrazilianPhone,
 } from "../customerRecognition";
@@ -229,7 +229,7 @@ export default function CardapioCartDrawer({
   }, []);
   const [address, setAddress] = useState(user?.address || initialGuestContact?.address || "");
   const [deliveryAddressDraft, setDeliveryAddressDraft] = useState<DeliveryAddressDraft>(() => (
-    draft?.address || parseDeliveryAddressLegacy(user?.address || initialGuestContact?.address) || emptyAddress()
+    draft?.address || initialGuestContact?.deliveryAddress || parseDeliveryAddressLegacy(user?.address || initialGuestContact?.address) || emptyAddress()
   ));
   const [legacyAddressHint, setLegacyAddressHint] = useState<string | null>(() => (
     user?.address && !parseDeliveryAddressLegacy(user.address) ? user.address : null
@@ -408,11 +408,22 @@ export default function CardapioCartDrawer({
       setGuestName(parsed.name);
       setGuestPhone(formatBrazilianPhone(parsed.phone));
       setGuestEmail(parsed.email);
-      applyStoredAddress(parsed.address || "");
+      if (!draft && parsed.deliveryAddress) {
+        setDeliveryAddressDraft(parsed.deliveryAddress);
+        setAddress(parsed.address || "");
+        setLegacyAddressHint(null);
+      } else {
+        applyStoredAddress(parsed.address || "");
+      }
     } else {
       setGuestName("");
       setGuestPhone("");
       setGuestEmail("");
+      if (!draft) {
+        setAddress("");
+        setDeliveryAddressDraft(emptyAddress());
+        setLegacyAddressHint(null);
+      }
     }
     setHydratedGuestRestaurantId(String(restaurantId));
   }, [restaurantId, user, draft]);
@@ -425,12 +436,13 @@ export default function CardapioCartDrawer({
         phone: normalizeBrazilianPhone(guestPhone),
         email: guestEmail.trim().toLowerCase(),
         address: address.trim(),
+        deliveryAddress: deliveryAddressDraft,
       };
       saveGuestCheckoutContact(restaurantId, contact);
     } catch {
       // Storage can be unavailable in hardened/private browser contexts.
     }
-  }, [address, guestEmail, guestName, guestPhone, hydratedGuestRestaurantId, restaurantId, user]);
+  }, [address, deliveryAddressDraft, guestEmail, guestName, guestPhone, hydratedGuestRestaurantId, restaurantId, user]);
 
   useEffect(() => {
     if (cart.length === 0) return;
@@ -1579,6 +1591,32 @@ export default function CardapioCartDrawer({
                         <span className="mb-1.5 block text-xs font-bold text-[var(--km-muted)]">Seu nome</span>
                         <span className="relative block"><UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--km-muted)]" /><input type="text" autoComplete="name" maxLength={100} placeholder="Como devemos chamar você?" value={guestName} onChange={(event) => { setGuestName(event.target.value); clearValidation("input-guest-name"); }} aria-invalid={invalidField === "input-guest-name"} aria-describedby={invalidField === "input-guest-name" ? "cart-checkout-error" : undefined} className={`h-12 w-full rounded-2xl border bg-[var(--km-input)] pl-11 pr-4 text-sm text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)] ${invalidField === "input-guest-name" ? "border-rose-500" : "border-[var(--km-line)]"}`} id="input-guest-name" /></span>
                       </label>
+                    {(guestPhone.trim() || guestName.trim() || hasStoredDeliveryAddress(deliveryAddressDraft)) && (
+                      <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--km-muted)]">
+                        <span>Salvo só neste aparelho para agilizar o próximo pedido.</span>
+                        <button
+                          type="button"
+                          id="btn-clear-guest-data"
+                          onClick={() => {
+                            clearGuestCheckoutContact(restaurantId);
+                            clearCheckoutDraft(restaurantId);
+                            setGuestPhone("");
+                            setGuestName("");
+                            setGuestEmail("");
+                            setAddress("");
+                            setDeliveryAddressDraft(emptyAddress());
+                            setLegacyAddressHint(null);
+                            clearValidation();
+                            window.requestAnimationFrame(() => {
+                              document.getElementById("input-guest-phone")?.focus();
+                            });
+                          }}
+                          className="min-h-11 shrink-0 rounded-xl px-2.5 text-xs font-bold text-[var(--km-muted)] underline decoration-[var(--km-line)] underline-offset-4 transition hover:text-[var(--km-ink)] cursor-pointer"
+                        >
+                          Trocar dados
+                        </button>
+                      </div>
+                    )}
                     {couponsEnabled && pendingCouponAfterPhone && couponCode.trim() && !appliedCoupon && (
                       <div className="rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5 text-xs" role="status" id="pending-coupon-phone-banner">
                         <div className="flex items-start gap-2.5">

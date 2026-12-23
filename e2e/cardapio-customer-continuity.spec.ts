@@ -34,19 +34,32 @@ async function openContact(page: Page, id = 2, useSlug = false) {
   return cart;
 }
 
-test('guest contact is tab-scoped without a remember checkbox and never crosses restaurants', async ({ context, page }) => {
+test('guest contact and address persist on this device per restaurant and clear on Trocar dados', async ({ context, page }) => {
   await mockMenu(context);
   const cart = await openContact(page);
   await expect(cart.getByRole('checkbox', { name: /Lembrar meu nome/ })).toHaveCount(0);
   await cart.locator('#input-guest-name').fill('Ana Teste');
   await cart.locator('#input-guest-phone').fill('85999991111');
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_guest_checkout:2'))).not.toBeNull();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /Entrega/i }).first().click();
+  await cart.locator('#delivery-address-logradouro').fill('Rua das Flores');
+  await cart.locator('#delivery-address-numero').fill('42');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toContain('Rua das Flores');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_remembered_contact:2'))).toBeNull();
   await page.close();
   const next = await context.newPage();
   const returning = await openContact(next, 2, true);
+  await expect(returning.locator('#input-guest-phone')).toHaveValue('(85) 99999-1111');
+  await expect(returning.locator('#input-guest-name')).toHaveValue('Ana Teste');
+  await returning.locator('#btn-confirm-order').click();
+  await returning.getByRole('button', { name: /Entrega/i }).first().click();
+  await expect(returning.locator('#delivery-address-logradouro')).toHaveValue('Rua das Flores');
+  await expect(returning.locator('#delivery-address-numero')).toHaveValue('42');
+  await returning.getByRole('button', { name: /2\.\s*Seu contato/i }).click();
+  await returning.locator('#btn-clear-guest-data').click();
   await expect(returning.locator('#input-guest-phone')).toHaveValue('');
   await expect(returning.locator('#input-guest-name')).toHaveValue('');
+  await expect.poll(() => next.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toBeNull();
   const other = await openContact(next, 999);
   await expect(other.locator('#input-guest-phone')).toHaveValue('');
 });
