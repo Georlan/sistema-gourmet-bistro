@@ -6,7 +6,6 @@ import {
   Product,
 } from "../CardapioTypes";
 import CatalogProductImage from "../components/CatalogProductImage";
-import { MenuPromoArcBackdrop } from "./MenuSvgAssets";
 import "./menuPromotions.css";
 
 export interface MenuPromotionsShowcaseProps {
@@ -61,7 +60,6 @@ export function MenuPromotionsShowcase({
       data-promo-layout={layout}
       aria-label="Promoções da Casa"
     >
-      <MenuPromoArcBackdrop className="km-promo-arc-svg" />
       <div className="km-promo-showcase__inner" id="km-highlights">
         <div className="km-section__head km-promo-showcase__head">
           <h2 className="km-promo-showcase__title">Promoções da Casa</h2>
@@ -99,11 +97,6 @@ export function MenuPromotionsShowcase({
                 aria-label={`Montar promoção ${promo.nome} por ${formatPrice(promo.preco)}`}
                 onClick={() => onPromotionSelect?.(promo)}
               >
-                <span className="km-promo-tag">
-                  <Tag size={11} aria-hidden="true" />
-                  {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta especial"}
-                </span>
-
                 <div
                   className={`km-promo-card__media${offerImage ? "" : " km-promo-card__media--empty"}`}
                 >
@@ -116,9 +109,16 @@ export function MenuPromotionsShowcase({
                 </div>
 
                 <div className="km-promo-card__body">
+                  <span className="km-promo-tag">
+                    <Tag size={11} aria-hidden="true" />
+                    {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta da casa"}
+                  </span>
                   <h3 className="km-promo-card__title">{promo.nome}</h3>
                   {description ? (
                     <p className="km-promo-card__desc">{description}</p>
+                  ) : null}
+                  {promo.brinde_nome?.trim() ? (
+                    <p className="km-promo-card__gift">Brinde: {promo.brinde_nome.trim()}</p>
                   ) : null}
 
                   <div className="km-promo-card__footer">
@@ -126,7 +126,7 @@ export function MenuPromotionsShowcase({
                       {formatPrice(promo.preco)}
                     </span>
                     <span className="km-cta-mini km-promo-card__cta">
-                      Aproveitar
+                      Montar
                     </span>
                   </div>
                 </div>
