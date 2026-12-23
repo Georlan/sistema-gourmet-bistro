@@ -215,6 +215,6 @@ test('Caixa só libera controles do PWA com entitlement courier_app explicitamen
 test('Caixa só monta estoque e relatórios quando o backend confirmou as capabilities', () => {
   assert.match(panel, /const hasInventory = operationalEntitlementEnabled\(planEntitlements, 'inventory'\);/);
   assert.match(panel, /const hasAdvancedReports = operationalEntitlementEnabled\(planEntitlements, 'advanced_reports'\);/);
-  assert.match(panel, /active=\{hasInventory && activeTab === 'estoque'\}/);
+  assert.match(panel, /active=\{hasInventory && activeTab === 'estoque' && !getPendingSubtabFeatureId\(activeTab, activeSubTab\)\}/);
   assert.match(panel, /active=\{hasAdvancedReports && \(activeTab === 'relatorios'/);
 });

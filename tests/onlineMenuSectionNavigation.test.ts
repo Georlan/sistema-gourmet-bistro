@@ -11,7 +11,7 @@ test('Cardápio online espelha as 5 funções canônicas na navegação responsi
   const online = getCashierNavigationItem('cardapio_digital');
   assert.deepEqual(
     online?.children?.filter((child) => !child.navigationHidden).map((child) => child.label),
-    ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação'],
+    ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação', 'Divulgação e pixels', 'Agendamento'],
   );
   const recebimentoChild = online?.children?.find((child) => child.id === 'online_pagamentos');
   assert.ok(recebimentoChild?.searchAliases?.includes('pagamentos'));
