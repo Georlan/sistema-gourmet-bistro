@@ -159,31 +159,35 @@ test('KomaBillingNotice importa CSS dedicado sem blur nem transition all', () =>
   assert.doesNotMatch(css, /transition\s*:[^;]*\ball\b/i);
 });
 
-test('cobrança fica fora das telas de configuração e sem duplicar botão no topo em Vendas desktop', () => {
+test('atalho compacto de cobrança aparece em todas as telas sem duplicar o banner largo de Vendas desktop', () => {
   const restricted: Billing = {
     ...base,
     status: 'restricted',
     new_sales_allowed: false,
     contract_acceptance_pending: false,
   };
-  // Fora de Vendas (ex.: Cardápio online, Configurações, Caixa): oculto no chrome.
-  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: false, isDesktop: true }), false);
-  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: false, isDesktop: false }), false);
-  assert.equal(shouldDisplayBillingNoticeInChrome(base, { visible: false, isDesktop: true }), false);
+  // Fora de Vendas (salesBannerVisible: false): botão compacto/pop-up permanece visível em desktop e mobile.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { salesBannerVisible: false, isDesktop: true }), true);
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { salesBannerVisible: false, isDesktop: false }), true);
+  assert.equal(shouldDisplayBillingNoticeInChrome(base, { salesBannerVisible: false, isDesktop: true }), true);
 
-  // Em Vendas desktop com bloqueio simples: oculta chip no cabeçalho para não duplicar com o banner único.
-  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: true, isDesktop: true }), false);
+  // Explicitamente oculto apenas quando visible: false.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: false, isDesktop: true }), false);
+
+  // Em Vendas desktop com bloqueio simples (salesBannerVisible: true): oculta chip no cabeçalho para não duplicar com o banner único.
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { salesBannerVisible: true, isDesktop: true }), false);
   // Em Vendas mobile com bloqueio simples: mantém a barra compacta única.
-  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { visible: true, isDesktop: false }), true);
+  assert.equal(shouldDisplayBillingNoticeInChrome(restricted, { salesBannerVisible: true, isDesktop: false }), true);
   // Em Vendas desktop com pendência dupla (bloqueio + contrato) ou apenas vencida: exibe chip.
   assert.equal(
-    shouldDisplayBillingNoticeInChrome({ ...restricted, contract_acceptance_pending: true }, { visible: true, isDesktop: true }),
+    shouldDisplayBillingNoticeInChrome({ ...restricted, contract_acceptance_pending: true }, { salesBannerVisible: true, isDesktop: true }),
     true,
   );
-  assert.equal(shouldDisplayBillingNoticeInChrome({ ...base, status: 'overdue' }, { visible: true, isDesktop: true }), true);
+  assert.equal(shouldDisplayBillingNoticeInChrome({ ...base, status: 'overdue' }, { salesBannerVisible: true, isDesktop: true }), true);
 
   const caixaPanel = readFileSync('src/components/CaixaPanel.tsx', 'utf8');
-  assert.match(caixaPanel, /visible=\{activeTab === 'operacao'\}/);
+  assert.match(caixaPanel, /salesBannerVisible=\{activeTab === 'operacao'\}/);
+  assert.doesNotMatch(caixaPanel, /<KomaBillingNotice[\s\S]*?visible=\{activeTab === 'operacao'\}/);
   assert.match(caixaPanel, /activeTab === 'operacao' && paymentBlock/);
 });
 

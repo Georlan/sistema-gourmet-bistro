@@ -21,10 +21,11 @@ for (const theme of ['dark', 'light']) {
     await expect(table.locator('strong')).toHaveText('07');
     const pause = page.locator('#online-orders-emergency-trigger');
     if (await pause.isVisible()) {
-      // The pause control remains distinguishable and readable in both themes.
+      // The availability indicator remains distinguishable and readable in both themes.
       const style = await pause.evaluate(el => ({ color: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor }));
       expect(style.color).not.toBe(style.background);
-      await expect(pause).toContainText('Pausar cardápio online');
+      await expect(pause).toContainText('Aberta');
+      await expect(pause).toHaveAttribute('data-readonly', 'true');
     }
     await page.getByRole('button', { name: 'Novos pedidos', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Novos pedidos' }).getByRole('heading', { name: 'Novos pedidos' })).toBeVisible();
@@ -40,13 +41,16 @@ test('auto acceptance keeps server confirmation and rolls back a refused update'
     requests.push(route.request().postDataJSON());
     await route.fulfill({ status: fail ? 503 : 200, json: fail ? { detail: 'Indisponível no teste' } : { auto_accept: true } });
   });
-  const automatic = page.getByRole('checkbox', { name: 'Aceitar pedidos online automaticamente' });
-  await page.locator('.orders-auto-accept').click();
-  await expect(automatic).toBeChecked();
-  await expect(page.locator('.orders-auto-accept__label small')).toHaveText('Ativo');
+  const toggleLabel = page.locator('.orders-auto-accept');
+  const toggleInput = toggleLabel.locator('input[type="checkbox"]');
+  await expect(toggleLabel).toBeVisible();
+  await expect(toggleInput).not.toBeChecked();
+  await toggleLabel.click();
+  await expect(toggleInput).toBeChecked();
+  await expect(toggleLabel).toContainText('Ativo');
   fail = true;
-  await page.locator('.orders-auto-accept').click();
+  await toggleLabel.click();
   await expect(page.getByText('Indisponível no teste', { exact: true })).toBeVisible();
-  await expect(automatic).toBeChecked();
+  await expect(toggleInput).toBeChecked();
   expect(requests).toEqual([{ enabled: true }, { enabled: false }]);
 });

@@ -6,13 +6,11 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
-  MapPin,
   Plus,
   RotateCcw,
   Save,
   Search,
   Trash2,
-  Truck,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -342,38 +340,18 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <header className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+      <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3 min-w-0">
-            <div
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
-              style={
-                config.delivery_ativo
-                  ? {
-                      background: 'var(--koma-success-bg)',
-                      borderColor: 'var(--koma-success-border)',
-                      color: 'var(--koma-success-text)',
-                    }
-                  : {
-                      background: 'var(--koma-surface-raised)',
-                      borderColor: 'var(--koma-border-default)',
-                      color: 'var(--koma-text-muted)',
-                    }
-              }
+          <div className="min-w-0">
+            <h3
+              className="text-sm font-bold text-koma-foreground"
+              style={{ fontFamily: 'var(--koma-font-display)' }}
             >
-              <Truck size={18} aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h2
-                className="text-base font-bold text-koma-foreground"
-                style={{ fontFamily: 'var(--koma-font-display)' }}
-              >
-                Entrega e retirada
-              </h2>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-                Defina taxa padrão, bairros atendidos, pedido mínimo de entrega e retirada e frete grátis exibidos no cardápio online.
-              </p>
-            </div>
+              Taxas de Entrega por Bairro
+            </h3>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+              A taxa padrão vale para qualquer bairro não listado abaixo, evitando bloqueio de pedido. Cadastre bairros específicos apenas onde o valor for diferente.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -415,27 +393,6 @@ export function OnlineMenuDeliverySettings({ apiBaseUrl, authHeaders, publicMenu
                 <span>Ver cardápio</span>
               </a>
             )}
-          </div>
-        </div>
-      </header>
-
-      <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
-        <div className="flex items-start gap-3">
-          <div
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised text-koma-accent"
-          >
-            <MapPin size={18} aria-hidden="true" />
-          </div>
-          <div>
-            <h3
-              className="text-sm font-bold text-koma-foreground"
-              style={{ fontFamily: 'var(--koma-font-display)' }}
-            >
-              Taxas de Entrega por Bairro
-            </h3>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-              A taxa padrão vale para qualquer bairro não listado abaixo, evitando bloqueio de pedido. Cadastre bairros específicos apenas onde o valor for diferente.
-            </p>
           </div>
         </div>
 

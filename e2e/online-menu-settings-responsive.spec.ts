@@ -159,30 +159,28 @@ for (const theme of ['dark', 'light'] as const) {
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Horários e pedidos');
-      await expect(page.getByRole('heading', { name: 'Pedidos online', exact: true })).toBeVisible();
-      await expect(page.getByText('Horário do estabelecimento', { exact: true })).toBeVisible();
-      const blocksDetails = page.locator('details').filter({ hasText: 'Bloqueios de clientes' });
-      await expect(blocksDetails).toBeVisible();
-      await blocksDetails.locator('summary').click();
-      await expect(page.getByRole('heading', { name: 'Clientes bloqueados', exact: true })).toBeVisible();
-      await expect(page.getByText('Histórico de bloqueios', { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Pedidos online', exact: true })).toHaveCount(0);
+      await expect(page.getByText('Horários do cardápio online', { exact: true })).toBeVisible();
+      await expect(page.locator('details').filter({ hasText: 'Bloqueios de clientes' })).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Entrega');
-      await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toHaveCount(0);
       await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
+      await expect(page.getByRole('switch', { name: /Delivery ativo/i })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Adicionar bairro', exact: true })).toBeVisible();
       await expect(page.getByLabel('Valor por km da entrega')).toHaveCount(0);
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Recebimento');
-      await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toHaveCount(0);
       await expect(page.getByRole('heading', { level: 3, name: 'Cardápio online', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { level: 3, name: 'Balcão e mesa', exact: true })).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Divulgação');
-      await expect(page.getByRole('heading', { name: 'Link e QR Code', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Link e QR Code', exact: true })).toHaveCount(0);
+      await expect(page.locator('[data-online-menu-section="qr_links"]')).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
       const stickySaveBars = page.locator('[class*="sticky"]').filter({ hasText: /Salvar e publicar|Tudo salvo/i });
@@ -211,7 +209,9 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   }
 
   await navigateHorizontal(page, 'Entrega');
-  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
+  await expect(page.getByRole('switch', { name: /Delivery ativo/i })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -338,7 +338,7 @@ test('setup mantém horários e erro de save na tela sem voltar nem descartar', 
     return route.fulfill({ status: 500, json: { detail: 'Falha de teste ao salvar' } });
   });
   await page.goto('/?view=caixa');
-  await expect(page.getByRole('heading', { name: 'Horários do restaurante' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Horários do cardápio online' }).first()).toBeVisible();
   await page.getByLabel('Horário', { exact: true }).fill('18:00 - 01:00');
   await page.getByRole('button', { name: 'Salvar e voltar para implantação' }).click();
   await expect(page.getByText('Falha de teste ao salvar')).toBeVisible();
@@ -390,7 +390,7 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await expect(page.getByRole('button', { name: 'Novo inventário' })).toBeVisible();
   await navigate(page, 'Cardápio online');
   await expect(active).toHaveText('Divulgação');
-  await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toBeVisible();
+  await expect(page.locator('[data-online-menu-section="qr_links"]')).toBeVisible();
 
   for (const { query, expectedLabel } of [
     { query: 'Fornecedores', expectedLabel: 'Fornecedores' },

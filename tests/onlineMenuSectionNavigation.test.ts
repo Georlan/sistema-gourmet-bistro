@@ -19,11 +19,12 @@ test('Cardápio online espelha as 5 funções canônicas na navegação responsi
   assert.ok(recebimentoChild?.searchAliases?.includes('recebimento'));
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
-    ['online_marca', 'online_bloqueios'],
+    ['online_marca'],
   );
   assert.deepEqual(getCashierNavigationTarget('online_perfil'), { tab: 'cardapio_digital', subTab: 'cardapio_perfil' });
   assert.deepEqual(getCashierNavigationTarget('online_marca'), { tab: 'cardapio_digital', subTab: 'cardapio_marca' });
-  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'cardapio_digital', subTab: 'cardapio_bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('clientes_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
   assert.deepEqual(getCashierNavigationTarget('online_entrega'), { tab: 'cardapio_digital', subTab: 'cardapio_entrega' });
   assert.deepEqual(getCashierNavigationTarget('online_pagamentos'), { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' });
   assert.deepEqual(getCashierNavigationTarget('online_divulgacao'), { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' });
@@ -96,8 +97,8 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
   assert.match(orders, /status_override/);
   assert.match(orders, /horarios_funcionamento/);
   assert.match(orders, /ONBOARDING_SETUP_MODE_KEY/);
-  assert.match(orders, /Horário do estabelecimento/);
-  assert.match(orders, /aceita pedidos quando o caixa está aberto e sincronizado/);
+  assert.match(orders, /Horários do cardápio online/);
+  assert.doesNotMatch(orders, /O cardápio fica disponível para consulta e aceita pedidos quando o caixa está aberto e sincronizado/);
   assert.doesNotMatch(orders, /formas_pagamento_aceitas/);
   assert.doesNotMatch(orders, /tabela_taxas_bairros/);
   assert.doesNotMatch(orders, /\/caixa\/configuracoes/);
@@ -106,7 +107,9 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
 test('Entrega e retirada persists through ConfiguracaoRestaurante without summary repetition', () => {
   const delivery = source('../src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx');
   assert.match(delivery, /\/caixa\/configuracoes/);
-  assert.match(delivery, /Entrega e retirada/);
+  assert.match(delivery, /Taxas de Entrega por Bairro/);
+  assert.match(delivery, /Delivery ativo/);
+  assert.doesNotMatch(delivery, /Defina taxa padrão, bairros atendidos/);
   assert.match(delivery, /delivery_ativo/);
   assert.match(delivery, /pedido_minimo/);
   assert.match(delivery, /pedido_minimo_retirada/);
@@ -129,6 +132,7 @@ test('Recebimento edits channel methods as single source of truth while technica
   assert.match(payments, /pagamento_online_ativo/);
   assert.match(payments, /onManageIntegrations/);
   assert.match(payments, /InPersonPaymentChannelSection/);
+  assert.doesNotMatch(payments, /Defina as formas de pagamento aceitas por canal/);
   assert.doesNotMatch(payments, /Ver cardápio/);
   assert.doesNotMatch(payments, /MercadoPagoConnectionCard/);
   assert.match(channelPanel, /Balcão e mesa/);
@@ -161,6 +165,7 @@ test('QR & links derives one public URL and renders QR locally', () => {
   assert.match(qr, /navigator\.clipboard\.writeText/);
   assert.match(qr, /navigator\.share/);
   assert.match(qr, /download = 'koma-cardapio-qr\.svg'/);
+  assert.doesNotMatch(qr, /Endereço oficial único para mesa, balcão/);
   assert.doesNotMatch(qr, /quickchart|qrserver|googleapis|fetch\(/i);
 });
 

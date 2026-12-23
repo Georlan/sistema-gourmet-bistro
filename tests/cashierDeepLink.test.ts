@@ -160,7 +160,8 @@ test('deep link authorization enforces role, plan entitlements and onboarding bo
 test('resolveCurrentCashierNavigationId reverses canonical tab/subTab pairs deterministically', () => {
   assert.equal(resolveCurrentCashierNavigationId('cardapio_digital', 'cardapio_entrega'), 'online_entrega');
   assert.equal(resolveCurrentCashierNavigationId('cardapio_digital', 'cardapio_pagamentos'), 'online_pagamentos');
-  assert.equal(resolveCurrentCashierNavigationId('cardapio_digital', 'cardapio_bloqueios'), 'online_pedidos');
+  assert.equal(resolveCurrentCashierNavigationId('cardapio_digital', 'cardapio_bloqueios'), 'clientes_bloqueios');
+  assert.equal(resolveCurrentCashierNavigationId('clientes', 'bloqueios'), 'clientes_bloqueios');
   assert.equal(resolveCurrentCashierNavigationId('impressao_salao', 'impressao'), 'config_impressao');
   assert.equal(resolveCurrentCashierNavigationId('operacao', 'preparo'), 'vendas_cozinha');
   assert.equal(resolveCurrentCashierNavigationId('operacao', 'entregas'), 'vendas_entregas');
