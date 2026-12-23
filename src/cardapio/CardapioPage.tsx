@@ -1405,6 +1405,10 @@ export default function CardapioPage() {
         hasOpenOverlay={hasOpenOverlay}
         dockHidden={isBlockingModalOpen}
         onPromotionSelect={(offer) => {
+          if (!cartAssemblyEnabled) {
+            setNotice(`${orderingMessage} Você ainda pode consultar os produtos.`);
+            return;
+          }
           openPromotionModal(offer, "catalog");
         }}
         user={user}
@@ -1422,6 +1426,8 @@ export default function CardapioPage() {
         isRefreshingOrders={isRefreshingOrders}
         onClearTrackedOrder={(id) => clearTrackedOrder(id)}
         orderingMessage={orderingMessage}
+        orderingEnabled={orderingEnabled}
+        cartAssemblyEnabled={cartAssemblyEnabled}
         onNotify={showNotification}
         activeDockTab={
           isCartOpen

@@ -105,6 +105,8 @@ export interface MenuV2ExperienceProps {
   isRefreshingOrders?: boolean;
   onClearTrackedOrder?: (orderId: string) => void;
   orderingMessage?: string;
+  orderingEnabled?: boolean;
+  cartAssemblyEnabled?: boolean;
   onNotify?: (message: string) => void;
   activeDockTab?: "home" | "orders" | "bag" | "account";
   onDockNavigate?: (tab: "home" | "orders" | "bag" | "account") => void;
@@ -157,6 +159,8 @@ export default function MenuV2Experience({
   isRefreshingOrders = false,
   onClearTrackedOrder,
   orderingMessage,
+  orderingEnabled: orderingEnabledProp,
+  cartAssemblyEnabled: cartAssemblyEnabledProp,
   onNotify,
   activeDockTab = "home",
   onDockNavigate,
@@ -474,7 +478,21 @@ export default function MenuV2Experience({
     )?.url;
   }, [activeBrand.socials]);
 
-  const isOpen = activeBrand.acceptingOrders !== false;
+  const isOpen =
+    orderingEnabledProp ??
+    (activeBrand.acceptingOrders !== false && activeBrand.storeStatus !== "closed");
+  const canAssembleCart = cartAssemblyEnabledProp ?? isOpen;
+  const closedReason = isOpen
+    ? undefined
+    : activeBrand.availabilitySource === "provisional_preparation"
+      ? "Estabelecimento em preparação. Pedidos ainda indisponíveis."
+      : activeBrand.availabilitySource === "schedule"
+        ? activeBrand.nextOpeningLabel
+          ? `Estabelecimento fechado. Abre ${activeBrand.nextOpeningLabel}.`
+          : "Estabelecimento fechado."
+        : activeBrand.availabilitySource === "cash_closed"
+          ? "Estabelecimento fechado. Aguardando abertura do caixa."
+          : orderingMessage || "Pedidos pausados no momento.";
   const minOrderAmount = fulfillment.delivery ? Number(activeBrand.pedidoMinimo || 0) : 0;
   const storeModalities: Array<{ key: "delivery" | "pickup" | "dine_in"; label: string }> = [];
   if (fulfillment.delivery) {
@@ -819,7 +837,7 @@ export default function MenuV2Experience({
         </div>
 
         {/* Store Availability Notice (real closed / schedule / cash status) */}
-        {activeBrand.storeStatus === "closed" && (
+        {!isOpen && (
           <div id="menu-availability" className="km-availability-banner" role="status">
             <Clock3 size={16} className="mt-0.5 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
             <div className="min-w-0">
@@ -968,9 +986,18 @@ export default function MenuV2Experience({
                     <button
                       type="button"
                       id={`btn-hero-fast-add-${heroProduct.id}`}
+                      disabled={!canAssembleCart}
                       className="km-qty-btn km-qty-btn--add"
-                      onClick={(e) => onFastAdd(heroProduct as Product, e)}
-                      aria-label="Aumentar quantidade"
+                      onClick={(e) => {
+                        if (!canAssembleCart) return;
+                        onFastAdd(heroProduct as Product, e);
+                      }}
+                      title={canAssembleCart ? undefined : closedReason}
+                      aria-label={
+                        canAssembleCart
+                          ? "Aumentar quantidade"
+                          : `${heroProduct.name} — ${closedReason}`
+                      }
                     >
                       <Plus size={13} aria-hidden="true" />
                     </button>
@@ -979,21 +1006,31 @@ export default function MenuV2Experience({
                   <button
                     type="button"
                     id={`btn-hero-fast-add-${heroProduct.id}`}
+                    disabled={!canAssembleCart}
                     onClick={(e) => {
+                      if (!canAssembleCart) return;
                       if (heroIsConfigurable) {
                         onSelectProduct(heroProduct);
                       } else {
                         onFastAdd(heroProduct as Product, e);
                       }
                     }}
-                    className="km-add-pill cursor-pointer"
+                    title={canAssembleCart ? undefined : closedReason}
+                    aria-label={
+                      canAssembleCart
+                        ? undefined
+                        : `${heroProduct.name} — ${closedReason}`
+                    }
+                    className={`km-add-pill${canAssembleCart ? " cursor-pointer" : ""}`}
                   >
                     <span>
-                      {heroIsConfigurable ? "Escolher" : "Adicionar"}
+                      {canAssembleCart ? (heroIsConfigurable ? "Escolher" : "Adicionar") : "Fechado"}
                     </span>
-                    <span className="km-add-pill__circle">
-                      <Plus size={14} aria-hidden="true" />
-                    </span>
+                    {canAssembleCart && (
+                      <span className="km-add-pill__circle">
+                        <Plus size={14} aria-hidden="true" />
+                      </span>
+                    )}
                   </button>
                 )}
               </div>
@@ -1017,6 +1054,8 @@ export default function MenuV2Experience({
           promotionCatalogProducts={promotionCatalogProducts}
           formatPrice={formatMenuPrice}
           onPromotionSelect={onPromotionSelect}
+          orderingEnabled={canAssembleCart}
+          closedReason={closedReason}
         />
 
         {/* Destaques 2-Column Editorial Grid */}
@@ -1038,6 +1077,8 @@ export default function MenuV2Experience({
                     variant="highlight"
                     priority
                     cartQuantity={getProductCartQuantity(product.id)}
+                    orderingEnabled={canAssembleCart}
+                    closedReason={closedReason}
                     onSelectProduct={onSelectProduct as any}
                     onFastAdd={onFastAdd as any}
                     onFastRemove={onFastRemove as any}
@@ -1099,6 +1140,8 @@ export default function MenuV2Experience({
                       variant="row"
                       priority={catIndex === 0 && itemIndex < 6}
                       cartQuantity={getDisplayItemCartQty(item)}
+                      orderingEnabled={canAssembleCart}
+                      closedReason={closedReason}
                       onSelectProduct={onSelectProduct as any}
                       onFastAdd={onFastAdd as any}
                       onFastRemove={onFastRemove as any}
@@ -1272,6 +1315,8 @@ export default function MenuV2Experience({
         onClose={() => setIsSearchOpen(false)}
         products={activeBrand.products}
         getProductCartQuantity={getProductCartQuantity}
+        orderingEnabled={canAssembleCart}
+        closedReason={closedReason}
         onSelectProduct={onSelectProduct as any}
         onFastAdd={onFastAdd as any}
         onFastRemove={onFastRemove as any}

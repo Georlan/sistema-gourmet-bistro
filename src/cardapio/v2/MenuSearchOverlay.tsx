@@ -12,6 +12,8 @@ interface MenuSearchOverlayProps {
   onClose: () => void;
   products: Product[];
   getProductCartQuantity: (productId: string) => number;
+  orderingEnabled?: boolean;
+  closedReason?: string;
   onSelectProduct: (product: Product) => void;
   onFastAdd: (product: Product, event?: React.MouseEvent) => void;
   onFastRemove: (product: Product, event?: React.MouseEvent) => void;
@@ -24,6 +26,8 @@ export default function MenuSearchOverlay({
   onClose,
   products,
   getProductCartQuantity,
+  orderingEnabled = true,
+  closedReason,
   onSelectProduct,
   onFastAdd,
   onFastRemove,
@@ -110,6 +114,8 @@ export default function MenuSearchOverlay({
                 key={product.id}
                 product={product}
                 cartQuantity={getProductCartQuantity(product.id)}
+                orderingEnabled={orderingEnabled}
+                closedReason={closedReason}
                 onSelectProduct={(p) => {
                   onClose();
                   onSelectProduct(p as Product);

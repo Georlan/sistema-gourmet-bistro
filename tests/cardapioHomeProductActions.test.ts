@@ -23,3 +23,13 @@ test('cards de destaques e feed da home delegam diretamente ao MenuProductCard c
   assert.match(card, /`highlight-product-card-\$\{product\.id\}`/);
   assert.match(card, /id=\{cardId\}/);
 });
+
+test('estado de loja fechada desabilita ações de compra no hero, cards, promoções e busca mantendo preços visíveis', () => {
+  assert.match(v2, /const isOpen =\s*\n?\s*orderingEnabledProp \?\?/);
+  assert.match(v2, /disabled=\{!canAssembleCart\}/);
+  assert.match(v2, /<MenuPromotionsShowcase[\s\S]*orderingEnabled=\{canAssembleCart\}/);
+  assert.match(v2, /<MenuSearchOverlay[\s\S]*orderingEnabled=\{canAssembleCart\}/);
+  assert.match(card, /disabled=\{!orderingEnabled\}/);
+  assert.match(card, /if \(!available \|\| !orderingEnabled\) return;/);
+  assert.match(card, /"Fechado"/);
+});

@@ -864,6 +864,19 @@
   transform: scale(0.94);
 }
 
+.km-add-pill:disabled {
+  cursor: not-allowed;
+  background: var(--km-raised);
+  color: var(--km-muted);
+  border: 1px solid var(--km-line);
+  padding: 0 12px;
+  opacity: 0.85;
+}
+
+.km-add-pill:disabled:active {
+  transform: none;
+}
+
 .km-add-pill__circle {
   width: 24px;
   height: 24px;
@@ -896,6 +909,19 @@
   transform: scale(0.92);
 }
 
+.km-add-fab:disabled {
+  cursor: not-allowed;
+  background: var(--km-raised);
+  color: var(--km-muted);
+  border: 1px solid var(--km-line);
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+.km-add-fab:disabled:active {
+  transform: none;
+}
+
 .km-qty-control {
   position: relative;
   z-index: 2;
@@ -918,6 +944,11 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.km-qty-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .km-qty-btn--add {

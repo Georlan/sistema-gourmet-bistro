@@ -18,6 +18,8 @@ interface MenuProductCardProps {
   cartQuantity: number;
   variant?: "row" | "highlight";
   priority?: boolean;
+  orderingEnabled?: boolean;
+  closedReason?: string;
   onSelectProduct: (product: Product | GroupedDisplayProduct) => void;
   onFastAdd: (product: Product | GroupedDisplayProduct, event?: React.MouseEvent) => void;
   onFastRemove: (product: Product | GroupedDisplayProduct, event?: React.MouseEvent) => void;
@@ -28,11 +30,15 @@ const MenuProductCard = React.memo(function MenuProductCard({
   cartQuantity,
   variant = "row",
   priority = false,
+  orderingEnabled = true,
+  closedReason,
   onSelectProduct,
   onFastAdd,
   onFastRemove,
 }: MenuProductCardProps) {
   const available = product.isAvailable !== false;
+  const effectiveClosedReason =
+    closedReason?.trim() || "Estabelecimento fechado para pedidos no momento.";
   const isGrouped = isGroupedProduct(product);
   const badgeLabel = getProductBadgeLabel(product.selo);
   const catalogSignal = getProductCatalogSignalLabel(product.category);
@@ -55,7 +61,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!available) return;
+    if (!available || !orderingEnabled) return;
     if (isGrouped || hasModifiers) {
       onSelectProduct(product);
       return;
@@ -106,9 +112,15 @@ const MenuProductCard = React.memo(function MenuProductCard({
             <button
               type="button"
               id={actionId}
+              disabled={!orderingEnabled}
               className="km-add-fab"
               onClick={handleQuickAdd}
-              aria-label={`Adicionar ${product.name} à sacola`}
+              title={orderingEnabled ? undefined : effectiveClosedReason}
+              aria-label={
+                orderingEnabled
+                  ? `Adicionar ${product.name} à sacola`
+                  : `${product.name} — ${effectiveClosedReason}`
+              }
             >
               <Plus size={17} aria-hidden="true" />
             </button>
@@ -153,9 +165,15 @@ const MenuProductCard = React.memo(function MenuProductCard({
               <span className="km-qty-value" id={qtyId}>{cartQuantity}</span>
               <button
                 type="button"
+                disabled={!orderingEnabled}
                 className="km-qty-btn km-qty-btn--add"
                 onClick={handleQuickAdd}
-                aria-label={`Adicionar mais uma unidade de ${product.name}`}
+                title={orderingEnabled ? undefined : effectiveClosedReason}
+                aria-label={
+                  orderingEnabled
+                    ? `Adicionar mais uma unidade de ${product.name}`
+                    : `${product.name} — ${effectiveClosedReason}`
+                }
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -166,15 +184,23 @@ const MenuProductCard = React.memo(function MenuProductCard({
             <button
               type="button"
               id={actionId}
+              disabled={!orderingEnabled}
               className="km-add-pill"
               style={{ marginLeft: "auto" }}
               onClick={handleQuickAdd}
-              aria-label={`Adicionar ${product.name} à sacola`}
+              title={orderingEnabled ? undefined : effectiveClosedReason}
+              aria-label={
+                orderingEnabled
+                  ? `Adicionar ${product.name} à sacola`
+                  : `${product.name} — ${effectiveClosedReason}`
+              }
             >
-              <span>{hasModifiers ? "Escolher" : "Adicionar"}</span>
-              <span className="km-add-pill__circle">
-                <Plus size={14} aria-hidden="true" />
-              </span>
+              <span>{orderingEnabled ? (hasModifiers ? "Escolher" : "Adicionar") : "Fechado"}</span>
+              {orderingEnabled && (
+                <span className="km-add-pill__circle">
+                  <Plus size={14} aria-hidden="true" />
+                </span>
+              )}
             </button>
           )}
         </div>
