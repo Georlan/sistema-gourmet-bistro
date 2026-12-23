@@ -1171,29 +1171,98 @@
   color: var(--km-subtle);
 }
 
-.km-footer-attribution {
-  display: inline-flex;
+.km-koma-cta-card {
+  width: 100%;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 12px;
-  font-size: 0.75rem;
-  color: var(--km-muted);
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: var(--km-header-deep);
+  color: var(--km-header-ink);
+  border: 1px solid color-mix(in srgb, var(--km-accent) 32%, rgba(255, 255, 255, 0.14));
   text-decoration: none;
-  border-radius: 999px;
-  transition: color 0.15s ease;
+  text-align: left;
+  box-shadow: var(--km-shadow-card);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.16s ease;
 }
 
-.km-footer-attribution strong {
-  color: var(--km-ink);
+.km-koma-cta-card:hover {
+  border-color: color-mix(in srgb, var(--km-accent) 56%, rgba(255, 255, 255, 0.24));
+}
+
+.km-koma-cta-card:active {
+  transform: scale(0.985);
+}
+
+.km-koma-cta-card__left {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.km-koma-cta-card__brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1px;
+}
+
+.km-koma-cta-card__wordmark {
+  height: 15px;
+  width: auto;
+  display: block;
+}
+
+.km-koma-cta-card__badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.km-koma-cta-card__title {
+  font-family: var(--koma-font-display, "Space Grotesk", sans-serif);
+  font-size: 0.975rem;
+  font-weight: 700;
+  line-height: 1.24;
+}
+
+.km-koma-cta-card__sub {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  opacity: 0.86;
+}
+
+.km-koma-cta-card__pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--km-accent);
+  color: var(--km-on-accent);
+  font-size: 0.75rem;
   font-weight: 700;
 }
 
-.km-footer-attribution:hover {
-  color: var(--km-ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (max-width: 420px) {
+  .km-koma-cta-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .km-koma-cta-card__pill {
+    align-self: stretch;
+    justify-content: center;
+  }
 }
 
 /* ── Unified Theme Bridge for Drawers & Modals (.koma-art-*) ────────────── */

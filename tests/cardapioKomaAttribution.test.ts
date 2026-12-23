@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { buildKomaAttributionUrl } from '../src/cardapio/komaAttribution';
+import { buildKomaAttributionUrl, buildKomaWhatsAppLeadUrl } from '../src/cardapio/komaAttribution';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -21,16 +21,22 @@ test('attribution links point to the public KÔMA landing page with referral UTM
   assert.equal(storeInfo.searchParams.get('utm_term'), 'restaurant_quentinha-caseira');
 });
 
-test('public menu footer exposes a subtle KÔMA lead entry without replacing restaurant ownership', () => {
+test('WhatsApp lead link opens prefilled message referencing the restaurant', () => {
+  const wa = new URL(buildKomaWhatsAppLeadUrl('D8 Burger', 'd8-burger'));
+  assert.equal(wa.origin, 'https://wa.me');
+  assert.match(wa.searchParams.get('text') || '', /D8 Burger \(d8-burger\)/);
+});
+
+test('public menu footer exposes a direct WhatsApp KÔMA lead card without modal interruption', () => {
   const v2 = source('../src/cardapio/v2/MenuV2Experience.tsx');
   assert.match(v2, /id="koma-powered-by-footer"/);
   assert.match(v2, /buildKomaAttributionUrl\("menu_footer", activeBrand\.id\)/);
+  assert.match(v2, /buildKomaWhatsAppLeadUrl\(activeBrand\.name, activeBrand\.slug\)/);
   assert.match(v2, /Preços e disponibilidade atualizados pelo restaurante\./);
-  assert.match(v2, /Cardápio feito com <strong>KÔMA<\/strong>/);
-  assert.match(v2, /href=\{attributionUrl\}/);
+  assert.match(v2, /href=\{komaWhatsappLeadUrl\}/);
   assert.match(v2, /target="_blank"/);
   assert.match(v2, /rel="noopener noreferrer"/);
-  assert.doesNotMatch(v2, /km-koma-cta-card/);
+  assert.match(v2, /km-koma-cta-card/);
   assert.doesNotMatch(v2, /<MenuKomaPlatformModal/);
 });
 

@@ -2,6 +2,7 @@ import { storeTokens } from "../theme/storeTheme";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowUpRight,
   Bike,
   ChevronRight,
   Clock3,
@@ -37,7 +38,7 @@ import { resolvePairingDisplay } from "../resolvePairingDisplay";
 import { getCatalogHighlights } from "../catalogHighlights";
 import { getFulfillmentAvailability } from "../fulfillment";
 import { buildWhatsAppContactUrl } from "../../config/whatsappUtils";
-import { buildKomaAttributionUrl } from "../komaAttribution";
+import { buildKomaAttributionUrl, buildKomaWhatsAppLeadUrl } from "../komaAttribution";
 import {
   customerOrderLabel,
   orderFulfillmentLabel,
@@ -50,6 +51,7 @@ import {
 } from "../theme/komaMenuTheme";
 import { readDevBrandColorOverride } from "../devSimulation";
 import { toSafeCategoryDomId } from "../categoryDomId";
+import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";
 import { useKomaThemeTransition } from "../../components/shared/useKomaThemeTransition";
 import "../../components/shared/komaThemeTransition.css";
 import {
@@ -522,6 +524,10 @@ export default function MenuV2Experience({
   const attributionUrl = useMemo(
     () => buildKomaAttributionUrl("menu_footer", activeBrand.id),
     [activeBrand.id],
+  );
+  const komaWhatsappLeadUrl = useMemo(
+    () => buildKomaWhatsAppLeadUrl(activeBrand.name, activeBrand.slug),
+    [activeBrand.name, activeBrand.slug],
   );
 
   const showBanner = Boolean(
@@ -1062,7 +1068,7 @@ export default function MenuV2Experience({
           )}
         </div>
 
-        {/* Discreet footer attribution (no intrusive platform card/modal on restaurant stores) */}
+        {/* Footer with direct WhatsApp lead CTA for restaurant owners (no modal interruption) */}
         <footer className="km-footer">
           <span className="km-footer-note">
             {activeBrand.name} · Preços e disponibilidade atualizados pelo restaurante.
@@ -1070,17 +1076,37 @@ export default function MenuV2Experience({
 
           <a
             id="koma-powered-by-footer"
-            href={attributionUrl}
+            href={komaWhatsappLeadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="km-footer-attribution"
+            className="km-koma-cta-card"
+            data-attribution-url={attributionUrl}
             onClick={() => {
               window.dispatchEvent(new CustomEvent("koma:attribution-click", {
-                detail: { surface: "menu_footer", restaurantId: activeBrand.id, slug: activeBrand.slug },
+                detail: {
+                  surface: "menu_footer",
+                  channel: "whatsapp",
+                  restaurantId: activeBrand.id,
+                  slug: activeBrand.slug,
+                  attributionUrl,
+                },
               }));
             }}
           >
-            Cardápio feito com <strong>KÔMA</strong>
+            <span className="km-koma-cta-card__left">
+              <span className="km-koma-cta-card__brand-row">
+                <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
+                <span className="km-koma-cta-card__badge">Para restaurantes</span>
+              </span>
+              <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
+              <span className="km-koma-cta-card__sub">
+                Cardápio digital, Caixa, Garçom e Impressão integrados. Chame no WhatsApp com mensagem pronta.
+              </span>
+            </span>
+            <span className="km-koma-cta-card__pill">
+              <span>WhatsApp</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </span>
           </a>
         </footer>
       </main>

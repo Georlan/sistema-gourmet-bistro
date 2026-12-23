@@ -1,3 +1,5 @@
+import { KOMA_LANDING_CONFIG } from "../landing/config/landingConfig";
+
 export type KomaAttributionSurface = "menu_footer" | "store_info";
 
 const KOMA_LANDING_URL = "https://komafood.com.br/";
@@ -17,4 +19,21 @@ export function buildKomaAttributionUrl(
   }
 
   return url.toString();
+}
+
+export function buildKomaWhatsAppLeadUrl(
+  restaurantName?: string | null,
+  restaurantSlug?: string | null,
+): string {
+  const cleanName = String(restaurantName || "").trim();
+  const cleanSlug = String(restaurantSlug || "").trim();
+  const ref = cleanName
+    ? `de ${cleanName}${cleanSlug ? ` (${cleanSlug})` : ""}`
+    : cleanSlug
+      ? `(${cleanSlug})`
+      : "";
+  const message = ref
+    ? `Olá! Vi o cardápio ${ref} no KÔMA e quero conhecer para o meu restaurante.`
+    : "Olá! Vi um cardápio no KÔMA e quero conhecer para o meu restaurante.";
+  return `https://wa.me/${KOMA_LANDING_CONFIG.whatsappNumber}?text=${encodeURIComponent(message)}`;
 }
