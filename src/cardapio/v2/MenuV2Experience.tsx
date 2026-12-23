@@ -166,6 +166,14 @@ export default function MenuV2Experience({
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const [isCategorySheetOpen, setIsCategorySheetOpen] = useState(false);
+  const [komaCtaDismissed, setKomaCtaDismissed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.sessionStorage.getItem(`koma-cta-dismissed:${activeBrand.slug || activeBrand.id}`) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [linkCopied, setLinkCopied] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
   const closeCategories = useCallback(() => setIsCategorySheetOpen(false), []);
@@ -1074,40 +1082,62 @@ export default function MenuV2Experience({
             {activeBrand.name} · Preços e disponibilidade atualizados pelo restaurante.
           </span>
 
-          <a
-            id="koma-powered-by-footer"
-            href={komaWhatsappLeadUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="km-koma-cta-card"
-            data-attribution-url={attributionUrl}
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent("koma:attribution-click", {
-                detail: {
-                  surface: "menu_footer",
-                  channel: "whatsapp",
-                  restaurantId: activeBrand.id,
-                  slug: activeBrand.slug,
-                  attributionUrl,
-                },
-              }));
-            }}
-          >
-            <span className="km-koma-cta-card__left">
-              <span className="km-koma-cta-card__brand-row">
-                <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
-                <span className="km-koma-cta-card__badge">Para restaurantes</span>
-              </span>
-              <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
-              <span className="km-koma-cta-card__sub">
-                Cardápio digital, Caixa, Garçom e Impressão integrados. Chame no WhatsApp com mensagem pronta.
-              </span>
-            </span>
-            <span className="km-koma-cta-card__pill">
-              <span>WhatsApp</span>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </span>
-          </a>
+          {!komaCtaDismissed && (
+            <div className="km-koma-cta-wrap">
+              <a
+                id="koma-powered-by-footer"
+                href={komaWhatsappLeadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-koma-cta-card"
+                data-attribution-url={attributionUrl}
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("koma:attribution-click", {
+                    detail: {
+                      surface: "menu_footer",
+                      channel: "whatsapp",
+                      restaurantId: activeBrand.id,
+                      slug: activeBrand.slug,
+                      attributionUrl,
+                    },
+                  }));
+                }}
+              >
+                <span className="km-koma-cta-card__left">
+                  <span className="km-koma-cta-card__brand-row">
+                    <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
+                    <span className="km-koma-cta-card__badge">Para restaurantes</span>
+                  </span>
+                  <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
+                  <span className="km-koma-cta-card__sub">
+                    Cardápio digital, Caixa, Garçom e Impressão integrados. Chame no WhatsApp com mensagem pronta.
+                  </span>
+                </span>
+                <span className="km-koma-cta-card__pill">
+                  <span>WhatsApp</span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </span>
+              </a>
+              <button
+                type="button"
+                className="km-koma-cta-dismiss"
+                aria-label="Fechar aviso"
+                onClick={() => {
+                  setKomaCtaDismissed(true);
+                  try {
+                    window.sessionStorage.setItem(`koma-cta-dismissed:${activeBrand.slug || activeBrand.id}`, "1");
+                  } catch {
+                    // noop
+                  }
+                  window.dispatchEvent(new CustomEvent("koma:attribution-dismiss", {
+                    detail: { surface: "menu_footer", restaurantId: activeBrand.id, slug: activeBrand.slug },
+                  }));
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </footer>
       </main>
 
