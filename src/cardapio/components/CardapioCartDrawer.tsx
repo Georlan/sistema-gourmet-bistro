@@ -1426,7 +1426,7 @@ export default function CardapioCartDrawer({
                                 aria-label={`Editar ${item.product.name}`}
                               >
                                 <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                <span>{item.notes ? "Editar observação" : "Observação"}</span>
+                                <span>{item.notes ? "Editar observação" : "Adicionar observação"}</span>
                               </button>
                             )}
                             {onComposeAnother && hasEditableComposition && (

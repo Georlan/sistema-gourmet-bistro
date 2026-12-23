@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   Bike,
   ChevronRight,
-  ShoppingBag,
   Clock3,
   Gift,
   Instagram,
@@ -1065,9 +1064,10 @@ export default function MenuV2Experience({
             aria-label={`Ver sacola com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
           >
             <span className="km-bag-fab__icon" aria-hidden="true">
-              <ShoppingBag size={16} />
+              <MenuBagGlyph className="w-4 h-4" />
               <span key={cartCount} className="km-bag-count">{cartCount}</span>
             </span>
+            <span className="sr-only">{cartCount} {cartCount === 1 ? "item" : "itens"}</span>
             <span key={cartTotal} className="km-bag-fab__total km-tabular">{formatMenuPrice(cartTotal)}</span>
             <ChevronRight size={15} className="opacity-75" aria-hidden="true" />
           </button>
