@@ -1171,13 +1171,39 @@
   color: var(--km-subtle);
 }
 
+.km-koma-cta-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.km-koma-cta-dismiss {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+}
+
+.km-koma-cta-dismiss:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
 .km-koma-cta-card {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 16px 18px;
+  padding: 16px 46px 16px 18px;
   border-radius: 22px;
   background: var(--km-header-deep);
   color: var(--km-header-ink);
