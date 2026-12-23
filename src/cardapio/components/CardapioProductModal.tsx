@@ -1563,11 +1563,7 @@ export default function CardapioProductModal({
           )}
         </div>
 
-        <div
-          className={`shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6 transition-shadow ${ctaPulse ? "ring-2 ring-inset ring-[var(--km-accent)]" : ""}`}
-          data-testid="product-modal-footer"
-          data-cta-highlight={ctaPulse ? "true" : "false"}
-        >
+        <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer" data-cta-highlight={ctaPulse ? "true" : "false"}>
           {compositionStep ? (
             <div>
               {compositionStep.unitMultiplier && compositionStep.unitMultiplier > 1 && extrasPerUnit > 0 && (
