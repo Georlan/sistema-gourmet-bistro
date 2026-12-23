@@ -194,7 +194,7 @@ export default function DeliveryAddressFields({
         </label>
       </div>
 
-      {publicCheckout && (requireCity || cepExpanded || Boolean(value.cidade.trim())) && (
+      {publicCheckout && requireCity && (
         <div className="grid grid-cols-[minmax(0,1fr)_100px] gap-2">
           <label>
             <span className={labelClass}>Cidade {!requireCity && <span className="font-normal opacity-70">(opcional)</span>}</span>
