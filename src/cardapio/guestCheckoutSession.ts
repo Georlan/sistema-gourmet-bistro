@@ -70,28 +70,29 @@ export function loadGuestCheckoutContact(
     // Purge legacy 90-day key format if present.
     try { localStorage.removeItem(rememberedKey(restaurantId)); } catch { /* blocked */ }
 
-    const sessionRaw = sessionStorage.getItem(key);
-    if (sessionRaw) {
+    const localRaw = localStorage.getItem(key);
+    if (localRaw) {
+      const parsed = normalizeContact(JSON.parse(localRaw));
+      if (parsed) {
+        try { sessionStorage.setItem(key, JSON.stringify(parsed)); } catch { /* blocked */ }
+        return parsed;
+      }
+      localStorage.removeItem(key);
+    }
+    // localStorage is authoritative across tabs: if cleared in another tab, drop any stale tab copy.
+    try { sessionStorage.removeItem(key); } catch { /* blocked */ }
+    return null;
+  } catch {
+    // Fallback to sessionStorage only when localStorage itself is unavailable/blocked.
+    try {
+      const sessionRaw = sessionStorage.getItem(key);
+      if (!sessionRaw) return null;
       const parsed = normalizeContact(JSON.parse(sessionRaw));
       if (parsed) return parsed;
       sessionStorage.removeItem(key);
+    } catch {
+      /* Storage may be disabled. */
     }
-  } catch {
-    try { sessionStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
-  }
-
-  try {
-    const localRaw = localStorage.getItem(key);
-    if (!localRaw) return null;
-    const parsed = normalizeContact(JSON.parse(localRaw));
-    if (!parsed) {
-      localStorage.removeItem(key);
-      return null;
-    }
-    try { sessionStorage.setItem(key, JSON.stringify(parsed)); } catch { /* blocked */ }
-    return parsed;
-  } catch {
-    try { localStorage.removeItem(key); } catch { /* Storage may be disabled. */ }
     return null;
   }
 }

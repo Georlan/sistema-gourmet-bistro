@@ -108,6 +108,11 @@ test('clearing guest checkout contact erases both localStorage and sessionStorag
   assert.equal(localStorage.getItem(key), null);
   assert.equal(sessionStorage.getItem(key), null);
   assert.equal(loadGuestCheckoutContact(5), null);
+
+  // Simula outra aba com cópia antiga em sessionStorage após limpeza no localStorage
+  sessionStorage.setItem(key, JSON.stringify({ name: 'Antigo', phone: '85999991111', email: '', address: '' }));
+  assert.equal(loadGuestCheckoutContact(5), null);
+  assert.equal(sessionStorage.getItem(key), null);
 });
 
 test('cart drawer reads and writes guest data only through guestCheckoutSession helpers', () => {

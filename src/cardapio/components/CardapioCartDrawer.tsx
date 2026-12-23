@@ -1603,6 +1603,7 @@ export default function CardapioCartDrawer({
                             setGuestPhone("");
                             setGuestName("");
                             setGuestEmail("");
+                            setGuestDocument("");
                             setAddress("");
                             setDeliveryAddressDraft(emptyAddress());
                             setLegacyAddressHint(null);
