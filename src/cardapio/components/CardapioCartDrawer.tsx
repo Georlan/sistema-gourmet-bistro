@@ -2041,14 +2041,6 @@ export default function CardapioCartDrawer({
                 {paymentDetail === "pix" && (
                   <p className="mt-2 text-xs leading-relaxed text-[var(--km-muted)]">
                     {brandConfig?.pixDirect
-                      ? "O restaurante confere o Pix recebido."
-                      : "O pagamento é confirmado automaticamente após o Pix."}
-                  </p>
-                )}
-
-                {paymentDetail === "pix" && (
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--km-muted)]">
-                    {brandConfig?.pixDirect
                       ? "Depois de enviar o pedido, copie o código Pix e pague no app do banco. O restaurante confere o Pix recebido."
                       : "Após enviar o pedido, pague pelo QR Code ou Pix Copia e Cola no app do banco. A confirmação é automática."}
                   </p>

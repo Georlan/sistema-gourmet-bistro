@@ -205,6 +205,7 @@ test.describe('B3.2/B3.3 — retomada segura do rascunho e simplificação do ch
     await cart.getByRole('button', { name: 'Pix', exact: true }).click();
     await expect(cart.locator('#cart-payment-methods-content').getByRole('button', { name: /Continuar/i })).toHaveCount(0);
 
+    await expect(cart.getByText(/O restaurante confere o Pix recebido/)).toHaveCount(1);
     // Pix direto permite revisar sem pedir e-mail extra
     await expect(cart.locator('#input-customer-email')).toHaveCount(0);
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
