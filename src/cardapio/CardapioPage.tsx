@@ -1350,7 +1350,7 @@ export default function CardapioPage() {
         onOrdersClick={handleOpenOrdersDrawer}
         activeOrdersCount={activeOrders.length}
         hasOpenOverlay={hasOpenOverlay}
-        dockHidden={isBlockingModalOpen}
+        dockHidden={isBlockingModalOpen || isCartOpen}
         onPromotionSelect={(offer) => {
           if (!cartAssemblyEnabled) {
             setNotice(`${orderingMessage} Você ainda pode consultar os produtos.`);
