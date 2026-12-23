@@ -314,3 +314,15 @@
 .orders-workspace .orders-card__destination span { min-width: 0; }
 
 .orders-workspace .orders-card__age[data-urgency] > span:last-child { white-space: nowrap; font-weight: 500; }
+
+/* Customer contact is the first secondary line, not a competing source badge. */
+.orders-workspace .orders-card__contact { display: flex; align-items: baseline; flex-wrap: wrap; gap: .125rem .35rem; }
+.orders-workspace .orders-card__phone {
+  font-size: .875rem;
+  line-height: 1.35;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--koma-text-primary);
+  overflow-wrap: anywhere;
+}
+.orders-workspace .orders-card__contact-meta { color: var(--koma-text-secondary); font-size: .75rem; }

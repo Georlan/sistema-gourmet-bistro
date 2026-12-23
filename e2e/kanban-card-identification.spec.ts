@@ -57,7 +57,7 @@ for (const theme of ['dark','light']) for (const size of ['padrao','gigante']) {
       expect(tagBox!.y).toBeGreaterThanOrEqual(cardBox!.y);
       expect(tagBox!.y+tagBox!.height).toBeLessThanOrEqual(cardBox!.y+cardBox!.height);
       await expect(card.locator('.orders-card__number strong')).toHaveText(`#${101+index}`);
-      await expect(card).not.toContainText('85999999999');
+      await expect(card.locator('.orders-card__identity-subtitle')).toContainText('85999999999');
       expect(await card.evaluate(el=>{
         const box=el.getBoundingClientRect();
         return [...el.querySelectorAll<HTMLElement>('.orders-card__identity,.orders-card__items,.orders-card__action,.orders-card__destination,.orders-card__courier-control')].every(child=>{

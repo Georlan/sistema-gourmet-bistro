@@ -39,7 +39,11 @@ for (const theme of ['dark', 'light']) {
     await expect(newest.locator('.orders-card__destination')).toContainText('Portão azul');
     await expect(newest).not.toContainText('Limoeiro do Norte');
     await expect(newest).not.toContainText('62930-000');
-    await expect(newest).not.toContainText('85999999999');
+    await expect(newest.locator('.orders-card__identity-subtitle')).toContainText('85999999999');
+    await expect(newest.getByText('Online', { exact: true })).toHaveCount(0);
+    await expect(newest.getByText('Em preparo', { exact: true })).toHaveCount(0);
+    await expect(newest.getByRole('button', { name: 'Marcar como pronto' })).toBeVisible();
+    await expect(newest.locator('.orders-card__payment')).toContainText('A cobrar');
     for (const [n, label] of [[101,'Novo'], [102,'Atenção'], [103,'Atrasado'], [104,'Antigo']] as const) {
       const card = page.locator('.orders-card--digital').filter({ hasText: `Cliente QA ${n}` });
       const age = card.locator('.orders-card__age');

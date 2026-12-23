@@ -101,6 +101,22 @@ const digitalOrderMark = (order: DeliveryOrderView, number: string, associatedTa
 
 const digitalOrderEdge = (order: DeliveryOrderView) => <CashierCardEdge partner={order.partner} />;
 
+// Contact belongs on the operational card; generic origin copy does not.
+const renderDigitalContact = (order: DeliveryOrderView) => {
+  const phone = order.telefone?.trim();
+  const source = !order.partner && !isSmartPosOrigin(order) ? getDigitalOrderSourceLabel(order) : '';
+  const secondary = order.isQuickSale ? '' : [
+    getDigitalOrderAssociation(order),
+    source === 'Online' ? '' : source,
+  ].filter(Boolean).join(' · ');
+  if (!phone && !secondary) return null;
+  return <span className="orders-card__identity-subtitle orders-card__contact">
+    {phone && <span className="orders-card__phone">{phone}</span>}
+    {secondary && <span className="orders-card__contact-meta">{secondary}</span>}
+  </span>;
+};
+
+
 type SmartPosOriginCandidate = {
   readonly origemOperacional?: string;
   readonly itens?: readonly { readonly origemOperacional?: string }[] | string;
@@ -671,7 +687,7 @@ export function CaixaOrdersWorkspaceView({
         }}
         role="button"
         tabIndex={0}
-        aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes`}
+        aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes, ${badgeText}`}
         className={clsx(
           'orders-card orders-card--digital text-left cursor-pointer',
           order.isQuickSale && 'orders-card--quick-sale',
@@ -689,14 +705,7 @@ export function CaixaOrdersWorkspaceView({
             <strong className="orders-card__identity-title">
               {order.isQuickSale ? 'Venda rápida' : getDigitalOrderCustomerLabel(order)}
             </strong>
-            <span className="orders-card__identity-subtitle">
-              {order.isQuickSale
-                ? ''
-                : [
-                    getDigitalOrderAssociation(order),
-                    !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
-                  ].filter(Boolean).join(' · ')}
-            </span>
+            {renderDigitalContact(order)}
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(order.total)}</span>
@@ -704,7 +713,9 @@ export function CaixaOrdersWorkspaceView({
           </div>
         </div>
         <div className="orders-card__identity-chips">
-          <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {!(order.status === 'producao' && capability.action === 'mark_ready') && (
+            <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          )}
           {order.firstPrintFailed && hasPrinting !== false && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
           )}
@@ -915,7 +926,7 @@ export function CaixaOrdersWorkspaceView({
         }}
         role="button"
         tabIndex={0}
-        aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes`}
+        aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes, ${badgeText}`}
         className={clsx(
           'orders-card orders-card--closing text-left cursor-pointer',
           arrivals.has(`digital:${order.id}`) && 'orders-card--arrived',
@@ -934,14 +945,7 @@ export function CaixaOrdersWorkspaceView({
             <strong className="orders-card__identity-title">
               {order.isQuickSale ? 'Venda rápida' : getDigitalOrderCustomerLabel(order)}
             </strong>
-            <span className="orders-card__identity-subtitle">
-              {order.isQuickSale
-                ? ''
-                : [
-                    getDigitalOrderAssociation(order),
-                    !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
-                  ].filter(Boolean).join(' · ')}
-            </span>
+            {renderDigitalContact(order)}
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(order.total)}</span>
@@ -952,7 +956,9 @@ export function CaixaOrdersWorkspaceView({
           <div className="orders-card__paid"><Check size={13} aria-hidden="true" /> Já recebido {formatCurrency(Number(order.amountPaid))} · Falta {formatCurrency(Number(order.amountDue))}</div>
         )}
         <div className="orders-card__identity-chips">
-          <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {!(order.status === 'producao' && capability.action === 'mark_ready') && (
+            <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          )}
           {order.firstPrintFailed && hasPrinting !== false && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
           )}
