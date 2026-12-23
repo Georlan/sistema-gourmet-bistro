@@ -503,18 +503,42 @@ export default function CardapioCartDrawer({
     }
   }, [appliedCoupon, couponValidationFingerprint]);
 
-  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro, deliveryAddressDraft);
+  const neighborhoodFees = useMemo(() => brandConfig?.tipoTaxaEntrega && brandConfig.tipoTaxaEntrega !== "bairro" ? [] : brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tipoTaxaEntrega, brandConfig?.tabelaTaxasBairros]);
+  const hasExplicitCityOnAllRows = neighborhoodFees.length > 0 && neighborhoodFees.every((item) => item.cidade && item.uf);
+  const distinctCityKeys = useMemo(
+    () => new Set(
+      hasExplicitCityOnAllRows
+        ? neighborhoodFees.map((item) => `${(item.cidade || "").trim().toLowerCase()}|${(item.uf || "").trim().toUpperCase()}`)
+        : [],
+    ),
+    [hasExplicitCityOnAllRows, neighborhoodFees],
+  );
+  const requireCity = hasExplicitCityOnAllRows && distinctCityKeys.size > 1;
+  const soleCity = useMemo(
+    () => (hasExplicitCityOnAllRows && distinctCityKeys.size === 1
+      ? { cidade: (neighborhoodFees[0].cidade || "").trim(), uf: (neighborhoodFees[0].uf || "").trim().toUpperCase() }
+      : null),
+    [hasExplicitCityOnAllRows, distinctCityKeys.size, neighborhoodFees],
+  );
+  const effectiveDeliveryAddressDraft = useMemo(
+    () => (
+      soleCity && !deliveryAddressDraft.cidade.trim() && !deliveryAddressDraft.uf.trim()
+        ? { ...deliveryAddressDraft, cidade: soleCity.cidade, uf: soleCity.uf }
+        : deliveryAddressDraft
+    ),
+    [deliveryAddressDraft, soleCity],
+  );
+  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro, effectiveDeliveryAddressDraft);
   const deliveryFee = deliveryMethod === "delivery" ? deliveryQuote.fee : 0;
   const minimumOrder = brandConfig?.pedidoMinimo || 0;
   const remainingMinimum = deliveryMethod ? getDeliveryMinimumRemaining(brandConfig, subtotal, deliveryMethod) : 0;
   const freeDeliveryThreshold = brandConfig?.freteGratisValor || 0;
-  const neighborhoodFees = useMemo(() => brandConfig?.tipoTaxaEntrega && brandConfig.tipoTaxaEntrega !== "bairro" ? [] : brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tipoTaxaEntrega, brandConfig?.tabelaTaxasBairros]);
   const filteredNeighborhoods = useMemo(() => {
     const query = searchKey(bairroSearch);
     if (!query) return neighborhoodFees;
     return neighborhoodFees.filter((item) => searchKey(areaLabel(item)).includes(query));
   }, [bairroSearch, neighborhoodFees]);
-  const selectedNeighborhoodItem = resolveDeliveryArea(neighborhoodFees, selectedBairro, deliveryAddressDraft).selected;
+  const selectedNeighborhoodItem = resolveDeliveryArea(neighborhoodFees, selectedBairro, effectiveDeliveryAddressDraft).selected;
 
   // Cashback deduction calculation
   const userCashbackBalance = cashbackEnabled ? Number(user?.cashback ?? user?.saldo_cashback ?? 0) : 0;
@@ -847,8 +871,8 @@ export default function CardapioCartDrawer({
       }
 
       if (deliveryMethod === "delivery" && deliveryQuote.awaitingNeighborhood) {
-        const needsCity = neighborhoodFees.length > 0 && neighborhoodFees.every(item => item.cidade && item.uf) && !neighborhoodFees.some(item =>
-          searchKey(item.cidade) === searchKey(deliveryAddressDraft.cidade) && searchKey(item.uf) === searchKey(deliveryAddressDraft.uf)
+        const needsCity = requireCity && !neighborhoodFees.some(item =>
+          searchKey(item.cidade) === searchKey(effectiveDeliveryAddressDraft.cidade) && searchKey(item.uf) === searchKey(effectiveDeliveryAddressDraft.uf)
         );
         setIsBairroPickerOpen(!needsCity);
         reportValidationError(
@@ -858,11 +882,11 @@ export default function CardapioCartDrawer({
         return false;
       }
       const addressSnapshot = deliveryMethod === "delivery"
-        ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
+        ? deliveryAddressDraftToSnapshot(effectiveDeliveryAddressDraft)
         : null;
       if (deliveryMethod === "delivery" && !addressSnapshot) {
         reportValidationError(
-          getDeliveryAddressValidationError(deliveryAddressDraft) || "Informe o endereço completo de entrega.",
+          getDeliveryAddressValidationError(effectiveDeliveryAddressDraft) || "Informe o endereço completo de entrega.",
           !deliveryAddressDraft.logradouro.trim() ? "delivery-address-logradouro"
             : !deliveryAddressDraft.numero.trim() ? "delivery-address-numero"
               : deliveryAddressDraft.cep.replace(/\D/g, "").length !== 8 && deliveryAddressDraft.cep.trim() ? "delivery-address-cep"
@@ -953,7 +977,7 @@ export default function CardapioCartDrawer({
     }
     if (!visibleSteps.every(step => validateSection(step.sectionId)) || !deliveryMethod) return;
     const draftSnapshot = deliveryMethod === "delivery"
-      ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
+      ? deliveryAddressDraftToSnapshot(effectiveDeliveryAddressDraft)
       : null;
     const addressSnapshot = draftSnapshot ? withDeliveryArea(draftSnapshot, selectedNeighborhoodItem) : null;
 
@@ -1982,11 +2006,7 @@ export default function CardapioCartDrawer({
 
                     <DeliveryAddressFields
                       publicCheckout
-                      requireCity={
-                        neighborhoodFees.length > 0 &&
-                        neighborhoodFees.every((item) => item.cidade && item.uf) &&
-                        new Set(neighborhoodFees.map((item) => `${(item.cidade || "").trim().toLowerCase()}|${(item.uf || "").trim().toUpperCase()}`)).size > 1
-                      }
+                      requireCity={requireCity}
                       value={deliveryAddressDraft}
                       onChange={(nextAddress) => {
                         setDeliveryAddressDraft(nextAddress);
