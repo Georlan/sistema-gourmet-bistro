@@ -1159,6 +1159,11 @@ class CardapioPublicProductResponse(BaseModel):
     destaque: bool = False
     selo: Optional[str] = None
     preco_promocional: Optional[float] = None
+    em_oferta: bool = False
+    oferta_selo: Optional[str] = None
+    oferta_fim_em: Optional[str] = None
+    oferta_id: Optional[str] = None
+    oferta_nome: Optional[str] = None
     imagem_url: str = ""
     imagens_galeria: List[str] = Field(default_factory=list)
     categoria_id: str

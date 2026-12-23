@@ -57,7 +57,13 @@ export function mapPublicMenuBrand(
   const mapPublicProduct = (product: Record<string, any>): Product => {
     const regularPrice = Number(product.preco || 0);
     const rawPromo = product.preco_promocional == null ? null : Number(product.preco_promocional);
-    const validPromo = rawPromo != null && Number.isFinite(rawPromo) && rawPromo > 0 && rawPromo < regularPrice
+    const offerEndRaw = typeof product.oferta_fim_em === "string" && product.oferta_fim_em.trim()
+      ? product.oferta_fim_em.trim()
+      : null;
+    const offerEndMs = offerEndRaw ? Date.parse(offerEndRaw) : NaN;
+    const isOfferExpired = Boolean(offerEndRaw && Number.isFinite(offerEndMs) && offerEndMs <= Date.now());
+    const isOfferActive = product.em_oferta === true && !isOfferExpired;
+    const validPromo = !isOfferExpired && rawPromo != null && Number.isFinite(rawPromo) && rawPromo >= 0 && rawPromo < regularPrice
       ? rawPromo
       : null;
     const imgUrl = getProductImageUrl(asStr(product.imagem_url));
@@ -75,6 +81,11 @@ export function mapPublicMenuBrand(
       description: asStr(product.descricao),
       price: regularPrice,
       promotionalPrice: validPromo,
+      em_oferta: isOfferActive && validPromo != null,
+      oferta_selo: isOfferActive && validPromo != null ? trimStr(product.oferta_selo) || "Oferta" : null,
+      oferta_fim_em: isOfferActive && validPromo != null ? offerEndRaw : null,
+      oferta_id: isOfferActive && validPromo != null ? optStr(product.oferta_id) : null,
+      oferta_nome: isOfferActive && validPromo != null ? optStr(product.oferta_nome) : null,
       destaque: product.destaque === true,
       selo: normalizeProductBadge(product.selo),
       image: imgUrl,

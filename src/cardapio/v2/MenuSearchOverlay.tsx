@@ -151,23 +151,28 @@ export default function MenuSearchOverlay({
           <div className="flex flex-col gap-3">
             {matchingPromotions.length > 0 && (
               <div className="flex flex-col gap-2" aria-label="Ofertas encontradas">
-                {matchingPromotions.map((promo) => (
+                {matchingPromotions.map((promo) => {
+                  const isItemDiscount = promo.tipo === "desconto_item";
+                  const canOpen = orderingEnabled || isItemDiscount;
+                  return (
                   <button
                     key={promo.id}
                     type="button"
-                    disabled={!orderingEnabled}
+                    disabled={!canOpen}
                     title={orderingEnabled ? undefined : closedReason}
                     aria-label={
                       orderingEnabled
                         ? undefined
-                        : `${promo.nome} por ${formatMenuPrice(promo.preco)} — ${closedReason || "Estabelecimento fechado para pedidos no momento."}`
+                        : isItemDiscount
+                          ? `Consultar ${promo.nome} por ${formatMenuPrice(promo.preco)} — ${closedReason || "Estabelecimento fechado para pedidos no momento."}`
+                          : `${promo.nome} por ${formatMenuPrice(promo.preco)} — ${closedReason || "Estabelecimento fechado para pedidos no momento."}`
                     }
                     onClick={() => {
-                      if (!orderingEnabled) return;
+                      if (!canOpen) return;
                       selectPromotionResult(promo);
                     }}
                     className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
-                      orderingEnabled
+                      canOpen
                         ? "border-[var(--km-accent-border)] bg-[var(--km-card)] hover:bg-[var(--km-raised)] cursor-pointer"
                         : "border-[var(--km-line)] bg-[var(--km-raised)] opacity-75 cursor-not-allowed"
                     }`}
@@ -175,7 +180,7 @@ export default function MenuSearchOverlay({
                     <span className="min-w-0">
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--km-accent-text)]">
                         <Tag size={11} aria-hidden="true" />
-                        {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta"}
+                        {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : promo.tipo === "desconto_item" ? "Oferta no item" : "Oferta"}
                       </span>
                       <strong className="block truncate text-sm font-bold text-[var(--km-ink)]">{promo.nome}</strong>
                     </span>
@@ -183,7 +188,8 @@ export default function MenuSearchOverlay({
                       {formatMenuPrice(promo.preco)}
                     </span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             )}
             {results.length > 0 && (

@@ -58,6 +58,11 @@ export interface Product {
   description: string;
   price: number;
   promotionalPrice?: number | null;
+  em_oferta?: boolean;
+  oferta_selo?: string | null;
+  oferta_fim_em?: string | null;
+  oferta_id?: string | null;
+  oferta_nome?: string | null;
   destaque?: boolean;
   selo?: ProductBadge | null;
   image: string;

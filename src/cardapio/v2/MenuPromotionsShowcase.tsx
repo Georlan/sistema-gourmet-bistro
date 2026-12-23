@@ -69,9 +69,10 @@ export function MenuPromotionsShowcase({
   orderingEnabled = true,
   closedReason,
 }: MenuPromotionsShowcaseProps) {
-  const { productImageById, productNameById } = useMemo(() => {
+  const { productImageById, productNameById, productPriceById } = useMemo(() => {
     const imageMap = new Map<string, string>();
     const nameMap = new Map<string, string>();
+    const priceMap = new Map<string, number>();
     for (const candidate of promotionCatalogProducts) {
       const idKey = String(candidate.id);
       if (candidate.image && candidate.image !== LOCAL_PRODUCT_PLACEHOLDER) {
@@ -80,8 +81,11 @@ export function MenuPromotionsShowcase({
       if (candidate.name?.trim()) {
         nameMap.set(idKey, candidate.name.trim());
       }
+      if (Number.isFinite(Number(candidate.price)) && Number(candidate.price) > 0) {
+        priceMap.set(idKey, Number(candidate.price));
+      }
     }
-    return { productImageById: imageMap, productNameById: nameMap };
+    return { productImageById: imageMap, productNameById: nameMap, productPriceById: priceMap };
   }, [promotionCatalogProducts]);
 
   if (!promotions || promotions.length === 0) {
@@ -151,20 +155,37 @@ export function MenuPromotionsShowcase({
                 : null;
             const displayText = description || compositionSummary;
 
+            const isItemDiscount =
+              promo.tipo === "desconto_item"
+              && Array.isArray(promo.componentes)
+              && promo.componentes.length === 1
+              && Array.isArray(promo.componentes[0])
+              && promo.componentes[0].length === 1
+              && (!promo.quantidades?.length || (promo.quantidades.length === 1 && Number(promo.quantidades[0]) === 1));
+            const linkedOriginalPrice = isItemDiscount
+              ? productPriceById.get(String(promo.componentes[0][0])) ?? null
+              : null;
+            const hasStrikePrice = linkedOriginalPrice != null && linkedOriginalPrice > promo.preco;
+            const canOpenCard = orderingEnabled || isItemDiscount;
+
             return (
               <button
                 key={promo.id}
                 type="button"
-                disabled={!orderingEnabled}
+                disabled={!canOpenCard}
                 className={`km-promo-card km-promo-card--${layout}${orderingEnabled ? "" : " km-promo-card--closed"}`}
                 aria-label={
                   orderingEnabled
-                    ? `Montar promoção ${promo.nome} por ${formatPrice(promo.preco)}`
-                    : `${promo.nome} por ${formatPrice(promo.preco)} — ${effectiveClosedReason}`
+                    ? isItemDiscount
+                      ? `Ver oferta ${promo.nome} por ${formatPrice(promo.preco)}`
+                      : `Montar promoção ${promo.nome} por ${formatPrice(promo.preco)}`
+                    : isItemDiscount
+                      ? `Consultar oferta ${promo.nome} por ${formatPrice(promo.preco)} — ${effectiveClosedReason}`
+                      : `${promo.nome} por ${formatPrice(promo.preco)} — ${effectiveClosedReason}`
                 }
                 title={orderingEnabled ? undefined : effectiveClosedReason}
                 onClick={() => {
-                  if (!orderingEnabled) return;
+                  if (!canOpenCard) return;
                   onPromotionSelect?.(promo);
                 }}
               >
@@ -207,13 +228,20 @@ export function MenuPromotionsShowcase({
                   )}
 
                   <div className="km-promo-card__footer">
-                    <span className="km-price km-promo-card__price km-tabular">
-                      {formatPrice(promo.preco)}
+                    <span className="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                      {hasStrikePrice && linkedOriginalPrice != null && (
+                        <span className="km-price--strike km-tabular text-xs">
+                          {formatPrice(linkedOriginalPrice)}
+                        </span>
+                      )}
+                      <span className="km-price km-promo-card__price km-tabular">
+                        {formatPrice(promo.preco)}
+                      </span>
                     </span>
                     <span
                       className={`km-cta-mini km-promo-card__cta${orderingEnabled ? "" : " km-promo-card__cta--closed"}`}
                     >
-                      {orderingEnabled ? "Aproveitar" : "Fechado"}
+                      {orderingEnabled ? "Aproveitar" : isItemDiscount ? "Ver detalhes" : "Fechado"}
                     </span>
                   </div>
                 </div>

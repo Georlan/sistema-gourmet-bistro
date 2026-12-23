@@ -33,7 +33,9 @@ export function getCardapioCartItemUnitPrice(item: CartPricingItem): number {
         const raw = Number(item.product?.price);
         return Number.isFinite(raw) && raw >= 0 ? raw : 0;
       })()
-    : getEffectiveProductPrice(item.product?.price ?? 0, item.product?.promotionalPrice).effectivePrice;
+    : getEffectiveProductPrice(item.product?.price ?? 0, item.product?.promotionalPrice, {
+        allowZeroPromo: item.product?.em_oferta === true,
+      }).effectivePrice;
 
   const flatSelected = Object.values(item.selectedOptions || {}).flat();
   const optionsExtra = flatSelected.length > 0
@@ -117,7 +119,9 @@ export function getCatalogDisplayEffectivePrice(item: CatalogDisplayItem): Catal
     };
   }
 
-  const resolved = getEffectiveProductPrice(item.price, item.promotionalPrice);
+  const resolved = getEffectiveProductPrice(item.price, item.promotionalPrice, {
+    allowZeroPromo: item.em_oferta === true,
+  });
   return {
     effectivePrice: roundMoney(resolved.effectivePrice),
     originalPrice: resolved.originalPrice != null ? roundMoney(resolved.originalPrice) : null,

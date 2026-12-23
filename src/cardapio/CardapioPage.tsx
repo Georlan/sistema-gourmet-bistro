@@ -1352,6 +1352,21 @@ export default function CardapioPage() {
         hasOpenOverlay={hasOpenOverlay}
         dockHidden={isBlockingModalOpen || isCartOpen}
         onPromotionSelect={(offer) => {
+          const isSingleUnitItemDiscount =
+            offer.tipo === "desconto_item"
+            && Array.isArray(offer.componentes)
+            && offer.componentes.length === 1
+            && Array.isArray(offer.componentes[0])
+            && offer.componentes[0].length === 1
+            && (!offer.quantidades?.length || (offer.quantidades.length === 1 && Number(offer.quantidades[0]) === 1));
+          if (isSingleUnitItemDiscount) {
+            const linkedId = String(offer.componentes[0][0]);
+            const linkedProduct = activeBrand?.products.find((p) => String(p.id) === linkedId);
+            if (linkedProduct) {
+              setSelectedProduct(linkedProduct);
+              return;
+            }
+          }
           if (!cartAssemblyEnabled) {
             setNotice(`${orderingMessage} Você ainda pode consultar os produtos.`);
             return;

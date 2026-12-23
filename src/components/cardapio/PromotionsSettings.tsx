@@ -1237,6 +1237,11 @@ export default function PromotionsSettings({
                         )}
                       </div>
                     )}
+                    <p className="text-xs text-koma-muted">
+                      {previewPrice > 0
+                        ? `Enquanto ativa, o produto aparece por ${money(previewPrice)} em todo o cardápio.`
+                        : 'Enquanto ativa, o produto aparece com o preço promocional em todo o cardápio.'}
+                    </p>
                   </div>
                 )}
 

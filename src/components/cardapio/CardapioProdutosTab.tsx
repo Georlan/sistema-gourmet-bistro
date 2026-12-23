@@ -979,9 +979,16 @@ export function CardapioProdutosTab({
   const renderProductBadges = (product: Product) => {
     const badgeLabel = getProductBadgeLabel(product.selo);
     const priceInfo = getEffectiveProductPrice(product.preco, product.preco_promocional);
+    const hasActiveOffer = Boolean(product.em_oferta && product.oferta_preco != null);
+    const offerDateLabel = (() => {
+      if (!hasActiveOffer || !product.oferta_fim_em) return null;
+      const parsed = Date.parse(product.oferta_fim_em);
+      if (!Number.isFinite(parsed) || parsed <= Date.now()) return null;
+      return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(new Date(parsed));
+    })();
     const productMenus = getProductMenus(product);
     const isShared = productMenus.length > 1;
-    if (!product.somente_promocao && !product.destaque && !badgeLabel && !priceInfo.hasDiscount && productMenus.length === 0) return null;
+    if (!product.somente_promocao && !product.destaque && !badgeLabel && !priceInfo.hasDiscount && !hasActiveOffer && productMenus.length === 0) return null;
     return (
       <div className="koma-catalog-item-tags">
         {productMenus.length > 0 && (
@@ -1035,7 +1042,20 @@ export function CardapioProdutosTab({
             <Tag size={12} aria-hidden="true" /> {badgeLabel}
           </span>
         )}
-        {priceInfo.hasDiscount && priceInfo.discountPercent != null && (
+        {hasActiveOffer && product.oferta_preco != null && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums"
+            style={{
+              background: 'var(--koma-success-bg)',
+              borderColor: 'var(--koma-success-border)',
+              color: 'var(--koma-success-text)',
+            }}
+          >
+            Em oferta · {Number(product.oferta_preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+            {offerDateLabel ? ` até ${offerDateLabel}` : ''}
+          </span>
+        )}
+        {!hasActiveOffer && priceInfo.hasDiscount && priceInfo.discountPercent != null && (
           <span
             className="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums"
             style={{

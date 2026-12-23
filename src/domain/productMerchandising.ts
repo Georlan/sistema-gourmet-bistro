@@ -35,15 +35,21 @@ export interface ProductPriceResolution {
   hasDiscount: boolean;
 }
 
+export interface EffectiveProductPriceOptions {
+  allowZeroPromo?: boolean;
+}
+
 export function getEffectiveProductPrice(
   regularPrice: number,
   promotionalPrice?: number | null,
+  options?: EffectiveProductPriceOptions,
 ): ProductPriceResolution {
   const base = Number(regularPrice);
   const safeBase = Number.isFinite(base) && base >= 0 ? base : 0;
   const promo = promotionalPrice == null ? NaN : Number(promotionalPrice);
+  const meetsLowerBound = options?.allowZeroPromo ? promo >= 0 : promo > 0;
 
-  if (Number.isFinite(promo) && promo > 0 && safeBase > 0 && promo < safeBase) {
+  if (Number.isFinite(promo) && meetsLowerBound && safeBase > 0 && promo < safeBase) {
     const discountPercent = Math.round(((safeBase - promo) / safeBase) * 100);
     return {
       effectivePrice: promo,

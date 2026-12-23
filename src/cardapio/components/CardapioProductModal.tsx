@@ -547,8 +547,10 @@ export default function CardapioProductModal({
   const effectivePriceInfo = useMemo(
     () => (needsVariantSelection
       ? getCatalogDisplayEffectivePrice(product)
-      : getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice)),
-    [effectiveProduct.price, effectiveProduct.promotionalPrice, needsVariantSelection, product],
+      : getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice, {
+          allowZeroPromo: effectiveProduct.em_oferta === true,
+        })),
+    [effectiveProduct.price, effectiveProduct.promotionalPrice, effectiveProduct.em_oferta, needsVariantSelection, product],
   );
 
   const extrasPerUnit = useMemo(
@@ -988,8 +990,15 @@ export default function CardapioProductModal({
           )}
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
-              {(effectiveProduct.destaque || product.destaque || getProductBadgeLabel(effectiveProduct.selo || product.selo)) && (
+              {((effectiveProduct.em_oferta || product.em_oferta) || effectiveProduct.destaque || product.destaque || getProductBadgeLabel(effectiveProduct.selo || product.selo)) && (
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  {(effectiveProduct.em_oferta || product.em_oferta) && effectivePriceInfo.hasDiscount && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--km-accent-text)]"
+                    >
+                      <Tag size={11} aria-hidden="true" /> {effectiveProduct.oferta_selo || product.oferta_selo || "Oferta"}
+                    </span>
+                  )}
                   {(effectiveProduct.destaque || product.destaque) && (
                     <span
                       className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
@@ -1012,6 +1021,17 @@ export default function CardapioProductModal({
                 </div>
               )}
               <h2 className="font-serif text-2xl font-black tracking-tight text-[var(--km-ink)] sm:text-3xl" id="modal-product-name">{product.name}</h2>
+              {(effectiveProduct.oferta_fim_em || product.oferta_fim_em) && effectivePriceInfo.hasDiscount && (() => {
+                const rawEnd = effectiveProduct.oferta_fim_em || product.oferta_fim_em;
+                const parsed = rawEnd ? Date.parse(rawEnd) : NaN;
+                if (!Number.isFinite(parsed) || parsed <= Date.now()) return null;
+                const label = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" }).format(new Date(parsed));
+                return (
+                  <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-[var(--km-muted)] km-tabular">
+                    <Clock3 size={12} aria-hidden="true" /> Válida até {label}
+                  </p>
+                );
+              })()}
               {(activeVariant?.description || effectiveProduct.description || product.description) && (
                 <p className="mt-2 text-sm leading-relaxed text-[var(--km-muted)]">{activeVariant?.description || effectiveProduct.description || product.description}</p>
               )}
@@ -1106,7 +1126,9 @@ export default function CardapioProductModal({
                 {product.variants.map((v) => {
                   const isSelected = v.id === selectedVariantId;
                   const isAvail = v.isAvailable;
-                  const variantPriceInfo = getEffectiveProductPrice(v.product.price, v.product.promotionalPrice);
+                  const variantPriceInfo = getEffectiveProductPrice(v.product.price, v.product.promotionalPrice, {
+                    allowZeroPromo: v.product.em_oferta === true,
+                  });
                   const mandatoryExtraOffset = Math.max(0, v.price - variantPriceInfo.effectivePrice);
                   const variantOriginalPrice =
                     variantPriceInfo.hasDiscount && variantPriceInfo.originalPrice != null
