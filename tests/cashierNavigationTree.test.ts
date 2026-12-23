@@ -84,7 +84,7 @@ test('vendas and caixa expose existing operational views as children', () => {
   const caixa = parents().find((item) => item.id === 'financeiro');
 
   assert.deepEqual(vendas?.children?.map((child) => child.label), [
-    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Rastreio e acerto', 'Histórico',
+    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Acerto', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
     'Turno atual', 'Movimentações', 'Fechamento', 'Pix Online',
@@ -107,9 +107,9 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
     'Produtos', 'Complementos', 'Promoções e vitrine', 'Preparo e impressão',
   ]);
   assert.deepEqual(estoque?.children?.map((child) => child.label), [
-    'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores', 'CMV e NFe',
+    'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores', 'Custos e notas',
   ]);
-  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios', 'WhatsApp automático']);
+  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios', 'WhatsApp']);
 
   assert.deepEqual(getCashierNavigationTarget('cardapio_preparo'), { tab: 'cardapio', subTab: 'categorias' });
   assert.deepEqual(getCashierNavigationTarget('estoque_fornecedores'), { tab: 'estoque', subTab: 'fornecedores' });
@@ -227,7 +227,7 @@ test('configurações expõe os mesmos destinos canônicos para navegação vert
   const settings = parents().find((item) => item.id === 'impressao_salao');
 
   assert.deepEqual(settings?.children?.map((child) => child.label), [
-    'Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial', 'Continuidade e backup', 'Segurança e acessos',
+    'Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial', 'Backup', 'Segurança',
   ]);
   assert.deepEqual(getCashierNavigationTarget('config_aparencia'), { tab: 'impressao_salao', subTab: 'aparencia' });
   assert.deepEqual(getCashierNavigationTarget('config_impressao'), { tab: 'impressao_salao', subTab: 'impressao' });
