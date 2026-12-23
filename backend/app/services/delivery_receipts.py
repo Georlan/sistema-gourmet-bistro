@@ -13,11 +13,15 @@ def issue_delivery_receipt(order):
         order.delivery_receipt_secret = encrypt_field(f'{secrets.randbelow(1_000):03d}')
 
 
-def customer_delivery_receipt(order):
+def customer_delivery_receipt(order, db=None):
     if order.fechada or normalize_to_order_status(order.delivery_status) in {OrderStatus.COMPLETED, OrderStatus.CANCELLED, OrderStatus.REJECTED}:
         return None
     if (order.tipo or '').strip().casefold() not in {'delivery', 'entrega'}:
         return None
+    if db is not None and getattr(order, 'restaurante_id', None):
+        from .plan_entitlements import ENTITLEMENT_COURIER_APP, has_plan_entitlement
+        if not has_plan_entitlement(db, int(order.restaurante_id), ENTITLEMENT_COURIER_APP):
+            return None
     code = decrypt_field(order.delivery_receipt_secret) if order.delivery_receipt_secret else None
     return code if isinstance(code, str) and len(code) in {3, 4} and code.isascii() and code.isdigit() else None
 

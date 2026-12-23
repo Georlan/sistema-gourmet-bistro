@@ -1,3 +1,5 @@
+import { API_BASE_URL } from '../../config/api';
+
 export type PostalCodeAddress = {
   postalCode: string;
   street: string;
@@ -43,6 +45,33 @@ export class ViaCepPostalCodeLookupProvider implements PostalCodeLookupProvider 
     else signal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeout = setTimeout(() => requestController.abort(), this.timeoutMs);
     try {
+      // 1) Tenta primeiro o cache do backend KÔMA (ViaCEP -> BrasilAPI)
+      if (API_BASE_URL) {
+        try {
+          const cachedResp = await this.request(`${API_BASE_URL}/api/cardapio-digital/cep/${expected}`, {
+            method: 'GET',
+            headers: { Accept: 'application/json' },
+            signal: requestController.signal,
+          });
+          if (cachedResp.ok) {
+            const cachedPayload = await cachedResp.json().catch(() => null) as Record<string, unknown> | null;
+            const city = compact(cachedPayload?.cidade);
+            const state = compact(cachedPayload?.uf).replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase();
+            if (city && state.length === 2) {
+              return {
+                postalCode: expected,
+                street: compact(cachedPayload?.logradouro),
+                neighborhood: compact(cachedPayload?.bairro),
+                city,
+                state,
+              };
+            }
+          }
+        } catch {
+          // Fallback silencioso para consulta direta no ViaCEP abaixo
+        }
+      }
+
       const response = await this.request(`https://viacep.com.br/ws/${expected}/json/`, {
         method: 'GET',
         headers: { Accept: 'application/json' },

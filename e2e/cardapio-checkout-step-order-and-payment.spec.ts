@@ -409,6 +409,7 @@ test('a consulta atrasada do CEP respeita os campos editados durante a busca', a
   await cart.locator('#input-guest-phone').fill('85988887777');
   await cart.locator('#btn-confirm-order').click();
   const request = page.waitForRequest('https://viacep.com.br/**');
+  await cart.locator('#delivery-address-toggle-cep').click();
   await cart.locator('#delivery-address-cep').fill('60000000');
   await request;
   await cart.locator('#delivery-address-logradouro').fill('Rua da Feira');
