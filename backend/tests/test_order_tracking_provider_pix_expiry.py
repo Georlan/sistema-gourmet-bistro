@@ -126,6 +126,7 @@ def test_tracking_expired_direct_pix_commits_cancellation_and_refund_once(monkey
         qr_code="pix-code",
         qr_code_base64=None,
         ticket_url=None,
+        reconciliation_attempted_at=None,
     )
     item = SimpleNamespace(status="ativo")
     comanda = SimpleNamespace(
@@ -188,6 +189,7 @@ def test_tracking_expired_direct_pix_already_claimed_is_noop(monkeypatch):
         qr_code="pix-code",
         qr_code_base64=None,
         ticket_url=None,
+        reconciliation_attempted_at=None,
     )
     refund_mock = Mock()
     monkeypatch.setattr(inventory_mod, "estornar_estoque_dos_itens", refund_mock)
@@ -231,6 +233,7 @@ def test_tracking_expired_direct_pix_logs_broadcast_failure(monkeypatch, caplog)
         qr_code="pix-code",
         qr_code_base64=None,
         ticket_url=None,
+        reconciliation_attempted_at=None,
     )
     comanda = SimpleNamespace(
         id="cmd-3",
