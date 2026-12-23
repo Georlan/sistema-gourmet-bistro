@@ -411,9 +411,14 @@ export default function MenuV2Experience({
     };
     const releaseManualScroll = () => {
       isManualScrollRef.current = false;
+      if (manualScrollTimerRef.current !== null) {
+        window.clearTimeout(manualScrollTimerRef.current);
+        manualScrollTimerRef.current = null;
+      }
     };
     window.addEventListener("touchstart", releaseManualScroll, { passive: true });
     window.addEventListener("wheel", releaseManualScroll, { passive: true });
+    window.addEventListener("scrollend", releaseManualScroll, { passive: true });
 
     updateActiveCategory();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -424,6 +429,33 @@ export default function MenuV2Experience({
       window.removeEventListener("resize", handleScroll);
       window.removeEventListener("touchstart", releaseManualScroll);
       window.removeEventListener("wheel", releaseManualScroll);
+      window.removeEventListener("scrollend", releaseManualScroll);
+    };
+  }, [groupedCategories, previewMode]);
+
+  useEffect(() => {
+    if (previewMode) return;
+    const feed = document.getElementById("catalog-feed");
+    if (!feed) return;
+    const updateFeedTail = () => {
+      const sections = feed.querySelectorAll<HTMLElement>("section.km-section");
+      const lastSection = sections[sections.length - 1];
+      const footer = document.querySelector<HTMLElement>("footer.km-footer");
+      if (!lastSection) {
+        feed.style.setProperty("--km-feed-tail", "24px");
+        return;
+      }
+      const lastHeight = lastSection.getBoundingClientRect().height;
+      const footerHeight = footer?.getBoundingClientRect().height ?? 0;
+      const availableTail = window.innerHeight - 144 - lastHeight - footerHeight;
+      const clampedTail = Math.max(24, Math.min(Math.round(window.innerHeight * 0.25), Math.round(availableTail)));
+      feed.style.setProperty("--km-feed-tail", `${clampedTail}px`);
+    };
+    const raf = window.requestAnimationFrame(updateFeedTail);
+    window.addEventListener("resize", updateFeedTail, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updateFeedTail);
     };
   }, [groupedCategories, previewMode]);
 
@@ -454,10 +486,12 @@ export default function MenuV2Experience({
         el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       });
       if (manualScrollTimerRef.current !== null) window.clearTimeout(manualScrollTimerRef.current);
+      // Fallback caso scrollend não dispare (WebViews antigos); em navegadores modernos
+      // a trava é liberada na chegada do smooth scroll via evento scrollend.
       manualScrollTimerRef.current = window.setTimeout(() => {
         manualScrollTimerRef.current = null;
         isManualScrollRef.current = false;
-      }, 650);
+      }, 1500);
     },
     [onSelectCategory],
   );
