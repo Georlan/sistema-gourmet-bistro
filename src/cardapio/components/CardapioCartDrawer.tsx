@@ -1739,10 +1739,20 @@ export default function CardapioCartDrawer({
                   </div>
                 )}
 
-                {deliveryMethod === "pickup" && restaurantAddress && (
+                {deliveryMethod === "pickup" && (
                   <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-3.5">
-                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
-                    <div className="min-w-0 text-xs leading-relaxed"><strong className="text-[var(--km-ink)] font-bold">Local de retirada</strong><p className="mt-0.5 break-words text-[var(--km-muted)] text-[11px]">{restaurantAddress}</p></div>
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" aria-hidden="true" />
+                    <div className="min-w-0 text-xs leading-relaxed">
+                      <strong className="text-[var(--km-ink)] font-bold">Retirada no balcão</strong>
+                      {restaurantAddress ? (
+                        <p className="mt-0.5 break-words text-[var(--km-muted)] text-[11px]">{restaurantAddress}</p>
+                      ) : (
+                        <p className="mt-0.5 text-[var(--km-muted)] text-[11px]">Avise seu nome no balcão assim que o pedido ficar pronto.</p>
+                      )}
+                      {brandConfig?.deliveryEstimate && (
+                        <p className="mt-1 text-[11px] font-semibold text-[var(--km-accent-text)]">Previsão: {brandConfig.deliveryEstimate}</p>
+                      )}
+                    </div>
                   </div>
                 )}
 
