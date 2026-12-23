@@ -1,5 +1,6 @@
 from collections.abc import Collection
 import os
+import json
 import logging
 import asyncio
 import contextlib
@@ -255,6 +256,9 @@ async def websocket_courier_endpoint(websocket: WebSocket):
         await websocket.send_json({"event": "courier_ready"})
         while True:
             data = await websocket.receive_text()
+            if len(data.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
             if data == "ping":
                 await websocket.send_json({"event": "pong"})
     except (WebSocketDisconnect, RuntimeError):
@@ -385,15 +389,22 @@ async def websocket_endpoint(
         websocket, token, authenticated_user_id, restaurante_id_val,
     ))
 
+    waiter_disconnected_sent = False
     try:
         await manager.broadcast({
             "event": "waiter_connected",
             "garcom_id": authenticated_user_id,
         }, restaurante_id_val, target_audience="internal")
         while True:
-            data = await websocket.receive_json()
+            raw_data = await websocket.receive_text()
             if websocket not in manager.identities:
                 break
+            if len(raw_data.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
+            data = json.loads(raw_data)
+            if not isinstance(data, dict):
+                continue
 
             if data.get("action") != "draft_status":
                 continue
@@ -415,16 +426,17 @@ async def websocket_endpoint(
                 "garcom_nome": authenticated_user_name,
                 "ativo": ativo,
             }, restaurante_id_val, target_audience="internal")
-    except WebSocketDisconnect:
-        manager.disconnect(websocket, restaurante_id_val)
-        await manager.broadcast({
-            "event": "waiter_disconnected",
-            "garcom_id": authenticated_user_id,
-        }, restaurante_id_val, target_audience="internal")
-    except Exception:
-        manager.disconnect(websocket, restaurante_id_val)
+    except (WebSocketDisconnect, Exception):
+        pass
     finally:
         manager.disconnect(websocket, restaurante_id_val)
+        if not waiter_disconnected_sent:
+            waiter_disconnected_sent = True
+            with contextlib.suppress(Exception):
+                await manager.broadcast({
+                    "event": "waiter_disconnected",
+                    "garcom_id": authenticated_user_id,
+                }, restaurante_id_val, target_audience="internal")
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher

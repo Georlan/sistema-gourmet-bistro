@@ -233,30 +233,55 @@ def _resolve_tracking_payment_state(
             and expires_at is not None
             and expires_at <= now_utc
         ):
-            intent.status = "expired"
-            comanda = (
-                db.query(Comanda)
-                .filter(Comanda.restaurante_id == restaurante_id, Comanda.id == comanda_id)
-                .first()
+            claimed_rows = (
+                db.query(OnlinePaymentIntent)
+                .filter(
+                    OnlinePaymentIntent.restaurante_id == restaurante_id,
+                    OnlinePaymentIntent.id == intent.id,
+                    OnlinePaymentIntent.status.in_(("created", "pending")),
+                )
+                .update({"status": "expired"}, synchronize_session="fetch")
             )
-            if comanda is not None and not comanda.fechada:
-                comanda.online_payment_status = "expired"
-                comanda.delivery_status = "recusado"
-                comanda.fechada = True
-                comanda.fechado_em = now_utc
-                for item in comanda.itens:
-                    if item.status != "cancelado":
-                        item.status = "cancelado"
-                from ..services.inventory import estornar_estoque_dos_itens
-                estornar_estoque_dos_itens(db, comanda.itens)
-                try:
-                    from ..websocket_manager import manager
-                    manager.queue_committed_broadcast(db, {"event": "tables_updated"}, restaurante_id)
-                except Exception:
-                    pass
-            db.flush()
-            effective_status = "cancelado"
-            payment_failed = True
+            if claimed_rows:
+                intent.status = "expired"
+                comanda = (
+                    db.query(Comanda)
+                    .filter(Comanda.restaurante_id == restaurante_id, Comanda.id == comanda_id)
+                    .first()
+                )
+                if comanda is not None and not comanda.fechada:
+                    comanda.online_payment_status = "expired"
+                    comanda.delivery_status = "recusado"
+                    comanda.fechada = True
+                    comanda.fechado_em = now_utc
+                    for item in comanda.itens:
+                        if item.status != "cancelado":
+                            item.status = "cancelado"
+                    from ..services.inventory import estornar_estoque_dos_itens
+                    estornar_estoque_dos_itens(db, comanda.itens)
+                    try:
+                        from ..websocket_manager import manager
+                        manager.queue_committed_broadcast(db, {"event": "tables_updated"}, restaurante_id)
+                    except Exception as exc:
+                        _logger.warning(
+                            "tracking_payment_expiry_broadcast_failed restaurante_id=%s comanda_id=%s type=%s",
+                            restaurante_id,
+                            comanda_id,
+                            type(exc).__name__,
+                        )
+                db.commit()
+            db.refresh(intent)
+            if intent.status in {"cancelled", "expired"}:
+                effective_status = "cancelado"
+                payment_failed = True
+            elif intent.status in {"error", "rejected"}:
+                effective_status = "falha_pagamento"
+                payment_failed = True
+            elif (intent.status in {"created", "pending"} and not fechada
+                  and not (intent.provider == "direct_pix" and operationally_released_unpaid)
+                  and effective_status not in {"recusado", "rejected", "cancelado", "cancelled"}):
+                effective_status = "aguardando_pagamento"
+                payment_pending = True
 
         # 2. Intent pendente ainda válido
         elif (intent.status in {"created", "pending"} and not fechada
@@ -542,25 +567,28 @@ def enviar_mensagem_do_cliente(
 
     restaurante_id, conversation_id, pedido_id, _closed_at = resolved
     with tenant_session_scope(db, restaurante_id):
-        consume_rate_limit(
-            db,
-            restaurante_id=restaurante_id,
-            scope="order_chat_customer_conversation",
-            raw_key=conversation_id,
-            max_requests=20,
-            window_seconds=60,
-            detail="Muitas mensagens em pouco tempo. Aguarde um instante para continuar.",
-        )
-        db.commit()
-        consume_rate_limit(
-            db,
-            restaurante_id=restaurante_id,
-            scope="order_chat_customer_ip",
-            raw_key=client_ip(request),
-            max_requests=60,
-            window_seconds=5 * 60,
-            detail="Muitas mensagens em pouco tempo. Aguarde um instante para continuar.",
-        )
+        try:
+            consume_rate_limit(
+                db,
+                restaurante_id=restaurante_id,
+                scope="order_chat_customer_conversation",
+                raw_key=conversation_id,
+                max_requests=20,
+                window_seconds=60,
+                detail="Muitas mensagens em pouco tempo. Aguarde um instante para continuar.",
+            )
+            consume_rate_limit(
+                db,
+                restaurante_id=restaurante_id,
+                scope="order_chat_customer_ip",
+                raw_key=client_ip(request),
+                max_requests=60,
+                window_seconds=5 * 60,
+                detail="Muitas mensagens em pouco tempo. Aguarde um instante para continuar.",
+            )
+        except HTTPException:
+            db.commit()
+            raise
         db.commit()
 
         msg = send_customer_message(

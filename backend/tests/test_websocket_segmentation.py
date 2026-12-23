@@ -156,3 +156,105 @@ def test_presence_fanout_with_5000_isolated_restaurants_and_10000_waiters():
         assert len(peers[100_042][0].messages) == 1
 
     asyncio.run(exercise())
+
+
+def test_order_events_are_not_in_public_client_allowlist():
+    from app.websocket_manager import PUBLIC_CLIENT_EVENTS
+
+    assert "order_status_updated" not in PUBLIC_CLIENT_EVENTS
+    assert "order_updated" not in PUBLIC_CLIENT_EVENTS
+
+    async def exercise():
+        manager = ConnectionManager()
+        internal_socket = AsyncMock()
+        client_socket = AsyncMock()
+        await manager.connect(internal_socket, 42, client_type="internal")
+        await manager.connect(client_socket, 42, client_type="client")
+        for event_name in ("order_status_updated", "order_updated"):
+            await manager.broadcast({"event": event_name}, 42)
+        assert internal_socket.send_json.await_count == 2
+        client_socket.send_json.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_waiter_ws_enforces_message_size_and_broadcasts_disconnect_once(monkeypatch):
+    from fastapi import status
+    from app.routes import websocket as ws_route
+
+    async def exercise(incoming_text: str, expect_too_big: bool):
+        fake_manager = ConnectionManager()
+        broadcast_calls = []
+
+        async def fake_broadcast(message, restaurante_id, target_audience=None, **kwargs):
+            broadcast_calls.append((message, restaurante_id, target_audience))
+
+        monkeypatch.setattr(ws_route, "manager", fake_manager)
+        monkeypatch.setattr(ws_route, "validate_websocket_origin", AsyncMock(return_value=True))
+        monkeypatch.setattr(
+            ws_route,
+            "_validated_internal_websocket_identity",
+            lambda token, gid: (55, "user-1", "Maria"),
+        )
+        monkeypatch.setattr(fake_manager, "broadcast", fake_broadcast)
+
+        ws = AsyncMock()
+        ws.scope = {"subprotocols": ["koma-auth", "tok"]}
+        ws.receive_text = AsyncMock(return_value=incoming_text)
+        ws.accept = AsyncMock()
+        ws.close = AsyncMock()
+
+        async def noop_watcher(*args, **kwargs):
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(ws_route, "_watch_internal_session", noop_watcher)
+
+        await ws_route.websocket_endpoint(ws, "user-1", None)
+
+        if expect_too_big:
+            ws.close.assert_awaited_once_with(code=status.WS_1009_MESSAGE_TOO_BIG)
+        disconnects = [
+            msg for msg, rid, audience in broadcast_calls
+            if msg.get("event") == "waiter_disconnected"
+            and rid == 55
+            and audience == "internal"
+        ]
+        assert len(disconnects) == 1
+        assert ws not in fake_manager.identities
+
+    oversized = "x" * (ws_route.MAX_WS_MESSAGE_BYTES + 10)
+    asyncio.run(exercise(oversized, expect_too_big=True))
+    asyncio.run(exercise("{not-valid-json", expect_too_big=False))
+
+
+def test_courier_ws_enforces_message_size(monkeypatch):
+    from fastapi import status
+    from app.routes import websocket as ws_route
+
+    async def exercise():
+        fake_manager = ConnectionManager()
+        monkeypatch.setattr(ws_route, "manager", fake_manager)
+        monkeypatch.setattr(ws_route, "validate_websocket_origin", AsyncMock(return_value=True))
+        monkeypatch.setattr(
+            ws_route,
+            "_validated_courier_websocket_identity",
+            lambda token: ({"restaurante_id": 55, "motoboy_id": 9}, 9999999999.0),
+        )
+
+        async def noop_watcher(*args, **kwargs):
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(ws_route, "_watch_courier_session", noop_watcher)
+
+        ws = AsyncMock()
+        ws.scope = {"subprotocols": ["koma-auth", "tok"]}
+        ws.accept = AsyncMock()
+        ws.send_json = AsyncMock()
+        ws.close = AsyncMock()
+        ws.receive_text = AsyncMock(return_value="y" * (ws_route.MAX_WS_MESSAGE_BYTES + 1))
+
+        await ws_route.websocket_courier_endpoint(ws)
+        ws.close.assert_awaited_once_with(code=status.WS_1009_MESSAGE_TOO_BIG)
+        assert ws not in fake_manager.identities
+
+    asyncio.run(exercise())
