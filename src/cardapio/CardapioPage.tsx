@@ -1,7 +1,7 @@
 import { clearCheckoutDraft } from "./checkoutDraft";
 import { mapPublicMenuBrand, KOMA_PRIMARY, KOMA_BACKGROUND } from "./mapPublicMenuBrand";
 import { useActionDialog } from '../components/shared/useActionDialog';
-import { clearGuestCheckoutContact } from "./guestCheckoutSession";
+import { clearGuestCheckoutContact, guestResetKey, loadGuestCheckoutContact } from "./guestCheckoutSession";
 import { allowCustomerBrowserRestore, blockCustomerBrowserRestore, closeCustomerBrowserSession, customerSignedOutKey, restoreCustomerBrowserSession } from "./customerBrowserSession";
 import PixCopyCode from "./components/PixCopyCode";
 /**
@@ -1084,6 +1084,24 @@ export default function CardapioPage() {
     }
   };
 
+  const [guestReset, setGuestReset] = useState(0);
+  useEffect(() => {
+    const shop = activeBrand?.id;
+    if (!shop || user) return;
+    const resetGuest = (event: StorageEvent) => {
+      if (event.key !== guestResetKey(shop)) return;
+      clearCheckoutDraft(shop);
+      loadGuestCheckoutContact(shop); // Synchronize the tab copy without clearing another tab's new contact.
+      setCheckoutPreferences(undefined);
+      setCheckoutBenefitReview(undefined);
+      setCouponToApply("");
+      setIsAuthOpen(false);
+      setGuestReset(value => value + 1);
+    };
+    window.addEventListener("storage", resetGuest);
+    return () => window.removeEventListener("storage", resetGuest);
+  }, [activeBrand?.id, user]);
+
   // Propagate account sign-out across tabs within this restaurant.
   useEffect(() => {
     if (!activeBrand?.id) return;
@@ -1387,7 +1405,7 @@ export default function CardapioPage() {
       {(isCartOpen || cart.length > 0 || productModalOrigin?.surface === "cart" || promotionModalOrigin?.surface === "cart") && (
         <div hidden={!isCartOpen}>
           <CardapioCartDrawer
-            key={JSON.stringify([activeBrand.id, user?.id])}
+            key={JSON.stringify([activeBrand.id, user?.id, guestReset])}
             cart={cart}
             isOpen={isCartOpen}
             restaurantId={activeBrand.id}

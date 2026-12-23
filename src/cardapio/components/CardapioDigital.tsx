@@ -1,3 +1,4 @@
+import { guestResetKey } from "../guestCheckoutSession";
 import "../accountInvitation.css";
 import PixCopyCode from "./PixCopyCode";
 import { DirectPixCustomerConfirm } from "./DirectPixCustomerConfirm";
@@ -233,6 +234,15 @@ export default function CardapioDigital({
   const isSubmittingRef = useRef(false);
   const confirmedKeyRef = useRef("");
   const submittedOrderRef = useRef<PendingOrderSubmission | null>(null);
+
+  useEffect(() => {
+    if (customerToken || createdOrder || submissionUncertain || replayQuoteConfirmation) return;
+    const closeStaleReview = (event: StorageEvent) => {
+      if (event.key === guestResetKey(activeBrand.id) && !isSubmittingRef.current) onClose();
+    };
+    window.addEventListener("storage", closeStaleReview);
+    return () => window.removeEventListener("storage", closeStaleReview);
+  }, [activeBrand.id, customerToken, createdOrder, submissionUncertain, replayQuoteConfirmation, onClose]);
 
   const subtotal = useMemo(() => getCardapioCartSubtotal(cart), [cart]);
 

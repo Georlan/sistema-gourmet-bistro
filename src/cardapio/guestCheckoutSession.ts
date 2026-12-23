@@ -28,6 +28,13 @@ export interface GuestCheckoutContact {
 const guestCheckoutKey = (restaurantId: string | number) =>
   `koma_guest_checkout:${String(restaurantId)}`;
 
+export const guestResetKey = (restaurantId: string | number) =>
+  `koma_guest_reset:${String(restaurantId)}`;
+
+export function guestResetVersion(restaurantId: string | number): string {
+  try { return localStorage.getItem(guestResetKey(restaurantId)) || ""; } catch { return ""; }
+}
+
 const rememberedKey = (restaurantId: string | number) =>
   `koma_remembered_contact:${String(restaurantId)}`;
 
@@ -118,4 +125,6 @@ export function clearGuestCheckoutContact(restaurantId: string | number): void {
   try { sessionStorage.removeItem(key); } catch { /* blocked */ }
   try { localStorage.removeItem(key); } catch { /* blocked */ }
   try { localStorage.removeItem(rememberedKey(restaurantId)); } catch { /* blocked */ }
+  // A different tab may be suspended or away from the menu when data is cleared.
+  try { localStorage.setItem(guestResetKey(restaurantId), String(Date.now())); } catch { /* blocked */ }
 }
