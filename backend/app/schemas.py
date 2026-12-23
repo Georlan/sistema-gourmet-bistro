@@ -1342,7 +1342,7 @@ class CardapioItemPedido(BaseModel):
     quantidade: int = Field(gt=0, le=100)
     observacao: str = Field(default="", max_length=500)
     cliente_nome: Optional[str] = Field(default=None, max_length=100)
-    modificador_ids: Optional[List[str]] = Field(default_factory=list)
+    modificador_ids: Optional[List[str]] = Field(default_factory=list, max_length=100)
 
     model_config = ConfigDict(extra="forbid")
 
