@@ -818,10 +818,11 @@ test('DeliveryReceiptCode + menuActiveOrder.css usam tokens --km-* (com fallback
   const receiptCss = readFileSync('src/cardapio/components/deliveryReceipt.css', 'utf8');
   const orderCss = readFileSync('src/cardapio/v2/menuActiveOrder.css', 'utf8');
 
-  assert.match(receiptCss, /border-color:\s*var\(--km-accent-border,\s*var\(--koma-accent-border\)\)/);
-  assert.match(receiptCss, /background:\s*var\(--km-accent-soft,\s*var\(--koma-accent-soft\)\)/);
+  assert.match(receiptCss, /border-color:\s*var\(--km-line,\s*var\(--koma-border-default\)\)/);
+  assert.match(receiptCss, /background:\s*var\(--km-raised,\s*var\(--koma-surface-raised\)\)/);
   assert.match(receiptCss, /color:\s*var\(--km-ink,\s*var\(--koma-text-primary\)\)/);
-  assert.match(receiptCss, /color:\s*var\(--km-accent-text,\s*var\(--koma-accent-text,\s*inherit\)\)/);
+  assert.match(receiptCss, /strong[\s\S]*color:\s*var\(--km-ink,\s*var\(--koma-text-primary\)\)/);
+  assert.doesNotMatch(receiptCss, /#[0-9a-fA-F]{3,8}/);
   assert.match(receiptCss, /color:\s*var\(--km-muted,\s*var\(--koma-text-secondary\)\)/);
   assert.match(receiptCss, /\.k-delivery-receipt--compact[\s\S]*margin:\s*0;[\s\S]*padding:\s*10px 12px;/);
 
