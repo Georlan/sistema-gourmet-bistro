@@ -278,7 +278,7 @@ test('expired local session opens login and never selects a restaurant from the 
   const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');
   await loginQa(page);
   expect((await loginRequest).postDataJSON()).not.toHaveProperty('restaurante_id');
-  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
   expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || '{}').user?.restaurante_id)).toBe(99001);
 });
 
