@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 
 /* Original KÔMA navigation marks. Shared geometry, no image downloads. */
 const marks: Record<string, string> = {
+  inicio: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z',
   operacao: 'M5 7h14l1 13H4L5 7ZM8 7V5a4 4 0 0 1 8 0v2M8 13h8M9 16h6',
   financeiro: 'M4 8h16v12H4V8ZM7 8V3h10v5M8 12h8M8 16h3m5 0h1M10 5h4',
   cardapio: 'M5 4h11l3 3v13H5V4ZM15 4v4h4M8 11h8M8 15h5M8 18h3',

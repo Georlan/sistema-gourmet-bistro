@@ -3,6 +3,7 @@ import {
   CreditCard,
   DollarSign,
   Globe,
+  Home,
   Package,
   ShieldCheck,
   ShoppingCart,
@@ -40,6 +41,8 @@ export type CashierNavigationChild = {
   navigationHidden?: boolean;
   /** Horizontal workspace destination, not duplicated in the sidebar shortcuts. */
   sidebarHidden?: boolean;
+  /** Links this child to the central pending/active feature registry. */
+  pendingFeatureId?: string;
 };
 
 export type CashierNavigationItem = {
@@ -50,6 +53,8 @@ export type CashierNavigationItem = {
   capability?: 'online-menu';
   plans?: readonly SubscriptionPlanId[];
   requiredFeature?: SubscriptionFeatureId;
+  /** Links this item to the central pending/active feature registry. */
+  pendingFeatureId?: string;
   children?: readonly CashierNavigationChild[];
 };
 
@@ -73,6 +78,18 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
   {
     category: 'Operação',
     items: [
+      {
+        id: 'inicio',
+        label: 'Início',
+        icon: Home,
+        target: { tab: 'inicio', subTab: 'resumo' },
+        pendingFeatureId: 'inicio',
+        children: [
+          { id: 'inicio_resumo', label: 'Resumo', target: { tab: 'inicio', subTab: 'resumo' }, pendingFeatureId: 'inicio' },
+          { id: 'inicio_mapa', label: 'Mapa de construção', target: { tab: 'inicio', subTab: 'mapa' } },
+          { id: 'inicio_treinamento', label: 'Treinamento', target: { tab: 'inicio', subTab: 'treinamento' }, pendingFeatureId: 'treinamento' },
+        ],
+      },
       {
         id: 'operacao',
         label: 'Vendas',
@@ -102,6 +119,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'caixa_turno_atual', label: 'Turno atual', target: { tab: 'financeiro', subTab: 'turno_atual' } },
           { id: 'caixa_movimentacoes', label: 'Movimentações', target: { tab: 'financeiro', subTab: 'movimentacoes' } },
           { id: 'caixa_fechamento', label: 'Fechamento', target: { tab: 'financeiro', subTab: 'fechamento' } },
+          { id: 'caixa_pix_online', label: 'Pix Online', target: { tab: 'financeiro', subTab: 'pix_online' }, pendingFeatureId: 'pix_online' },
         ],
       },
     ],

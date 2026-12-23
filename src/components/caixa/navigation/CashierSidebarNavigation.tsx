@@ -12,6 +12,7 @@ import {
 import type { CashierSidebarProps } from './cashierNavigationContracts';
 import type { CashierNavigationGroup } from './cashierNavigation';
 import { CashierNavigationGlyph } from './CashierNavigationGlyph';
+import { isFeaturePending } from '../../../config/panelFeatureStatus';
 
 type Props = Pick<
   CashierSidebarProps,
@@ -43,6 +44,7 @@ export function CashierSidebarNavigation({
               {group.items.map((item) => {
                 const Icon = item.icon;
                 const isLocked = item.capability === 'online-menu' && !hasOnlineMenu;
+                const isPending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
                 const paymentLocked = newSalesBlocked && item.id === 'vendas_novo_pedido';
                 const isActive = isSidebarTabActive(item.id);
                 return (
@@ -63,6 +65,11 @@ export function CashierSidebarNavigation({
                       {isLocked && (
                         <span className="cashier-nav-plan"><Lock size={9} /><span>Plano</span></span>
                       )}
+                      {!isLocked && isPending && (
+                        <span className="ml-auto rounded-full border border-koma-border bg-koma-raised px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-koma-muted group-data-[collapsible=icon]:hidden">
+                          Pendente
+                        </span>
+                      )}
                     </SidebarMenuButton>
 
                     {item.children?.length && isActive && expandActiveChildren ? (
@@ -72,6 +79,7 @@ export function CashierSidebarNavigation({
                       >
                         {item.children.filter((child) => !child.navigationHidden && !child.sidebarHidden).map((child) => {
                           const childLocked = newSalesBlocked && child.id === 'vendas_novo_pedido';
+                          const childPending = Boolean(child.pendingFeatureId && isFeaturePending(child.pendingFeatureId));
                           const childActive = isSidebarTabActive(child.id);
                           const childCount = child.badge === 'orders' ? sidebarOrderCount : 0;
                           return (
@@ -94,6 +102,11 @@ export function CashierSidebarNavigation({
                               {childCount > 0 && (
                                 <span className="rounded-full bg-koma-raised px-1.5 py-0.5 font-mono text-[8px] text-koma-muted">
                                   {childCount}
+                                </span>
+                              )}
+                              {childPending && (
+                                <span className="shrink-0 rounded border border-koma-border bg-koma-raised px-1 py-0.5 text-[9px] font-medium text-koma-muted">
+                                  Pendente
                                 </span>
                               )}
                             </button>
