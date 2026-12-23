@@ -67,7 +67,8 @@ export class ViaCepPostalCodeLookupProvider implements PostalCodeLookupProvider 
               };
             }
           }
-        } catch {
+        } catch (err) {
+          if (requestController.signal.aborted) throw err;
           // Fallback silencioso para consulta direta no ViaCEP abaixo
         }
       }
