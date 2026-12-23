@@ -206,7 +206,8 @@ test('divulgação exibe link, WhatsApp, checklist mobile e exportação PNG/SVG
   });
 
   await page.goto('/?view=caixa&go=online_divulgacao');
-  await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Link oficial do cardápio' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Baixar QR em PNG' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Baixar QR em SVG' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Enviar no WhatsApp' })).toHaveAttribute('href', /wa\.me\/\?text=/);

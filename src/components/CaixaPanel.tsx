@@ -991,7 +991,7 @@ export function CaixaPanel({
                 key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
                 onSalesRestriction={onSalesRestriction}
-                visible={activeTab === 'operacao'}
+                salesBannerVisible={activeTab === 'operacao'}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {
@@ -1558,7 +1558,7 @@ export function CaixaPanel({
               label="Cardápio online"
               retainInactiveProps
               load={loadCashierOnlineMenu}
-              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons }}
+              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons, subscriptionBlocked: Boolean(paymentBlock) }}
             />
           </div>
         </main>

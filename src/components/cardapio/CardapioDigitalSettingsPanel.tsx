@@ -816,7 +816,13 @@ export function CardapioDigitalSettingsPanel({
                     onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, entrega_minutos: e.target.value ? Math.min(720, Math.max(1, Math.round(Number(e.target.value)))) : null })} />
                 </label>
               </fieldset>
-              <React.Suspense fallback={<p role="status">Carregando prévia…</p>}>
+              <React.Suspense
+                fallback={
+                  <div className="mx-auto flex h-[764px] w-full max-w-[390px] items-center justify-center rounded-2xl ring-1 ring-koma-border text-sm text-koma-muted">
+                    <p role="status">Carregando prévia…</p>
+                  </div>
+                }
+              >
                 <StoreMenuPreview config={config} apiBaseUrl={apiBaseUrl} />
               </React.Suspense>
             </div>

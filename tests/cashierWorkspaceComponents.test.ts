@@ -301,7 +301,7 @@ test('search, autoaccept and pending drawer report controlled changes and comple
       acceptDigitalOrder: value => calls.push(value), rejectDigitalOrder: value => calls.push(value) },
   });
   invoke(find(view, element => element.props.placeholder === 'Buscar mesa, cliente, telefone ou item'), 'onChange', { target: { value: 'Varanda' } });
-  invoke(find(view, element => element.props['aria-label'] === 'Aceitar pedidos online automaticamente'), 'onChange', { target: { checked: true } });
+  invoke(find(view, element => element.type === 'input' && element.props['aria-label'] === 'Aceitar pedidos online automaticamente'), 'onChange', { target: { checked: true } });
   invoke(button(view, 'Confirmar recebimento'), 'onClick');
   invoke(button(view, 'Rejeitar'), 'onClick');
   invoke(button(view, 'Aceitar'), 'onClick');
