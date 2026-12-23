@@ -137,6 +137,7 @@ interface CardapioCartDrawerProps {
   onUpdateQty: (itemId: string, newQty: number) => void;
   onAdjustQty?: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
+  onRestoreItem?: (item: CartItem, index: number) => void;
   onEditItem?: (item: CartItem) => void;
   onComposeAnother?: (item: CartItem) => void;
   onAddToCart?: (product: Product, quantity: number, options?: Record<string, ProductOption[]>, notes?: string) => void;
@@ -185,6 +186,7 @@ export default function CardapioCartDrawer({
   onUpdateQty,
   onAdjustQty,
   onRemoveItem,
+  onRestoreItem,
   onEditItem,
   onComposeAnother,
   onAddToCart,
@@ -250,6 +252,21 @@ export default function CardapioCartDrawer({
   const [errorMessage, setErrorMessage] = useState("");
   const [invalidField, setInvalidField] = useState("");
   const [activeSection, setActiveSection] = useState("cart-items");
+  const [removed, setRemoved] = useState<{ item: CartItem; index: number } | null>(null);
+  useEffect(() => {
+    if (!removed) return;
+    if (!isOpen || activeSection !== "cart-items") {
+      setRemoved(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRemoved(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [removed, isOpen, activeSection]);
+
+  const removeItem = (item: CartItem) => {
+    if (onRestoreItem) setRemoved({ item, index: cart.indexOf(item) });
+    onRemoveItem(item.id);
+  };
   const [stepDirection, setStepDirection] = useState<"forward" | "back">("forward");
   const [hasReachedReceive, setHasReachedReceive] = useState(() => Boolean(initialFulfillment));
   useEffect(() => {
@@ -989,22 +1006,44 @@ export default function CardapioCartDrawer({
 
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--km-line-subtle)] px-5 pt-2 pb-4 sm:pt-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <KomaBagAsset className="h-10 w-10 shrink-0" active={itemCount > 0} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 ref={cartTitleRef} tabIndex={-1} className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
-                {itemCount > 0 && (
-                  <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
-                    {itemCount}
-                  </span>
-                )}
+          {removed && onRestoreItem && activeSection === "cart-items" ? (
+            <div id="cart-remove-undo-toast" role="status" className="mr-2 flex min-w-0 flex-1 items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="sr-only">Sua sacola</h2>
+                <p className="text-sm font-bold">Item removido</p>
+                <p className="truncate text-xs text-[var(--km-muted)]">{removed.item.product.name}</p>
               </div>
-              <p className="text-[11px] text-[var(--km-muted)] truncate">
-                {itemCount > 0 ? "Revise os passos para concluir" : "Adicione itens do cardápio"}
-              </p>
+              <button
+                type="button"
+                id="btn-undo-remove-item"
+                className="min-h-11 shrink-0 rounded-xl bg-[var(--km-accent)] px-3 text-xs font-bold text-[var(--km-on-accent)] cursor-pointer"
+                onClick={() => {
+                  onRestoreItem(removed.item, removed.index);
+                  setRemoved(null);
+                  window.requestAnimationFrame(() => cartTitleRef.current?.focus({ preventScroll: true }));
+                }}
+              >
+                Desfazer
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3 min-w-0">
+              <KomaBagAsset className="h-10 w-10 shrink-0" active={itemCount > 0} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 ref={cartTitleRef} tabIndex={-1} className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
+                  {itemCount > 0 && (
+                    <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
+                      {itemCount}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--km-muted)] truncate">
+                  {itemCount > 0 ? "Revise os passos para concluir" : "Adicione itens do cardápio"}
+                </p>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -1367,7 +1406,7 @@ export default function CardapioCartDrawer({
                           </div>
                           <button
                             type="button"
-                            onClick={() => onRemoveItem(item.id)}
+                            onClick={() => removeItem(item)}
                             className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
                             aria-label={`Remover ${item.product.name}`}
                           >
@@ -1399,7 +1438,7 @@ export default function CardapioCartDrawer({
                             {!itemDrift.canEdit && (
                               <button
                                 type="button"
-                                onClick={() => onRemoveItem(item.id)}
+                                onClick={() => removeItem(item)}
                                 className="inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
                                 style={{
                                   borderColor: "var(--km-alert-border)",
