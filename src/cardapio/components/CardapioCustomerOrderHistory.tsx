@@ -248,8 +248,8 @@ export default function CardapioCustomerOrderHistory({
                     {(order.desconto_cupom > 0 || order.desconto_cashback > 0 || order.taxa_entrega > 0) && (
                       <div className="mt-2.5 space-y-1 border-t border-slate-800 pt-2 text-[8px] text-koma-subtle">
                         {order.taxa_entrega > 0 && <div className="flex justify-between"><span>Entrega</span><span>{formatCurrency(order.taxa_entrega)}</span></div>}
-                        {order.desconto_cupom > 0 && <div className="flex justify-between text-emerald-400"><span>Cupom</span><span>− {formatCurrency(order.desconto_cupom)}</span></div>}
-                        {order.desconto_cashback > 0 && <div className="flex justify-between text-emerald-400"><span>Cashback</span><span>− {formatCurrency(order.desconto_cashback)}</span></div>}
+                        {order.desconto_cupom > 0 && <div className="flex justify-between text-[var(--km-accent-text)]"><span>Cupom</span><span>− {formatCurrency(order.desconto_cupom)}</span></div>}
+                        {order.desconto_cashback > 0 && <div className="flex justify-between text-[var(--km-accent-text)]"><span>Cashback</span><span>− {formatCurrency(order.desconto_cashback)}</span></div>}
                       </div>
                     )}
                     {order.pagamento?.status === "pending" && order.pagamento.qr_code && (
@@ -284,7 +284,7 @@ export default function CardapioCustomerOrderHistory({
                         type="button"
                         onClick={() => onRepeatOrder(order)}
                         aria-label={`Pedir novamente o pedido #${order.numero_pedido}`}
-                        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2.5 text-[10px] font-black text-emerald-400 transition hover:bg-emerald-500/20"
+                        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] py-2.5 text-[10px] font-black text-[var(--km-accent-text)] transition hover:bg-[var(--km-accent)] hover:text-[var(--km-on-accent)]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" /> Pedir novamente
                       </button>

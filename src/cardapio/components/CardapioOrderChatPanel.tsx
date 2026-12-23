@@ -449,7 +449,7 @@ export default function CardapioOrderChatPanel({
           <div className="flex items-center gap-2">
             <div className={clsx(
               "grid h-8 w-8 place-items-center rounded-xl",
-              rejected ? "bg-rose-500/15 text-rose-400" : state.phase === "payment_pending" ? "bg-amber-500/15 text-amber-400" : "bg-emerald-500/15 text-emerald-400",
+              rejected ? "bg-rose-500/15 text-rose-400" : state.phase === "payment_pending" ? "bg-amber-500/15 text-amber-400" : "bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]",
             )}>
               {rejected ? <XCircle className="h-4 w-4" /> : state.phase === "payment_pending" ? <QrCode className="h-4 w-4" /> : state.phase === "completed" ? <CheckCircle2 className="h-4 w-4" /> : <Clock3 className="h-4 w-4" />}
             </div>
@@ -457,7 +457,7 @@ export default function CardapioOrderChatPanel({
               <span className="text-[9px] font-black uppercase tracking-wider text-koma-muted">
                 {state.phase === "payment_pending" ? "Status do pagamento" : "Status atual"}
               </span>
-              <p className={clsx("text-xs font-black", rejected ? "text-rose-400" : state.phase === "payment_pending" ? "text-amber-300" : "text-emerald-400")}>{customerOrderLabel(state)}</p>
+              <p className={clsx("text-xs font-black", rejected ? "text-rose-400" : state.phase === "payment_pending" ? "text-amber-300" : "text-[var(--km-accent-text)]")}>{customerOrderLabel(state)}</p>
             </div>
           </div>
           <span className="text-[10px] font-bold text-koma-muted">{orderFulfillmentLabel(state.fulfillment)}</span>
@@ -476,7 +476,7 @@ export default function CardapioOrderChatPanel({
               <button
                 type="button"
                 onClick={onPayPix}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-[10px] font-black text-white shadow transition hover:bg-emerald-400"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--km-accent)] px-3 text-[10px] font-black text-[var(--km-on-accent)] shadow transition hover:bg-[var(--km-accent-hover)]"
               >
                 <QrCode className="h-3.5 w-3.5" />
                 Pagar Pix
@@ -489,8 +489,8 @@ export default function CardapioOrderChatPanel({
               const passed = progress.current >= index + 1;
               return (
                 <div key={label} className="text-center">
-                  <div className={clsx("h-1.5 rounded-full", passed ? "bg-emerald-500" : "bg-koma-raised")} />
-                  <span className={clsx("mt-1 block text-[10px] font-bold", passed ? "text-emerald-300" : "text-koma-subtle")}>{label}</span>
+                  <div className={clsx("h-1.5 rounded-full", passed ? "bg-[var(--km-accent)]" : "bg-koma-raised")} />
+                  <span className={clsx("mt-1 block text-[10px] font-bold", passed ? "text-[var(--km-accent-text)]" : "text-koma-subtle")}>{label}</span>
                 </div>
               );
             })}
@@ -530,7 +530,7 @@ export default function CardapioOrderChatPanel({
             <div className={clsx(
               "max-w-[86%] rounded-2xl px-3 py-2 text-[11px] leading-relaxed",
               message.sender_type === "customer"
-                ? "rounded-br-md bg-emerald-500 text-white"
+                ? "rounded-br-md bg-[var(--km-accent)] text-[var(--km-on-accent)]"
                 : message.sender_type === "staff"
                   ? "rounded-bl-md border border-koma-border bg-koma-panel text-koma-foreground"
                   : "border border-koma-border/70 bg-koma-raised/70 text-center text-koma-muted",
@@ -539,7 +539,7 @@ export default function CardapioOrderChatPanel({
               {message.created_at && (
                 <span className={clsx(
                   "mt-1 block text-[8px]",
-                  message.sender_type === "customer" ? "text-white/70" : "text-koma-subtle",
+                  message.sender_type === "customer" ? "text-[var(--km-on-accent)] opacity-75" : "text-koma-subtle",
                 )}>{formatTime(message.created_at)}</span>
               )}
             </div>
@@ -565,12 +565,12 @@ export default function CardapioOrderChatPanel({
                 rows={1}
                 maxLength={1000}
                 placeholder="Escreva para o restaurante…"
-                className="min-h-[44px] max-h-28 flex-1 resize-none rounded-xl border border-koma-border bg-koma-panel px-3 py-3 text-xs text-koma-foreground outline-none transition focus:border-emerald-500/60"
+                className="min-h-[44px] max-h-28 flex-1 resize-none rounded-xl border border-koma-border bg-koma-panel px-3 py-3 text-xs text-koma-foreground outline-none transition focus:border-[var(--km-accent-border)]"
               />
               <button
                 type="submit"
                 disabled={!input.trim() || sending}
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500 text-white transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[var(--km-accent)] text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] disabled:cursor-not-allowed disabled:border disabled:border-[var(--km-line-strong)] disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)]"
                 aria-label="Enviar mensagem"
               >
                 <Send className="h-4 w-4" />
