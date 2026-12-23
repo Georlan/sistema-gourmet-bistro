@@ -171,3 +171,34 @@ test('Trocar dados também apaga o endereço e o rascunho de outra aba aberta', 
   await expect(page.locator('#product-card-101')).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toBeNull();
 });
+
+test('Trocar dados em outra aba durante a conferência do catálogo impede enviar contato antigo', async ({ context, page }) => {
+  await mockMenu(context);
+  const cart = await openContact(page);
+  await cart.locator('#input-guest-name').fill('Ana Teste');
+  await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#payment-option-dinheiro').click();
+  await cart.locator('#btn-confirm-order').click();
+  const next = await context.newPage();
+  const returning = await openContact(next, 2, true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let posts = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/cardapio/pedidos')) posts++;
+  });
+  await page.route('**/api/cardapio-digital/public?**', async route => {
+    await gate;
+    await route.fallback();
+  });
+  const waiting = page.waitForRequest('**/api/cardapio-digital/public?**');
+  await page.locator('#btn-place-order-final').click();
+  await waiting;
+  await returning.locator('#btn-clear-guest-data').click();
+  release();
+  await expect(page.locator('#checkout-card')).toHaveCount(0);
+  expect(posts).toBe(0);
+});

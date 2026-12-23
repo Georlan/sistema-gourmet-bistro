@@ -1,4 +1,4 @@
-import { guestResetKey } from "../guestCheckoutSession";
+import { guestResetKey, guestResetVersion } from "../guestCheckoutSession";
 import "../accountInvitation.css";
 import PixCopyCode from "./PixCopyCode";
 import { DirectPixCustomerConfirm } from "./DirectPixCustomerConfirm";
@@ -235,14 +235,22 @@ export default function CardapioDigital({
   const confirmedKeyRef = useRef("");
   const submittedOrderRef = useRef<PendingOrderSubmission | null>(null);
 
+  const [reviewVersion] = useState(() => guestResetVersion(activeBrand.id));
+  const [guestCleared, setGuestCleared] = useState(false);
   useEffect(() => {
-    if (customerToken || createdOrder || submissionUncertain || replayQuoteConfirmation) return;
-    const closeStaleReview = (event: StorageEvent) => {
-      if (event.key === guestResetKey(activeBrand.id) && !isSubmittingRef.current) onClose();
+    if (customerToken) return;
+    const invalidateReview = (event: StorageEvent) => {
+      if (event.key === guestResetKey(activeBrand.id)) setGuestCleared(true);
     };
-    window.addEventListener("storage", closeStaleReview);
-    return () => window.removeEventListener("storage", closeStaleReview);
-  }, [activeBrand.id, customerToken, createdOrder, submissionUncertain, replayQuoteConfirmation, onClose]);
+    window.addEventListener("storage", invalidateReview);
+    return () => window.removeEventListener("storage", invalidateReview);
+  }, [activeBrand.id, customerToken]);
+
+  useEffect(() => {
+    if (guestCleared && !isSubmitting && !createdOrder && !submissionUncertain && !replayQuoteConfirmation) {
+      onClose();
+    }
+  }, [guestCleared, isSubmitting, createdOrder, submissionUncertain, replayQuoteConfirmation, onClose]);
 
   const subtotal = useMemo(() => getCardapioCartSubtotal(cart), [cart]);
 
@@ -620,6 +628,11 @@ export default function CardapioDigital({
 
       // Outra aba pode ter iniciado um envio enquanto o catálogo carregava.
       if (!eligibleReplay) {
+        // A troca pode ter ocorrido durante o GET. Preserve apenas a reconciliação de envios anteriores.
+        if (!customerToken && (guestCleared || reviewVersion !== guestResetVersion(activeBrand.id))) {
+          setGuestCleared(true);
+          return;
+        }
         const latestPending = getPending(Date.now());
         const recentReplay = findReplay(latestPending);
         if (recentReplay && recentReplay.submission.key !== idempotencyKey) {
