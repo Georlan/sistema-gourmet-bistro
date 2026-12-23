@@ -1,3 +1,4 @@
+import { guestResetVersion } from "./guestCheckoutSession";
 import { normalizeDeliveryAddressDraft, type DeliveryAddressDraft } from '../domain/deliveryAddress';
 import { CART_DRAFT_TTL_MS } from './cartDraftStorage';
 import type { PaymentMethod } from './paymentMethods';
@@ -28,7 +29,7 @@ export function saveCheckoutDraft(shop: string | number, owner: string | undefin
     const current = sessionStorage.getItem(key(shop));
     // A sessão autenticada pode chegar depois do catálogo na recarga.
     if (!owner && current && JSON.parse(current)?.owner) return;
-    sessionStorage.setItem(key(shop), JSON.stringify({ owner, saved: Date.now(), ...clean(draft) }));
+    sessionStorage.setItem(key(shop), JSON.stringify({ owner, reset: owner ? undefined : guestResetVersion(shop), saved: Date.now(), ...clean(draft) }));
   } catch { /* Continue with the in-memory basket. */ }
 }
 
@@ -40,6 +41,10 @@ export function loadCheckoutDraft(shop: string | number, owner: string | undefin
   try {
     const value = JSON.parse(sessionStorage.getItem(key(shop)) || 'null');
     if (!value || value.owner !== owner) return null;
+    if (!owner && (value.reset ?? "") !== guestResetVersion(shop)) {
+      clearCheckoutDraft(shop);
+      return null;
+    }
     const age = Date.now() - value.saved;
     if (Number.isFinite(age) && age >= 0 && age <= CART_DRAFT_TTL_MS) return clean(value);
   } catch { /* Discard malformed or inaccessible data. */ }

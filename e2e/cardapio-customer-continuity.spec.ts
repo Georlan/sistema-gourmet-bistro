@@ -151,3 +151,54 @@ test('verified browser account restores across tabs, isolates tenants, and signs
   await expect.poll(() => nextTab.evaluate(() => localStorage.getItem('koma_customer_signed_out:2'))).toBe('1');
   expect(restoredCalls).toBe(beforeNextTab);
 });
+
+test('Trocar dados também apaga o endereço e o rascunho de outra aba aberta', async ({ context, page }) => {
+  await mockMenu(context);
+  const cart = await openContact(page);
+  await cart.locator('#input-guest-name').fill('Ana Teste');
+  await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /Entrega/i }).first().click();
+  await cart.locator('#delivery-address-logradouro').fill('Rua das Flores');
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_checkout_draft:2'))).toContain('Rua das Flores');
+  const next = await context.newPage();
+  const returning = await openContact(next, 2, true);
+  await returning.locator('#btn-clear-guest-data').click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_checkout_draft:2') || '')).not.toContain('Rua das Flores');
+  await cart.locator('#btn-confirm-order').click();
+  await expect(cart.locator('#input-guest-name')).toHaveValue('');
+  await page.reload();
+  await expect(page.locator('#product-card-101')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toBeNull();
+});
+
+test('Trocar dados em outra aba durante a conferência do catálogo impede enviar contato antigo', async ({ context, page }) => {
+  await mockMenu(context);
+  const cart = await openContact(page);
+  await cart.locator('#input-guest-name').fill('Ana Teste');
+  await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#payment-option-dinheiro').click();
+  await cart.locator('#btn-confirm-order').click();
+  const next = await context.newPage();
+  const returning = await openContact(next, 2, true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let posts = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/cardapio/pedidos')) posts++;
+  });
+  await page.route('**/api/cardapio-digital/public?**', async route => {
+    await gate;
+    await route.fallback();
+  });
+  const waiting = page.waitForRequest('**/api/cardapio-digital/public?**');
+  await page.locator('#btn-place-order-final').click();
+  await waiting;
+  await returning.locator('#btn-clear-guest-data').click();
+  release();
+  await expect(page.locator('#checkout-card')).toHaveCount(0);
+  expect(posts).toBe(0);
+});

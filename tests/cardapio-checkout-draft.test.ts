@@ -39,3 +39,28 @@ test('mínimo considera itens antes do cupom e frete, total e troco coincidem no
   assert.equal(checkoutTotal(10.1, 0.2, 0, 0), 10.3);
   assert.equal(checkoutTotal(0.1, 0.2, 0, 0), 0.3);
 });
+
+test('aba ausente ao trocar dados descarta o rascunho de convidado apenas da loja afetada', async () => {
+  const { clearGuestCheckoutContact } = await import('../src/cardapio/guestCheckoutSession');
+  const storage = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: (key: string) => data.delete(key),
+    };
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage() });
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage() });
+  const draft = {
+    address: { ...EMPTY_DELIVERY_ADDRESS, logradouro: 'Rua A' },
+    method: null, needsChange: false, changeFor: '', coupon: '',
+  };
+  saveCheckoutDraft(901, undefined, draft);
+  saveCheckoutDraft(902, undefined, draft);
+  clearGuestCheckoutContact(901);
+  assert.equal(loadCheckoutDraft(901, undefined), null);
+  assert.equal(loadCheckoutDraft(902, undefined)?.address.logradouro, 'Rua A');
+  saveCheckoutDraft(901, undefined, draft);
+  assert.equal(loadCheckoutDraft(901, undefined)?.address.logradouro, 'Rua A');
+});
