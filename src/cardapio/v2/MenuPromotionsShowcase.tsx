@@ -111,7 +111,7 @@ export function MenuPromotionsShowcase({
                 <div className="km-promo-card__body">
                   <span className="km-promo-tag">
                     <Tag size={11} aria-hidden="true" />
-                    {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta da casa"}
+                    {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta especial"}
                   </span>
                   <h3 className="km-promo-card__title">{promo.nome}</h3>
                   {description ? (
@@ -126,7 +126,7 @@ export function MenuPromotionsShowcase({
                       {formatPrice(promo.preco)}
                     </span>
                     <span className="km-cta-mini km-promo-card__cta">
-                      Montar
+                      Aproveitar
                     </span>
                   </div>
                 </div>

@@ -112,7 +112,7 @@
 }
 
 .km-promo-card--carousel {
-  flex: 0 0 clamp(224px, 70vw, 256px);
+  flex: 0 0 clamp(228px, 72vw, 264px);
   min-width: 0;
   scroll-snap-align: start;
 }
