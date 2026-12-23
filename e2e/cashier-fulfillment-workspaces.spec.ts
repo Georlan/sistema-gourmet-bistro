@@ -1169,7 +1169,7 @@ test('sessão recupera estado atualizado de pedidos após reconexão de WebSocke
 
   const ordersCard = page.locator('.orders-card--digital').filter({ hasText: 'Cliente Reconexao' });
   await expect(ordersCard).toBeVisible();
-  await expect(ordersCard).toContainText(/Em preparo/i);
+  await expect(ordersCard.getByRole('button', { name: 'Marcar como pronto' })).toBeVisible();
 
   // Enquanto a sessão fica sem conexão com o WebSocket, o backend avança para "pronto"
   delivery = { ...delivery, delivery_status: 'pronto' };

@@ -1,5 +1,7 @@
 # Vendas → Pedidos: card operacional e distribuição das filas
 
+**Ajuste aprovado pelo fundador às 10h08 de 23/12:** telefone volta para logo abaixo do nome em 14 px e peso 600. Remover rótulo genérico Online; omitir visualmente Em preparo quando a próxima ação é marcar pronto, preservando estado na descrição acessível e no detalhe. Estados de despacho, entrega, agendamento, cobrança e falha de impressão continuam explícitos. QA sintético: 36 E2E em 390/1366 e mais 2 de reconexão; nenhuma transição ou contrato alterado. A comparação histórica abaixo documenta a primeira versão (#1990).
+
 Base da comparação: `f9018eb126bb`. Escopo: grade e cards das filas Mesas, Retiradas e Entregas. Sem alteração da regra de pedidos, pagamento, impressão, cardápio público, Garçom ou Cozinha. O único acréscimo no contrato compartilhado é o campo opcional `delivery_bairro` em `ComandaDetail`, já existente no modelo persistido; não acrescenta query, gravação nem migração. O endereço completo original continua preservado.
 
 ## Contratos revisados
