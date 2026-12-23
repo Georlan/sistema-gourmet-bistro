@@ -28,7 +28,7 @@ function IconFrame({ size = 16, className, children, style, ...props }: IconFram
       strokeLinejoin="round"
       className={iconClassName(className)}
       style={{
-        filter: "drop-shadow(0 0 2.5px color-mix(in srgb, var(--color-brand-primary) 24%, transparent))",
+        filter: "drop-shadow(0 0 2.5px color-mix(in srgb, var(--km-accent, var(--color-brand-primary)) 24%, transparent))",
         ...style,
       }}
       focusable="false"
