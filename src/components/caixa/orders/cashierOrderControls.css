@@ -20,7 +20,9 @@
 .orders-workspace .orders-search__clear { width: 40px; height: 40px; right: .25rem; background: transparent; font-size: 1rem; }
 .orders-workspace .orders-search__result { font-family: var(--koma-font-body); font-size: .75rem; }
 .orders-workspace .orders-toolbar__actions { display: flex; width: auto; flex: 0 1 auto; flex-wrap: wrap; gap: .6rem; align-items: center; }
-.orders-workspace .orders-auto-accept { min-height: 48px; padding: .25rem .6rem; gap: .6rem; border: 0; }
+.orders-workspace .orders-auto-accept { min-height: 48px; padding: .25rem .45rem; gap: .6rem; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.orders-workspace .orders-auto-accept input:focus-visible + .orders-switch,
+.orders-workspace button.orders-auto-accept:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
 .orders-workspace .orders-auto-accept__label { display: flex; flex-direction: column; gap: .15rem; color: var(--koma-text-secondary); font-size: .78rem; font-weight: 550; }
 .orders-workspace .orders-auto-accept__label small { color: var(--koma-text-muted); font-size: .7rem; font-weight: 400; }
 .orders-workspace .orders-switch { width: 36px; height: 22px; border-color: var(--koma-border-strong); background: var(--koma-surface-input); box-shadow: inset 0 2px 3px #00000020; }
@@ -255,25 +257,26 @@
   .orders-workspace .orders-mobile-result { display: inline; }
   .orders-workspace .orders-toolbar .orders-mobile-stages {
     flex: 1 1 0;
-    gap: .3rem;
+    gap: 3px;
     margin: 0;
     min-width: 0;
-    padding: 0;
+    padding: 3px;
     border: 0;
-    background: transparent;
+    border-radius: .8rem;
+    background: var(--koma-surface-input);
     box-shadow: none;
   }
   .orders-workspace .orders-lane-filters .orders-filter-button {
-    min-height: 38px;
+    min-height: 44px;
     gap: .35rem;
-    padding: .2rem .3rem;
+    padding: .25rem .45rem;
     font-size: .78rem;
   }
 
   .orders-workspace .orders-mobile-stages .orders-filter-button strong {
-    min-width: 1.125rem;
-    height: 1.125rem;
-    padding-inline: .2rem;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding-inline: .25rem;
   }
   .orders-workspace .orders-search {
     display: flex;
@@ -343,25 +346,34 @@
   .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages {
     display: grid;
     grid-area: 1 / 1;
-    gap: 4px;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    border-radius: .625rem;
+    background: var(--koma-surface-input);
+    box-shadow: none;
     min-width: 0;
   }
   .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button {
     min-width: 0;
     min-height: 44px;
-    padding: 2px 3px;
-    flex-direction: column;
-    gap: 1px;
-    border-color: var(--queue-border);
-    border-radius: .625rem;
-    background: var(--queue-surface);
-    color: var(--koma-text-primary);
-    font-size: .75rem;
+    padding: 2px 4px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 1px .3rem;
+    border: 1px solid transparent;
+    border-radius: .6rem;
+    background: transparent;
+    color: var(--koma-text-secondary);
+    font-size: .78rem;
+    font-weight: 600;
   }
   .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button[aria-selected="true"] {
-    background: var(--koma-action-bg);
-    border-color: var(--koma-action-bg);
-    color: var(--koma-action-text);
+    background: var(--koma-accent-text);
+    border-color: transparent;
+    color: var(--koma-surface-canvas);
+    font-weight: 700;
   }
   .cashier-shell--mobile-orders .orders-toolbar[data-lane-count="1"] .orders-mobile-stages .orders-filter-button {
     flex-direction: row;
@@ -371,12 +383,30 @@
     display: inline;
     font-size: inherit;
     line-height: 1.15;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
   .cashier-shell--mobile-orders .orders-mobile-stages .orders-filter-button strong {
-    min-height: 16px;
-    height: auto;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding-inline: .25rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    color: inherit;
+    font-size: .72rem;
+  }
+  @container queue-tab (width < 6.4em) {
+    .cashier-shell--mobile-orders .orders-mobile-stages .orders-mobile-filter-label {
+      flex-basis: 100%;
+      text-align: center;
+      font-size: .72rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .cashier-shell--mobile-orders .orders-mobile-stages .orders-filter-button strong {
+      min-width: 1.1rem;
+      height: 1.1rem;
+      font-size: .68rem;
+    }
   }
   .cashier-shell.cashier-shell--mobile-orders .cashier-content {
     padding-bottom: calc(var(--mobile-nav-height, 4rem) + 5px) !important;
@@ -429,11 +459,12 @@
   .cashier-shell--mobile-orders .orders-workspace .orders-auto-accept {
     flex: 0 0 auto;
     min-height: 44px;
-    padding: 2px 5px;
-    gap: 4px;
-    border: 1px solid var(--queue-border);
-    border-radius: .625rem;
-    background: var(--queue-surface);
+    padding: 0 4px;
+    gap: 5px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
     text-align: start;
   }
   .cashier-shell--mobile-orders .orders-auto-accept__label { font-size: .75rem; line-height: 1.06; }
