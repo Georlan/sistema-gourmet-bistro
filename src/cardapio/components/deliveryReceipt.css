@@ -5,9 +5,9 @@
   padding: 16px;
   border-width: 1px;
   border-style: solid;
-  border-color: var(--km-accent-border, var(--koma-accent-border));
+  border-color: var(--km-line, var(--koma-border-default));
   border-radius: 16px;
-  background: var(--km-accent-soft, var(--koma-accent-soft));
+  background: var(--km-raised, var(--koma-surface-raised));
   color: var(--km-ink, var(--koma-text-primary));
 }
 
@@ -20,7 +20,7 @@
   font: 700 30px/1.2 var(--koma-font-display, "Space Grotesk", sans-serif);
   letter-spacing: 0.15em;
   font-variant-numeric: tabular-nums;
-  color: var(--km-accent-text, var(--koma-accent-text, inherit));
+  color: var(--km-ink, var(--koma-text-primary));
 }
 
 .k-delivery-receipt small {
@@ -44,8 +44,9 @@
 }
 
 .k-delivery-receipt--compact strong {
-  font-size: 23px;
+  font-size: 22px;
   line-height: 1.1;
+  letter-spacing: 0.14em;
 }
 
 .k-delivery-receipt--compact small {

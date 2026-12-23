@@ -8,15 +8,15 @@
 
 #floating-order-chat-trigger {
   max-width: min(22rem, calc(100vw - 2rem));
-  border-color: color-mix(in srgb, var(--color-brand-primary) 46%, var(--menu-border));
-  background: color-mix(in srgb, var(--menu-surface) 94%, transparent);
-  color: var(--menu-text);
+  border-color: var(--km-accent-border, var(--menu-border));
+  background: color-mix(in srgb, var(--km-dialog, var(--menu-surface)) 94%, transparent);
+  color: var(--km-ink, var(--menu-text));
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.26);
 }
 
 #floating-order-chat-trigger:hover {
-  border-color: color-mix(in srgb, var(--color-brand-primary) 72%, var(--menu-border));
-  background: color-mix(in srgb, var(--color-brand-primary) 9%, var(--menu-surface));
+  border-color: var(--km-accent, var(--menu-border));
+  background: var(--km-accent-soft, var(--menu-surface));
 }
 
 #floating-order-chat-trigger > span:nth-of-type(1),
@@ -29,14 +29,14 @@
 }
 
 #inline-order-chat-panel .koma-public-icon {
-  color: var(--color-brand-primary);
+  color: var(--km-accent-text, var(--menu-text));
 }
 
-#inline-order-chat-panel { min-height: 0; background: var(--menu-surface); color: var(--menu-text); }
-#inline-order-chat-panel .koma-chat-header { background: var(--menu-surface); border-color: var(--menu-border); }
+#inline-order-chat-panel { min-height: 0; background: var(--km-dialog, var(--menu-surface)); color: var(--km-ink, var(--menu-text)); }
+#inline-order-chat-panel .koma-chat-header { background: var(--km-dialog, var(--menu-surface)); border-color: var(--km-line-subtle, var(--menu-border)); }
 #inline-order-chat-panel .koma-chat-header h2 { font-family: var(--koma-font-display, inherit); font-size: 1rem; letter-spacing: -.02em; }
 #inline-order-chat-panel .koma-chat-header button { min-width: 44px; min-height: 44px; }
-#inline-order-chat-panel .koma-chat-status { background: color-mix(in srgb, var(--color-brand-primary) 9%, var(--menu-surface)); border-color: var(--menu-border); }
+#inline-order-chat-panel .koma-chat-status { background: var(--km-card, var(--menu-surface)); border-color: var(--km-line-subtle, var(--menu-border)); }
 #inline-order-chat-panel .koma-chat-messages { min-height: 6rem; overscroll-behavior: contain; }
 #inline-order-chat-panel .koma-chat-composer { background: var(--menu-surface); border-color: var(--menu-border); padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
 

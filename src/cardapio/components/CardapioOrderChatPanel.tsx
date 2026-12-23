@@ -444,7 +444,7 @@ export default function CardapioOrderChatPanel({
         </div>
       </div>
 
-      <div className="koma-chat-status border-b border-koma-border bg-koma-panel/50 p-4">
+      <div className="koma-chat-status border-b border-[var(--km-line-subtle)] bg-[var(--km-card)] p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <div className={clsx(
@@ -457,7 +457,7 @@ export default function CardapioOrderChatPanel({
               <span className="text-[9px] font-black uppercase tracking-wider text-koma-muted">
                 {state.phase === "payment_pending" ? "Status do pagamento" : "Status atual"}
               </span>
-              <p className={clsx("text-xs font-black", rejected ? "text-rose-400" : state.phase === "payment_pending" ? "text-amber-300" : "text-[var(--km-accent-text)]")}>{customerOrderLabel(state)}</p>
+              <p className={clsx("text-xs font-black", rejected ? "text-rose-400" : state.phase === "payment_pending" ? "text-amber-300" : "text-[var(--km-ink)]")}>{customerOrderLabel(state)}</p>
             </div>
           </div>
           <span className="text-[10px] font-bold text-koma-muted">{orderFulfillmentLabel(state.fulfillment)}</span>
@@ -490,7 +490,7 @@ export default function CardapioOrderChatPanel({
               return (
                 <div key={label} className="text-center">
                   <div className={clsx("h-1.5 rounded-full", passed ? "bg-[var(--km-accent)]" : "bg-koma-raised")} />
-                  <span className={clsx("mt-1 block text-[10px] font-bold", passed ? "text-[var(--km-accent-text)]" : "text-koma-subtle")}>{label}</span>
+                  <span className={clsx("mt-1 block text-[10px] font-bold", passed ? "text-[var(--km-ink)]" : "text-koma-subtle")}>{label}</span>
                 </div>
               );
             })}
