@@ -196,9 +196,9 @@
 .orders-workspace .orders-card__partner[data-partner="keeta"] { background: #ffe14a; border-color: #b9a44a; }
 
 .orders-workspace .orders-card__age { display: block; margin-top: 0; font-size: .8rem; line-height: 1.2; font-weight: 500; }
-.orders-workspace .orders-card__destination { display: flex; align-items: flex-start; gap: .5rem; padding: 0; color: var(--koma-text-primary); font-size: .85rem; font-weight: 600; line-height: 1.4; }
+.orders-workspace .orders-card__destination { display: flex; align-items: flex-start; gap: .5rem; padding: 0; color: var(--koma-text-primary); font-size: .875rem; font-weight: 600; line-height: 1.4; }
 .orders-workspace .orders-card__destination svg { flex-shrink: 0; margin-top: .1rem; color: var(--koma-accent-text); }
-.orders-workspace .orders-card__destination span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.orders-workspace .orders-card__destination span { white-space: normal; overflow-wrap: anywhere; }
 
 .orders-workspace .orders-card--fulfillment-delivery .orders-card__items > div > span { color: var(--koma-text-secondary); font-weight: 400; }
 .orders-workspace .orders-card__courier-control { display: flex; gap: .6rem; align-items: center; margin-top: .6rem; }

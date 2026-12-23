@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-const completeAddress = 'Rua do Teste, 42, Centro, Limoeiro do Norte - CE, CEP 62930-000, Ref.: Portão azul';
+const completeAddress = 'Rua do Teste, 42, Casa 2, Centro, Limoeiro do Norte - CE, CEP 62930-000, Ref.: Portão azul';
 const makeOrder = (n: number, age: number, type = 'Delivery') => ({
   id: `operational-compact-${n}`, restaurante_id: 99001, numero_pedido: n,
   tipo: type, identificador: `Cliente QA ${n}`, fechada: false, valor_pago: 0,
@@ -38,7 +38,8 @@ for (const theme of ['dark', 'light']) {
     await expect(newest.locator('.orders-card__destination')).toContainText('Centro');
     await expect(newest.locator('.orders-card__destination')).toContainText('Portão azul');
     await expect(newest).not.toContainText('Limoeiro do Norte');
-    await expect(newest).not.toContainText('62930-000');
+    await expect(newest.locator('.orders-card__destination')).toContainText('Rua do Teste, 42, Casa 2, Centro, CEP 62930-000, Ref.: Portão azul');
+    expect(await newest.locator('.orders-card__destination span').evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     await expect(newest.locator('.orders-card__identity-subtitle')).toContainText('85999999999');
     await expect(newest.getByText('Online', { exact: true })).toHaveCount(0);
     await expect(newest.getByText('Em preparo', { exact: true })).toHaveCount(0);
