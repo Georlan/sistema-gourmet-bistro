@@ -547,3 +547,17 @@ test('Desfazer fica dentro da sacola, preserva a quantidade e libera o avanço i
   await expect(cart.locator('#cart-identification-content')).toBeVisible();
   await expect(undo).toHaveCount(0);
 });
+
+test('Desfazer soma a quantidade removida ao mesmo item readicionado pelas sugestões', async ({ page }) => {
+  await menu(page, p => { p.restaurante.recomendacoes_sacola_ids = ['301']; });
+  await page.locator('#btn-fast-add-301').click();
+  await page.locator('.km-bag-fab').click();
+  const cart = page.locator('#cart-drawer-container');
+  await cart.getByRole('button', { name: 'Aumentar Pizza de batata', exact: true }).click();
+  await cart.getByRole('button', { name: 'Remover Pizza de batata', exact: true }).click();
+  await cart.locator('[data-empty-suggestion="true"]').getByRole('button', { name: 'Adicionar' }).click();
+  await cart.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(cart.locator('#cart-items')).toContainText('3× Pizza de batata');
+  await expect(cart.getByRole('button', { name: 'Remover Pizza de batata', exact: true })).toHaveCount(1);
+  await expect(cart.locator('summary')).toContainText('R$ 120,00');
+});

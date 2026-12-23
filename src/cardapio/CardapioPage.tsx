@@ -1464,7 +1464,11 @@ export default function CardapioPage() {
             }}
             onRemoveItem={(itemId) => setCart(current => current.filter(item => item.id !== itemId))}
             onRestoreItem={(item, index) => setCart(current => {
-              if (current.some(candidate => candidate.id === item.id)) return current;
+              if (current.some(candidate => candidate.id === item.id)) {
+                return current.map(candidate => candidate.id === item.id
+                  ? { ...candidate, quantity: candidate.quantity + item.quantity }
+                  : candidate);
+              }
               const next = [...current];
               next.splice(index, 0, item);
               return next;
