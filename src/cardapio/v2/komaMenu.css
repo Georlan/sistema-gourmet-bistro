@@ -882,11 +882,18 @@
 
 /* Reserve a real, non-overlapping touch region for the dock.
  * A full-viewport cart backdrop must never compete with Android hit testing.
- * The shadow extends only the visual backdrop; it has no hit-test area. */
+ * Cover exposed margins below the drawer while the dock stays above it. */
 @media (max-width: 767px) {
   #cart-overlay {
     bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-    box-shadow: 0 calc(76px + env(safe-area-inset-bottom, 0px)) 0 var(--km-overlay);
+  }
+
+  #cart-overlay::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: calc(76px + env(safe-area-inset-bottom, 0px));
+    background: var(--km-overlay);
   }
 
   #cart-drawer-container {

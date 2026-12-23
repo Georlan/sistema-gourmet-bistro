@@ -132,7 +132,7 @@ test('B3: a barra inferior conserva botões clicáveis sem interceptar toque em 
     if (path.endsWith('/populares')) return route.fulfill({ json: { produtos: [] } });
     return route.fulfill({ json: {} });
   });
-  for (const width of [320, 390]) {
+  for (const width of [320, 390, 640]) {
     await page.setViewportSize({width, height: 720});
     await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
     const card = page.locator('#product-card-301');
@@ -154,6 +154,13 @@ test('B3: a barra inferior conserva botões clicáveis sem interceptar toque em 
     await expect(page.locator('#product-details-modal')).toBeHidden();
     await page.locator('#mobile-nav-cart').click();
     await expect(page.locator('#cart-drawer-container')).toBeVisible();
+    // Com a sacola aberta, as margens pertencem ao fundo do diálogo, nunca à vitrine.
+    await expect.poll(() => page.evaluate(() => {
+      const y = innerHeight - 40;
+      return [[4, y], [innerWidth - 4, y], [innerWidth / 2, innerHeight - 3]]
+        .every(([x, y]) => document.elementFromPoint(x, y)?.id === 'cart-overlay');
+    })).toBe(true);
+    await expect(page.locator('#mobile-nav-cart')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('#cart-drawer-container')).toBeHidden();
   }
