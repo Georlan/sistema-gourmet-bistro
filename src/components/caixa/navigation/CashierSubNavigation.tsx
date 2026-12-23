@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
 import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
+import { isFeaturePending } from '../../../config/panelFeatureStatus';
 
 const catalogShortLabels: Record<string, string> = {
   cardapio_promocoes: 'Promoções',
@@ -120,6 +121,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
         {items.map(item => {
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
           const locked = newSalesBlocked && item.id === 'vendas_novo_pedido';
+          const pending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
           return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} data-locked={locked ? 'true' : undefined} className={`cashier-subnav__button${selected ? ' is-active' : ''}${locked ? ' is-locked' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
             {isCatalog && catalogShortLabels[item.id] ? (
               <>
@@ -128,6 +130,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
               </>
             ) : <span className="cashier-subnav__label">{item.label}</span>}
             {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 opacity-70' : 'ml-2 opacity-70'}>{counts[item.id]}</span>}
+            {pending && <span className="ml-1.5 rounded border border-koma-border bg-koma-raised px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-koma-muted">Pendente</span>}
           </button>;
         })}
       </div>

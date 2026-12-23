@@ -85,6 +85,6 @@ export interface LoyaltyCustomer {
 
 export type CashierNotice = (message: string, type?: 'success' | 'error' | 'info', placement?: 'operation' | 'table') => void;
 
-export type CashierTab = 'operacao' | 'cardapio' | 'estoque' | 'financeiro' | 'clientes'
+export type CashierTab = 'inicio' | 'operacao' | 'cardapio' | 'estoque' | 'financeiro' | 'clientes'
   | 'relatorios' | 'configuracoes' | 'permissoes_cargos' | 'impressao_salao'
   | 'assinatura_pix' | 'cardapio_digital' | 'dashboard';

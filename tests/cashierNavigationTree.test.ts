@@ -64,6 +64,7 @@ test('navigation tree v2 has the intended product information architecture', () 
   assert.deepEqual(
     items.map((item) => [item.id, item.label]),
     [
+      ['inicio', 'Início'],
       ['operacao', 'Vendas'],
       ['financeiro', 'Caixa'],
       ['cardapio', 'Cardápio'],
@@ -86,7 +87,7 @@ test('vendas and caixa expose existing operational views as children', () => {
     'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
-    'Turno atual', 'Movimentações', 'Fechamento',
+    'Turno atual', 'Movimentações', 'Fechamento', 'Pix Online',
   ]);
 
   assert.deepEqual(getCashierNavigationTarget('vendas_cozinha'), { tab: 'operacao', subTab: 'kds' });
@@ -557,6 +558,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   const pocketItems = pocketGroups.flatMap((group) => group.items.map((item) => item.id));
 
   assert.deepEqual(pocketItems, [
+    'inicio',
     'operacao',
     'financeiro',
     'cardapio',
