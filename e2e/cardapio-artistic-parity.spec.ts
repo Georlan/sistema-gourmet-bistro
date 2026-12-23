@@ -525,3 +525,25 @@ for (const width of [320, 360, 390, 430]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
+
+test('Desfazer fica dentro da sacola, preserva a quantidade e libera o avanço imediato', async ({ page }) => {
+  await menu(page, p => {
+    p.produtos.push({ id: 202, nome: 'Suco natural', preco: 10, categoria_id: 20, grupos_modificadores: [] });
+  });
+  await page.locator('#btn-hero-fast-add-201').click();
+  await page.locator('#btn-fast-add-202').click();
+  await page.locator('.km-bag-fab').click();
+  const cart = page.locator('#cart-drawer-container');
+  const remove = cart.getByRole('button', { name: 'Remover Suco natural', exact: true });
+  await cart.getByRole('button', { name: 'Aumentar Suco natural', exact: true }).click();
+  await remove.click();
+  const undo = cart.getByRole('button', { name: 'Desfazer' });
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(cart.locator('#cart-items')).toContainText('2× Suco natural');
+  await remove.click();
+  await expect(undo).toBeVisible();
+  await cart.locator('#btn-confirm-order').click({ timeout: 2500 });
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await expect(undo).toHaveCount(0);
+});

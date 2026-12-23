@@ -150,8 +150,6 @@ export default function CardapioPage() {
   const [user, setUser] = useState<CustomerProfile | null>(null);
   const [customerToken, setCustomerToken] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-  const [removedItemUndo, setRemovedItemUndo] = useState<{ item: CartItem; index: number } | null>(null);
-  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isQaMode, setIsQaMode] = useState(false);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [cartAnnouncement, setCartAnnouncement] = useState("");
@@ -168,7 +166,6 @@ export default function CardapioPage() {
 
   useEffect(() => () => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
 
   // Prewarm secondary panel chunks only after initial catalog paint to protect against Pages deploy skew.
@@ -1465,17 +1462,13 @@ export default function CardapioPage() {
               if (!product || product.isAvailable === false) { showNotification("Este produto não está mais disponível para montagem."); return; }
               openProductModal(product, "cart");
             }}
-            onRemoveItem={(itemId) => {
-              setCart((current) => {
-                const idx = current.findIndex((item) => item.id === itemId);
-                if (idx === -1) return current;
-                const removed = current[idx];
-                setRemovedItemUndo({ item: removed, index: idx });
-                if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-                undoTimerRef.current = setTimeout(() => setRemovedItemUndo(null), 5000);
-                return current.filter((item) => item.id !== itemId);
-              });
-            }}
+            onRemoveItem={(itemId) => setCart(current => current.filter(item => item.id !== itemId))}
+            onRestoreItem={(item, index) => setCart(current => {
+              if (current.some(candidate => candidate.id === item.id)) return current;
+              const next = [...current];
+              next.splice(index, 0, item);
+              return next;
+            })}
             onPlaceOrder={(request) => {
               trackAnalyticsEvent('public_checkout_initiated', {
                 restaurant_id: activeBrand.id,
@@ -1782,35 +1775,6 @@ export default function CardapioPage() {
 
             {!pixModalOrder.pagamento.confirmacao_manual && <p className="mt-3 text-xs text-koma-muted">A confirmação do pagamento é automática.</p>}
           </div>
-        </div>
-      )}
-      {removedItemUndo && (
-        <div
-          role="status"
-          aria-live="polite"
-          id="cart-remove-undo-toast"
-          className="fixed left-1/2 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-[85] flex w-[min(calc(100%-2rem),24rem)] -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border border-[var(--km-line-strong)] bg-[var(--km-dialog)] px-4 py-2 text-xs font-semibold text-[var(--km-ink)] shadow-2xl"
-        >
-          <span className="truncate">Item removido ({removedItemUndo.item.product.name})</span>
-          <button
-            type="button"
-            id="btn-undo-remove-item"
-            onClick={() => {
-              const snapshot = removedItemUndo;
-              if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-              setRemovedItemUndo(null);
-              setCart((current) => {
-                if (current.some((candidate) => candidate.id === snapshot.item.id)) return current.map((candidate) => candidate.id === snapshot.item.id ? { ...candidate, quantity: candidate.quantity + snapshot.item.quantity } : candidate);
-                const next = [...current];
-                const insertAt = Math.min(Math.max(0, snapshot.index), next.length);
-                next.splice(insertAt, 0, snapshot.item);
-                return next;
-              });
-            }}
-            className="min-h-11 shrink-0 rounded-xl bg-[var(--km-accent)] px-3.5 text-xs font-black text-[var(--km-on-accent)] transition active:scale-[0.97] cursor-pointer"
-          >
-            Desfazer
-          </button>
         </div>
       )}
     </div>
