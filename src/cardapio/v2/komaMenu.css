@@ -838,6 +838,18 @@
   .km-highlight-grid > :nth-child(3) { animation-delay: 80ms; }
 }
 
+.km-add-circle:disabled {
+  cursor: not-allowed;
+  background: var(--km-raised);
+  color: var(--km-muted);
+  border: 1px solid var(--km-line);
+  opacity: 0.72;
+}
+
+.km-add-circle:disabled:active {
+  transform: none;
+}
+
 .km-qty-control {
   position: relative;
   z-index: 2;
@@ -860,6 +872,11 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+}
+
+.km-qty-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .km-qty-btn--add {

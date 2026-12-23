@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Tag } from "lucide-react";
+import { Clock3, Gift, Tag } from "lucide-react";
 import {
   CatalogPromotion,
   LOCAL_PRODUCT_PLACEHOLDER,
@@ -14,6 +14,50 @@ export interface MenuPromotionsShowcaseProps {
   promotionCatalogProducts: Product[];
   formatPrice: (price: number) => string;
   onPromotionSelect?: (promo: CatalogPromotion) => void;
+  orderingEnabled?: boolean;
+  closedReason?: string;
+}
+
+const validityDateFormatter = new Intl.DateTimeFormat("pt-BR", {
+  day: "2-digit",
+  month: "2-digit",
+});
+
+function formatPromotionValidity(fimEm?: string | null): string | null {
+  if (!fimEm || typeof fimEm !== "string") return null;
+  const trimmed = fimEm.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= Date.now()) return null;
+  return `Válida até ${validityDateFormatter.format(new Date(parsed))}`;
+}
+
+function getPromotionTagLabel(tipo?: CatalogPromotion["tipo"]): string {
+  if (tipo === "compre_ganhe") return "Compre e ganhe";
+  if (tipo === "desconto_item") return "Oferta no item";
+  return "Oferta especial";
+}
+
+function buildCompositionSummary(
+  promo: CatalogPromotion,
+  productNameById: Map<string, string>,
+): string | null {
+  const slots = promo.componentes;
+  if (!Array.isArray(slots) || slots.length === 0) return null;
+  const quantities = Array.isArray(promo.quantidades) ? promo.quantidades : [];
+  const parts: string[] = [];
+
+  for (let i = 0; i < slots.length; i += 1) {
+    const group = slots[i];
+    if (!Array.isArray(group) || group.length !== 1) return null;
+    const productName = productNameById.get(String(group[0]));
+    if (!productName) return null;
+    const qty = quantities[i];
+    const safeQty = typeof qty === "number" && Number.isInteger(qty) && qty > 0 ? qty : 1;
+    parts.push(safeQty > 1 ? `${safeQty}× ${productName}` : productName);
+  }
+
+  return parts.length > 0 ? parts.join(" + ") : null;
 }
 
 export function MenuPromotionsShowcase({
@@ -22,20 +66,30 @@ export function MenuPromotionsShowcase({
   promotionCatalogProducts,
   formatPrice,
   onPromotionSelect,
+  orderingEnabled = true,
+  closedReason,
 }: MenuPromotionsShowcaseProps) {
-  const productImageById = useMemo(() => {
-    const map = new Map<string, string>();
+  const { productImageById, productNameById } = useMemo(() => {
+    const imageMap = new Map<string, string>();
+    const nameMap = new Map<string, string>();
     for (const candidate of promotionCatalogProducts) {
+      const idKey = String(candidate.id);
       if (candidate.image && candidate.image !== LOCAL_PRODUCT_PLACEHOLDER) {
-        map.set(String(candidate.id), candidate.image);
+        imageMap.set(idKey, candidate.image);
+      }
+      if (candidate.name?.trim()) {
+        nameMap.set(idKey, candidate.name.trim());
       }
     }
-    return map;
+    return { productImageById: imageMap, productNameById: nameMap };
   }, [promotionCatalogProducts]);
 
   if (!promotions || promotions.length === 0) {
     return null;
   }
+
+  const effectiveClosedReason =
+    closedReason?.trim() || "Estabelecimento fechado para pedidos no momento.";
 
   const layout =
     promotions.length === 1
@@ -88,14 +142,31 @@ export function MenuPromotionsShowcase({
                 ? explicitImage
                 : fallbackComponentImage;
             const description = promo.descricao?.trim();
+            const giftName =
+              promo.tipo === "compre_ganhe" ? promo.brinde_nome?.trim() || null : null;
+            const validityLabel = formatPromotionValidity(promo.fim_em);
+            const compositionSummary =
+              !description && promo.componentes?.length
+                ? buildCompositionSummary(promo, productNameById)
+                : null;
+            const displayText = description || compositionSummary;
 
             return (
               <button
                 key={promo.id}
                 type="button"
-                className={`km-promo-card km-promo-card--${layout}`}
-                aria-label={`Montar promoção ${promo.nome} por ${formatPrice(promo.preco)}`}
-                onClick={() => onPromotionSelect?.(promo)}
+                disabled={!orderingEnabled}
+                className={`km-promo-card km-promo-card--${layout}${orderingEnabled ? "" : " km-promo-card--closed"}`}
+                aria-label={
+                  orderingEnabled
+                    ? `Montar promoção ${promo.nome} por ${formatPrice(promo.preco)}`
+                    : `${promo.nome} por ${formatPrice(promo.preco)} — ${effectiveClosedReason}`
+                }
+                title={orderingEnabled ? undefined : effectiveClosedReason}
+                onClick={() => {
+                  if (!orderingEnabled) return;
+                  onPromotionSelect?.(promo);
+                }}
               >
                 <div
                   className={`km-promo-card__media${offerImage ? "" : " km-promo-card__media--empty"}`}
@@ -111,22 +182,38 @@ export function MenuPromotionsShowcase({
                 <div className="km-promo-card__body">
                   <span className="km-promo-tag">
                     <Tag size={11} aria-hidden="true" />
-                    {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta especial"}
+                    {getPromotionTagLabel(promo.tipo)}
                   </span>
                   <h3 className="km-promo-card__title">{promo.nome}</h3>
-                  {description ? (
-                    <p className="km-promo-card__desc">{description}</p>
+                  {displayText ? (
+                    <p className="km-promo-card__desc">{displayText}</p>
                   ) : null}
-                  {promo.brinde_nome?.trim() ? (
-                    <p className="km-promo-card__gift">Brinde: {promo.brinde_nome.trim()}</p>
-                  ) : null}
+
+                  {(giftName || validityLabel) && (
+                    <div className="km-promo-card__meta">
+                      {giftName ? (
+                        <span className="km-promo-card__meta-item km-promo-card__meta-item--gift">
+                          <Gift size={11} aria-hidden="true" />
+                          <span>Brinde: {giftName}</span>
+                        </span>
+                      ) : null}
+                      {validityLabel ? (
+                        <span className="km-promo-card__meta-item">
+                          <Clock3 size={11} aria-hidden="true" />
+                          <span>{validityLabel}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
 
                   <div className="km-promo-card__footer">
                     <span className="km-price km-promo-card__price km-tabular">
                       {formatPrice(promo.preco)}
                     </span>
-                    <span className="km-cta-mini km-promo-card__cta">
-                      Aproveitar
+                    <span
+                      className={`km-cta-mini km-promo-card__cta${orderingEnabled ? "" : " km-promo-card__cta--closed"}`}
+                    >
+                      {orderingEnabled ? "Aproveitar" : "Fechado"}
                     </span>
                   </div>
                 </div>

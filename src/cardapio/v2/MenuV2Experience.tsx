@@ -102,6 +102,8 @@ export interface MenuV2ExperienceProps {
   isRefreshingOrders?: boolean;
   onDismissTrackedOrder?: (orderId: string) => void;
   orderingMessage?: string;
+  orderingEnabled?: boolean;
+  cartAssemblyEnabled?: boolean;
   onNotify?: (message: string) => void;
   activeDockTab?: "home" | "orders" | "bag" | "account";
   onDockNavigate?: (tab: "home" | "orders" | "bag" | "account") => void;
@@ -155,6 +157,8 @@ export default function MenuV2Experience({
   isRefreshingOrders = false,
   onDismissTrackedOrder,
   orderingMessage,
+  orderingEnabled: orderingEnabledProp,
+  cartAssemblyEnabled: cartAssemblyEnabledProp,
   onNotify,
   activeDockTab = "home",
   onDockNavigate,
@@ -516,7 +520,21 @@ export default function MenuV2Experience({
     )?.url;
   }, [activeBrand.socials]);
 
-  const isOpen = activeBrand.acceptingOrders !== false;
+  const isOpen =
+    orderingEnabledProp ??
+    (activeBrand.acceptingOrders !== false && activeBrand.storeStatus !== "closed");
+  const canAssembleCart = cartAssemblyEnabledProp ?? isOpen;
+  const closedReason = isOpen
+    ? undefined
+    : activeBrand.availabilitySource === "provisional_preparation"
+      ? "Estabelecimento em preparação. Pedidos ainda indisponíveis."
+      : activeBrand.availabilitySource === "schedule"
+        ? activeBrand.nextOpeningLabel
+          ? `Estabelecimento fechado. Abre ${activeBrand.nextOpeningLabel}.`
+          : "Estabelecimento fechado."
+        : activeBrand.availabilitySource === "cash_closed"
+          ? "Estabelecimento fechado. Aguardando abertura do caixa."
+          : orderingMessage || "Pedidos pausados no momento.";
   const minOrderAmount = fulfillment.delivery ? Number(activeBrand.pedidoMinimo || 0) : 0;
   const storeModalities: Array<{ key: "delivery" | "pickup" | "dine_in"; label: string }> = [];
   if (fulfillment.delivery) {
@@ -868,7 +886,7 @@ export default function MenuV2Experience({
         </div>
 
         {/* Store Availability Notice (real closed / schedule / cash status) */}
-        {activeBrand.storeStatus === "closed" && (
+        {!isOpen && (
           <div id="menu-availability" className="km-availability-banner" role="status">
             <Clock3 size={16} className="mt-0.5 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
             <div className="min-w-0">
@@ -975,6 +993,8 @@ export default function MenuV2Experience({
           promotionCatalogProducts={promotionCatalogProducts}
           formatPrice={formatMenuPrice}
           onPromotionSelect={onPromotionSelect}
+          orderingEnabled={canAssembleCart}
+          closedReason={closedReason}
         />
 
 
@@ -1004,6 +1024,8 @@ export default function MenuV2Experience({
                     featureLabel={index ? undefined : represents(activeBrand.manualHighlightProductId) ? "Destaque da casa" : represents(effectivePopularIds[0]) ? "Nº 1 mais pedido" : "Em destaque"}
                     priority={index === 0}
                     cartQuantity={getDisplayItemCartQty(product)}
+                    orderingEnabled={canAssembleCart}
+                    closedReason={closedReason}
                     onSelectProduct={onSelectProduct}
                     onFastAdd={onFastAdd}
                     onFastRemove={onFastRemove}
@@ -1065,6 +1087,8 @@ export default function MenuV2Experience({
                       variant="row"
                       priority={highlightProducts.length === 0 && catIndex === 0 && itemIndex === 0}
                       cartQuantity={getDisplayItemCartQty(item)}
+                      orderingEnabled={canAssembleCart}
+                      closedReason={closedReason}
                       onSelectProduct={onSelectProduct as any}
                       onFastAdd={onFastAdd as any}
                       onFastRemove={onFastRemove as any}
@@ -1208,6 +1232,8 @@ export default function MenuV2Experience({
             promotions={activePromotions}
             onSelectPromotion={onPromotionSelect}
             getProductCartQuantity={getProductCartQuantity}
+            orderingEnabled={canAssembleCart}
+            closedReason={closedReason}
             onSelectProduct={onSelectProduct as any}
             onFastAdd={onFastAdd as any}
             onFastRemove={onFastRemove as any}

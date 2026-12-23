@@ -16,6 +16,8 @@ interface MenuSearchOverlayProps {
   promotions?: CatalogPromotion[];
   onSelectPromotion?: (promo: CatalogPromotion) => void;
   getProductCartQuantity: (productId: string) => number;
+  orderingEnabled?: boolean;
+  closedReason?: string;
   onSelectProduct: (product: Product) => void;
   onFastAdd: (product: Product, event?: React.MouseEvent) => void;
   onFastRemove: (product: Product, event?: React.MouseEvent) => void;
@@ -31,6 +33,8 @@ export default function MenuSearchOverlay({
   promotions = [],
   onSelectPromotion,
   getProductCartQuantity,
+  orderingEnabled = true,
+  closedReason,
   onSelectProduct,
   onFastAdd,
   onFastRemove,
@@ -151,8 +155,22 @@ export default function MenuSearchOverlay({
                   <button
                     key={promo.id}
                     type="button"
-                    onClick={() => selectPromotionResult(promo)}
-                    className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-card)] px-3.5 py-2.5 text-left transition hover:bg-[var(--km-raised)] cursor-pointer"
+                    disabled={!orderingEnabled}
+                    title={orderingEnabled ? undefined : closedReason}
+                    aria-label={
+                      orderingEnabled
+                        ? undefined
+                        : `${promo.nome} por ${formatMenuPrice(promo.preco)} — ${closedReason || "Estabelecimento fechado para pedidos no momento."}`
+                    }
+                    onClick={() => {
+                      if (!orderingEnabled) return;
+                      selectPromotionResult(promo);
+                    }}
+                    className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      orderingEnabled
+                        ? "border-[var(--km-accent-border)] bg-[var(--km-card)] hover:bg-[var(--km-raised)] cursor-pointer"
+                        : "border-[var(--km-line)] bg-[var(--km-raised)] opacity-75 cursor-not-allowed"
+                    }`}
                   >
                     <span className="min-w-0">
                       <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--km-accent-text)]">
@@ -175,6 +193,8 @@ export default function MenuSearchOverlay({
                     key={product.id}
                     product={product}
                     cartQuantity={getProductCartQuantity(product.id)}
+                    orderingEnabled={orderingEnabled}
+                    closedReason={closedReason}
                     onSelectProduct={selectSearchResult}
                     onFastAdd={onFastAdd as any}
                     onFastRemove={onFastRemove as any}

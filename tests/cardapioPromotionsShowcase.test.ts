@@ -61,13 +61,19 @@ const makePromo = (
   ...overrides,
 });
 
-const renderShowcase = (promotions: CatalogPromotion[], id?: string) =>
+const renderShowcase = (
+  promotions: CatalogPromotion[],
+  id?: string,
+  extra?: { orderingEnabled?: boolean; closedReason?: string },
+) =>
   renderToStaticMarkup(
     createElement(MenuPromotionsShowcase, {
       id,
       promotions,
       promotionCatalogProducts: catalogProducts,
       formatPrice,
+      orderingEnabled: extra?.orderingEnabled,
+      closedReason: extra?.closedReason,
     }),
   ).replace(/\u00a0/g, ' ');
 
@@ -161,13 +167,80 @@ test('variações extremas: título longo, sem descrição, sem imagem própria 
 
   assert.match(html, /id="custom-promos-id"/);
   assert.match(html, new RegExp(longTitle));
-  // Sem descrição real não renderiza <p class="km-promo-card__desc">
-  assert.doesNotMatch(html, /km-promo-card__desc/);
+  // Sem descrição real não renderiza <p class="km-promo-card__desc"> when slot not in catalog
+  assert.doesNotMatch(
+    renderShowcase([
+      makePromo(3, {
+        nome: 'Oferta Sem Descrição',
+        descricao: '   ',
+        imagem_url: null,
+        componentes: [['missing-id']],
+      }),
+    ]),
+    /km-promo-card__desc/,
+  );
+  // Com descrição vazia e slot único resolvido, exibe composição factual
+  assert.match(html, /Batata Rústica/);
   // Fallback para imagem do componente p2 quando promo.imagem_url está ausente
   assert.match(html, /src="https:\/\/cdn\.example\.com\/batata\.jpg"/);
   // Sem imagem no componente p3 usa placeholder SVG seguro e marca media--empty
   assert.match(html, /km-promo-card__media--empty/);
   assert.match(html, /src="data:image\/svg\+xml/);
+});
+
+test('loja fechada mantém preço visível, desabilita promoção e informa motivo', () => {
+  const promo = makePromo(1, {
+    nome: 'Combo Noite',
+    preco: 44.9,
+    tipo: 'combo',
+  });
+  const html = renderShowcase([promo], undefined, {
+    orderingEnabled: false,
+    closedReason: 'Estabelecimento fechado. Abre às 18:00.',
+  });
+
+  assert.match(html, /disabled=""/);
+  assert.match(html, /km-promo-card--closed/);
+  assert.match(html, /km-promo-card__cta--closed/);
+  assert.match(html, /R\$ 44,90/);
+  assert.match(html, />Fechado</);
+  assert.doesNotMatch(html, />Aproveitar</);
+  assert.match(html, /Estabelecimento fechado\. Abre às 18:00\./);
+});
+
+test('campos estruturados reais: brinde, validade futura, composição única e desconto_item sem inventar de/por', () => {
+  const futureDate = '2099-06-15T15:00:00Z';
+  const html = renderShowcase([
+    makePromo(1, {
+      nome: 'Compre e ganhe real',
+      descricao: '',
+      tipo: 'compre_ganhe',
+      brinde_nome: 'Brownie da casa',
+      componentes: [['p1']],
+      quantidades: [2],
+      fim_em: futureDate,
+      preco: 52,
+    }),
+    makePromo(2, {
+      nome: 'Item em oferta',
+      descricao: '',
+      tipo: 'desconto_item',
+      componentes: [['p1', 'p2']],
+      fim_em: '2020-01-01T00:00:00Z',
+      preco: 22,
+    }),
+  ]);
+
+  assert.match(html, /Brinde: Brownie da casa/);
+  assert.match(html, /2× Smash Duplo/);
+  assert.match(html, /Válida até 15\/06/);
+  assert.match(html, /Oferta no item/);
+  // Past date must not display as validity
+  assert.doesNotMatch(html, /01\/01/);
+  // Ambiguous multi-SKU slot without description must not invent a composition name
+  assert.doesNotMatch(html, /Smash Duplo \+ Batata Rústica/);
+  // Never invent de R$ or % OFF without backend field
+  assert.doesNotMatch(html, /de R\$|%\s*OFF/i);
 });
 
 test('menuPromotions.css aplica breakpoints e tokens --km-* sem cores fixas nem backdrop-blur', () => {

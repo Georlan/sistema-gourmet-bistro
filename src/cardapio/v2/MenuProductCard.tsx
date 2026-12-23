@@ -19,6 +19,8 @@ interface MenuProductCardProps {
   cartQuantity: number;
   variant?: "row" | "highlight" | "hero";
   priority?: boolean;
+  orderingEnabled?: boolean;
+  closedReason?: string;
   featureLabel?: string;
   onSelectProduct: (product: Product | GroupedDisplayProduct) => void;
   onFastAdd: (product: Product | GroupedDisplayProduct, event?: React.MouseEvent) => void;
@@ -30,12 +32,16 @@ const MenuProductCard = React.memo(function MenuProductCard({
   cartQuantity,
   variant = "row",
   priority = false,
+  orderingEnabled = true,
+  closedReason,
   featureLabel,
   onSelectProduct,
   onFastAdd,
   onFastRemove,
 }: MenuProductCardProps) {
   const available = product.isAvailable !== false;
+  const effectiveClosedReason =
+    closedReason?.trim() || "Estabelecimento fechado para pedidos no momento.";
   const isGrouped = isGroupedProduct(product);
   const badgeLabel = featureLabel || getProductBadgeLabel(product.selo);
   const catalogSignal = getProductCatalogSignalLabel(product.category);
@@ -58,7 +64,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!available) return;
+    if (!available || !orderingEnabled) return;
     if (isGrouped || hasModifiers) {
       onSelectProduct(product);
       return;
@@ -143,9 +149,18 @@ const MenuProductCard = React.memo(function MenuProductCard({
               <span aria-live="polite" className="km-qty-value" id={qtyId}>{cartQuantity}</span>
               <button
                 type="button"
-                id={hero ? actionId : undefined} className="km-qty-btn km-qty-btn--add"
+                id={hero ? actionId : undefined}
+                disabled={!orderingEnabled}
+                className="km-qty-btn km-qty-btn--add"
                 onClick={handleQuickAdd}
-                aria-label={hero ? "Aumentar quantidade" : `Adicionar mais uma unidade de ${product.name}`}
+                title={orderingEnabled ? undefined : effectiveClosedReason}
+                aria-label={
+                  orderingEnabled
+                    ? hero
+                      ? "Aumentar quantidade"
+                      : `Adicionar mais uma unidade de ${product.name}`
+                    : `${product.name} — ${effectiveClosedReason}`
+                }
               >
                 <Plus size={13} aria-hidden="true" />
               </button>
@@ -156,10 +171,16 @@ const MenuProductCard = React.memo(function MenuProductCard({
             <button
               type="button"
               id={actionId}
+              disabled={!orderingEnabled}
               className="km-add-circle"
               style={{ marginLeft: "auto" }}
               onClick={handleQuickAdd}
-              aria-label={`Adicionar ${product.name} à sacola`}
+              title={orderingEnabled ? undefined : effectiveClosedReason}
+              aria-label={
+                orderingEnabled
+                  ? `Adicionar ${product.name} à sacola`
+                  : `${product.name} — ${effectiveClosedReason}`
+              }
             >
               <Plus size={22} aria-hidden="true" />
             </button>
