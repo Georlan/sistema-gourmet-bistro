@@ -131,3 +131,15 @@ test('B3: compartilhar usa API nativa e mantém fallback de cópia', async ({ pa
   await expect(page.locator('html')).toHaveAttribute('data-copied-url', /qa-b3-social-compact/);
   await expect(page.getByRole('status', { name: '' }).filter({ hasText: 'Link do cardápio copiado!' })).toBeVisible();
 });
+
+test('Taxas e horários mantém um único acesso ao mudar de largura', async ({ page }) => {
+  await mockStore(page, { instagram: '@loja_b3' });
+  await page.goto('/c/qa-b3-social-compact');
+  const fees = page.getByRole('button', { name: /Taxas (de entrega )?e horários/ });
+  for (const width of [390, 768, 1366, 767]) {
+    await page.setViewportSize({ width, height: 820 });
+    await expect(fees).toHaveCount(1);
+    await expect(fees).toBeVisible();
+    await expect(fees).toHaveClass(width >= 768 ? /km-wave-btn/ : /km-fees-link/);
+  }
+});
