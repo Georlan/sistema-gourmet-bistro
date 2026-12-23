@@ -133,6 +133,7 @@ interface CardapioCartDrawerProps {
   onFulfillmentChange?: (method: CardapioFulfillment) => void;
   allProducts?: Product[];
   onClose: () => void;
+  onAddMoreItems?: (lastCategory?: string) => void;
   onUpdateQty: (itemId: string, newQty: number) => void;
   onAdjustQty?: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -180,6 +181,7 @@ export default function CardapioCartDrawer({
   onFulfillmentChange,
   allProducts = [],
   onClose,
+  onAddMoreItems,
   onUpdateQty,
   onAdjustQty,
   onRemoveItem,
@@ -248,6 +250,17 @@ export default function CardapioCartDrawer({
   const [errorMessage, setErrorMessage] = useState("");
   const [invalidField, setInvalidField] = useState("");
   const [activeSection, setActiveSection] = useState("cart-items");
+  const [hasReachedReceive, setHasReachedReceive] = useState(() => Boolean(initialFulfillment));
+  useEffect(() => {
+    if (
+      activeSection === "cart-receive-methods" ||
+      activeSection === "cart-discounts" ||
+      activeSection === "cart-payment-methods" ||
+      selectedFulfillment !== null
+    ) {
+      setHasReachedReceive(true);
+    }
+  }, [activeSection, selectedFulfillment]);
   const cartTitleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -498,6 +511,8 @@ export default function CardapioCartDrawer({
   // Total calculation
   const couponDiscount = couponsEnabled ? appliedCoupon?.desconto || 0 : 0;
   const total = checkoutTotal(subtotal, deliveryFee, couponDiscount, cashbackDiscount);
+  const showDeliveryFeeInSummary = deliveryMethod === "delivery" && hasReachedReceive;
+  const summaryTotal = checkoutTotal(subtotal, showDeliveryFeeInSummary ? deliveryFee : 0, couponDiscount, cashbackDiscount);
 
   // Troco calculation
   const trocoValorNum = parseFloat(trocoPara) || 0;
@@ -1203,7 +1218,18 @@ export default function CardapioCartDrawer({
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-6 sm:p-5 no-scrollbar">
+            <div
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-12 sm:p-5 no-scrollbar"
+              onFocusCapture={(event) => {
+                const target = event.target;
+                if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+                  window.setTimeout(() => {
+                    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+                    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+                  }, 120);
+                }
+              }}
+            >
               {/* Status Alert */}
               {!orderingEnabled && (
                 <div
@@ -1423,7 +1449,11 @@ export default function CardapioCartDrawer({
                 <button
                   type="button"
                   id="btn-cart-add-more"
-                  onClick={onClose}
+                  onClick={() => {
+                    const lastCategory = cart[cart.length - 1]?.product?.category;
+                    if (onAddMoreItems) onAddMoreItems(lastCategory);
+                    else onClose();
+                  }}
                   className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--km-line-strong)] bg-[var(--km-panel)] px-4 py-2.5 text-xs font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:bg-[var(--km-accent-soft)] hover:text-[var(--km-accent-text)] cursor-pointer"
                 >
                   <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2173,17 +2203,22 @@ export default function CardapioCartDrawer({
             <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-3 sm:px-5 sm:pt-5 md:pb-5">
               <details className="space-y-1 text-xs" open>
                 <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--km-ink)]">
-                  Resumo · <span>Total estimado</span> <strong className="float-right tabular-nums">{formatPrice(total)}</strong>
+                  Resumo · <span>Total estimado</span> <strong className="float-right tabular-nums">{formatPrice(summaryTotal)}</strong>
                 </summary>
                 <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
-                {deliveryMethod === "delivery" && (
-                  <div className="flex justify-between text-[var(--km-muted)]">
+                {showDeliveryFeeInSummary ? (
+                  <div className="flex justify-between text-[var(--km-muted)] transition-opacity duration-200">
                     <span>Taxa de entrega</span>
                     <span className={`tabular-nums ${deliveryFee === 0 ? "text-[var(--km-accent-text)] font-bold" : ""}`}>
                       {deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}
                     </span>
                   </div>
-                )}
+                ) : deliveryEnabled && !hasReachedReceive ? (
+                  <div className="flex justify-between text-[var(--km-muted)]">
+                    <span>Entrega</span>
+                    <span className="font-medium">A calcular</span>
+                  </div>
+                ) : null}
                 {couponDiscount > 0 && (
                   <div className="flex justify-between text-[var(--km-accent-text)] font-bold">
                     <span>Cupom ({appliedCoupon?.codigo})</span>

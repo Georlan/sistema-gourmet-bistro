@@ -247,6 +247,10 @@ export default function CardapioProductModal({
   } : (product as Product);
 
   const groupRefs = useRef(new Map<string, HTMLElement>());
+  const notesSectionRef = useRef<HTMLLabelElement | null>(null);
+  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const userManualScrollRef = useRef(false);
+  const [ctaPulse, setCtaPulse] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const stepPillRefs = useRef(new Map<string, HTMLButtonElement>());
   const variantRef = useRef<HTMLDivElement>(null);
@@ -635,13 +639,54 @@ export default function CardapioProductModal({
         return current;
       }
       const optionsById = new Map(modifier.options.map((candidate) => [candidate.id, candidate] as const));
-      return {
+      const nextMap = {
         ...current,
         [modifier.id]: nextIds.flatMap((id) => {
           const selected = optionsById.get(id);
           return selected ? [selected] : [];
         }),
       };
+
+      // Auto-avança suavemente quando o grupo acabou de completar (obrigatório atingiu mínimo ou opcional atingiu máximo)
+      if (delta > 0) {
+        const countKind = rules.selectionMode === "porcoes" ? "units" : "distinct";
+        const prevCount = countKind === "units" ? latestIds.length : new Set(latestIds).size;
+        const nextCount = countKind === "units" ? nextIds.length : new Set(nextIds).size;
+        const targetThreshold = modifier.required
+          ? Math.max(1, Number(modifier.minSelection || 1))
+          : (modifier.maxSelection && modifier.maxSelection > 0 ? Number(modifier.maxSelection) : 0);
+        const justCompleted = targetThreshold > 0 && prevCount < targetThreshold && nextCount >= targetThreshold;
+
+        if (justCompleted) {
+          userManualScrollRef.current = false;
+          if (autoAdvanceTimerRef.current) window.clearTimeout(autoAdvanceTimerRef.current);
+          autoAdvanceTimerRef.current = window.setTimeout(() => {
+            if (userManualScrollRef.current) return;
+            const currentIdx = allModifiers.findIndex((m) => m.id === modifier.id);
+            const isIncomplete = (m: QuantityModifier) => {
+              const sel = (nextMap[m.id] || []).map((s) => s.id);
+              const r = rulesForModifier(m);
+              if (m.required) return !selectionWithinRules(r, sel);
+              const mMax = Number(m.maxSelection || 0);
+              if (mMax <= 0) return false;
+              const cnt = r.selectionMode === "porcoes" ? sel.length : new Set(sel).size;
+              return cnt < mMax;
+            };
+            const nextGroup = allModifiers.slice(currentIdx + 1).find(isIncomplete)
+              || allModifiers.find((m, i) => i !== currentIdx && m.required && isIncomplete(m));
+            const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+            if (nextGroup) {
+              scrollToModifierGroup(nextGroup.id, "navigate");
+            } else {
+              notesSectionRef.current?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+              setCtaPulse(true);
+              window.setTimeout(() => setCtaPulse(false), 700);
+            }
+          }, 260);
+        }
+      }
+
+      return nextMap;
     });
   };
 
@@ -840,30 +885,40 @@ export default function CardapioProductModal({
               const isComplete = modifier.required ? satisfied : selections.length > 0;
               const isPendingRequired = modifier.required && !satisfied;
               const isActiveStep = effectiveActiveModifierId === modifier.id;
+              const tabCounter = modifier.maxSelection && modifier.maxSelection > 0
+                ? formatModifierCounter({
+                    selectedTypes: new Set(selectedIds).size,
+                    totalUnits: selectedIds.length,
+                    max: Number(modifier.maxSelection),
+                    selectionMode: modifier.selectionMode,
+                  }).label
+                : selectedTotal > 0 ? String(selectedTotal) : "";
 
-              const statusStyle: React.CSSProperties | undefined = isComplete
+              const statusStyle: React.CSSProperties | undefined = isActiveStep
                 ? {
-                    backgroundColor: "var(--km-accent-soft)",
-                    borderColor: isActiveStep ? "var(--km-accent)" : "var(--km-accent-border)",
-                    color: "var(--km-accent-text)",
+                    backgroundColor: "var(--km-accent)",
+                    borderColor: "var(--km-accent)",
+                    color: "var(--km-on-accent)",
                   }
-                : isPendingRequired
+                : isComplete
                   ? {
-                      backgroundColor: "var(--km-alert-soft)",
-                      borderColor: isActiveStep ? "var(--km-accent)" : "var(--km-alert-border)",
-                      color: "var(--km-alert-text)",
+                      backgroundColor: "var(--km-accent-soft)",
+                      borderColor: "var(--km-accent-border)",
+                      color: "var(--km-accent-text)",
                     }
-                  : isActiveStep
+                  : isPendingRequired
                     ? {
-                        borderColor: "var(--km-accent)",
+                        backgroundColor: "var(--km-alert-soft)",
+                        borderColor: "var(--km-alert-border)",
+                        color: "var(--km-alert-text)",
                       }
                     : undefined;
 
               const stepAriaLabel = isComplete
-                ? `${modifier.title}: concluído`
+                ? `${modifier.title}: concluído (${tabCounter})`
                 : isPendingRequired
-                  ? `${modifier.title}: ${missingCount > 0 ? `falta ${missingCount}` : "obrigatório"}`
-                  : `${modifier.title}: opcional`;
+                  ? `${modifier.title}: ${missingCount > 0 ? `falta ${missingCount}` : "obrigatório"} (${tabCounter})`
+                  : `${modifier.title}: opcional (${tabCounter})`;
 
               return (
                 <button
@@ -879,21 +934,22 @@ export default function CardapioProductModal({
                   data-step-active={isActiveStep ? "true" : "false"}
                   data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : "optional"}
                   style={statusStyle}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
-                    isActiveStep ? "ring-2 ring-[var(--km-accent)] ring-offset-1 ring-offset-[var(--km-dialog)]" : ""
-                  } ${
-                    !isComplete && !isPendingRequired
-                      ? isActiveStep
-                        ? "border-[var(--km-accent)] bg-[var(--km-raised)] text-[var(--km-ink)]"
-                        : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
-                      : "hover:opacity-90"
+                  className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
+                    !isActiveStep && !isComplete && !isPendingRequired
+                      ? "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
+                      : "hover:opacity-95"
                   }`}
                 >
-                  {isComplete && (
-                    <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={3} aria-hidden="true" />
-                  )}
                   <span className="whitespace-nowrap">{modifier.title}</span>
-                  {isPendingRequired && (
+                  {tabCounter && (
+                    <span className={`text-[10px] font-extrabold tabular-nums ${isActiveStep ? "opacity-90" : "opacity-80"}`}>
+                      {tabCounter}
+                    </span>
+                  )}
+                  {isComplete && (
+                    <Check className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden="true" />
+                  )}
+                  {isPendingRequired && !isActiveStep && (
                     <span
                       className="rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums"
                       style={{
@@ -912,6 +968,8 @@ export default function CardapioProductModal({
 
         <div
           ref={scrollContainerRef}
+          onWheel={() => { userManualScrollRef.current = true; }}
+          onTouchStart={() => { userManualScrollRef.current = true; }}
           className="relative z-0 min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-3 px-4 pt-4 pb-10 sm:px-6 sm:pt-5 sm:pb-10 no-scrollbar"
           data-testid="product-modal-scroll"
         >
@@ -1204,10 +1262,10 @@ export default function CardapioProductModal({
                         collapsible && !expanded
                           ? "rounded-2xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3.5 transition hover:border-[var(--km-accent-border)] cursor-pointer"
                           : isErrorFocused
-                            ? "bg-transparent pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
+                            ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
                             : isNavFocused
-                              ? "bg-transparent pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
-                              : "py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
+                              ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
+                              : "sticky top-0 z-10 bg-[var(--km-dialog)] py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
                       }`}
                       style={
                         !(collapsible && !expanded) && isErrorFocused
@@ -1464,9 +1522,28 @@ export default function CardapioProductModal({
             </div>
           )}
 
-          <label className="mt-6 block border-t border-[var(--km-line-subtle)] pt-5">
+          <label ref={notesSectionRef} className="mt-6 block border-t border-[var(--km-line-subtle)] pt-5">
             <span className="text-sm font-black text-[var(--km-ink)]">Alguma observação?</span>
             <span className="mt-0.5 block text-xs text-[var(--km-muted)]">Opcional · até 200 caracteres</span>
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Sugestões rápidas de observação">
+              {["Sem cebola", "Molho à parte", "Sem salada", "Bem passado"].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => {
+                    setNotes((prev) => {
+                      const trimmed = prev.trim();
+                      if (trimmed.toLowerCase().includes(chip.toLowerCase())) return prev;
+                      const next = trimmed ? `${trimmed}, ${chip.toLowerCase()}` : chip;
+                      return next.slice(0, 200);
+                    });
+                  }}
+                  className="min-h-9 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-semibold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.97] cursor-pointer"
+                >
+                  + {chip}
+                </button>
+              ))}
+            </div>
             <textarea
               id="notes-textarea"
               placeholder="Ex.: sem cebola, massa bem assada..."
@@ -1493,7 +1570,7 @@ export default function CardapioProductModal({
           )}
         </div>
 
-        <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer">
+        <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer" data-cta-highlight={ctaPulse ? "true" : "false"}>
           {compositionStep ? (
             <div>
               {compositionStep.unitMultiplier && compositionStep.unitMultiplier > 1 && extrasPerUnit > 0 && (

@@ -429,8 +429,14 @@ test('sacola mantém o total recolhido e exclui o próprio item da recomendaçã
     return menu;
   });
   const cart = await addItemAndOpenCart(page);
+  await expect(cart.locator('summary')).toContainText('32,00');
+  await expect(cart).toContainText('A calcular');
   await cart.locator('summary').click();
-  await expect(cart.locator('summary')).toContainText('38,00');
+  await expect(cart.locator('summary')).toContainText('32,00');
   await expect(cart.getByText('Batatas', { exact: true })).toBeVisible();
   await expect(cart.getByText('Smash Duplo QA', { exact: true })).toHaveCount(0);
+  await cart.getByRole('button', { name: /Remover Smash Duplo QA/i }).click();
+  await expect(page.locator('#cart-remove-undo-toast')).toBeVisible();
+  await page.locator('#btn-undo-remove-item').click();
+  await expect(cart.locator('[id^="cart-item-"]')).toHaveCount(1);
 });
