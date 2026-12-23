@@ -251,6 +251,7 @@
 }
 
 @media (min-width: 768px) {
+  .km-fees-link.km-mobile-only-btn,
   .km-store-socials.km-mobile-only-flex {
     display: none;
   }
@@ -1405,7 +1406,9 @@
 #modal-product-name { font-family: var(--km-title-font, var(--koma-font-display, sans-serif)); }
 :is(#cart-drawer-container, #checkout-card, #product-details-modal) :where(button, summary) { min-width: 44px; min-height: 44px; }
 #btn-add-to-cart-action, #btn-confirm-order { min-height: 52px; }
-.km-store-actions-row:not(:has(button, a)) { display: none; }
+@media (min-width: 768px) {
+  .km-store-actions-row:not(:has(button:not(.km-mobile-only-btn))) { display: none; }
+}
 /* On narrow cards, keep the action in the same place when it becomes a stepper. */
 .km-product-card--highlight { container-type: inline-size; }
 .km-product-card--highlight .km-qty-control { padding: 0; }
