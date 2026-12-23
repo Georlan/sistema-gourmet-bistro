@@ -1573,6 +1573,19 @@ export default function CardapioProductModal({
         <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer" data-cta-highlight={ctaPulse ? "true" : "false"}>
           {compositionStep ? (
             <div>
+              {hasUnsatisfied && (
+                <p
+                  id="km-missing-choice"
+                  className="mb-2 flex items-center gap-1.5 text-xs font-bold"
+                  style={{ color: "var(--km-alert-text)" }}
+                  role="status"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {needsVariantSelection
+                    ? (isSizeVariant ? "Escolha o tamanho para continuar" : "Escolha o sabor para continuar")
+                    : `Escolha ${unsatisfiedModifiers[0]?.title} para continuar`}
+                </p>
+              )}
               {compositionStep.unitMultiplier && compositionStep.unitMultiplier > 1 && extrasPerUnit > 0 && (
                 <p className="mb-2 text-xs font-medium text-[var(--km-ink-2)] tabular-nums">
                   Adicionais desta montagem: + {formatPrice(extrasPerUnit)} × {compositionStep.unitMultiplier} ={' '}
@@ -1588,8 +1601,14 @@ export default function CardapioProductModal({
                 <button
                   type="button"
                   onClick={handleAdd}
-                  className="min-h-12 min-w-0 flex-1 rounded-full bg-[var(--km-accent)] px-6 text-sm font-black text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)] transition-all cursor-pointer"
-                  style={{ boxShadow: "var(--km-shadow-cta)" }}
+                  aria-disabled={hasUnsatisfied || !orderingEnabled ? "true" : undefined}
+                  aria-describedby={hasUnsatisfied ? "km-missing-choice" : undefined}
+                  className={`min-h-12 min-w-0 flex-1 rounded-full px-6 text-sm font-black transition-all cursor-pointer ${
+                    hasUnsatisfied || !orderingEnabled
+                      ? "bg-[var(--km-raised)] text-[var(--km-muted)] border border-[var(--km-line)]"
+                      : "bg-[var(--km-accent)] text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)]"
+                  }`}
+                  style={hasUnsatisfied || !orderingEnabled ? undefined : { boxShadow: "var(--km-shadow-cta)" }}
                   aria-label={compositionStep.actionLabel}
                 >
                   {compositionStep.actionLabel}
