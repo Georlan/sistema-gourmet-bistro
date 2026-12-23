@@ -2,7 +2,6 @@ import { storeTokens } from "../theme/storeTheme";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowUpRight,
   Bike,
   ChevronRight,
   Clock3,
@@ -51,7 +50,6 @@ import {
 } from "../theme/komaMenuTheme";
 import { readDevBrandColorOverride } from "../devSimulation";
 import { toSafeCategoryDomId } from "../categoryDomId";
-import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";
 import { useKomaThemeTransition } from "../../components/shared/useKomaThemeTransition";
 import "../../components/shared/komaThemeTransition.css";
 import {
@@ -66,7 +64,6 @@ import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
 import "./komaMenu.css";
 
 const CategorySheet = React.lazy(() => import("./CategorySheet"));
-const MenuKomaPlatformModal = React.lazy(() => import("./MenuKomaPlatformModal"));
 
 const MenuSearchOverlay = React.lazy(() => import("./MenuSearchOverlay"));
 
@@ -167,7 +164,6 @@ export default function MenuV2Experience({
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const [isCategorySheetOpen, setIsCategorySheetOpen] = useState(false);
-  const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
   const closeCategories = useCallback(() => setIsCategorySheetOpen(false), []);
@@ -1032,33 +1028,26 @@ export default function MenuV2Experience({
           )}
         </div>
 
-        {/* Footer + Official KÔMA Attribution Card (opens Interactive Modal) */}
+        {/* Discreet footer attribution (no intrusive platform card/modal on restaurant stores) */}
         <footer className="km-footer">
           <span className="km-footer-note">
             {activeBrand.name} · Preços e disponibilidade atualizados pelo restaurante.
           </span>
 
-          <button
-            type="button"
+          <a
             id="koma-powered-by-footer"
-            className="km-koma-cta-card"
-            onClick={() => setIsPlatformModalOpen(true)}
+            href={attributionUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="km-footer-attribution"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent("koma:attribution-click", {
+                detail: { surface: "menu_footer", restaurantId: activeBrand.id, slug: activeBrand.slug },
+              }));
+            }}
           >
-            <span className="km-koma-cta-card__left">
-              <span className="km-koma-cta-card__brand-row">
-                <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
-                <span className="km-koma-cta-card__badge">Sem comissão</span>
-              </span>
-              <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
-              <span className="km-koma-cta-card__sub">
-                Cardápio digital, Caixa, Garçom e Impressão integrados em um só lugar.
-              </span>
-            </span>
-            <span className="km-koma-cta-card__pill">
-              <span>Conhecer</span>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </span>
-          </button>
+            Cardápio feito com <strong>KÔMA</strong>
+          </a>
         </footer>
       </main>
 
@@ -1130,18 +1119,6 @@ export default function MenuV2Experience({
             onSelectProduct={onSelectProduct as any}
             onFastAdd={onFastAdd as any}
             onFastRemove={onFastRemove as any}
-          />
-        </React.Suspense>
-      )}
-
-      {/* Interactive KÔMA Platform Modal */}
-      {isPlatformModalOpen && (
-        <React.Suspense fallback={<span role="status" className="sr-only">Carregando…</span>}>
-          <MenuKomaPlatformModal
-            open={isPlatformModalOpen}
-            onClose={() => setIsPlatformModalOpen(false)}
-            attributionUrl={attributionUrl}
-            themeMode={themeMode}
           />
         </React.Suspense>
       )}

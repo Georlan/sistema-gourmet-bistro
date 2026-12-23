@@ -1171,6 +1171,31 @@
   color: var(--km-subtle);
 }
 
+.km-footer-attribution {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 0.75rem;
+  color: var(--km-muted);
+  text-decoration: none;
+  border-radius: 999px;
+  transition: color 0.15s ease;
+}
+
+.km-footer-attribution strong {
+  color: var(--km-ink);
+  font-weight: 700;
+}
+
+.km-footer-attribution:hover {
+  color: var(--km-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .km-koma-cta-card {
   width: 100%;
   display: flex;
