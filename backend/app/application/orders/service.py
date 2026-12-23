@@ -972,8 +972,10 @@ class OrderApplicationService:
                     idempotency_fingerprint_version=cmd.idempotency_fingerprint_version,
                 )
                 if cmd.channel == OrderChannel.WEB_CARDAPIO and cmd.fulfillment == FulfillmentType.DELIVERY:
-                    from ...services.delivery_receipts import issue_delivery_receipt
-                    issue_delivery_receipt(comanda)
+                    from ...services.plan_entitlements import ENTITLEMENT_COURIER_APP, has_plan_entitlement
+                    if has_plan_entitlement(db, int(comanda.restaurante_id), ENTITLEMENT_COURIER_APP):
+                        from ...services.delivery_receipts import issue_delivery_receipt
+                        issue_delivery_receipt(comanda)
                 db.add(comanda)
                 db.flush()
             else:

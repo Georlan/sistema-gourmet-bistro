@@ -287,7 +287,7 @@ def list_customer_orders(
                 CustomerOrderHistoryOrder(
                     id=str(comanda.id),
                     numero_pedido=comanda.numero_pedido,
-                    delivery_receipt_code=customer_delivery_receipt(comanda),
+                    delivery_receipt_code=customer_delivery_receipt(comanda, db=db),
                     criado_em=comanda.criado_em.isoformat() if comanda.criado_em else None,
                     fechado_em=comanda.fechado_em.isoformat() if comanda.fechado_em else None,
                     tipo=comanda.tipo or "Retirada",
