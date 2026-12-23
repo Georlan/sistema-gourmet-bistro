@@ -1982,7 +1982,11 @@ export default function CardapioCartDrawer({
 
                     <DeliveryAddressFields
                       publicCheckout
-                      requireCity={neighborhoodFees.length > 0 && neighborhoodFees.every(item => item.cidade && item.uf)}
+                      requireCity={
+                        neighborhoodFees.length > 0 &&
+                        neighborhoodFees.every((item) => item.cidade && item.uf) &&
+                        new Set(neighborhoodFees.map((item) => `${(item.cidade || "").trim().toLowerCase()}|${(item.uf || "").trim().toUpperCase()}`)).size > 1
+                      }
                       value={deliveryAddressDraft}
                       onChange={(nextAddress) => {
                         setDeliveryAddressDraft(nextAddress);

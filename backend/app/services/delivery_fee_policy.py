@@ -242,7 +242,7 @@ def resolve_neighborhood_area(
     if not candidates:
         return None
     matches = [
-        row for row in candidates if not row.get("cidade") or (
+        row for row in candidates if not row.get("cidade") or (area_id and not city.strip() and not state.strip()) or (
             _normalized(row["cidade"]) == _normalized(city) and row["uf"] == state.strip().upper()
         )
     ]
