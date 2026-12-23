@@ -84,7 +84,7 @@ test('vendas and caixa expose existing operational views as children', () => {
   const caixa = parents().find((item) => item.id === 'financeiro');
 
   assert.deepEqual(vendas?.children?.map((child) => child.label), [
-    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Histórico',
+    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Rastreio e acerto', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
     'Turno atual', 'Movimentações', 'Fechamento', 'Pix Online',
@@ -107,9 +107,9 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
     'Produtos', 'Complementos', 'Promoções e vitrine', 'Preparo e impressão',
   ]);
   assert.deepEqual(estoque?.children?.map((child) => child.label), [
-    'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores',
+    'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores', 'CMV e NFe',
   ]);
-  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios']);
+  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios', 'WhatsApp automático']);
 
   assert.deepEqual(getCashierNavigationTarget('cardapio_preparo'), { tab: 'cardapio', subTab: 'categorias' });
   assert.deepEqual(getCashierNavigationTarget('estoque_fornecedores'), { tab: 'estoque', subTab: 'fornecedores' });
@@ -121,7 +121,7 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
 
 
 test('CRM navigation has six visible destinations and preserves legacy benefit aliases', () => {
-  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados', 'clientes_bloqueios'];
+  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados', 'clientes_bloqueios', 'clientes_whatsapp_auto'];
   const filtered = (loyalty: boolean, coupons: boolean) => getCashierSidebarGroupsForPlan('premium', {
     ...premiumEntitlements, loyalty, coupons,
   }).flatMap(g => g.items).find(i => i.id === 'clientes')?.children ?? [];
@@ -227,7 +227,7 @@ test('configurações expõe os mesmos destinos canônicos para navegação vert
   const settings = parents().find((item) => item.id === 'impressao_salao');
 
   assert.deepEqual(settings?.children?.map((child) => child.label), [
-    'Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial',
+    'Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial', 'Continuidade e backup', 'Segurança e acessos',
   ]);
   assert.deepEqual(getCashierNavigationTarget('config_aparencia'), { tab: 'impressao_salao', subTab: 'aparencia' });
   assert.deepEqual(getCashierNavigationTarget('config_impressao'), { tab: 'impressao_salao', subTab: 'impressao' });
@@ -458,6 +458,8 @@ test('online menu mirrors canonical destinations across responsive section navig
       'online_entrega',
       'online_pagamentos',
       'online_divulgacao',
+      'online_divulgacao_pixels',
+      'online_agendamento',
     ],
   );
   assert.deepEqual(
@@ -466,7 +468,7 @@ test('online menu mirrors canonical destinations across responsive section navig
   );
   assert.deepEqual(
     getCashierHorizontalItems('cardapio_digital', 'premium', premiumEntitlements).map((child) => child.id),
-    ['online_perfil', 'online_pedidos', 'online_entrega', 'online_pagamentos', 'online_divulgacao'],
+    ['online_perfil', 'online_pedidos', 'online_entrega', 'online_pagamentos', 'online_divulgacao', 'online_divulgacao_pixels', 'online_agendamento'],
   );
 
   const caixa = readFileSync(
@@ -584,7 +586,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
     .flatMap((group) => group.items)
     .find((item) => item.id === 'impressao_salao');
   assert.deepEqual(pocketSettings?.children?.map((child) => child.id), [
-    'config_mesas', 'config_atendimento', 'config_fiscal', 'config_integracoes', 'config_aparencia', 'config_implantacao',
+    'config_mesas', 'config_atendimento', 'config_fiscal', 'config_integracoes', 'config_aparencia', 'config_implantacao', 'config_continuidade_backup', 'config_seguranca_acessos',
   ]);
   assert.equal(pocketSettings?.children?.some((child) => child.id === 'config_impressao'), false);
   assert.equal(pocketSettings?.children?.some((child) => child.id === 'config_atendimento'), true);
@@ -605,7 +607,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   assert.deepEqual(pocketKitchen?.target, { tab: 'operacao', subTab: 'preparo' });
 
   const proCustomers = getCashierSidebarGroupsForPlan('pro', proEntitlements).flatMap(group => group.items).find(item => item.id === 'clientes');
-  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados', 'clientes_bloqueios']);
+  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados', 'clientes_bloqueios', 'clientes_whatsapp_auto']);
   assert.deepEqual(getCashierSidebarGroupsForPlan('premium', premiumEntitlements), CASHIER_SIDEBAR_GROUPS);
 });
 

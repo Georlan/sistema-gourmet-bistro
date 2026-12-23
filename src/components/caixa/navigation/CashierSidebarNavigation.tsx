@@ -105,7 +105,7 @@ export function CashierSidebarNavigation({
                                 </span>
                               )}
                               {childPending && (
-                                <span className="shrink-0 rounded border border-koma-border bg-koma-raised px-1 py-0.5 text-[9px] font-medium text-koma-muted">
+                                <span className="shrink-0 whitespace-nowrap rounded border border-koma-border bg-koma-raised px-1 py-0.5 text-[9px] font-medium text-koma-muted">
                                   Pendente
                                 </span>
                               )}

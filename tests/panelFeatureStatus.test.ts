@@ -7,6 +7,7 @@ import {
   getPanelFeatureMeta,
   getPendingFeatureMeta,
   getPendingFeaturesByTier,
+  getPendingSubtabFeatureId,
   isFeatureLockedForCapabilities,
   isFeaturePending,
 } from '../src/config/panelFeatureStatus';
@@ -49,13 +50,34 @@ test('registry contains every required P1, P2 and grouped P3 entry with honest s
   assert.deepEqual(trainingBlocks, ['primeiro_produto', 'primeiro_pedido', 'fechar_caixa']);
 
   // P2
+  const requiredWave2Subtabs = [
+    ['continuidade_backup', 'impressao_salao', 'continuidade_backup', 'config_continuidade_backup'],
+    ['seguranca_acessos', 'impressao_salao', 'seguranca_acessos', 'config_seguranca_acessos'],
+    ['whatsapp_automatico', 'clientes', 'whatsapp_auto', 'clientes_whatsapp_auto'],
+    ['divulgacao_pixels', 'cardapio_digital', 'divulgacao_pixels', 'online_divulgacao_pixels'],
+    ['agendamento_pedidos', 'cardapio_digital', 'agendamento', 'online_agendamento'],
+    ['rastreio_acerto', 'operacao', 'rastreio_acerto', 'vendas_rastreio_acerto'],
+    ['cmv_nfe', 'estoque', 'cmv_nfe', 'estoque_cmv_nfe'],
+  ] as const;
+  for (const [id, tab, subTab, navId] of requiredWave2Subtabs) {
+    assert.equal(isFeaturePending(id), true, `${id} must be pending`);
+    assert.equal(getPendingFeatureMeta(id)?.tier, 'P2');
+    assert.equal(getPendingSubtabFeatureId(tab, subTab), id);
+    assert.deepEqual(getCashierNavigationTarget(navId), { tab, subTab });
+  }
+
   const requiredP2 = [
+    'continuidade_backup',
+    'seguranca_acessos',
+    'whatsapp_automatico',
+    'divulgacao_pixels',
+    'agendamento_pedidos',
+    'rastreio_acerto',
+    'cmv_nfe',
     'rel_receita_campanha',
     'rel_recuperacao_inativo',
     'rel_aniversario',
     'rel_avaliacoes',
-    'est_importacao_nfe',
-    'est_cmv_produto',
     'rep_comparativo_semanal',
     'rep_funil_visita_pedido',
     'rep_tempo_entrega',
@@ -69,10 +91,6 @@ test('registry contains every required P1, P2 and grouped P3 entry with honest s
     'fiscal_nfce_homologacao',
     'fiscal_xml_contador',
     'equipe_permissao_fina',
-    'equipe_senha_gerente',
-    'equipe_historico_alteracoes',
-    'entregas_rota_agrupada',
-    'entregas_acerto_entregador',
   ];
   for (const id of requiredP2) {
     assert.equal(isFeaturePending(id), true, `${id} must be pending`);
@@ -136,16 +154,18 @@ test('promoting a feature from pending to active happens from the single registr
 
 test('capability helper respects plan entitlements lock state', () => {
   assert.equal(
-    isFeatureLockedForCapabilities('est_importacao_nfe', { inventory: false }),
+    isFeatureLockedForCapabilities('cmv_nfe', { inventory: false }),
     true,
   );
   assert.equal(
-    isFeatureLockedForCapabilities('est_importacao_nfe', { inventory: true }),
+    isFeatureLockedForCapabilities('cmv_nfe', { inventory: true }),
     false,
   );
 });
 
-test('owner navigation exposes Início and Pix Online without duplicating active integrations', () => {
+test('owner navigation exposes Início and Pix Online without duplicating active integrations or adding new top-level tabs', () => {
+  const allParentIds = CASHIER_SIDEBAR_GROUPS.flatMap((g) => g.items.map((item) => item.id));
+  assert.equal(allParentIds.length, 11, 'wave 2 must add ZERO new top-level menu items');
   const operacaoGroup = CASHIER_SIDEBAR_GROUPS.find((g) => g.category === 'Operação');
   assert.equal(operacaoGroup?.items[0]?.id, 'inicio');
   assert.deepEqual(getCashierNavigationTarget('inicio'), { tab: 'inicio', subTab: 'resumo' });

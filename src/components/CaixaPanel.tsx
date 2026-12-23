@@ -83,6 +83,8 @@ import { CashierHeaderTools } from './caixa/navigation/CashierHeaderTools';
 import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle';
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
+import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
+import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
 import './shared/komaThemeTransition.css';
 import './shared/tableOperationalVisual.css';
 const loadCashierInventory = () => import('./caixa/inventory/CashierInventory');
@@ -1092,6 +1094,20 @@ export function CaixaPanel({
                 entitlements={planEntitlements}
               />
             )}
+            {(() => {
+              const pendingId = getPendingSubtabFeatureId(activeTab, activeSubTab);
+              const pendingFeature = pendingId ? getPendingFeatureMeta(pendingId) : undefined;
+              if (!pendingFeature) return null;
+              return (
+                <PendingFeaturePlaceholder
+                  feature={pendingFeature}
+                  locked={isFeatureLockedForCapabilities(
+                    pendingFeature.id,
+                    planEntitlements as Readonly<Record<string, boolean | undefined>> | undefined,
+                  )}
+                />
+              );
+            })()}
             {activeTab === 'operacao' && activeSubTab === 'historico_pedidos' && (
               <CashierShiftOrderHistory
                 key={`${billingIdentity}:${turno?.id ?? 'sem-turno'}`}
@@ -1300,7 +1316,7 @@ export function CaixaPanel({
             />
 
             <DeferredCashierSection
-              active={activeTab === 'impressao_salao'}
+              active={activeTab === 'impressao_salao' && !getPendingSubtabFeatureId(activeTab, activeSubTab)}
               label="Configurações"
               load={loadCashierSettings}
               sectionProps={{
@@ -1343,7 +1359,7 @@ export function CaixaPanel({
               }}
             />
 
-            <DeferredCashierSection active={activeTab === 'clientes'} label="Clientes" load={loadCashierCustomers} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, loyaltyUsers, customersStatus, hasCustomerSnapshot, refreshLoyaltyUsers, totalCustomers, hasMoreCustomers, loadingMoreCustomers, loadMoreCustomers, hasLoyalty, hasCoupons }} />
+            <DeferredCashierSection active={activeTab === 'clientes' && !getPendingSubtabFeatureId(activeTab, activeSubTab)} label="Clientes" load={loadCashierCustomers} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, loyaltyUsers, customersStatus, hasCustomerSnapshot, refreshLoyaltyUsers, totalCustomers, hasMoreCustomers, loadingMoreCustomers, loadMoreCustomers, hasLoyalty, hasCoupons }} />
 
             <DeferredCashierSection
               active={activeTab === 'cardapio'}
@@ -1380,7 +1396,7 @@ export function CaixaPanel({
               }}
             />
 
-            <DeferredCashierSection active={hasInventory && activeTab === 'estoque'} label="Estoque" load={loadCashierInventory} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, apiProdutos, isLoading }} />
+            <DeferredCashierSection active={hasInventory && activeTab === 'estoque' && !getPendingSubtabFeatureId(activeTab, activeSubTab)} label="Estoque" load={loadCashierInventory} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, apiProdutos, isLoading }} />
 
             <div className={activeTab === 'financeiro' && (activeSubTab === 'turno_atual' || activeSubTab === 'fluxo') ? 'orders-workspace space-y-4' : 'contents'}>
               {activeTab === 'financeiro' && (activeSubTab === 'turno_atual' || activeSubTab === 'fluxo') && (
@@ -1572,7 +1588,7 @@ export function CaixaPanel({
             )}
 
             <DeferredCashierSection
-              active={activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital'}
+              active={(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && !getPendingSubtabFeatureId(activeTab, activeSubTab)}
               label="Cardápio online"
               retainInactiveProps
               load={loadCashierOnlineMenu}
