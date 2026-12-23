@@ -415,7 +415,7 @@ test('a consulta atrasada do CEP respeita os campos editados durante a busca', a
   await cart.locator('#delivery-address-numero').fill('20');
   await cart.locator('#delivery-address-bairro').fill('Centro');
   release();
-  await expect(cart.getByText(/Endereço sugerido pelo CEP/)).toBeVisible();
+  await expect(cart.getByText(/Mantivemos os dados digitados/)).toBeVisible();
   await expect(cart.locator('#delivery-address-logradouro')).toHaveValue('Rua da Feira');
   await expect(cart.locator('#delivery-address-numero')).toHaveValue('20');
   await expect(cart.locator('#delivery-address-bairro')).toHaveValue('Centro');

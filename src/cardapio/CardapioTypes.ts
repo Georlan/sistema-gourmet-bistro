@@ -87,6 +87,9 @@ export interface CatalogPromotion {
 }
 
 export interface BairroTaxa {
+  areaId?: string;
+  cidade?: string;
+  uf?: string;
   bairro: string;
   taxa: number;
 }

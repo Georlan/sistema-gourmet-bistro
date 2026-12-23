@@ -19,6 +19,7 @@ export default function PostalCodeLookupStatus({
   compact = false,
   provider = defaultPostalCodeLookupProvider,
 }: Props) {
+  const [suggestion, setSuggestion] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'found' | 'unavailable'>('idle');
   const requestSequence = useRef(0);
   const onChangeRef = useRef(onChange);
@@ -29,12 +30,13 @@ export default function PostalCodeLookupStatus({
   const postalCode = normalizePostalCode(value.cep);
   useEffect(() => {
     const sequence = ++requestSequence.current;
+    const initial = valueRef.current;
+    setSuggestion('');
     if (postalCode.length !== 8) {
       setStatus('idle');
       return undefined;
     }
 
-    const initial = valueRef.current;
     const controller = new AbortController();
     setStatus('loading');
     const timer = window.setTimeout(async () => {
@@ -47,12 +49,18 @@ export default function PostalCodeLookupStatus({
         }
         const current = valueRef.current;
         if (normalizePostalCode(current.cep) !== postalCode) return;
+        // A consulta nunca desfaz uma edição, inclusive durante o debounce.
+        if (current !== initial || current.logradouro || current.bairro || current.cidade || current.uf) {
+          setSuggestion([address.street, address.neighborhood, address.city, address.state].filter(Boolean).join(', '));
+          setStatus('found');
+          return;
+        }
         onChangeRef.current({
           ...current,
-          logradouro: current.logradouro === initial.logradouro ? address.street || current.logradouro : current.logradouro,
-          bairro: current.bairro === initial.bairro ? address.neighborhood || current.bairro : current.bairro,
-          cidade: current.cidade === initial.cidade ? address.city || current.cidade : current.cidade,
-          uf: current.uf === initial.uf ? address.state || current.uf : current.uf,
+          logradouro: address.street || current.logradouro,
+          bairro: address.neighborhood || current.bairro,
+          cidade: address.city || current.cidade,
+          uf: address.state || current.uf,
           cep: address.postalCode,
           latitude: null,
           longitude: null,
@@ -74,7 +82,9 @@ export default function PostalCodeLookupStatus({
   const text = status === 'loading'
     ? 'Consultando CEP…'
     : status === 'found'
-      ? 'Endereço sugerido pelo CEP. Confira e ajuste os campos.'
+      ? suggestion
+        ? `O CEP indica ${suggestion}. Mantivemos os dados digitados. Confira antes de continuar.`
+        : 'Endereço sugerido pelo CEP. Confira e ajuste os campos.'
       : status === 'unavailable'
         ? 'Não foi possível consultar este CEP. Continue preenchendo manualmente.'
         : 'O CEP ajuda a preencher o endereço, mas todos os campos podem ser editados.';
@@ -83,7 +93,7 @@ export default function PostalCodeLookupStatus({
     <p
       aria-live="polite"
       data-postal-code-status={status}
-      className={`${compact ? 'mt-1 text-xs' : 'mt-1.5 text-[10px]'} text-koma-subtle`}
+      className={`${compact ? 'mt-1 text-xs' : 'mt-1.5 text-xs'} text-koma-subtle`}
     >
       {text}
     </p>

@@ -73,6 +73,7 @@ import {
   parseDeliveryAddressLegacy,
   updateDeliveryAddressGeographicField,
 } from "../../domain/deliveryAddress";
+import { areaLabel, resolveDeliveryArea, searchKey, withDeliveryArea } from "../deliveryAreas";
 import DeliveryAddressFields from "../../components/shared/DeliveryAddressFields";
 import { getDeliveryMinimumRemaining, getDeliveryQuote } from "../deliveryPresentation";
 import CardapioPaymentOptions from "./CardapioPaymentOptions";
@@ -233,7 +234,7 @@ export default function CardapioCartDrawer({
   const [legacyAddressHint, setLegacyAddressHint] = useState<string | null>(() => (
     user?.address && !parseDeliveryAddressLegacy(user.address) ? user.address : null
   ));
-  const [selectedBairro, setSelectedBairro] = useState(() => deliveryAddressDraft.bairro);
+  const selectedBairro = deliveryAddressDraft.bairro;
   const [isBairroPickerOpen, setIsBairroPickerOpen] = useState(false);
   const [bairroSearch, setBairroSearch] = useState("");
   const trocoInputRef = useRef<HTMLInputElement | null>(null);
@@ -381,11 +382,9 @@ export default function CardapioCartDrawer({
       const parsedAddress = parseDeliveryAddressLegacy(storedAddress);
       if (parsedAddress) {
         setDeliveryAddressDraft(parsedAddress);
-        setSelectedBairro(parsedAddress.bairro);
         setLegacyAddressHint(null);
       } else if (storedAddress.trim()) {
         setDeliveryAddressDraft(emptyAddress());
-        setSelectedBairro("");
         setLegacyAddressHint(storedAddress.trim());
       }
     };
@@ -461,27 +460,18 @@ export default function CardapioCartDrawer({
     }
   }, [appliedCoupon, couponValidationFingerprint]);
 
-  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro);
+  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro, deliveryAddressDraft);
   const deliveryFee = deliveryMethod === "delivery" ? deliveryQuote.fee : 0;
   const minimumOrder = brandConfig?.pedidoMinimo || 0;
   const remainingMinimum = deliveryMethod ? getDeliveryMinimumRemaining(brandConfig, subtotal, deliveryMethod) : 0;
   const freeDeliveryThreshold = brandConfig?.freteGratisValor || 0;
-  const neighborhoodFees = useMemo(() => brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tabelaTaxasBairros]);
+  const neighborhoodFees = useMemo(() => brandConfig?.tipoTaxaEntrega && brandConfig.tipoTaxaEntrega !== "bairro" ? [] : brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tipoTaxaEntrega, brandConfig?.tabelaTaxasBairros]);
   const filteredNeighborhoods = useMemo(() => {
-    const query = bairroSearch.trim().toLowerCase();
+    const query = searchKey(bairroSearch);
     if (!query) return neighborhoodFees;
-    return neighborhoodFees.filter((item) => item.bairro.toLowerCase().includes(query));
+    return neighborhoodFees.filter((item) => searchKey(areaLabel(item)).includes(query));
   }, [bairroSearch, neighborhoodFees]);
-  const selectedNeighborhoodItem = useMemo(
-    () => neighborhoodFees.find((item) => item.bairro.trim().toLowerCase() === selectedBairro.trim().toLowerCase()) || null,
-    [neighborhoodFees, selectedBairro],
-  );
-
-  useEffect(() => {
-    if (brandConfig && selectedFulfillment && selectedFulfillment !== deliveryMethod) {
-      setSelectedBairro("");
-    }
-  }, [brandConfig, selectedFulfillment, deliveryMethod]);
+  const selectedNeighborhoodItem = resolveDeliveryArea(neighborhoodFees, selectedBairro, deliveryAddressDraft).selected;
 
   // Cashback deduction calculation
   const userCashbackBalance = cashbackEnabled ? Number(user?.cashback ?? user?.saldo_cashback ?? 0) : 0;
@@ -663,7 +653,7 @@ export default function CardapioCartDrawer({
     const itemsDone = cart.length > 0 && cartCatalogDrift.size === 0;
     const deliveryDone = Boolean(deliveryMethod)
       && remainingMinimum <= 0
-      && (deliveryMethod !== "delivery" || Boolean(deliveryAddressDraftToSnapshot(deliveryAddressDraft)));
+      && (deliveryMethod !== "delivery" || (!deliveryQuote.awaitingNeighborhood && Boolean(deliveryAddressDraftToSnapshot(deliveryAddressDraft))));
     const discountsDone = Boolean(appliedCoupon || (useCashback && cashbackDiscount > 0));
     const paymentDone = Boolean(paymentDetail)
       && !paymentError
@@ -699,6 +689,7 @@ export default function CardapioCartDrawer({
     customerName,
     customerPhone,
     deliveryAddressDraft,
+    deliveryQuote.awaitingNeighborhood,
     deliveryMethod,
     guestDocument,
     guestEmail,
@@ -805,6 +796,17 @@ export default function CardapioCartDrawer({
         return false;
       }
 
+      if (deliveryMethod === "delivery" && deliveryQuote.awaitingNeighborhood) {
+        const needsCity = neighborhoodFees.length > 0 && neighborhoodFees.every(item => item.cidade && item.uf) && !neighborhoodFees.some(item =>
+          searchKey(item.cidade) === searchKey(deliveryAddressDraft.cidade) && searchKey(item.uf) === searchKey(deliveryAddressDraft.uf)
+        );
+        setIsBairroPickerOpen(!needsCity);
+        reportValidationError(
+          needsCity ? "Confira a cidade e a UF da entrega." : "Escolha seu bairro na lista.",
+          needsCity ? "delivery-address-cidade" : "input-search-bairro",
+        );
+        return false;
+      }
       const addressSnapshot = deliveryMethod === "delivery"
         ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
         : null;
@@ -900,9 +902,10 @@ export default function CardapioCartDrawer({
       return;
     }
     if (!visibleSteps.every(step => validateSection(step.sectionId)) || !deliveryMethod) return;
-    const addressSnapshot = deliveryMethod === "delivery"
+    const draftSnapshot = deliveryMethod === "delivery"
       ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
       : null;
+    const addressSnapshot = draftSnapshot ? withDeliveryArea(draftSnapshot, selectedNeighborhoodItem) : null;
 
     const canonicalAddress = addressSnapshot ? formatDeliveryAddressLegacy(addressSnapshot) : "";
     onPlaceOrder({
@@ -1714,7 +1717,7 @@ export default function CardapioCartDrawer({
                           </span>
                           {selectedNeighborhoodItem && (
                             <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2.5 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
-                              {selectedNeighborhoodItem.taxa === 0 ? "Entrega grátis" : `Taxa ${formatPrice(selectedNeighborhoodItem.taxa)}`}
+                              {deliveryQuote.fee === 0 ? "Entrega grátis" : `Taxa ${formatPrice(deliveryQuote.fee)}`}
                             </span>
                           )}
                         </div>
@@ -1731,7 +1734,6 @@ export default function CardapioCartDrawer({
                               const nextVal = event.target.value;
                               const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", nextVal);
                               setDeliveryAddressDraft(nextAddress);
-                              setSelectedBairro(nextVal);
                               setBairroSearch(nextVal);
                               const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                               setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
@@ -1742,7 +1744,7 @@ export default function CardapioCartDrawer({
                             placeholder="Digite seu bairro para ver a taxa..."
                             aria-label="Bairro para entrega"
                             aria-expanded={isBairroPickerOpen}
-                            className="h-12 w-full rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] pl-10 pr-20 text-sm font-semibold text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)]"
+                            className="h-12 w-full rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] pl-10 pr-24 text-base font-semibold text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)]"
                           />
                           <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                             {selectedBairro && (
@@ -1751,7 +1753,6 @@ export default function CardapioCartDrawer({
                                 onClick={() => {
                                   const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", "");
                                   setDeliveryAddressDraft(nextAddress);
-                                  setSelectedBairro("");
                                   setBairroSearch("");
                                   const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                                   setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
@@ -1787,15 +1788,18 @@ export default function CardapioCartDrawer({
                                 </p>
                               ) : (
                                 filteredNeighborhoods.map((item) => {
-                                  const isSelected = selectedBairro.trim().toLowerCase() === item.bairro.trim().toLowerCase();
+                                  const isSelected = selectedNeighborhoodItem === item;
                                   return (
                                     <button
-                                      key={item.bairro}
+                                      key={item.areaId || areaLabel(item)}
                                       type="button"
                                       onClick={() => {
-                                        const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", item.bairro);
+                                        const nextAddress = {
+                                          ...updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", item.bairro),
+                                          ...(item.cidade && item.uf ? { cidade: item.cidade, uf: item.uf } : {}),
+                                          area_id: item.areaId,
+                                        };
                                         setDeliveryAddressDraft(nextAddress);
-                                        setSelectedBairro(item.bairro);
                                         setBairroSearch("");
                                         const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                                         setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
@@ -1803,14 +1807,14 @@ export default function CardapioCartDrawer({
                                         setIsBairroPickerOpen(false);
                                         clearValidation("cart-receive-methods");
                                       }}
-                                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition cursor-pointer ${
+                                      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition cursor-pointer ${
                                         isSelected
                                           ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] font-bold text-[var(--km-accent-text)]"
                                           : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-ink-2)] hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)]"
                                       }`}
                                     >
                                       {isSelected && <Check className="h-3 w-3 shrink-0 stroke-[2.75]" aria-hidden="true" />}
-                                      <span>{item.bairro}</span>
+                                      <span>{areaLabel(item)}</span>
                                       <span className="font-extrabold tabular-nums opacity-85">
                                         {item.taxa === 0 ? "Grátis" : formatPrice(item.taxa)}
                                       </span>
@@ -1825,10 +1829,13 @@ export default function CardapioCartDrawer({
                     )}
 
                     <DeliveryAddressFields
+                      publicCheckout
+                      requireCity={neighborhoodFees.length > 0 && neighborhoodFees.every(item => item.cidade && item.uf)}
                       value={deliveryAddressDraft}
                       onChange={(nextAddress) => {
                         setDeliveryAddressDraft(nextAddress);
-                        setSelectedBairro(nextAddress.bairro);
+                        setBairroSearch("");
+                        setIsBairroPickerOpen(false);
                         const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                         setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
                         setLegacyAddressHint(null);
@@ -1840,8 +1847,10 @@ export default function CardapioCartDrawer({
                       hideBairroField={neighborhoodFees.length > 0}
                     />
                     <p className="break-words text-xs leading-relaxed text-[var(--km-muted)]" aria-live="polite">
-                      {selectedBairro
-                        ? (brandConfig?.tabelaTaxasBairros || []).some((item) => item.bairro.toLowerCase() === selectedBairro.trim().toLowerCase())
+                      {deliveryQuote.awaitingNeighborhood
+                        ? "Confira sua cidade, UF e bairro para consultar a taxa."
+                        : selectedBairro && neighborhoodFees.length > 0
+                        ? selectedNeighborhoodItem
                           ? `${selectedBairro}: taxa de ${formatPrice(deliveryQuote.fee)} incluída.`
                           : `${selectedBairro} não está na lista de bairros — aplicada taxa padrão de ${formatPrice(deliveryQuote.fee)}, sujeita à conferência da loja.`
                         : neighborhoodFees.length > 0

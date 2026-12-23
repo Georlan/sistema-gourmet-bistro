@@ -45,6 +45,12 @@ export function buildOrderIntentFingerprint(request: Record<string, unknown>): s
     taxa_entrega, promocao_preco_esperado, frete_centavos, cupom_centavos, cashback_centavos, total_centavos,
     cliente_documento, whatsapp_status_opt_in, ...intent
   } = request;
+  // A área deriva do bairro e da cidade já presentes no endereço. Um catálogo
+  // atualizado não pode transformar uma repetição da mesma tentativa em outro pedido.
+  if (intent.address_snapshot && typeof intent.address_snapshot === 'object') {
+    const { area_id, ...address } = intent.address_snapshot as Record<string, unknown>;
+    intent.address_snapshot = address;
+  }
   return buildOrderSubmissionFingerprint(intent);
 }
 
