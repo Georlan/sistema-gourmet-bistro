@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Bike,
   ChevronRight,
+  ShoppingBag,
   Clock3,
   Gift,
   Instagram,
@@ -409,6 +410,11 @@ export default function MenuV2Experience({
       if (rafId) return;
       rafId = window.requestAnimationFrame(updateActiveCategory);
     };
+    const releaseManualScroll = () => {
+      isManualScrollRef.current = false;
+    };
+    window.addEventListener("touchstart", releaseManualScroll, { passive: true });
+    window.addEventListener("wheel", releaseManualScroll, { passive: true });
 
     updateActiveCategory();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -417,6 +423,8 @@ export default function MenuV2Experience({
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
+      window.removeEventListener("touchstart", releaseManualScroll);
+      window.removeEventListener("wheel", releaseManualScroll);
     };
   }, [groupedCategories, previewMode]);
 
@@ -1056,11 +1064,12 @@ export default function MenuV2Experience({
             onClick={onCartToggle}
             aria-label={`Ver sacola com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
           >
-            <span key={cartCount} className="km-bag-count">{cartCount} {cartCount === 1 ? "item" : "itens"}</span>
-            <span aria-hidden="true">•</span>
-            <span className="km-bag-fab__total km-tabular">{formatMenuPrice(cartTotal)}</span>
-            <span aria-hidden="true">•</span>
-            <span>Ver sacola</span>
+            <span className="km-bag-fab__icon" aria-hidden="true">
+              <ShoppingBag size={16} />
+              <span key={cartCount} className="km-bag-count">{cartCount}</span>
+            </span>
+            <span key={cartTotal} className="km-bag-fab__total km-tabular">{formatMenuPrice(cartTotal)}</span>
+            <ChevronRight size={15} className="opacity-75" aria-hidden="true" />
           </button>
         </div>
       )}

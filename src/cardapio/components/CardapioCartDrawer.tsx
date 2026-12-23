@@ -1290,129 +1290,148 @@ export default function CardapioCartDrawer({
                     return (
                       <div
                         key={item.id}
-                        className={`flex items-start gap-3 rounded-2xl border bg-[var(--km-card)] p-3.5 ${
+                        className={`rounded-2xl border bg-[var(--km-card)] p-3.5 space-y-2.5 ${
                           itemDrift ? "border-[var(--km-alert-border)]" : "border-[var(--km-line)]"
                         }`}
                         id={`cart-item-${item.id}`}
                       >
-                        <img
-                          src={getProductImageUrl(item.product.image)}
-                          alt={item.product.name}
-                          className="h-16 w-16 shrink-0 rounded-xl object-cover bg-[var(--km-raised)]"
-                          crossOrigin="anonymous"
-                          referrerPolicy="no-referrer"
-                          onError={(event) => {
-                            event.currentTarget.onerror = null;
-                            event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
-                          }}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-[var(--km-ink)] leading-snug">{item.quantity}× {item.product.name}</h4>
-                          {item.promotionParts ? (
-                            <div className="mt-2 space-y-2 text-xs text-[var(--km-muted)]">
-                              {item.promotionParts.map((part, index) => (
-                                <div key={index} className="rounded-xl border border-[var(--km-line-subtle)] p-2 bg-[var(--km-panel)]">
-                                  <strong className="text-[var(--km-ink)]">{part.product.name}</strong>
-                                  <p>{Object.values(part.selectedOptions).flat().map(option => option.name).join(', ') || 'Sem adicionais'}</p>
-                                  {part.notes && <p>Obs.: {part.notes}</p>}
-                                </div>
-                              ))}
-                            </div>
-                          ) : <OrderItemComposition item={cardapioCompositionSource(item)} className="mt-1 text-[var(--km-muted)] text-xs" />}
-                          {itemDrift && (
-                            <div
-                              id={`cart-item-drift-${item.id}`}
-                              role="status"
-                              className="mt-2 space-y-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed"
-                              style={itemDrift.canEdit
-                                ? {
-                                    borderColor: "var(--km-accent-border)",
-                                    backgroundColor: "var(--km-accent-soft)",
-                                    color: "var(--km-accent-text)",
-                                  }
-                                : {
-                                    borderColor: "var(--km-alert-border)",
-                                    backgroundColor: "var(--km-alert-soft)",
-                                    color: "var(--km-alert-text)",
-                                  }}
-                            >
-                              <div className="flex items-start gap-2">
-                                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                <span>{itemDrift.message}</span>
+                        {/* Topo fixo: foto quadrada + nome (máx 2 linhas) + lixeira 44px */}
+                        <div className="flex items-start gap-3">
+                          <img
+                            src={getProductImageUrl(item.product.image)}
+                            alt={item.product.name}
+                            className="h-14 w-14 shrink-0 rounded-xl object-cover bg-[var(--km-raised)]"
+                            crossOrigin="anonymous"
+                            referrerPolicy="no-referrer"
+                            onError={(event) => {
+                              event.currentTarget.onerror = null;
+                              event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <h4 className="line-clamp-2 text-sm font-bold text-[var(--km-ink)] leading-snug">{item.quantity}× {item.product.name}</h4>
+                            {item.promotionParts ? (
+                              <div className="mt-1.5 space-y-1.5 text-xs text-[var(--km-muted)]">
+                                {item.promotionParts.map((part, index) => (
+                                  <div key={index} className="rounded-xl border border-[var(--km-line-subtle)] px-2.5 py-1.5 bg-[var(--km-panel)]">
+                                    <strong className="text-[var(--km-ink)]">{part.product.name}</strong>
+                                    <p className="text-[11px]">{Object.values(part.selectedOptions).flat().map(option => option.name).join(' · ') || 'Sem adicionais'}</p>
+                                    {part.notes && <p className="italic text-[11px]">Obs.: {part.notes}</p>}
+                                  </div>
+                                ))}
                               </div>
-                              {!itemDrift.canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => onRemoveItem(item.id)}
-                                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
-                                  style={{
-                                    borderColor: "var(--km-alert-border)",
-                                    backgroundColor: "var(--km-dialog)",
-                                    color: "var(--km-alert-text)",
-                                  }}
-                                >
-                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                  <span>Remover da sacola</span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                          {(onEditItem || onComposeAnother) && (hasEditableComposition || itemDrift?.canEdit || (!item.promotionId && onEditItem)) && (
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
-                                <button
-                                  type="button"
-                                  onClick={() => onEditItem(item)}
-                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 py-1 text-xs font-bold text-[var(--km-accent-text)] transition hover:opacity-90 cursor-pointer"
-                                  aria-label={`Editar montagem de ${item.product.name}`}
-                                >
-                                  <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>Editar montagem</span>
-                                </button>
-                              )}
-                              {onEditItem && !hasEditableComposition && !item.promotionId && (!itemDrift || itemDrift.canEdit) && (
-                                <button
-                                  type="button"
-                                  onClick={() => onEditItem(item)}
-                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] cursor-pointer"
-                                  aria-label={`Editar ${item.product.name}`}
-                                >
-                                  <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>{item.notes ? "Editar observação" : "Adicionar observação"}</span>
-                                </button>
-                              )}
-                              {onComposeAnother && hasEditableComposition && (
-                                <button
-                                  type="button"
-                                  onClick={() => onComposeAnother(item)}
-                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] cursor-pointer"
-                                  aria-label={`Montar outra diferente de ${item.product.name}`}
-                                >
-                                  <CopyPlus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>Montar outra diferente</span>
-                                </button>
-                              )}
-                            </div>
-                          )}
-                          {item.notes && (
-                            <p className="mt-1.5 inline-block rounded-lg bg-[var(--km-raised)] px-2 py-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--km-ink-2)]">
-                              Obs.: {item.notes}
-                            </p>
-                          )}
-                          {item.quantity > 1 && <p className="mt-1 text-[11px] text-[var(--km-muted)] tabular-nums">{formatPrice(unitPrice)} cada</p>}
-                          <strong className="mt-1.5 block text-base font-bold text-[var(--km-ink)] tabular-nums">{formatPrice(lineTotal)}</strong>
-                        </div>
-                        <div className="flex shrink-0 flex-col items-end gap-2.5">
-                          <button type="button" onClick={() => onRemoveItem(item.id)} className="grid h-11 w-11 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer" aria-label={`Remover ${item.product.name}`}>
+                            ) : (
+                              <OrderItemComposition item={cardapioCompositionSource(item)} className="mt-1 text-[var(--km-muted)] text-xs" />
+                            )}
+                            {item.notes && (
+                              <p className="mt-1.5 line-clamp-2 text-xs italic leading-relaxed text-[var(--km-muted)]">
+                                Obs.: {item.notes}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItem(item.id)}
+                            className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
+                            aria-label={`Remover ${item.product.name}`}
+                          >
                             <Trash2 className="h-4 w-4" />
                           </button>
-                          <div className="flex items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] p-0.5">
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
-                              <Minus className="h-3 w-3" />
+                        </div>
+
+                        {itemDrift && (
+                          <div
+                            id={`cart-item-drift-${item.id}`}
+                            role="status"
+                            className="space-y-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed"
+                            style={itemDrift.canEdit
+                              ? {
+                                  borderColor: "var(--km-accent-border)",
+                                  backgroundColor: "var(--km-accent-soft)",
+                                  color: "var(--km-accent-text)",
+                                }
+                              : {
+                                  borderColor: "var(--km-alert-border)",
+                                  backgroundColor: "var(--km-alert-soft)",
+                                  color: "var(--km-alert-text)",
+                                }}
+                          >
+                            <div className="flex items-start gap-2">
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{itemDrift.message}</span>
+                            </div>
+                            {!itemDrift.canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveItem(item.id)}
+                                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
+                                style={{
+                                  borderColor: "var(--km-alert-border)",
+                                  backgroundColor: "var(--km-dialog)",
+                                  color: "var(--km-alert-text)",
+                                }}
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Remover da sacola</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Linha de ações em largura total (mesma grade para montado e simples) */}
+                        {(onEditItem || onComposeAnother) && (hasEditableComposition || itemDrift?.canEdit || (!item.promotionId && onEditItem)) && (
+                          <div className={`grid gap-2 ${onComposeAnother && hasEditableComposition ? "grid-cols-2" : "grid-cols-1"}`}>
+                            {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
+                              <button
+                                type="button"
+                                onClick={() => onEditItem(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 text-xs font-bold text-[var(--km-accent-text)] whitespace-nowrap transition hover:opacity-90 active:scale-[0.98] cursor-pointer"
+                                aria-label={`Editar montagem de ${item.product.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Editar</span>
+                              </button>
+                            )}
+                            {onEditItem && !hasEditableComposition && !item.promotionId && (!itemDrift || itemDrift.canEdit) && (
+                              <button
+                                type="button"
+                                onClick={() => onEditItem(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] whitespace-nowrap transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.98] cursor-pointer"
+                                aria-label={`Editar ${item.product.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{item.notes ? "Editar observação" : "Observação"}</span>
+                              </button>
+                            )}
+                            {onComposeAnother && hasEditableComposition && (
+                              <button
+                                type="button"
+                                onClick={() => onComposeAnother(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] whitespace-nowrap transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.98] cursor-pointer"
+                                aria-label={`Montar outra diferente de ${item.product.name}`}
+                              >
+                                <CopyPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Outra diferente</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Linha de base única: preço à esquerda + stepper à direita */}
+                        <div className="flex items-center justify-between gap-3 border-t border-[var(--km-line-subtle)] pt-2.5">
+                          <div className="min-w-0">
+                            {item.quantity > 1 && (
+                              <span className="block text-[11px] text-[var(--km-muted)] tabular-nums">{formatPrice(unitPrice)} cada</span>
+                            )}
+                            <strong className="block text-base font-bold text-[var(--km-ink)] tabular-nums">{formatPrice(lineTotal)}</strong>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] p-0.5">
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 active:scale-[0.95] cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
+                              <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="min-w-[22px] text-center text-xs font-black text-[var(--km-ink)] tabular-nums">{item.quantity}</span>
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
-                              <Plus className="h-3 w-3" />
+                            <span className="min-w-[24px] text-center text-xs font-black text-[var(--km-ink)] tabular-nums">{item.quantity}</span>
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] active:scale-[0.95] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         </div>
@@ -1441,7 +1460,7 @@ export default function CardapioCartDrawer({
                     </span>
                     <h3 className="text-[11px] font-black uppercase tracking-wider text-[var(--km-ink-2)]">{upsellHeading}</h3>
                   </div>
-                  <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar">
+                  <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2 pr-4 no-scrollbar">
                     {upsellSuggestions.map((prod) => {
                       const grouped = isGroupedProduct(prod);
                       const cartItem = grouped ? undefined : cart.find((item) => String(item.product.id) === String(prod.id));
