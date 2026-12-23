@@ -55,8 +55,9 @@
   .km-root *,
   .km-root *::before,
   .km-root *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -440,14 +441,14 @@
   z-index: 26;
   width: 100%;
   min-height: 46px;
-  padding: 0 14px;
+  padding: 0 4px;
   border-radius: 16px;
   border: 1px solid var(--km-line);
   background: var(--km-card);
   color: var(--km-muted);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0;
   font-size: 0.875rem;
   text-align: left;
   box-shadow: 0 0 0 8px var(--km-page);
@@ -475,16 +476,14 @@
   color: var(--km-muted);
 }
 
+.km-search-bar__open,
 .km-search-bar__clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 0;
-  background: var(--km-raised);
-  color: var(--km-ink-2);
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   cursor: pointer;
 }
 
@@ -533,6 +532,7 @@
   white-space: nowrap;
 }
 .km-cat-tab.is-active { color: var(--km-on-accent); background: transparent; }
+.km-cat-tabs:not([style]) .km-cat-tab.is-active { background: var(--km-accent); }
 .km-cat-tabs::before {
   content: "";
   position: absolute;
@@ -633,9 +633,13 @@
   padding-bottom: 3px;
 }
 .km-highlight-grid > div {
-  flex: 0 0 clamp(160px, calc((100% - 12px) / 2), 232px);
+  flex: 0 0 max(160px, calc((100% - 12px) / 2));
   scroll-snap-align: start;
 }
+@media (min-width: 680px) {
+  .km-highlight-grid > div { flex-basis: calc((100% - 24px) / 3); }
+}
+.km-slide-controls button:disabled { opacity: .4; cursor: default; }
 .km-slide-controls { display: flex; align-items: center; font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .km-slide-controls button { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; }
 #popular-products-home { gap: 6px; }
@@ -749,6 +753,14 @@
   margin: 0;
 }
 
+.km-product-card__signal { display: flex; align-items: center; }
+.km-product-card--highlight .km-product-card__desc {
+  -webkit-line-clamp: 1;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+.km-product-card--highlight .km-product-card__signal + .km-product-card__desc { display: none; }
+.km-product-card--highlight .km-product-card__info { gap: 5px; }
 .km-product-card__price-row {
   margin-top: auto;
   padding-top: 6px;
@@ -1019,7 +1031,7 @@
   box-shadow: 0 0 0 2px var(--km-accent);
 }
 
-/* ── Redundant Floating Bag Feedback Pill above Dock ────────────────────── */
+/* Sacola */
 .km-bag-fab-wrap {
   position: fixed;
   left: 0;
@@ -1324,19 +1336,25 @@
 :is(#cart-drawer-container, #checkout-card, #product-details-modal) :where(button, summary) { min-width: 44px; min-height: 44px; }
 #btn-add-to-cart-action, #btn-confirm-order { min-height: 52px; }
 .km-store-actions-row:not(:has(button, a)) { display: none; }
+/* On narrow cards, keep the action in the same place when it becomes a stepper. */
+.km-product-card--highlight { container-type: inline-size; }
 .km-product-card--highlight .km-qty-control { padding: 0; }
-.km-product-card--highlight .km-price { white-space: nowrap; }
-.km-product-card--highlight .km-product-card__price-row { row-gap: 3px; }
+@container (max-width: 205px) {
+  .km-product-card__info:has(.km-qty-control) :is(.km-product-card__signal, .km-product-card__desc) { display: none; }
+  .km-product-card__info:has(.km-qty-control) .km-product-card__price-row {
+    padding-top: 0;
+    row-gap: 5px;
+    line-height: 19px;
+  }
+  .km-product-card--highlight .km-qty-control { width: 100%; justify-content: space-between; }
+}
+.km-product-card--highlight .km-price { overflow-wrap: anywhere; }
+
 .km-highlight-grid.km-single-product > div:only-child { flex-basis: 100%; }
 .km-highlight-grid.km-single-product > div:only-child .km-product-card { flex-direction: row; }
 .km-highlight-grid.km-single-product > div:only-child .km-product-card__media { width: 32%; }
-.km-cat-tabs:has(.km-cat-tab.is-active:focus-visible) { padding-block: 3px; }
+.km-root .km-cat-tab:focus-visible { outline-offset: -3px; }
 
-/* The generic mobile rule sets 40px even on controls with larger utility sizes. */
-:is(#cart-drawer-container, #checkout-card) :where(button, summary) {
-  min-width: 44px;
-  min-height: 44px;
-}
 :is(#cart-drawer-container, #checkout-card) :where(button, summary, input):focus-visible {
   outline: 2px solid var(--km-focus);
   outline-offset: 2px;
