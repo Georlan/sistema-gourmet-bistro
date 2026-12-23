@@ -8,6 +8,8 @@
     "GET /api/cardapio-digital/config": "public_intentional",
     "GET /api/cardapio-digital/populares": "public_intentional",
     "GET /api/cardapio-digital/produtos": "public_intentional",
+    "GET /api/cardapio-digital/cep/{cep}": "public_intentional",
+    "GET /api/cardapio-digital/localizacao": "public_intentional",
     "GET /api/cardapio-digital/public": "public_intentional",
     "GET /api/cardapio/pedidos/acompanhar/{token}": "public_possession",
     "GET /api/cardapio/pedidos/acompanhar/{token}/events": "public_possession",

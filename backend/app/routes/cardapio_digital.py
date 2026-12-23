@@ -1539,3 +1539,25 @@ def atualizar_promocao(
     notify_cardapio_config_update(background_tasks, rest_id)
     return saved
 
+
+@router.get("/cep/{cep}")
+def consultar_cep_publico(cep: str):
+    """Consulta CEP com cache em servidor e fallback ViaCEP -> BrasilAPI."""
+    from ..services.public_geo_cache import lookup_postal_code_cached
+
+    result = lookup_postal_code_cached(cep)
+    if not result:
+        raise HTTPException(status_code=404, detail="CEP não encontrado ou indisponível no momento.")
+    return result
+
+
+@router.get("/localizacao")
+def sugerir_localizacao_publica(lat: float, lon: float):
+    """Geocodificação reversa aproximada (~110 m) com cache no servidor, sem expor IP do cliente."""
+    from ..services.public_geo_cache import reverse_geocode_cached
+
+    result = reverse_geocode_cached(lat, lon)
+    if not result:
+        raise HTTPException(status_code=404, detail="Não foi possível identificar a região para estas coordenadas.")
+    return result
+
