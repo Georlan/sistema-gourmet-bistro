@@ -40,3 +40,38 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const) {
     await expect(overlay).toHaveCount(0);
   });
 }
+
+test('desmarcar uma escolha cancela o avanço pendente sem bloquear a próxima escolha', async ({ page }) => {
+  const catalog = structuredClone(publicMenuPayload);
+  Object.assign(catalog.produtos[0], {
+    familia_id: 'pizza', familia_nome: 'Pizza', familia_eixo: 'tamanho', variacao_rotulo: 'Média',
+    grupos_modificadores: ['Base', 'Molho'].map((nome, i) => ({
+    id: 'grupo' + i, nome, min_selecoes: 1, max_selecoes: 2, modo_selecao: 'tipos', tipo: 'obrigatorio',
+    opcoes: ['A', 'B'].map(letra => ({ id: nome + letra, nome: nome + letra, ativo: true, preco_adicional: 0 })),
+    })),
+  });
+  catalog.produtos.push(Object.assign(structuredClone(catalog.produtos[0]), {
+    id: 102, nome: 'Pizza grande', variacao_rotulo: 'Grande',
+  }));
+  await page.routeWebSocket('**/ws/**', () => {});
+  await page.route('http://127.0.0.1:8000/**', route => route.fulfill({
+    json: new URL(route.request().url()).pathname.endsWith('/public') ? catalog : {},
+  }));
+  await page.goto('/cardapio?restaurante_id=2');
+  await page.locator('#product-card-family-pizza .km-product-card__hitbox').click();
+  await page.locator('#variant-btn-101').click();
+  const option = page.getByRole('checkbox', { name: 'Selecionar BaseA' });
+  const next = page.locator('section[aria-label="Molho"]');
+  await option.waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await option.evaluate(el => (el as HTMLElement).click());
+  await expect(option).toBeChecked();
+  await option.evaluate(el => (el as HTMLElement).click());
+  await expect(option).not.toBeChecked();
+  await page.clock.runFor(400);
+  await expect(next).not.toBeFocused();
+  await option.evaluate(el => (el as HTMLElement).click());
+  await page.clock.runFor(400);
+  await expect(next).toBeFocused();
+});

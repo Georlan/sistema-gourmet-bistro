@@ -238,17 +238,17 @@ export default function CardapioProductModal({
 
   // A family may have one commercial photo; switching the sellable SKU
   // must not blank the customer's image when that SKU has no separate photo.
-  const effectiveProduct: Product = activeVariant ? {
+  const effectiveProduct = useMemo<Product>(() => activeVariant ? {
     ...activeVariant.product,
     image: activeVariant.product.image || product.image,
     imagesGallery: (activeVariant.product.imagesGallery || []).some(Boolean)
       ? activeVariant.product.imagesGallery
       : [product.image].filter(Boolean),
-  } : (product as Product);
+  } : (product as Product), [activeVariant, product]);
 
   const groupRefs = useRef(new Map<string, HTMLElement>());
   const notesSectionRef = useRef<HTMLLabelElement | null>(null);
-  const autoAdvanceTimerRef = useRef<number | null>(null);
+  const pendingAdvance = useRef<{ group: QuantityModifier; before: number } | null>(null);
   const userManualScrollRef = useRef(false);
   const [ctaPulse, setCtaPulse] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -630,6 +630,8 @@ export default function CardapioProductModal({
       }
     }
 
+    pendingAdvance.current = delta > 0 ? { group: modifier, before: selectionCount(rules, currentIds) } : null;
+    userManualScrollRef.current = false;
     // O cálculo deve partir do estado mais recente, não do render anterior.
     // Dois toques no mesmo frame precisam somar duas porções sem ultrapassar o máximo.
     setSelectedOptions((current) => {
@@ -647,48 +649,44 @@ export default function CardapioProductModal({
         }),
       };
 
-      // Auto-avança suavemente quando o grupo acabou de completar (obrigatório atingiu mínimo ou opcional atingiu máximo)
-      if (delta > 0) {
-        const countKind = rules.selectionMode === "porcoes" ? "units" : "distinct";
-        const prevCount = countKind === "units" ? latestIds.length : new Set(latestIds).size;
-        const nextCount = countKind === "units" ? nextIds.length : new Set(nextIds).size;
-        const targetThreshold = modifier.required
-          ? Math.max(1, Number(modifier.minSelection || 1))
-          : (modifier.maxSelection && modifier.maxSelection > 0 ? Number(modifier.maxSelection) : 0);
-        const justCompleted = targetThreshold > 0 && prevCount < targetThreshold && nextCount >= targetThreshold;
-
-        if (justCompleted) {
-          userManualScrollRef.current = false;
-          if (autoAdvanceTimerRef.current) window.clearTimeout(autoAdvanceTimerRef.current);
-          autoAdvanceTimerRef.current = window.setTimeout(() => {
-            if (userManualScrollRef.current) return;
-            const currentIdx = allModifiers.findIndex((m) => m.id === modifier.id);
-            const isIncomplete = (m: QuantityModifier) => {
-              const sel = (nextMap[m.id] || []).map((s) => s.id);
-              const r = rulesForModifier(m);
-              if (m.required) return !selectionWithinRules(r, sel);
-              const mMax = Number(m.maxSelection || 0);
-              if (mMax <= 0) return false;
-              const cnt = r.selectionMode === "porcoes" ? sel.length : new Set(sel).size;
-              return cnt < mMax;
-            };
-            const nextGroup = allModifiers.slice(currentIdx + 1).find(isIncomplete)
-              || allModifiers.find((m, i) => i !== currentIdx && m.required && isIncomplete(m));
-            const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-            if (nextGroup) {
-              scrollToModifierGroup(nextGroup.id, "navigate");
-            } else {
-              notesSectionRef.current?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
-              setCtaPulse(true);
-              window.setTimeout(() => setCtaPulse(false), 700);
-            }
-          }, 260);
-        }
-      }
-
       return nextMap;
     });
   };
+
+  // Só a seleção confirmada pelo React pode iniciar o avanço. Uma nova seleção,
+  // troca de SKU, atualização de catálogo ou desmontagem cancela o timer anterior.
+  useEffect(() => {
+    const pending = pendingAdvance.current;
+    pendingAdvance.current = null;
+    if (!pending || !allModifiers.includes(pending.group)) return;
+    const { group, before } = pending;
+    const ids = (m: QuantityModifier) => (selectedOptions[m.id] || []).map(option => option.id);
+    const threshold = group.required ? Math.max(1, group.minSelection || 1) : group.maxSelection || 0;
+    if (before >= threshold || selectionCount(rulesForModifier(group), ids(group)) < threshold) return;
+
+    const timer = window.setTimeout(() => {
+      if (userManualScrollRef.current) return;
+      const incomplete = (m: QuantityModifier) => m.required
+        ? !selectionWithinRules(rulesForModifier(m), ids(m))
+        : selectionCount(rulesForModifier(m), ids(m)) < (m.maxSelection || 0);
+      const next = allModifiers.slice(allModifiers.indexOf(group) + 1).find(incomplete)
+        || allModifiers.find(m => m !== group && m.required && incomplete(m));
+      if (next) {
+        scrollToModifierGroup(next.id);
+      } else {
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        notesSectionRef.current?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+        setCtaPulse(true);
+      }
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [selectedOptions, allModifiers]);
+
+  useEffect(() => {
+    if (!ctaPulse) return;
+    const timer = window.setTimeout(() => setCtaPulse(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [ctaPulse]);
 
   const unsatisfiedModifiers = useMemo(() => {
     return allModifiers.filter((modifier) => {
@@ -753,6 +751,8 @@ export default function CardapioProductModal({
         ref={dialogRef}
         tabIndex={-1}
         role="dialog"
+        onPointerDownCapture={() => { userManualScrollRef.current = true; }}
+        onKeyDownCapture={() => { userManualScrollRef.current = true; }}
         aria-modal="true"
         aria-labelledby="modal-product-name"
         className="koma-art-modal-sheet absolute inset-x-0 bottom-0 top-3 flex min-h-0 w-full flex-col overflow-hidden rounded-t-[32px] border shadow-2xl sm:relative sm:inset-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-[36px]"
