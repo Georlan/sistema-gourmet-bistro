@@ -221,9 +221,9 @@ export default function CardapioPushNotifications({ order }: Props) {
 
   if (state === "ios-install") {
     return (
-      <div className="border-b border-koma-border bg-emerald-500/5 px-4 py-3">
+      <div className="border-b border-koma-border bg-[var(--km-accent-soft)] px-4 py-3">
         <div className="flex gap-3">
-          <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+          <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-[var(--km-accent-text)]" />
           <div>
             <p className="text-xs font-black text-koma-foreground">Receba avisos mesmo depois de sair do cardápio</p>
             <p className="mt-1 text-[10px] leading-relaxed text-koma-muted">
@@ -250,12 +250,12 @@ export default function CardapioPushNotifications({ order }: Props) {
 
   if (state === "enabled") {
     return (
-      <div className="flex items-center justify-between gap-3 border-b border-emerald-500/20 bg-emerald-500/10 px-4 py-3">
+      <div className="flex items-center justify-between gap-3 border-b border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400"><Check className="h-4 w-4" /></span>
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"><Check className="h-4 w-4" /></span>
           <div className="min-w-0">
-            <p className="text-[11px] font-black text-emerald-200">Avisos do pedido ativados</p>
-            <p className="truncate text-[9px] text-emerald-100/60">Pode sair do cardápio. Avisaremos sobre status e mensagens.</p>
+            <p className="text-[11px] font-black text-[var(--km-accent-text)]">Avisos do pedido ativados</p>
+            <p className="truncate text-[9px] text-[var(--km-muted)]">Pode sair do cardápio. Avisaremos sobre status e mensagens.</p>
           </div>
         </div>
         <button type="button" onClick={() => void disable()} className="shrink-0 text-[9px] font-bold text-koma-muted underline underline-offset-2 hover:text-white">Desativar</button>
@@ -264,10 +264,10 @@ export default function CardapioPushNotifications({ order }: Props) {
   }
 
   return (
-    <div className="border-b border-koma-border bg-emerald-500/5 px-4 py-3">
+    <div className="border-b border-koma-border bg-[var(--km-accent-soft)] px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400"><Bell className="h-4 w-4" /></span>
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"><Bell className="h-4 w-4" /></span>
           <div className="min-w-0">
             <p className="text-[11px] font-black text-koma-foreground">Receba avisos do seu pedido</p>
             <p className="text-[9px] leading-relaxed text-koma-muted">Você pode abrir TikTok, Instagram ou fechar esta tela. Avisaremos quando houver algo importante.</p>
@@ -277,7 +277,7 @@ export default function CardapioPushNotifications({ order }: Props) {
           type="button"
           onClick={() => void enable()}
           disabled={state === "checking" || state === "enabling"}
-          className="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-[10px] font-black text-white shadow-lg transition hover:bg-emerald-400 disabled:opacity-50"
+          className="shrink-0 rounded-xl bg-[var(--km-accent)] px-3 py-2 text-[10px] font-black text-[var(--km-on-accent)] shadow-sm transition hover:bg-[var(--km-accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)]"
         >
           {state === "enabling" ? "Ativando…" : state === "checking" ? "Verificando…" : "Ativar"}
         </button>

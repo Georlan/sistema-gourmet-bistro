@@ -1315,7 +1315,7 @@ export default function CardapioDigital({
                   {deliveryMethod === "delivery" && (
                     <div className="flex justify-between text-[var(--km-muted)]">
                       <span>Entrega</span>
-                      <span className={`tabular-nums font-semibold ${deliveryFee === 0 ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-[var(--km-ink-2)]"}`}>
+                      <span className={`tabular-nums font-semibold ${deliveryFee === 0 ? "text-[var(--km-accent-text)] font-bold" : "text-[var(--km-ink-2)]"}`}>
                         {deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}
                       </span>
                     </div>

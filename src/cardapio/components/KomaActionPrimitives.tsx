@@ -29,7 +29,7 @@ export const KomaPrimaryAction = React.forwardRef<HTMLButtonElement, KomaPrimary
         ref={ref}
         type="button"
         disabled={disabled || loading}
-        className={`koma-action-primary group relative flex w-full items-center justify-between gap-3 rounded-full font-black uppercase tracking-wider text-white shadow-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 ${sizeClasses} ${className}`}
+        className={`koma-action-primary group relative flex w-full items-center justify-between gap-3 rounded-full font-black uppercase tracking-wider text-white shadow-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--km-focus)] focus-visible:ring-offset-2 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 ${sizeClasses} ${className}`}
         {...props}
       >
         <span className="flex items-center gap-2">
@@ -41,7 +41,7 @@ export const KomaPrimaryAction = React.forwardRef<HTMLButtonElement, KomaPrimary
           <span className="truncate">{children}</span>
         </span>
         {price && !loading && (
-          <span className="shrink-0 rounded-full bg-black/20 px-2.5 py-1 font-mono text-xs font-black tracking-normal text-emerald-100 sm:text-sm">
+          <span className="shrink-0 rounded-full bg-black/20 px-2.5 py-1 font-mono text-xs font-black tracking-normal text-[var(--km-on-accent)] sm:text-sm">
             {typeof price === 'number'
               ? new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(price)
               : price}
@@ -64,7 +64,7 @@ export interface KomaSecondaryActionProps extends React.ButtonHTMLAttributes<HTM
 export const KomaSecondaryAction = React.forwardRef<HTMLButtonElement, KomaSecondaryActionProps>(
   ({ children, icon, variant = 'outline', disabled, className = '', ...props }, ref) => {
     const variantClasses = {
-      outline: 'border border-white/15 bg-white/[0.03] text-koma-foreground hover:border-emerald-500/40 hover:bg-emerald-500/10 active:scale-[0.98]',
+      outline: 'border border-white/15 bg-white/[0.03] text-koma-foreground hover:border-[var(--km-accent-border)] hover:bg-[var(--km-accent-soft)] active:scale-[0.98]',
       subtle: 'border border-transparent bg-white/5 text-koma-foreground hover:bg-white/10 active:scale-[0.98]',
       ghost: 'border-none bg-transparent text-koma-muted hover:text-koma-foreground hover:bg-white/5 active:scale-[0.98]',
       danger: 'border border-rose-500/20 bg-rose-500/10 text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/20 active:scale-[0.98]',
@@ -75,7 +75,7 @@ export const KomaSecondaryAction = React.forwardRef<HTMLButtonElement, KomaSecon
         ref={ref}
         type="button"
         disabled={disabled}
-        className={`koma-action-secondary flex min-h-[44px] items-center justify-center gap-2 rounded-full px-4 text-xs font-bold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 ${variantClasses} ${className}`}
+        className={`koma-action-secondary flex min-h-[44px] items-center justify-center gap-2 rounded-full px-4 text-xs font-bold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--km-focus)] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 ${variantClasses} ${className}`}
         {...props}
       >
         {icon && <span className="shrink-0">{icon}</span>}
@@ -152,7 +152,7 @@ export function KomaQuantityControl({
         id={idPlus}
         onClick={onIncrement}
         disabled={disabled || quantity >= max}
-        className={`koma-art-stepper-btn touch-manipulation hover:text-emerald-400 disabled:opacity-30 disabled:cursor-not-allowed ${
+        className={`koma-art-stepper-btn touch-manipulation hover:text-[var(--km-accent-text)] disabled:opacity-30 disabled:cursor-not-allowed ${
           isCompact ? '!h-7 !w-7' : '!h-9 !w-9'
         }`}
         aria-label={`Aumentar quantidade de ${itemName}`}
@@ -231,17 +231,17 @@ export function KomaChoiceCard({
         isStepper ? '' : 'cursor-pointer active:scale-[0.99]'
       } ${
         selected
-          ? 'is-selected border-emerald-500/60 bg-emerald-500/[0.08]'
-          : 'border-white/10 bg-white/[0.025] hover:border-emerald-500/30 hover:bg-emerald-500/[0.02]'
+          ? 'is-selected border-[var(--km-accent-border)] bg-[var(--km-accent-soft)]'
+          : 'border-white/10 bg-white/[0.025] hover:border-[var(--km-accent-border)] hover:bg-[var(--km-accent-soft)]'
       } ${disabled ? 'opacity-40 cursor-not-allowed' : ''} ${className}`}
     >
       <div className="flex items-center gap-3 min-w-0">
-        {icon && <div className="shrink-0 text-emerald-400">{icon}</div>}
+        {icon && <div className="shrink-0 text-[var(--km-accent-text)]">{icon}</div>}
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-xs sm:text-sm font-bold text-koma-foreground truncate">{title}</span>
             {badge && (
-              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-emerald-400">
+              <span className="rounded-full bg-[var(--km-accent-soft)] px-2 py-0.5 text-[9px] font-extrabold uppercase text-[var(--km-accent-text)]">
                 {badge}
               </span>
             )}
@@ -250,7 +250,7 @@ export function KomaChoiceCard({
             <p className="mt-0.5 text-[11px] leading-tight text-koma-muted">{subtitle}</p>
           )}
           {priceExtra !== undefined && priceExtra > 0 && (
-            <span className="mt-1 block font-mono text-xs font-bold text-emerald-400">
+            <span className="mt-1 block font-mono text-xs font-bold text-[var(--km-accent-text)]">
               + {formatPrice(priceExtra)}
             </span>
           )}
@@ -262,12 +262,12 @@ export function KomaChoiceCard({
           <div
             className={`grid h-5 w-5 place-items-center rounded-full border-2 transition-all duration-200 ${
               selected
-                ? 'border-emerald-500 bg-emerald-500/10'
-                : 'border-white/30 group-hover:border-emerald-500/60'
+                ? 'border-[var(--km-accent)] bg-[var(--km-accent-soft)]'
+                : 'border-white/30 group-hover:border-[var(--km-accent-border)]'
             }`}
             aria-hidden="true"
           >
-            {selected && <div className="h-2.5 w-2.5 rounded-full bg-emerald-500" />}
+            {selected && <div className="h-2.5 w-2.5 rounded-full bg-[var(--km-accent)]" />}
           </div>
         )}
 
@@ -275,8 +275,8 @@ export function KomaChoiceCard({
           <div
             className={`grid h-5 w-5 place-items-center rounded-lg border-2 transition-all duration-200 ${
               selected
-                ? 'border-emerald-500 bg-emerald-500 text-white'
-                : 'border-white/30 group-hover:border-emerald-500/60 bg-transparent'
+                ? 'border-[var(--km-accent)] bg-[var(--km-accent)] text-[var(--km-on-accent)]'
+                : 'border-white/30 group-hover:border-[var(--km-accent-border)] bg-transparent'
             }`}
             aria-hidden="true"
           >
