@@ -588,7 +588,7 @@
 }
 
 #catalog-feed {
-  padding-bottom: max(180px, 32vh);
+  padding-bottom: var(--km-feed-tail, 48px);
 }
 
 .km-section--deferred {
