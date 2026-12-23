@@ -96,6 +96,112 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
   },
 
   // P2 — Grouped pending roadmap items (no clutter on active screens)
+  continuidade_backup: {
+    id: 'continuidade_backup',
+    label: 'Continuidade e backup',
+    parent: 'Sistema',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Painel de continuidade operacional (B12) para estado de backup, contingência offline e exportação de dados da loja.',
+    missingRequirement: 'Rotina verificável de snapshot/restore, fila offline resiliente e exportação auditada por loja.',
+    activeDestination: { tab: 'impressao_salao', subTab: 'continuidade_backup' },
+    plannedBlocks: [
+      { id: 'estado_backup', label: 'Estado de backup', description: 'Situação real do último backup validado e teste de restauração.' },
+      { id: 'contingencia_offline', label: 'Contingência offline', description: 'Orientações e fila segura quando a conexão cair durante o turno.' },
+      { id: 'exportacao_dados', label: 'Exportação de dados', description: 'Exportação completa dos dados da própria loja em formato aberto.' },
+    ],
+  },
+  seguranca_acessos: {
+    id: 'seguranca_acessos',
+    label: 'Segurança e acessos',
+    parent: 'Sistema',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Central de segurança (B1) para sessões ativas, 2FA, histórico legível de alterações e senha de gerente.',
+    missingRequirement: 'Revogação real de sessões, fluxo de 2FA, trilha de auditoria consultável e aprovação supervisionada.',
+    activeDestination: { tab: 'impressao_salao', subTab: 'seguranca_acessos' },
+    plannedBlocks: [
+      { id: 'sessoes_ativas', label: 'Sessões ativas', description: 'Listagem e encerramento de acessos ativos por dispositivo.' },
+      { id: 'autenticacao_2fa', label: '2FA', description: 'Verificação em duas etapas opcional para contas administrativas.' },
+      { id: 'historico_auditoria', label: 'Histórico legível', description: 'Registro claro de mudanças de preço, permissão e configuração.' },
+      { id: 'senha_gerente', label: 'Senha de gerente', description: 'PIN ou senha supervisionada para estorno e cancelamento.' },
+    ],
+  },
+  whatsapp_automatico: {
+    id: 'whatsapp_automatico',
+    label: 'WhatsApp automático',
+    parent: 'Relacionamento',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Automação de mensagens (B9/B17) por etapa do pedido, recuperação de carrinho, opt-in e custo por envio.',
+    missingRequirement: 'Templates homologados, registro de consentimento explícito e medição real de custo por mensagem.',
+    activeDestination: { tab: 'clientes', subTab: 'whatsapp_auto' },
+    plannedBlocks: [
+      { id: 'etapas_pedido', label: 'Mensagens por etapa', description: 'Avisos automáticos de confirmação, preparo, saída e entrega.' },
+      { id: 'recuperacao_carrinho', label: 'Recuperação de carrinho', description: 'Retomada respeitosa de pedidos iniciados e não finalizados.' },
+      { id: 'opt_in', label: 'Opt-in e descadastro', description: 'Controle de consentimento e bloqueio imediato de envio.' },
+      { id: 'custo_mensagem', label: 'Custo por mensagem', description: 'Leitura real de consumo por template e provedor conectado.' },
+    ],
+  },
+  divulgacao_pixels: {
+    id: 'divulgacao_pixels',
+    label: 'Divulgação e pixels',
+    parent: 'Cardápio online',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Rastreamento de campanhas (B3/B9) com pixel Meta/Google, link rastreável e QR promocional de mesa/balcão. O link e QR atuais seguem ativos em Divulgação.',
+    missingRequirement: 'Validação de consentimento, disparo seguro de eventos sem PII e geração de QR com campanha.',
+    activeDestination: { tab: 'cardapio_digital', subTab: 'divulgacao_pixels' },
+    plannedBlocks: [
+      { id: 'pixel_meta_google', label: 'Pixel Meta e Google', description: 'Configuração de identificadores oficiais com respeito à privacidade.' },
+      { id: 'link_rastreavel', label: 'Link rastreável', description: 'URLs com origem de campanha vinculadas ao pedido concluído.' },
+      { id: 'qr_promocional', label: 'QR promocional', description: 'Material pronto para mesa e balcão com origem identificada.' },
+    ],
+  },
+  agendamento_pedidos: {
+    id: 'agendamento_pedidos',
+    label: 'Agendamento',
+    parent: 'Cardápio online',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Pedidos agendados por data/hora e janela de produção (B3), preservando capacidade real da cozinha.',
+    missingRequirement: 'Regras de antecedência, limite por janela horária e validação no servidor antes da confirmação.',
+    activeDestination: { tab: 'cardapio_digital', subTab: 'agendamento' },
+    plannedBlocks: [
+      { id: 'data_hora', label: 'Data e hora', description: 'Escolha de data e horário permitido conforme funcionamento da loja.' },
+      { id: 'janela_producao', label: 'Janela de produção', description: 'Limite de pedidos por faixa horária para evitar sobrecarga.' },
+    ],
+  },
+  rastreio_acerto: {
+    id: 'rastreio_acerto',
+    label: 'Rastreio e acerto',
+    parent: 'Entregas',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Operação avançada de entregas (B4) com rota agrupada, tempo por bairro e acerto do turno por entregador.',
+    missingRequirement: 'Agrupamento confiável de paradas, medição por bairro e conciliação de taxas no fechamento.',
+    activeDestination: { tab: 'operacao', subTab: 'rastreio_acerto' },
+    plannedBlocks: [
+      { id: 'rota_agrupada', label: 'Rota agrupada', description: 'Reunião de entregas próximas para saída organizada.' },
+      { id: 'tempo_bairro', label: 'Tempo por bairro', description: 'Tempo real decorrido entre saída e entrega por região.' },
+      { id: 'acerto_entregador', label: 'Acerto do turno', description: 'Conferência de corridas, taxas e repasses por entregador.' },
+    ],
+  },
+  cmv_nfe: {
+    id: 'cmv_nfe',
+    label: 'CMV e NFe',
+    parent: 'Estoque & compras',
+    tier: 'P2',
+    status: 'pending',
+    summary: 'Apuração de custo real por produto e importação de XML de NFe do fornecedor (B8).',
+    missingRequirement: 'Parser validado de XML fiscal, conversão de unidades e ficha técnica completa por produto.',
+    requiredCapability: 'inventory',
+    activeDestination: { tab: 'estoque', subTab: 'cmv_nfe' },
+    plannedBlocks: [
+      { id: 'custo_real_produto', label: 'Custo real por produto', description: 'Cálculo de CMV a partir da ficha técnica e últimas compras.' },
+      { id: 'importacao_nfe', label: 'Importação de NFe', description: 'Leitura de XML do fornecedor com conferência manual de insumos.' },
+    ],
+  },
   rel_receita_campanha: {
     id: 'rel_receita_campanha',
     label: 'Receita atribuída por campanha',
@@ -134,26 +240,6 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
     status: 'pending',
     summary: 'Painel consolidado de notas e comentários enviados por clientes após o pedido.',
     missingRequirement: 'Coleta pós-pedido padronizada e moderação por loja.',
-  },
-  est_importacao_nfe: {
-    id: 'est_importacao_nfe',
-    label: 'Importação de NFe',
-    parent: 'Estoque & compras',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Entrada de compras via arquivo XML de NFe com conferência de fornecedor e conversão de unidades.',
-    missingRequirement: 'Parser validado de XML fiscal e conciliação manual de insumos.',
-    requiredCapability: 'inventory',
-  },
-  est_cmv_produto: {
-    id: 'est_cmv_produto',
-    label: 'CMV por produto',
-    parent: 'Estoque & compras',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Custo de mercadoria vendida por produto a partir da ficha técnica e últimas compras.',
-    missingRequirement: 'Ficha técnica completa e histórico consistente de custo unitário.',
-    requiredCapability: 'inventory',
   },
   rep_comparativo_semanal: {
     id: 'rep_comparativo_semanal',
@@ -279,42 +365,6 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
     summary: 'Controle granular por ação dentro de cada área operacional do painel.',
     missingRequirement: 'Validação de escopo granular em cada endpoint do backend.',
   },
-  equipe_senha_gerente: {
-    id: 'equipe_senha_gerente',
-    label: 'Senha de gerente',
-    parent: 'Equipe',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Aprovação supervisionada para ações sensíveis como estorno e cancelamento.',
-    missingRequirement: 'Fluxo seguro de verificação e auditoria do aprovador.',
-  },
-  equipe_historico_alteracoes: {
-    id: 'equipe_historico_alteracoes',
-    label: 'Histórico de alterações',
-    parent: 'Equipe',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Registro cronológico de mudanças de preço, permissão e configuração pela equipe.',
-    missingRequirement: 'Trilha de auditoria consultável com filtros por usuário e data.',
-  },
-  entregas_rota_agrupada: {
-    id: 'entregas_rota_agrupada',
-    label: 'Rota agrupada',
-    parent: 'Entregas',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Agrupamento de pedidos próximos para despacho conjunto por entregador.',
-    missingRequirement: 'Regras de ordenação e validação operacional em campo.',
-  },
-  entregas_acerto_entregador: {
-    id: 'entregas_acerto_entregador',
-    label: 'Acerto do entregador',
-    parent: 'Entregas',
-    tier: 'P2',
-    status: 'pending',
-    summary: 'Fechamento de corridas e valores a acertar por turno com cada entregador.',
-    missingRequirement: 'Conciliação entre taxas de entrega, adiantamentos e recebimentos.',
-  },
 
   // P3 — Single grouped Candidates marker (no individual tabs)
   candidatos_p3: {
@@ -385,4 +435,17 @@ export function isFeatureLockedForCapabilities(
   const capability = PANEL_FEATURE_REGISTRY[id]?.requiredCapability;
   if (!capability || !entitlements) return false;
   return entitlements[capability] === false;
+}
+
+export function getPendingSubtabFeatureId(tab: string, subTab: string): string | undefined {
+  for (const entry of Object.values(PANEL_FEATURE_REGISTRY)) {
+    if (
+      entry.status === 'pending'
+      && entry.activeDestination?.tab === tab
+      && entry.activeDestination?.subTab === subTab
+    ) {
+      return entry.id;
+    }
+  }
+  return undefined;
 }

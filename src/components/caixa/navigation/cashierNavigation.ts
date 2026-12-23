@@ -107,6 +107,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'vendas_cozinha', label: 'Cozinha', target: { tab: 'operacao', subTab: 'kds' } },
           { id: 'vendas_retiradas', navigationHidden: true, label: 'Retiradas', target: { tab: 'operacao', subTab: 'retiradas' } },
           { id: 'vendas_entregas', label: 'Entregas', target: { tab: 'operacao', subTab: 'entregas' } },
+          { id: 'vendas_rastreio_acerto', label: 'Rastreio e acerto', sidebarHidden: true, target: { tab: 'operacao', subTab: 'rastreio_acerto' }, pendingFeatureId: 'rastreio_acerto' },
           { id: 'vendas_historico', label: 'Histórico', sidebarHidden: true, searchAliases: ['histórico do turno', 'pedidos concluídos', 'pedidos cancelados'], target: { tab: 'operacao', subTab: 'historico_pedidos' } },
         ],
       },
@@ -166,6 +167,8 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
             target: { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' },
           },
           { id: 'online_divulgacao', label: 'Divulgação', target: { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' } },
+          { id: 'online_divulgacao_pixels', label: 'Divulgação e pixels', target: { tab: 'cardapio_digital', subTab: 'divulgacao_pixels' }, pendingFeatureId: 'divulgacao_pixels' },
+          { id: 'online_agendamento', label: 'Agendamento', target: { tab: 'cardapio_digital', subTab: 'agendamento' }, pendingFeatureId: 'agendamento_pedidos' },
           // Compatibility destinations remain searchable and deep-linkable without cluttering navigation.
           { id: 'online_marca', label: 'Marca', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_marca' } },
         ],
@@ -188,6 +191,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'estoque_producao', label: 'Produção', target: { tab: 'estoque', subTab: 'producao' } },
           { id: 'estoque_inventario', label: 'Inventário', target: { tab: 'estoque', subTab: 'inventario' } },
           { id: 'estoque_fornecedores', label: 'Fornecedores', target: { tab: 'estoque', subTab: 'fornecedores' } },
+          { id: 'estoque_cmv_nfe', label: 'CMV e NFe', target: { tab: 'estoque', subTab: 'cmv_nfe' }, pendingFeatureId: 'cmv_nfe' },
         ],
       },
       {
@@ -207,6 +211,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
             target: { tab: 'clientes', subTab: 'bloqueios' },
             searchAliases: ['clientes bloqueados', 'bloqueio cliente', 'desbloquear cliente', 'historico bloqueios', 'histórico bloqueios'],
           },
+          { id: 'clientes_whatsapp_auto', label: 'WhatsApp automático', target: { tab: 'clientes', subTab: 'whatsapp_auto' }, pendingFeatureId: 'whatsapp_automatico' },
           // Compatibility destinations remain searchable and independently entitlement-gated.
           { id: 'clientes_fidelidade', label: 'Fidelidade', requiredFeature: 'loyalty', navigationHidden: true, target: { tab: 'clientes', subTab: 'fidelidade' } },
           { id: 'clientes_cupons', label: 'Cupons', requiredFeature: 'coupons', navigationHidden: true, target: { tab: 'clientes', subTab: 'cupons' } },
@@ -269,6 +274,8 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'config_integracoes', label: 'Integrações', target: { tab: 'impressao_salao', subTab: 'integracoes' } },
           { id: 'config_aparencia', label: 'Aparência', target: { tab: 'impressao_salao', subTab: 'aparencia' } },
           { id: 'config_implantacao', label: 'Implantação inicial', target: { tab: 'impressao_salao', subTab: 'implantacao' } },
+          { id: 'config_continuidade_backup', label: 'Continuidade e backup', target: { tab: 'impressao_salao', subTab: 'continuidade_backup' }, pendingFeatureId: 'continuidade_backup' },
+          { id: 'config_seguranca_acessos', label: 'Segurança e acessos', target: { tab: 'impressao_salao', subTab: 'seguranca_acessos' }, pendingFeatureId: 'seguranca_acessos' },
         ],
       },
       {

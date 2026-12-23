@@ -18,6 +18,7 @@ test('operation horizontal tabs mirror Navigation Tree v2 children', () => {
       ['vendas_cozinha', 'Cozinha', 'kds'],
       ['vendas_retiradas', 'Retiradas', 'retiradas'],
       ['vendas_entregas', 'Entregas', 'entregas'],
+      ['vendas_rastreio_acerto', 'Rastreio e acerto', 'rastreio_acerto'],
       ['vendas_historico', 'Histórico', 'historico_pedidos'],
     ],
   );
