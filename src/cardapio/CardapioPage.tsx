@@ -1800,7 +1800,7 @@ export default function CardapioPage() {
               if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
               setRemovedItemUndo(null);
               setCart((current) => {
-                if (current.some((candidate) => candidate.id === snapshot.item.id)) return current;
+                if (current.some((candidate) => candidate.id === snapshot.item.id)) return current.map((candidate) => candidate.id === snapshot.item.id ? { ...candidate, quantity: candidate.quantity + snapshot.item.quantity } : candidate);
                 const next = [...current];
                 const insertAt = Math.min(Math.max(0, snapshot.index), next.length);
                 next.splice(insertAt, 0, snapshot.item);
