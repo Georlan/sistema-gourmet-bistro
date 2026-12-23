@@ -250,6 +250,7 @@ export default function CardapioCartDrawer({
   const [errorMessage, setErrorMessage] = useState("");
   const [invalidField, setInvalidField] = useState("");
   const [activeSection, setActiveSection] = useState("cart-items");
+  const [stepDirection, setStepDirection] = useState<"forward" | "back">("forward");
   const [hasReachedReceive, setHasReachedReceive] = useState(() => Boolean(initialFulfillment));
   useEffect(() => {
     if (
@@ -737,6 +738,11 @@ export default function CardapioCartDrawer({
   }, []);
 
   const jumpToSection = (sectionId: string) => {
+    const currentIdx = visibleSteps.findIndex((step) => step.sectionId === activeSection);
+    const nextIdx = visibleSteps.findIndex((step) => step.sectionId === sectionId);
+    if (currentIdx !== -1 && nextIdx !== -1 && nextIdx !== currentIdx) {
+      setStepDirection(nextIdx > currentIdx ? "forward" : "back");
+    }
     setActiveSection(sectionId);
     if (sectionFocusFrame.current !== null) window.cancelAnimationFrame(sectionFocusFrame.current);
     sectionFocusFrame.current = window.requestAnimationFrame(() => {
@@ -1301,7 +1307,11 @@ export default function CardapioCartDrawer({
                   </h3>
                   <span className="text-xs font-bold text-[var(--km-subtle)] tabular-nums">{itemCount} {itemCount === 1 ? "item" : "itens"}</span>
                 </div>
-                <div id="cart-items-content" hidden={activeSection !== "cart-items"}>
+                <div
+                  id="cart-items-content"
+                  hidden={activeSection !== "cart-items"}
+                  className={activeSection === "cart-items" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 <div className="space-y-3">
                   {cart.map((item) => {
                     const unitPrice = getCardapioCartItemUnitPrice(item);
@@ -1586,7 +1596,11 @@ export default function CardapioCartDrawer({
                     {getStepHeading("cart-identification", "Seus dados")}
                   </button>
                 </h3>
-                <div id="cart-identification-content" hidden={activeSection !== "cart-identification"}>
+                <div
+                  id="cart-identification-content"
+                  hidden={activeSection !== "cart-identification"}
+                  className={activeSection === "cart-identification" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 {user ? (
                   <div className="mt-3 flex items-start gap-3 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5">
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
@@ -1704,7 +1718,11 @@ export default function CardapioCartDrawer({
                     {getStepHeading("cart-receive-methods", "Como receber")}
                   </button>
                 </h3>
-                <div id="cart-receive-methods-content" hidden={activeSection !== "cart-receive-methods"}>
+                <div
+                  id="cart-receive-methods-content"
+                  hidden={activeSection !== "cart-receive-methods"}
+                  className={activeSection === "cart-receive-methods" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 <div className="mt-2.5 grid grid-cols-3 gap-2.5">
                   <button
                     type="button"
@@ -1778,9 +1796,6 @@ export default function CardapioCartDrawer({
                         <p className="mt-0.5 break-words text-[var(--km-muted)] text-[11px]">{restaurantAddress}</p>
                       ) : (
                         <p className="mt-0.5 text-[var(--km-muted)] text-[11px]">Avise seu nome no balcão assim que o pedido ficar pronto.</p>
-                      )}
-                      {brandConfig?.deliveryEstimate && (
-                        <p className="mt-1 text-[11px] font-semibold text-[var(--km-accent-text)]">Previsão: {brandConfig.deliveryEstimate}</p>
                       )}
                     </div>
                   </div>
@@ -2055,7 +2070,11 @@ export default function CardapioCartDrawer({
                     {getStepHeading("cart-payment-methods", "Como pagar")}
                   </button>
                 </h3>
-                <div id="cart-payment-methods-content" hidden={activeSection !== "cart-payment-methods"}>
+                <div
+                  id="cart-payment-methods-content"
+                  hidden={activeSection !== "cart-payment-methods"}
+                  className={activeSection === "cart-payment-methods" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 {paymentResetReason && availablePayments.length > 0 && (
                   <div
                     id="cart-payment-reset-notice"
