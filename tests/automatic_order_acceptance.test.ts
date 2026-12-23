@@ -94,6 +94,10 @@ test('useOnlineOrderAutoAcceptPolicy e App sincronizam eventos em tempo real e i
   assert.match(policyHook, /invalidateOnlineOrdersControlCache\(\)/);
   assert.match(
     policyHook,
+    /window\.dispatchEvent\(new Event\('koma_online_order_control_updated'\)\)/,
+  );
+  assert.match(
+    policyHook,
     /window\.removeEventListener\('koma_online_order_control_updated',\s*handleControlUpdated\)/,
   );
 

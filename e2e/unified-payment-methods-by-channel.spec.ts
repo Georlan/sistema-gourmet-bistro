@@ -4,7 +4,7 @@ import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 test('Recebimento centralizes payment methods by channel and syncs read-only summary in Atendimento', async ({ page }) => {
   await mockCashierBackend(page);
 
-  let persistedMethods: string[] = ['Pix', 'Dinheiro'];
+  let persistedMethods: string[] = ['Pix', 'Dinheiro', 'cartao_debito', 'DÉBITO'];
   let putCalls = 0;
 
   // Override /api/cardapio-digital/config with stateful persistence for this test
@@ -50,8 +50,8 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   const subnav = page.getByRole('navigation', { name: 'Telas desta área' });
   await expect(subnav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
 
-  // 2. Duplicate "Ver cardápio" button is removed from Recebimento header
-  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+  // 2. Redundant header banner and duplicate "Ver cardápio" button are removed from Recebimento
+  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Ver cardápio' })).toHaveCount(0);
 
   // 3. Explicit channel scope: Cardápio online + Balcão e mesa + Recebimento online
@@ -61,13 +61,16 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   await expect(page.getByRole('button', { name: 'Gerenciar integração' })).toBeVisible();
 
   // 4. Edit payment methods in single source of truth and save
+  const debitoCheckbox = page.getByLabel(/Débito/);
+  await expect(debitoCheckbox).toBeChecked();
+  await debitoCheckbox.uncheck();
   const creditoCheckbox = page.getByLabel(/Crédito/);
   await expect(creditoCheckbox).not.toBeChecked();
   await creditoCheckbox.check();
   await page.getByRole('button', { name: 'Salvar e publicar' }).click();
   await expect(page.getByText('Formas de pagamento publicadas.')).toBeVisible();
   expect(putCalls).toBe(1);
-  expect(persistedMethods).toContain('Cartão de crédito');
+  expect(persistedMethods).toEqual(['Pix', 'Dinheiro', 'Cartão de crédito']);
 
   // 5. Navigate to Configurações -> Atendimento and verify read-only summary reflects immediately
   await page.goto('/?view=caixa&go=config_atendimento');
@@ -80,7 +83,7 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   // 6. Direct link navigates back to Cardápio online -> Recebimento
   await summarySection.getByRole('button', { name: 'Gerenciar em Recebimento' }).click();
   await expect(subnav.getByRole('button', { name: 'Recebimento', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Recebimento', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Cardápio online', exact: true })).toBeVisible();
 });
 
 test('Atendimento summary hides Pix from active online checkout when pagamento_online_ativo is false', async ({ page }) => {

@@ -158,18 +158,6 @@ export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false,
 
   return (
     <div className="space-y-4">
-      <div className="px-0.5">
-        <h2
-          className="text-base font-bold text-koma-foreground"
-          style={{ fontFamily: 'var(--koma-font-display)' }}
-        >
-          Link e QR Code
-        </h2>
-        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-          Endereço oficial único para mesa, balcão, WhatsApp e Instagram. Todo pedido chega direto no PDV, com 0% de comissão KÔMA.
-        </p>
-      </div>
-
       {publicMenuUrlPending ? (
         <p role="status" className="min-h-20 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-muted">
           Buscando o link do cardápio…
