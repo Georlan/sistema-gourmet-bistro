@@ -37,12 +37,12 @@ test('checkout reconciles approval after hidden pause without resubmitting the o
   }
   const cart = page.locator('#cart-drawer-container');
   await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#input-guest-name').fill('Fixture local');
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: /^Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: 'Pix', exact: true }).click();
-  await cart.locator('#btn-confirm-order').click();
-  await cart.locator('#input-guest-name').fill('Fixture local');
-  await cart.locator('#input-guest-phone').fill('85999999999');
   await cart.locator('#input-customer-email').fill('fixture@example.test');
   await cart.locator('#btn-confirm-order').click();
   await page.locator('#btn-place-order-final').click();
@@ -57,7 +57,7 @@ test('checkout reconciles approval after hidden pause without resubmitting the o
   expect(statusReads).toBe(before);
   approved = true; // Simulates an authoritative approval while the customer is away.
   await page.evaluate(() => { (window as any).__testHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
-  await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+  await expect(page.locator('#checkout-card')).toContainText('Pagamento confirmado');
   expect(submissions).toBe(1);
   const terminalReads = statusReads;
   await page.clock.runFor(30_000);

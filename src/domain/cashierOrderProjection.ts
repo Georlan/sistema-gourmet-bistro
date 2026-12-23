@@ -42,6 +42,7 @@ export interface CashierTableSlice extends Order {
   temItensEmPreparo?: boolean;
   itensEmPreparoCount?: number;
   comandaIds?: string[];
+  customerNames?: readonly string[];
 }
 
 interface CashierTimeSource extends OperationalTimestampSource {
@@ -104,7 +105,27 @@ export function getCashierHumanOrderNumber(order?: CashierNumberSource | null): 
   return String(order?.comandaId || order?.id || '—').slice(-4).toUpperCase();
 }
 
-export const getCashierTableOrderPresentation = (order: Order & { projectionScope?: string }, salonTables: Table[]) => {
+export function getNamedCashierCustomer(value: string | null | undefined): string {
+  const name = String(value || '').trim();
+  return /^(mesa\s*\d+|balc[aã]o|consumo geral|cliente( sem nome| identificado)?)$/i.test(name) ? '' : name;
+}
+
+export function getCashierTableCustomerContext(orders: readonly Pick<Order, 'identificador' | 'clientePhone'>[]) {
+  const names = new Map<string, string>();
+  const phones = new Set<string>();
+  for (const order of orders) {
+    const name = getNamedCashierCustomer(order.identificador);
+    if (!name) continue;
+    const key = name.toLocaleLowerCase('pt-BR');
+    if (!names.has(key)) names.set(key, name);
+    if (order.clientePhone?.trim()) phones.add(order.clientePhone.trim());
+  }
+  const customerNames = [...names.values()];
+  // A grouped table must not present one customer's phone as contact for several.
+  return { customerNames, clientePhone: names.size === 1 && phones.size === 1 ? [...phones][0] : null };
+}
+
+export const getCashierTableOrderPresentation = (order: Order & { projectionScope?: string; customerNames?: readonly string[] }, salonTables: Table[]) => {
   const mesaId = Number(order.mesaId || 0);
   const configuredName = salonTables.find(table => Number(table.id) === mesaId)?.nome?.trim();
   const activeItemCount = deriveProductionState(getOrderItems(order)).activeItemCount;
@@ -125,11 +146,13 @@ export const getCashierTableOrderPresentation = (order: Order & { projectionScop
 
   const defaultNames = [`mesa ${mesaId}`, `mesa ${String(mesaId).padStart(2, '0')}`];
   const customName = configuredName && !defaultNames.includes(configuredName.toLocaleLowerCase('pt-BR')) ? configuredName : '';
+  const names = order.customerNames ?? getCashierTableCustomerContext([order]).customerNames;
+  const customer = names.length > 1 ? `${names[0]} + ${names.length - 1}` : names[0];
   return {
-    supportingLabel: [customName, order.garcomNome || 'Atendimento'].filter(Boolean).join(' · '),
+    supportingLabel: [customName, customer || order.garcomNome || 'Atendimento'].filter(Boolean).join(' · '),
     shortLabel: mesaId > 0 ? `M${mesaId}` : 'B',
     title: orderLabel,
-    subtitle: `${configuredName || (mesaId > 0 ? `Mesa ${String(mesaId).padStart(2, '0')}` : 'Balcão')} · ${activeItemCount} ${activeItemCount === 1 ? 'item' : 'itens'} · ${order.garcomNome || 'Atendimento'}`,
+    subtitle: `${configuredName || (mesaId > 0 ? `Mesa ${String(mesaId).padStart(2, '0')}` : 'Balcão')} · ${activeItemCount} ${activeItemCount === 1 ? 'item' : 'itens'} · ${customer || order.garcomNome || 'Atendimento'}`,
   };
 };
 
@@ -246,7 +269,8 @@ function projectTableProduction(orders: Order[], salonTables: Table[], now: numb
           mesaId: comanda.mesaId,
           mesaOrigemId: comanda.mesaOrigemId,
           mesaTransferidaDe: comanda.mesaTransferidaDe,
-          identificador: (comanda as any).identificador ?? null,
+          identificador: comanda.identificador ?? null,
+          clientePhone: comanda.clientePhone,
           garcomId: comanda.garcomId,
           garcomNome: comanda.garcomNome,
           tipo: comanda.tipo,
@@ -357,6 +381,7 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
       mesaOrigemId: firstComanda.mesaOrigemId,
       mesaTransferidaDe: firstComanda.mesaTransferidaDe,
       identificador: firstComanda.identificador ?? null,
+      ...getCashierTableCustomerContext(entries.map(entry => entry.comanda)),
       garcomId: firstComanda.garcomId,
       garcomNome: firstComanda.garcomNome,
       tipo: firstComanda.tipo,
@@ -379,28 +404,22 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
   return list;
 }
 
-export const formatCashierOldestAge = (values: unknown[], now: number) => {
-  const MIN_VALID_EPOCH = 1577836800000; // 2020-01-01T00:00:00Z
-  const timestamps = values
-    .map(v => normalizeOperationalTimestamp(v, now))
-    .filter((value): value is number => value !== null && value >= MIN_VALID_EPOCH && value <= now + 60_000);
-  if (timestamps.length === 0) return '—';
-  const elapsedMinutes = Math.max(0, Math.floor((now - Math.min(...timestamps)) / 60_000));
-  if (elapsedMinutes < 1) return 'Agora';
-  if (elapsedMinutes < 60) return `${elapsedMinutes} min`;
-  const hours = Math.floor(elapsedMinutes / 60);
-  const minutes = elapsedMinutes % 60;
-  if (hours < 24) return minutes ? `${hours}h ${minutes}min` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h`;
-};
-
 export interface DigitalOrderActionCapability {
-  action: 'accept' | 'mark_ready' | 'dispatch' | 'finalize' | 'none';
+  action: 'accept' | 'start_preparation' | 'mark_ready' | 'dispatch' | 'finalize' | 'none';
   targetStatus?: 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';
   label: string;
   isAllowed: boolean;
   disabledReason?: string;
+}
+
+export function requiresExplicitFulfillmentConfirmation(order: {
+  modalidade?: string;
+  status?: string;
+  isQuickSale?: boolean;
+}): boolean {
+  const modalidade = String(order.modalidade || '').trim().toLowerCase();
+  const status = String(order.status || '').trim().toLowerCase();
+  return !order.isQuickSale && status !== 'finalizado' && (modalidade === 'retirada' || modalidade === 'delivery');
 }
 
 export function getDigitalOrderActionCapability(
@@ -408,19 +427,24 @@ export function getDigitalOrderActionCapability(
     id: string | number;
     status?: string;
     modalidade?: string;
+    deliveredBy?: string;
+    ifoodPreparationStartsAt?: string | null;
     pago?: boolean;
+    isQuickSale?: boolean;
     itens?: unknown;
   },
   options?: {
     isPendingMutation?: boolean;
     selectedCourierId?: string;
     couriersLoaded?: boolean;
+    nowTimestamp?: number;
   }
 ): DigitalOrderActionCapability {
   const isPending = Boolean(options?.isPendingMutation);
   const status = String(order.status || '').trim().toLowerCase();
   const modalidade = String(order.modalidade || '').trim().toLowerCase();
   const isDelivery = modalidade === 'delivery';
+  const receiveOnly = requiresExplicitFulfillmentConfirmation(order);
 
   if (status === 'pendente' || status === 'analise') {
     return {
@@ -429,6 +453,18 @@ export function getDigitalOrderActionCapability(
       label: isPending ? 'Aceitando…' : 'Aceitar pedido',
       isAllowed: !isPending,
       disabledReason: isPending ? 'Aceitando pedido…' : undefined,
+    };
+  }
+
+  if (status === 'aceito' && order.ifoodPreparationStartsAt) {
+    const start = Date.parse(order.ifoodPreparationStartsAt);
+    const canStart = Number.isFinite(start) && start <= (options?.nowTimestamp ?? Date.now());
+    return {
+      action: 'start_preparation',
+      targetStatus: 'producao',
+      label: isPending ? 'Iniciando preparo…' : 'Iniciar preparo',
+      isAllowed: canStart && !isPending,
+      disabledReason: canStart ? (isPending ? 'Avançando pedido…' : undefined) : 'Aguarde o horário de preparo',
     };
   }
 
@@ -448,6 +484,15 @@ export function getDigitalOrderActionCapability(
 
   if (status === 'pronto') {
     if (isDelivery) {
+      if (order.deliveredBy === 'marketplace') {
+        return {
+          action: 'dispatch',
+          targetStatus: 'transito',
+          label: isPending ? 'Despachando…' : 'Entregar ao parceiro',
+          isAllowed: !isPending,
+          disabledReason: isPending ? 'Despachando pedido…' : undefined,
+        };
+      }
       const hasCourier = Boolean(options?.selectedCourierId);
       const isLoaded = options?.couriersLoaded !== false;
       const canDispatch = hasCourier && isLoaded && !isPending;
@@ -465,7 +510,7 @@ export function getDigitalOrderActionCapability(
       };
     }
 
-    const finalizeLabel = order.pago ? 'Finalizar pedido' : 'Receber e finalizar';
+    const finalizeLabel = order.pago ? (receiveOnly ? 'Confirmar retirada' : 'Finalizar pedido') : receiveOnly ? 'Receber pagamento' : 'Receber e finalizar';
     return {
       action: 'finalize',
       targetStatus: 'finalizado',
@@ -480,7 +525,9 @@ export function getDigitalOrderActionCapability(
   }
 
   if (status === 'transito' || status === 'saiu_para_entrega') {
-    const finalizeLabel = order.pago ? 'Finalizar pedido' : isDelivery ? 'Fechar e pagar' : 'Receber e finalizar';
+    const finalizeLabel = isDelivery
+      ? (order.pago ? 'Marcar entregue' : receiveOnly ? 'Receber pagamento' : 'Receber e marcar entregue')
+      : (order.pago ? (receiveOnly ? 'Confirmar retirada' : 'Finalizar pedido') : receiveOnly ? 'Receber pagamento' : 'Receber e finalizar');
     return {
       action: 'finalize',
       targetStatus: 'finalizado',

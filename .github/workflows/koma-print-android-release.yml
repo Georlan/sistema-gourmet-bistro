@@ -1,0 +1,68 @@
+name: Build approved Android Print APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: koma-print-android-release
+  cancel-in-progress: false
+jobs:
+  signed-apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: print-agent-android-release
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.5.0'
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          gradle -p print-android test :app:assembleRelease --no-daemon
+      - name: Produce signed APK and manifest
+        shell: bash
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.KOMA_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASS: ${{ secrets.KOMA_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASS: ${{ secrets.KOMA_ANDROID_KEY_PASSWORD }}
+          ANDROID_ALIAS: ${{ vars.KOMA_ANDROID_KEY_ALIAS }}
+          APK_CERT: ${{ vars.KOMA_ANDROID_APK_CERT_SHA256 }}
+          METADATA_KEY: ${{ secrets.KOMA_ANDROID_RELEASE_MANIFEST_KEY }}
+          METADATA_PUBLIC: ${{ vars.KOMA_ANDROID_RELEASE_MANIFEST_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE:?}" "${ANDROID_STORE_PASS:?}" "${ANDROID_KEY_PASS:?}" "${ANDROID_ALIAS:?}"
+          : "${APK_CERT:?}" "${METADATA_KEY:?}" "${METADATA_PUBLIC:?}"
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$work/app.keystore"
+          printf '%s\n' "$METADATA_KEY" > "$work/metadata.pem"
+          test "$(openssl pkey -in "$work/metadata.pem" -pubout -outform DER | base64 -w0)" = "$METADATA_PUBLIC"
+          tools="${ANDROID_HOME}/build-tools/36.0.0"
+          src="print-android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p dist-android
+          "$tools/zipalign" -f -p 4 "$src" "$work/aligned.apk"
+          "$tools/apksigner" sign --ks "$work/app.keystore" --ks-key-alias "$ANDROID_ALIAS" \
+            --ks-pass env:ANDROID_STORE_PASS --key-pass env:ANDROID_KEY_PASS \
+            --out dist-android/KOMA-Print-Android.apk "$work/aligned.apk"
+          python scripts/create_android_print_release_manifest.py \
+            --apk dist-android/KOMA-Print-Android.apk --android-tools "$tools" --certificate "$APK_CERT" \
+            --source "$GITHUB_SHA" --key "$work/metadata.pem" --output dist-android/android-release.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: koma-print-android-approved-candidate
+          path: |
+            dist-android/KOMA-Print-Android.apk
+            dist-android/android-release.json
+          if-no-files-found: error

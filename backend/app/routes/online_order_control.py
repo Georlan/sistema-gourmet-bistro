@@ -100,12 +100,14 @@ def get_online_order_control(
     del current_user
     rid = require_tenant_id()
     result = operational_status(db, rid)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        result = operational_status(db, rid)
-        db.commit()
+    if db.new or db.dirty or db.deleted:
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            result = operational_status(db, rid)
+            if db.new or db.dirty or db.deleted:
+                db.commit()
     return result
 
 
@@ -223,6 +225,9 @@ def reject_online_order(
         )
         if current_order is None:
             raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+        from ..services.ifood_cancellation import order_reference
+        if order_reference(db, rid, comanda_id):
+            raise HTTPException(409, "Solicite o cancelamento com um motivo autorizado pelo iFood.")
         current_status = normalize_to_order_status(current_order.delivery_status)
         if current_status != OrderStatus.PENDING:
             raise HTTPException(

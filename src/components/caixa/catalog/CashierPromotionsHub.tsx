@@ -47,9 +47,9 @@ export default function CashierPromotionsHub({
       <OperationalBanner
         id="menu-promotions-heading"
         eyebrow="PROMOÇÕES E VITRINE"
-        title="Ofertas e destaque"
-        accent="em um só lugar"
-        description="Configure descontos em 1 item, ofertas Compre e Ganhe com quantidade, combos com preço fechado, produto em destaque e sugestões da sacola."
+        title="Promoções e vitrine"
+        accent=""
+        description="Crie ofertas e escolha o que aparece em destaque no cardápio."
         metrics={[
           { label: 'ofertas cadastradas', value: promotionCount },
           { label: 'em destaque', value: highlightedCount },
@@ -98,7 +98,7 @@ export default function CashierPromotionsHub({
                 Cupons e fidelidade
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                Gerencie códigos promocionais e regras de pontos ou cashback na área de Relacionamento.
+                Cupons, pontos e cashback ficam em Relacionamento.
               </p>
             </div>
           </div>
@@ -114,7 +114,7 @@ export default function CashierPromotionsHub({
                   <Tag size={16} className="shrink-0 text-koma-secondary" aria-hidden="true" />
                   <span className="min-w-0">
                     <strong className="block text-sm font-semibold text-koma-foreground">Cupons de desconto</strong>
-                    <span className="block text-xs text-koma-muted">Códigos públicos ou privados para o checkout</span>
+                    <span className="block text-xs text-koma-muted">Códigos que o cliente usa no pedido</span>
                   </span>
                 </span>
                 <ChevronRight size={16} className="shrink-0 text-koma-muted" aria-hidden="true" />
@@ -144,7 +144,7 @@ export default function CashierPromotionsHub({
         <div className="flex items-center gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-3 text-xs text-koma-muted">
           <Percent size={15} className="shrink-0 text-koma-secondary" aria-hidden="true" />
           <span>
-            Para dar desconto direto em um produto avulso (De / Por) ou marcar selos como Novidade e Mais pedido, edite o item em <strong className="text-koma-foreground">Cardápio → Produtos</strong>.
+            Para baixar o preço de um item, abra <strong className="text-koma-foreground">Produtos → Venda</strong>.
           </span>
         </div>
       )}

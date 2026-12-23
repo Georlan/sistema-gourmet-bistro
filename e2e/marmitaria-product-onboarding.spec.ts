@@ -49,7 +49,7 @@ test('Produtos define limites próprios por quentinha e Complementos oferece ví
   await expect(row('Quentinha G')).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Cadastro de marmitas' })).toHaveCount(0);
 
-  await row('Quentinha G').getByRole('button', { name: 'Editar', exact: true }).click();
+  await row('Quentinha G').getByRole('button', { name: 'Editar Quentinha G', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Editar produto' });
   await edit.getByRole('button', { name: 'Abrir composição diretamente sem salvar dados básicos', exact: true }).click();
   const readOnlyComposition = page.getByRole('dialog', { name: 'Nova marmita' });
@@ -58,7 +58,7 @@ test('Produtos define limites próprios por quentinha e Complementos oferece ví
   expect(sizes[0].regras).toEqual([]);
   await readOnlyComposition.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await readOnlyComposition.getByRole('button', { name: 'Fechar', exact: true }).click();
-  await row('Quentinha G').getByRole('button', { name: 'Editar', exact: true }).click();
+  await row('Quentinha G').getByRole('button', { name: 'Editar Quentinha G', exact: true }).click();
   await edit.getByLabel('Preço de venda').fill('2800');
   await edit.getByRole('button', { name: 'Salvar e configurar composição da quentinha' }).click();
   const gDialog = page.getByRole('dialog', { name: 'Nova marmita' });
@@ -92,7 +92,7 @@ test('Produtos define limites próprios por quentinha e Complementos oferece ví
   expect(sizes.find(size => size.tamanho === 'P')?.regras[0]).toMatchObject({ grupo_id: 'group-0', minimo: 0, maximo: 1 });
   expect(sizes.find(size => size.tamanho === 'M')?.regras[0]).toMatchObject({ grupo_id: 'group-0', minimo: 0, maximo: 2 });
 
-  await row('Quentinha G').getByRole('button', { name: 'Editar', exact: true }).click();
+  await row('Quentinha G').getByRole('button', { name: 'Editar Quentinha G', exact: true }).click();
   await edit.getByRole('button', { name: 'Salvar e configurar composição da quentinha' }).click();
   const retryDialog = page.getByRole('dialog', { name: 'Nova marmita' });
   const retryPanel = retryDialog.getByRole('region', { name: 'Cadastro de marmitas' });
@@ -105,7 +105,7 @@ test('Produtos define limites próprios por quentinha e Complementos oferece ví
   await expect(retryDialog).toHaveCount(0);
 
   // A decisão "sem salada" pertence ao tamanho, não ao tenant nem ao grupo global.
-  await row('Quentinha G').getByRole('button', { name: 'Editar', exact: true }).click();
+  await row('Quentinha G').getByRole('button', { name: 'Editar Quentinha G', exact: true }).click();
   await edit.getByRole('button', { name: 'Salvar e configurar composição da quentinha' }).click();
   const saladDialog = page.getByRole('dialog', { name: 'Nova marmita' });
   const saladPanel = saladDialog.getByRole('region', { name: 'Cadastro de marmitas' });
@@ -127,8 +127,7 @@ test('Produtos define limites próprios por quentinha e Complementos oferece ví
   await page.getByRole('button', { name: 'Complementos', exact: true }).last().click();
   await expect(page.getByRole('region', { name: 'Cadastro de marmitas' })).toHaveCount(0);
   await expect(page.getByText('De 0 a 3 opções', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
-  await expect(page.getByText('3 opções cadastradas', { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Opções (3)', exact: true }).first()).toBeVisible();
   await page.getByTitle('Editar').first().click();
   await expect(page.getByText('Mínimo', { exact: true })).toBeHidden();
   await expect(page.getByText('Máximo', { exact: true })).toBeHidden();
@@ -187,7 +186,7 @@ test('marmita antiga ativa sem escolhas pode ser pausada pelo fluxo de Produtos'
   });
   await page.goto('/?view=caixa');
   const row = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Quentinha G', exact: true }) });
-  await row.getByRole('button', { name: 'Editar', exact: true }).click();
+  await row.getByRole('button', { name: 'Editar Quentinha G', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Editar produto' });
   await edit.getByRole('button', { name: 'Salvar e configurar composição da quentinha' }).click();
   const dialog = page.getByRole('dialog', { name: 'Nova marmita' });
@@ -258,7 +257,7 @@ test('adiciona sobremesa e suco na lista das marmitas e reaproveita categorias',
     await expect(row('Quentinha G')).toHaveCount(1);
   }
   expect(categoryCreates).toBe(2);
-  await row('Suco de acerola').getByRole('button', { name: 'Editar', exact: true }).click();
+  await row('Suco de acerola').getByRole('button', { name: 'Editar Suco de acerola', exact: true }).click();
   const edit = page.getByRole('dialog', { name: 'Editar produto' });
   await edit.getByLabel('Preço de venda').fill('700');
   await edit.getByRole('button', { name: 'Salvar alterações', exact: true }).click();
@@ -269,6 +268,7 @@ test('adiciona sobremesa e suco na lista das marmitas e reaproveita categorias',
   await expect(page.getByLabel('Categoria', { exact: true })).toHaveValue('bebidas');
   expect(categoryCreates).toBe(2);
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('Quentinha');
   await expect(row('Quentinha G')).toHaveCount(1);
   await expect(row('Pudim caseiro')).toHaveCount(0);

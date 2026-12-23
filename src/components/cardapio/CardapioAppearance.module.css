@@ -1,0 +1,131 @@
+@reference "../../index.css";
+
+/* Keep private editor styling out of the eager public cardápio CSS. */
+
+.profilePublish {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition sm:whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.secondaryAction {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.wheelLayout {
+  @apply mt-4 grid gap-4 md:grid-cols-[auto_minmax(0,1fr)] md:items-start md:gap-6;
+}
+
+.wheelControls {
+  @apply flex items-center justify-center gap-4 sm:justify-start;
+}
+
+.wheelDiscColumn {
+  @apply flex flex-col items-center;
+}
+
+.wheelSurface {
+  @apply relative shrink-0 cursor-crosshair select-none rounded-full border border-koma-border-strong touch-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.wheelCanvas {
+  @apply block size-full rounded-full;
+}
+
+.wheelThumb {
+  @apply pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-md;
+}
+
+.lightnessColumn {
+  @apply flex flex-col items-center gap-1.5;
+}
+
+.lightnessLabel {
+  @apply flex flex-col items-center text-[11px] font-semibold leading-tight text-koma-muted;
+}
+
+.lightnessTrackWrap {
+  @apply flex h-[132px] w-11 items-center justify-center;
+}
+
+.lightnessSlider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  appearance: none;
+  width: 14px;
+  height: 128px;
+  border-radius: 9999px;
+  border: 1px solid var(--koma-border-strong);
+  cursor: pointer;
+}
+
+.lightnessSlider:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 4px;
+}
+
+.lightnessSlider::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  border: 2px solid var(--koma-text-primary);
+  background: var(--koma-surface-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.lightnessSlider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  border: 2px solid var(--koma-text-primary);
+  background: var(--koma-surface-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.wheelMetaColumn {
+  @apply min-w-0 space-y-3.5;
+}
+
+.hexInput {
+  @apply min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 font-mono text-sm uppercase text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] aria-invalid:border-koma-danger-text;
+}
+
+.brandResetCompact {
+  @apply inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.hexError {
+  @apply mt-1.5 text-xs font-medium text-koma-danger-text;
+}
+
+.sampleSection {
+  @apply space-y-2;
+}
+
+.samplePair {
+  @apply grid grid-cols-1 gap-2 sm:grid-cols-2;
+}
+
+.sampleChip {
+  @apply flex flex-col gap-2 rounded-xl border p-2.5;
+}
+
+.sampleButton {
+  @apply inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold;
+}
+
+.assetThumbCompact {
+  width: 4rem;
+  height: 4rem;
+}
+
+@media (min-width: 640px) {
+  .assetThumbCompact {
+    height: 7rem;
+  }
+  .assetThumbCompactLogo {
+    width: 7rem;
+  }
+  .assetThumbCompactBanner {
+    width: 12rem;
+  }
+}

@@ -9,7 +9,9 @@ export const PAYMENT_LABELS = {
 export type PaymentMethod = keyof typeof PAYMENT_LABELS;
 
 export const PAYMENT_UNAVAILABLE_MESSAGE = 'O restaurante ainda não disponibilizou formas de pagamento para pedidos pelo cardápio. Entre em contato com a loja.';
+export const PAYMENT_ONLINE_ONLY_DISABLED_MESSAGE = 'O pagamento online (Pix) está desativado neste restaurante e não há outra forma de pagamento disponível. Entre em contato com a loja.';
 export const PAYMENT_RESELECT_MESSAGE = 'Escolha uma forma de pagamento disponível para este restaurante.';
+export const PAYMENT_RESTAURANT_CHANGED_MESSAGE = 'Você trocou de restaurante. Escolha novamente a forma de pagamento.';
 
 // Accept known labels/legacy codes only: a generic "Cartão" must not imply credit AND debit.
 const PAYMENT_ALIASES: Record<string, PaymentMethod> = {
@@ -47,6 +49,35 @@ export function getCheckoutPaymentMethods(
 export function getPaymentSelectionError(method: PaymentMethod | null | undefined, available: PaymentMethod[]): string | null {
   if (available.length === 0) return PAYMENT_UNAVAILABLE_MESSAGE;
   return method && available.includes(method) ? null : PAYMENT_RESELECT_MESSAGE;
+}
+
+export function getPaymentUnavailableReason(
+  groups?: PaymentMethodGroup[],
+  onlinePaymentEnabled?: boolean,
+): string {
+  const configured = getAvailablePaymentMethods(groups);
+  const available = getCheckoutPaymentMethods(groups, onlinePaymentEnabled);
+  if (available.length === 0 && configured.includes('pix') && onlinePaymentEnabled === false) {
+    return PAYMENT_ONLINE_ONLY_DISABLED_MESSAGE;
+  }
+  return PAYMENT_UNAVAILABLE_MESSAGE;
+}
+
+export function getPaymentResetReason(
+  selection: { restaurantId: string; method: PaymentMethod | null },
+  restaurantId: string | number,
+  available: PaymentMethod[],
+  unavailableReason: string = PAYMENT_UNAVAILABLE_MESSAGE,
+): string | null {
+  if (!selection.method) return null;
+  if (available.length === 0) return unavailableReason;
+  if (selection.restaurantId !== String(restaurantId)) {
+    return PAYMENT_RESTAURANT_CHANGED_MESSAGE;
+  }
+  if (!available.includes(selection.method)) {
+    return `${PAYMENT_LABELS[selection.method]} não está mais disponível para este pedido. Escolha outra forma de pagamento.`;
+  }
+  return null;
 }
 
 export function resolvePaymentSelection(

@@ -12,6 +12,7 @@ import {
   ReceiptText,
   Smartphone,
   Printer,
+  AlertTriangle,
 } from 'lucide-react';
 import { CaixaTurnoResumo, FechamentoCaixaResult } from '../../types';
 import { imprimirComprovanteFechamento } from '../../config/caixaService';
@@ -34,6 +35,7 @@ interface CaixaFechamentoTabProps {
   onOpenNovoTurnoModal?: () => void;
   onNavigateToPendingPayments?: () => void;
   onNavigateToOpenComandas?: () => void;
+  onNavigateToPaymentIntegrations?: () => void;
   hasPrinting?: boolean;
   restaurantName?: string;
 }
@@ -100,7 +102,7 @@ const CountField: React.FC<CountFieldProps> = ({
           onValueChange={onChange}
           allowNegative={allowNegative}
           selectOnFocus
-          className="min-w-0 flex-1 bg-transparent px-2 py-3 text-lg font-semibold tabular-nums text-koma-foreground outline-none placeholder:text-zinc-700"
+          className="min-w-0 flex-1 bg-transparent px-2 py-3 text-lg font-semibold tabular-nums text-koma-foreground outline-none placeholder:text-koma-muted"
         />
       </label>
       <div className="mt-2 flex min-w-0 items-center justify-between gap-3 text-xs">
@@ -132,6 +134,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   onOpenNovoTurnoModal,
   onNavigateToPendingPayments,
   onNavigateToOpenComandas,
+  onNavigateToPaymentIntegrations,
   hasPrinting = true,
   restaurantName = 'KÔMA',
 }) => {
@@ -148,7 +151,11 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const openAccountsCount = turnoResumo?.comandas_abertas_count ?? 0;
-  const hasBlockingPending = pendingPaymentsCount > 0 || openAccountsCount > 0;
+  const currentShiftPixPendingCount = turnoResumo?.pendencias_financeiras_turno_atual_count ?? 0;
+  const currentShiftPixPendingTotal = Number(turnoResumo?.pendencias_financeiras_turno_atual_total ?? 0);
+  const previousShiftPixPendingCount = turnoResumo?.pendencias_financeiras_anteriores_count ?? 0;
+  const totalPixPendingAmount = Number(turnoResumo?.pendencias_financeiras_total ?? 0);
+  const hasBlockingPending = pendingPaymentsCount > 0 || openAccountsCount > 0 || currentShiftPixPendingCount > 0;
   const expectedCash = Number(turnoResumo?.saldo_esperado_dinheiro || 0);
   const expectedCard = Number(turnoResumo?.total_cartao || 0);
   const expectedPix = Number(turnoResumo?.total_pix || 0);
@@ -202,6 +209,10 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   const handlePreSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg('Sem conexão com a internet. Reconecte antes de fechar o caixa.');
+      return;
+    }
     if (hasMissingDeclarations) {
       setErrorMsg('Confira os três meios de pagamento antes de continuar.');
       return;
@@ -218,6 +229,12 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   };
 
   const handleExecuteFechamento = async () => {
+    if (isSubmitting) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg('Sem conexão com a internet. Reconecte antes de confirmar o fechamento.');
+      setShowConfirmModal(false);
+      return;
+    }
     try {
       setIsSubmitting(true);
       setErrorMsg(null);
@@ -310,7 +327,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             </span>
           </header>
 
-          <div className="p-5">
+          <div className="px-2 py-5 sm:px-5">
             {errorMsg && (
               <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-300 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 p-3 text-sm text-rose-800 dark:text-rose-300" role="alert">
                 <AlertCircle size={16} className="mt-0.5 shrink-0" />
@@ -335,8 +352,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             </div>
 
             <div className="overflow-x-auto overscroll-x-contain rounded-2xl border border-koma-border">
-              <table className="w-full min-w-[360px] text-left text-sm">
-                <thead className="bg-koma-panel text-xs uppercase tracking-wider text-koma-muted">
+              <table className="w-full text-left text-sm max-sm:[&_th]:px-1 max-sm:[&_td]:px-1">
+                <thead className="bg-koma-panel text-xs uppercase sm:tracking-wider text-koma-muted">
                   <tr>
                     <th className="p-3">Meio</th>
                     <th className="p-3">Sistema</th>
@@ -460,7 +477,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               value={declaradoDinheiro}
               expected={expectedCash}
               required
-              hideExpected={closingMode === 'cega' || declaradoDinheiro === ''}
+              hideExpected={closingMode === 'cega'}
               onChange={setDeclaradoDinheiro}
             />
             <CountField
@@ -503,7 +520,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               value={observacao}
               onChange={(event) => setObservacao(event.target.value)}
               required={isDivergent}
-              className={clsx('mt-2 w-full resize-none rounded-xl border bg-koma-panel px-3 py-3 text-sm text-koma-foreground outline-none placeholder:text-zinc-700 focus:border-[#2a9f7d]', isDivergent && !observacao.trim() ? 'border-rose-300 dark:border-rose-900/50' : 'border-koma-border')}
+              className={clsx('mt-2 w-full resize-none rounded-xl border bg-koma-panel px-3 py-3 text-sm text-koma-foreground outline-none placeholder:text-koma-muted focus:border-[#2a9f7d]', isDivergent && !observacao.trim() ? 'border-rose-300 dark:border-rose-900/50' : 'border-koma-border')}
             />
           </label>
 
@@ -526,7 +543,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
                 <span className="mt-1 block text-xs text-koma-muted">A comparação com o sistema só aparece depois de fechar.</span>
               </div>
             )}
-            <button type="submit" disabled={hasBlockingPending || hasMissingDeclarations || isSubmitting} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:border-koma-border-subtle disabled:bg-koma-raised disabled:text-zinc-600">
+            <button type="submit" disabled={hasBlockingPending || hasMissingDeclarations || isSubmitting} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-5 py-3 text-sm font-bold text-[var(--koma-action-text)] transition-colors hover:bg-[var(--koma-action-hover)] disabled:cursor-not-allowed disabled:border disabled:border-koma-border-subtle disabled:bg-koma-raised disabled:text-koma-muted cursor-pointer">
               <Lock size={15} /> Revisar fechamento <ArrowRight size={15} />
             </button>
           </div>
@@ -558,9 +575,33 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               <strong className="text-xl tabular-nums text-koma-foreground">{openAccountsCount}</strong>
             </div>
             <h3 className="mt-3 text-sm font-bold text-koma-foreground">Contas ainda abertas</h3>
-            <p className="mt-1 text-xs text-koma-muted">{openAccountsCount > 0 ? 'Finalize essas contas antes de encerrar o turno.' : 'Todas as contas estão finalizadas.'}</p>
+            <p className="mt-1 text-xs text-koma-muted">Finalize essas contas operacionais antes de encerrar o turno.</p>
             {onNavigateToOpenComandas && (
-              <button type="button" onClick={onNavigateToOpenComandas} className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:text-koma-foreground">Ver contas <ArrowRight size={13} /></button>
+              <button type="button" onClick={onNavigateToOpenComandas} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:text-koma-foreground">Ver contas <ArrowRight size={13} /></button>
+            )}
+          </div>}
+
+          {currentShiftPixPendingCount > 0 && <div className="rounded-2xl border border-koma-warning-border bg-koma-warning-bg p-4">
+            <div className="flex items-start justify-between gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-koma-warning-border text-koma-warning-text"><AlertTriangle size={17} /></span>
+              <strong className="text-xl tabular-nums text-koma-foreground">{currentShiftPixPendingCount}</strong>
+            </div>
+            <h3 className="mt-3 text-sm font-bold text-koma-foreground">Pendências de Pix do turno</h3>
+            <p className="mt-1 text-xs text-koma-secondary">{formatMoney(currentShiftPixPendingTotal)} em revisão (não contabilizado como recebido). Pedidos não aprovados ficam fora da cozinha até revisão.</p>
+            {onNavigateToPaymentIntegrations && (
+              <button type="button" onClick={onNavigateToPaymentIntegrations} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-koma-warning-text hover:text-koma-foreground">Ver em Integrações <ArrowRight size={13} /></button>
+            )}
+          </div>}
+
+          {previousShiftPixPendingCount > 0 && <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+            <div className="flex items-start justify-between gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-koma-border text-koma-secondary"><AlertTriangle size={17} /></span>
+              <strong className="text-xl tabular-nums text-koma-foreground">{previousShiftPixPendingCount}</strong>
+            </div>
+            <h3 className="mt-3 text-sm font-bold text-koma-foreground">Pendências de turnos anteriores</h3>
+            <p className="mt-1 text-xs text-koma-muted">{formatMoney(totalPixPendingAmount)} em revisão histórica (não pertence às contas deste turno, mas bloqueia troca de Pix).</p>
+            {onNavigateToPaymentIntegrations && (
+              <button type="button" onClick={onNavigateToPaymentIntegrations} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:text-koma-foreground">Ver em Integrações <ArrowRight size={13} /></button>
             )}
           </div>}
         </div>
@@ -575,7 +616,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
       </aside>
 
       {showConfirmModal && (
-        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center overflow-y-auto bg-black/80 p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="confirm-closing-title" className="my-8 w-full max-w-md cursor-default rounded-3xl border border-koma-border-subtle bg-koma-panel p-5 shadow-2xl">
             <div className="flex items-start gap-3 border-b border-koma-border pb-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-300 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300"><Lock size={18} /></span>
@@ -619,8 +660,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             )}
 
             <div className="mt-4 flex gap-2">
-              <button type="button" onClick={() => setShowConfirmModal(false)} disabled={isSubmitting} className="flex-1 rounded-xl border border-koma-border-subtle bg-koma-panel px-3 py-3 text-sm font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50">Voltar</button>
-              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 px-3 py-3 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-50">
+              <button type="button" onClick={() => setShowConfirmModal(false)} disabled={isSubmitting} className="min-h-11 flex-1 rounded-xl border border-koma-border-subtle bg-koma-panel px-3 py-3 text-sm font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50 cursor-pointer">Voltar</button>
+              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-3 py-3 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50 cursor-pointer">
                 <Check size={15} /> {isSubmitting ? 'Fechando...' : 'Fechar caixa'}
               </button>
             </div>

@@ -1,0 +1,34 @@
+@reference "../../../index.css";
+
+/* Styles for this route only; keep them out of the public menu bundle. */
+.cashier-ifood-brand {
+  @apply bg-[#ea1d2c];
+}
+
+.cashier-ifood-grid {
+  @apply lg:grid-cols-[minmax(0,1fr)_minmax(16rem,21rem)];
+}
+
+.cashier-ifood-gap {
+  @apply lg:gap-8;
+}
+
+.cashier-ifood-align {
+  @apply sm:justify-self-start;
+}
+
+.cashier-ifood-border-top {
+  @apply lg:border-t-0;
+}
+
+.cashier-ifood-border-left {
+  @apply lg:border-l;
+}
+
+.cashier-ifood-padding-top {
+  @apply lg:pt-0;
+}
+
+.cashier-ifood-padding-left {
+  @apply lg:pl-5;
+}

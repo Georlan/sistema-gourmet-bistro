@@ -1,8 +1,9 @@
 """
 Rotas para captação de leads e operação comercial do Siará Tech Summit 2026.
 """
-
 from __future__ import annotations
+
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 import hashlib
@@ -243,12 +244,10 @@ def submit_cearatech_lead(
     event_slug = "koma-landing" if is_landing else _event_storage_slug(payload.event_slug)
     now_utc = datetime.datetime.now(datetime.timezone.utc)
 
-    ip_header = (
-        request.headers.get("CF-Connecting-IP")
-        or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        or getattr(request.client, "host", "")
-    )
-    ip_hash = hashlib.sha256(ip_header.encode()).hexdigest()[:32] if ip_header else None
+    from ..services.client_ip import resolve_client_ip
+
+    ip_header = resolve_client_ip(request)
+    ip_hash = hashlib.sha256(ip_header.encode()).hexdigest()[:32] if ip_header and ip_header != "unknown" else None
     user_agent = (request.headers.get("User-Agent") or "")[:250] or None
 
     existing = (
@@ -261,14 +260,11 @@ def submit_cearatech_lead(
     )
 
     if existing:
-        # Knowing a phone number is not authorization to edit a global contact
-        # or renew its consent. A public retry is acknowledgement only.
+        # Knowing a phone number is not authorization to edit a global contact,
+        # renew its consent, or enumerate existing leads/signup links.
         return {
             "success": True,
-            "lead_id": existing.id,
-            "signup_url": signup_url(existing),
             "message": "Contato recebido ✓",
-            "deduplicated": True,
         }
 
     lead = KomaEventLead(
@@ -305,7 +301,6 @@ def submit_cearatech_lead(
         "lead_id": lead.id,
         "signup_url": signup_url(lead),
         "message": "Contato recebido ✓",
-        "deduplicated": False,
     }
 
 
@@ -329,7 +324,7 @@ def list_cearatech_leads(
     search: Optional[str] = Query(default=None, max_length=120),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:read")),
     db: Session = Depends(get_db),
 ):
     del admin
@@ -406,7 +401,7 @@ def list_cearatech_leads(
 @router.get("/cearatech/{lead_id}", include_in_schema=False, summary="Detalhar lead comercial (Super Admin)")
 def get_cearatech_lead(
     lead_id: int,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:read")),
     db: Session = Depends(get_db),
 ):
     del admin
@@ -421,7 +416,7 @@ def get_cearatech_lead(
 def update_cearatech_lead(
     lead_id: int,
     payload: CearaTechLeadUpdate,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:manage")),
     db: Session = Depends(get_db),
 ):
     lead = (
@@ -473,7 +468,7 @@ def update_cearatech_lead(
 @router.post("/cearatech/print", include_in_schema=False, summary="Disparar impressão da ficha promocional (1, 20, 30, 50 cópias)")
 def print_cearatech_promo(
     req: PrintPromoRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:manage")),
 ):
     """
     Mantido como fallback operacional. A apresentação principal pode usar o QR

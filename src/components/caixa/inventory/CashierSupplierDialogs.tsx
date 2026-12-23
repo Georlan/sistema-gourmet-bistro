@@ -47,7 +47,7 @@ export function CashierSupplierDialogs({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowNewDistModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
+          className={"fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
         >
           <div
             className={"w-full max-w-md bg-koma-card border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8"}
@@ -61,6 +61,7 @@ export function CashierSupplierDialogs({
               <button
                 type="button"
                 onClick={() => setShowNewDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                 className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
@@ -68,10 +69,11 @@ export function CashierSupplierDialogs({
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios do fornecedor.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!distFormNomeFantasia.trim()) {
-                  alert('Preencha os campos obrigatórios!');
+                  showToast('Informe o nome do fornecedor.', 'error');
                   return;
                 }
                 await handleSaveDistribuidor(true);
@@ -145,13 +147,14 @@ export function CashierSupplierDialogs({
                 <button
                   type="button"
                   onClick={() => setShowNewDistModal(false)}
-                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-zinc-955 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
+                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-[#121214] rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Salvar
                 </button>
@@ -165,7 +168,7 @@ export function CashierSupplierDialogs({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowEditDistModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
+          className={"fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
         >
           <div
             className={"w-full max-w-md bg-koma-card border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8"}
@@ -179,6 +182,7 @@ export function CashierSupplierDialogs({
               <button
                 type="button"
                 onClick={() => setShowEditDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                 className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
@@ -186,6 +190,7 @@ export function CashierSupplierDialogs({
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios do fornecedor.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!distFormNomeFantasia.trim()) {
@@ -260,13 +265,14 @@ export function CashierSupplierDialogs({
                 <button
                   type="button"
                   onClick={() => setShowEditDistModal(false)}
-                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-zinc-950 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
+                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-[#121214] rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Salvar Alterações
                 </button>

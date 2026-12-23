@@ -293,7 +293,11 @@ def _project_compact_semantics(payload_text: str, columns: int) -> str:
             if replacement:
                 replacement[0] = leading + replacement[0]
                 replacement[0] += trailing
-            lines[start:end + 1] = replacement
+            # Só compacte metadados adjacentes. Um intervalo com conteúdo
+            # intercalado pode conter observações ou modificadores do pedido.
+            metadata_indexes = (mesa_idx, account_idx, date_idx, operator_idx)
+            if len(set(metadata_indexes)) == 4 and end - start == 3:
+                lines[start:end + 1] = replacement
 
     # Em pedidos/reimpressões simples, mesa e pedido cabem na mesma linha.
     visible = [_visible_text(line).strip() for line in lines]

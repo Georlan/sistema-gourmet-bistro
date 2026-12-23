@@ -65,6 +65,22 @@ def test_independent_store_has_no_destination_or_token():
     assert client.post(f'/auth/lojas/{B}/entrar', headers=headers()).status_code == 403
 
 
+def test_legacy_current_store_has_a_specific_display_name_and_the_same_id():
+    with SessionLocal() as db, tenant_session_scope(db, A):
+        restaurant = db.get(Restaurante, A)
+        restaurant.nome = 'Kôma'
+        restaurant.slug = 'hamburgueria-de-teste'
+        db.commit()
+
+    response = client.get('/auth/lojas', headers=headers())
+    assert response.status_code == 200
+    assert response.json() == {
+        'current': {'id': A, 'nome': 'Hamburgueria De Teste'},
+        'network': None,
+        'units': [],
+    }
+
+
 def test_network_alone_does_not_grant_operator_access():
     make_network()
     index = client.get('/auth/lojas', headers=headers()).json()

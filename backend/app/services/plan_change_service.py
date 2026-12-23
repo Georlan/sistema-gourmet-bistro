@@ -28,13 +28,14 @@ from ..legal_config import (
 from ..models import Restaurante, SuperAdminAuditLog
 from ..saas_billing_models import SaaSPlanChange, SaaSSubscription
 from ..subscription import (
+    ANNUAL_DISCOUNT_RATE,
     COMMERCIAL_PRICING_VERSION,
     subscription_annual_monthly_equivalent,
     subscription_annual_total,
     subscription_marketplace_rate,
     subscription_monthly_price,
 )
-from .billing_service import tenant_commercial_terms
+from .billing_service import effective_catalog_monthly_price, tenant_commercial_terms
 from .saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
 
 
@@ -74,16 +75,9 @@ def _evidence_hash(value: str) -> str:
 
 
 def _resolve_source_ip(request: Request) -> tuple[str, str]:
-    cloudflare_ip = (request.headers.get("cf-connecting-ip") or "").strip()
-    if cloudflare_ip:
-        return cloudflare_ip[:128], "cf-connecting-ip"
-    forwarded = (request.headers.get("x-forwarded-for") or "").strip()
-    if forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first[:128], "x-forwarded-for"
-    client = request.client.host if request.client else "unknown"
-    return str(client)[:128], "direct"
+    from .client_ip import resolve_client_ip_with_source
+
+    return resolve_client_ip_with_source(request)
 
 
 def _validate_legal_bundle(payload: Any) -> dict[str, str]:
@@ -139,12 +133,21 @@ def _cycle_kind(value: str | None) -> str:
     return clean
 
 
-def _target_financials(plan: str, billing_cycle: str) -> tuple[Decimal, Decimal, Decimal | None, Decimal]:
-    fixed = subscription_monthly_price(plan)
+def _target_financials(
+    plan: str,
+    billing_cycle: str,
+    *,
+    db: Session | None = None,
+    tenant_id: int | None = None,
+) -> tuple[Decimal, Decimal, Decimal | None, Decimal]:
+    if db is not None and tenant_id is not None:
+        fixed = effective_catalog_monthly_price(db, tenant_id, plan)
+    else:
+        fixed = subscription_monthly_price(plan)
     rate = subscription_marketplace_rate(plan)
     if _cycle_kind(billing_cycle) == "annual":
-        billing = subscription_annual_total(plan)
-        equivalent = subscription_annual_monthly_equivalent(plan)
+        billing = (fixed * Decimal("12") * (Decimal("1") - ANNUAL_DISCOUNT_RATE)).quantize(_MONEY)
+        equivalent = (billing / Decimal("12")).quantize(_MONEY)
     else:
         billing = fixed
         equivalent = None
@@ -236,6 +239,8 @@ def create_plan_change(
     fixed, billing_amount, annual_equivalent, target_rate = _target_financials(
         payload.plan,
         payload.billing_cycle,
+        db=db,
+        tenant_id=tenant_id,
     )
     if fixed > 0 and _cycle_kind(payload.billing_cycle) != _cycle_kind(current_terms.billing_cycle):
         raise HTTPException(
@@ -265,15 +270,26 @@ def create_plan_change(
     if not is_valid_cpf(representative_tax_id):
         raise HTTPException(422, "CPF do representante inválido.")
 
+    now = datetime.datetime.now(datetime.timezone.utc)
     try:
-        provider = get_legal_provider_identity()
+        provider = get_legal_provider_identity(at=now)
     except RuntimeError as exc:
         raise HTTPException(
             503,
             "Identificação jurídica do prestador ainda não está configurada.",
         ) from exc
 
-    now = datetime.datetime.now(datetime.timezone.utc)
+    # Alteração de plano é financeira; não é consentimento para trocar a
+    # contraparte. Sob PJ, um recibo legado sem identidade também exige revisão.
+    if (
+        current_terms.provider_tax_id is not None
+        and current_terms.provider_tax_id != provider.tax_id
+    ) or (current_terms.provider_tax_id is None and provider.tax_id_kind == "cnpj"):
+        raise HTTPException(
+            409,
+            "A mudança de prestador exige uma transição contratual supervisionada.",
+        )
+
     local_now = now.astimezone(ZoneInfo("America/Fortaleza"))
     protocol = f"KOMA-CTR-{now:%Y%m%d}-{secrets.token_hex(6).upper()}"
     acceptance_id = str(uuid.uuid4())
@@ -291,12 +307,7 @@ def create_plan_change(
         "acceptedAtUtc": now.isoformat(),
         "acceptedAtBrasilia": local_now.isoformat(),
         "contractPurpose": "plan_change",
-        "provider": {
-            "name": provider.name,
-            "taxId": provider.tax_id,
-            "address": provider.address,
-            "location": provider.location,
-        },
+        "provider": provider.receipt_snapshot(),
         "contractingParty": {
             "name": _clean_text(payload.contracting_party_name),
             "taxId": contracting_tax_id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
@@ -25,6 +26,7 @@ from .order_item_composition import load_item_modifiers, uses_grouped_compositio
 from ..printer_service import ESC_BOLD_OFF, ESC_BOLD_ON, align_center, printer_service
 from ..timezone_utils import get_operational_now, to_operational_local_time
 from .plan_entitlements import ENTITLEMENT_PRINTING, has_plan_entitlement
+from .print_monitor_events import queue_print_monitor_update
 from .atendimentos import (
     AtendimentoError,
     ensure_atendimento_for_comanda,
@@ -62,18 +64,29 @@ class TableReceiptSnapshot:
 
 
 def get_print_preferences(db: Session, restaurante_id: int) -> PrintPreferences:
-    config = (
-        db.query(ConfiguracaoRestaurante)
-        .options(joinedload(ConfiguracaoRestaurante.restaurante))
-        .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
-        .first()
-    )
+    db_info = getattr(db, "info", None)
+    cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
+    config = cached_configs.get(restaurante_id) if isinstance(cached_configs, dict) else None
+    if config is None:
+        config = (
+            db.query(ConfiguracaoRestaurante)
+            .options(joinedload(ConfiguracaoRestaurante.restaurante))
+            .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
+            .first()
+        )
 
     restaurant_name = "Kôma Gourmet Bistrô"
     if config:
+        cached_rests = db_info.get("_koma_restaurant_snapshot_by_rid") if isinstance(db_info, dict) else None
+        cached_rest = cached_rests.get(restaurante_id) if isinstance(cached_rests, dict) else None
+        fallback_name = (
+            cached_rest.get("nome")
+            if isinstance(cached_rest, dict) and cached_rest.get("nome")
+            else (config.restaurante.nome if config.restaurante else None)
+        )
         restaurant_name = (
             config.impressao_nome_restaurante
-            or (config.restaurante.nome if config.restaurante else None)
+            or fallback_name
             or restaurant_name
         )
 
@@ -558,15 +571,43 @@ def render_table_source_receipt(
 
 
 def _printing_allowed(db: Session, restaurante_id: int) -> bool:
-    restaurante = db.query(Restaurante).filter(Restaurante.id == restaurante_id).first()
-    if restaurante is None:
-        raise PrintingRequestError("Restaurante não encontrado", status_code=404)
+    db_info = getattr(db, "info", None)
+    cached_rests = db_info.get("_koma_restaurant_snapshot_by_rid") if isinstance(db_info, dict) else None
+    cached_rest = cached_rests.get(restaurante_id) if isinstance(cached_rests, dict) else None
+    if isinstance(cached_rest, dict) and "plano" in cached_rest:
+        stored_plan = cached_rest["plano"]
+    else:
+        restaurante = db.query(Restaurante).filter(Restaurante.id == restaurante_id).first()
+        if restaurante is None:
+            raise PrintingRequestError("Restaurante não encontrado", status_code=404)
+        stored_plan = restaurante.plano
     return has_plan_entitlement(
         db,
         restaurante_id,
         ENTITLEMENT_PRINTING,
-        stored_plan=restaurante.plano,
+        stored_plan=stored_plan,
     )
+
+
+EXPLICIT_ORDER_REPRINT_KEY_PREFIX = "universal:reimpressao:intencao:"
+EXPLICIT_MONITOR_REPRINT_KEY_PREFIX = "reprint:intencao:"
+
+
+def lock_explicit_reprint_request(
+    db: Session, restaurante_id: int, action_key: str,
+) -> None:
+    """Serialize retransmissions of one action, not different intended copies."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text(
+                "SELECT pg_advisory_xact_lock("
+                "hashtext(:namespace), hashtext(:action_identity))"
+            ),
+            {
+                "namespace": "koma_reprint_action",
+                "action_identity": f"{restaurante_id}:{action_key}",
+            },
+        )
 
 
 def enqueue_print_job(
@@ -580,15 +621,31 @@ def enqueue_print_job(
     payload_text: str,
     idempotency_key: str,
     printing_allowed: Optional[bool] = None,
+    monitor_reprint: bool = False,
+    explicit_reprint: bool = False,
 ) -> Optional[PrintJob]:
     allowed = _printing_allowed(db, restaurante_id) if printing_allowed is None else printing_allowed
     if not allowed:
         return None
 
-    existing = db.query(PrintJob).filter(
-        PrintJob.restaurante_id == restaurante_id,
-        PrintJob.idempotency_key == idempotency_key,
-    ).first()
+    db_info = getattr(db, "info", None)
+    fresh_launch_ids = db_info.get("_koma_fresh_launch_ids") if isinstance(db_info, dict) else None
+    is_fresh_launch = isinstance(fresh_launch_ids, set) and str(source_id) in fresh_launch_ids
+    existing = None
+    if is_fresh_launch:
+        for pending in getattr(db, "new", ()):
+            if (
+                isinstance(pending, PrintJob)
+                and pending.restaurante_id == restaurante_id
+                and pending.idempotency_key == idempotency_key
+            ):
+                existing = pending
+                break
+    else:
+        existing = db.query(PrintJob).filter(
+            PrintJob.restaurante_id == restaurante_id,
+            PrintJob.idempotency_key == idempotency_key,
+        ).first()
     if existing:
         return existing
 
@@ -596,7 +653,10 @@ def enqueue_print_job(
     # automática sair ou após alteração/movimentação de itens. Coalesce
     # somente cópias idênticas da mesma reimpressão, sem suprimir documentos
     # distintos (p.ex., diferentes fragmentos de um pedido dividido).
-    if source_type.strip().casefold() == "reimpressao" and document_type == "producao":
+    if not explicit_reprint and (
+        monitor_reprint
+        or (source_type.strip().casefold() == "reimpressao" and document_type == "producao")
+    ):
         if db.get_bind().dialect.name == "postgresql":
             # Serializa requisições concorrentes da mesma via/tenant, sem
             # bloquear pedidos de outros restaurantes.
@@ -623,7 +683,11 @@ def enqueue_print_job(
                 PrintJob.restaurante_id == restaurante_id,
                 PrintJob.document_type == document_type,
                 PrintJob.destination == destination,
-                PrintJob.source_type == "reimpressao",
+                # Cópias do monitor preservam o tipo da fonte histórica.
+                or_(
+                    PrintJob.source_type == "reimpressao",
+                    PrintJob.idempotency_key.startswith("reprint:"),
+                ),
                 PrintJob.source_id == str(source_id),
                 PrintJob.payload_text == payload_text.replace("\x00", "\\x00"),
                 or_(
@@ -640,13 +704,50 @@ def enqueue_print_job(
         if pending_or_recent is not None:
             return pending_or_recent
 
+    clean_payload = payload_text.replace("\x00", "\\x00")
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        stmt = (
+            pg_insert(PrintJob)
+            .values(
+                id=str(uuid.uuid4()),
+                restaurante_id=restaurante_id,
+                document_type=document_type,
+                destination=destination,
+                source_type=source_type,
+                source_id=str(source_id),
+                payload_text=clean_payload,
+                status="pending",
+                attempts=0,
+                idempotency_key=idempotency_key,
+                created_at=datetime.datetime.now(datetime.timezone.utc),
+            )
+            .on_conflict_do_nothing(
+                index_elements=["restaurante_id", "idempotency_key"],
+            )
+            .returning(PrintJob)
+        )
+        inserted = db.scalars(stmt).first()
+        if inserted is None:
+            existing = db.query(PrintJob).filter(
+                PrintJob.restaurante_id == restaurante_id,
+                PrintJob.idempotency_key == idempotency_key,
+            ).first()
+            if existing:
+                return existing
+            raise RuntimeError("Falha idempotente ao enfileirar PrintJob.")
+        queue_print_monitor_update(db, restaurante_id)
+        return inserted
+
     job = PrintJob(
         restaurante_id=restaurante_id,
         document_type=document_type,
         destination=destination,
         source_type=source_type,
         source_id=str(source_id),
-        payload_text=payload_text.replace("\x00", "\\x00"),
+        payload_text=clean_payload,
         status="pending",
         idempotency_key=idempotency_key,
     )
@@ -662,6 +763,7 @@ def enqueue_print_job(
         if existing:
             return existing
         raise
+    queue_print_monitor_update(db, restaurante_id)
     return job
 
 

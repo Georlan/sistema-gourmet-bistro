@@ -1,4 +1,5 @@
 """Explicit network membership and operator access; tenant isolation stays unchanged."""
+from ..services.super_admin_rbac import require_super_admin_permission
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import SessionLocal, get_db, tenant_session_scope
 from ..models import RestaurantNetwork, RestaurantNetworkUnit, RestaurantNetworkAccess, Restaurante, Usuario, SuperAdminAuditLog
 from ..security import get_current_user, create_access_token, get_user_token_version, revoke_user_sessions
+from ..services.restaurant_public_label import restaurant_display_name
 from .super_admin import get_current_admin
 
 router = APIRouter(prefix='/lojas', tags=['Multilojas'])
@@ -38,7 +40,7 @@ def _target(target_id, user_id, network_id, *, issue_token=False):
         if not membership or membership['id'] != network_id or not restaurant or restaurant.saas_status != 'active' or not user or user.removed_at is not None:
             raise HTTPException(403, 'Esta unidade não está disponível para seu acesso.')
         _manager(user)
-        result = {'id': target_id, 'nome': restaurant.nome}
+        result = {'id': target_id, 'nome': restaurant_display_name(restaurant)}
         if issue_token:
             version = get_user_token_version(db, user_id=user.id, restaurante_id=target_id)
             result = {'access_token': create_access_token(user.id, target_id, token_version=version),
@@ -51,7 +53,11 @@ def list_my_units(user: Usuario = Depends(get_current_user), db: Session = Depen
     _manager(user)
     membership = _membership(db, user.restaurante_id)
     restaurant = db.query(Restaurante).filter_by(id=user.restaurante_id).first()
-    result = {'current': {'id': user.restaurante_id, 'nome': restaurant.nome if restaurant else 'Loja atual'}, 'network': None, 'units': []}
+    result = {
+        'current': {'id': user.restaurante_id, 'nome': restaurant_display_name(restaurant) if restaurant else 'Loja atual'},
+        'network': None,
+        'units': [],
+    }
     if not membership:
         return result
     result['network'] = _network(membership['owner_id'], membership['id'])
@@ -122,7 +128,7 @@ def _audit(db, tenant_id, admin, action, reason, after):
 
 
 @admin_router.get('/units/{tenant_id}')
-def admin_unit_index(tenant_id: int, admin=Depends(get_current_admin)):
+def admin_unit_index(tenant_id: int, admin=Depends(require_super_admin_permission("tenants:read"))):
     if tenant_id <= 0:
         raise HTTPException(422, 'ID da loja inválido.')
     with SessionLocal() as db, tenant_session_scope(db, tenant_id):
@@ -137,7 +143,7 @@ def admin_unit_index(tenant_id: int, admin=Depends(get_current_admin)):
 
 
 @admin_router.get('/networks/{owner_id}')
-def admin_owner_networks(owner_id: int, admin=Depends(get_current_admin)):
+def admin_owner_networks(owner_id: int, admin=Depends(require_super_admin_permission("tenants:read"))):
     if owner_id <= 0:
         raise HTTPException(422, 'ID da matriz inválido.')
     with SessionLocal() as db, tenant_session_scope(db, owner_id):
@@ -145,7 +151,7 @@ def admin_owner_networks(owner_id: int, admin=Depends(get_current_admin)):
 
 
 @admin_router.post('/networks')
-def create_network(payload: NetworkCreate, admin=Depends(get_current_admin)):
+def create_network(payload: NetworkCreate, admin=Depends(require_super_admin_permission("tenants:manage"))):
     with SessionLocal() as db, tenant_session_scope(db, payload.owner_id):
         if not payload.nome.strip() or not payload.reason.strip():
             raise HTTPException(422, 'Nome e motivo são obrigatórios.')
@@ -163,7 +169,7 @@ def create_network(payload: NetworkCreate, admin=Depends(get_current_admin)):
 
 
 @admin_router.put('/units/{tenant_id}')
-def link_unit(tenant_id: int, payload: UnitLink, admin=Depends(get_current_admin)):
+def link_unit(tenant_id: int, payload: UnitLink, admin=Depends(require_super_admin_permission("tenants:manage"))):
     if tenant_id <= 0:
         raise HTTPException(422, 'ID da loja inválido.')
     network = _network(payload.owner_id, payload.network_id)
@@ -181,7 +187,7 @@ def link_unit(tenant_id: int, payload: UnitLink, admin=Depends(get_current_admin
 
 
 @admin_router.post('/units/{tenant_id}/accesses')
-def link_access(tenant_id: int, payload: AccessLink, admin=Depends(get_current_admin)):
+def link_access(tenant_id: int, payload: AccessLink, admin=Depends(require_super_admin_permission("tenants:manage"))):
     if tenant_id <= 0:
         raise HTTPException(422, 'ID da loja inválido.')
     with SessionLocal() as db, tenant_session_scope(db, tenant_id):
@@ -209,7 +215,7 @@ class AccessRevoke(AuditMutation):
 
 
 @admin_router.delete('/units/{tenant_id}/accesses/{access_id}')
-def unlink_access(tenant_id: int, access_id: str, payload: AccessRevoke, admin=Depends(get_current_admin)):
+def unlink_access(tenant_id: int, access_id: str, payload: AccessRevoke, admin=Depends(require_super_admin_permission("tenants:manage"))):
     if tenant_id <= 0:
         raise HTTPException(422, 'ID da loja inválido.')
     with SessionLocal() as db, tenant_session_scope(db, tenant_id):

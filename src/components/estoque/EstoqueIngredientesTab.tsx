@@ -65,9 +65,9 @@ export function EstoqueIngredientesTab({
           <option value="normal">Estoque normal</option>
         </select>
         <div className="koma-toolbar__actions">
-          <button type="button" onClick={onOpenRecipes} className="koma-btn-secondary"><Link2 size={14} /> Fichas técnicas</button>
-          <button type="button" onClick={onImportXml} className="koma-btn-secondary"><FileUp size={14} /> Importar NF-e</button>
-          <button type="button" onClick={onCreate} className="koma-btn-success"><Plus size={14} /> Novo ingrediente</button>
+          <button type="button" onClick={onOpenRecipes} className="koma-btn-secondary min-h-10"><Link2 size={14} aria-hidden="true" /> Fichas técnicas</button>
+          <button type="button" onClick={onImportXml} className="koma-btn-secondary min-h-10"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
+          <button type="button" onClick={onCreate} className="koma-btn-success min-h-11"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
         </div>
       </section>}
 
@@ -80,17 +80,17 @@ export function EstoqueIngredientesTab({
             : 'Ajuste a busca ou a situação selecionada.'}
           action={insumos.length === 0
             ? <div className="mt-3 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={onImportXml} className="koma-btn-success inline-flex items-center gap-2 px-4 py-2 text-xs font-bold"><FileUp size={14} /> Importar NF-e</button>
-                <button type="button" onClick={onCreate} className="koma-btn-secondary inline-flex items-center gap-2 px-4 py-2 text-xs font-bold"><Plus size={14} /> Cadastrar manualmente</button>
+                <button type="button" onClick={onCreate} className="koma-btn-success inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
+                <button type="button" onClick={onImportXml} className="koma-btn-secondary inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
               </div>
             : { label: 'Limpar filtros', onClick: clearFilters, variant: 'secondary' }}
         />
       ) : (
         <section className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-label="Ingredientes em estoque">
           <header className="flex items-center justify-between gap-3 border-b border-koma-border bg-koma-raised/40 px-3 py-2.5 sm:px-4">
-            <p className="text-[10px] text-koma-muted"><strong className="font-mono text-koma-foreground">{filtered.length}</strong> de {insumos.length} ingredientes · <strong>{linkedIngredientIds.size}</strong> usados em fichas técnicas</p>
+            <p className="text-[11px] text-koma-muted"><strong className="font-mono tabular-nums text-koma-foreground">{filtered.length}</strong> de {insumos.length} ingredientes · <strong className="tabular-nums">{linkedIngredientIds.size}</strong> usados em fichas técnicas</p>
           </header>
-          <div className="hidden grid-cols-[minmax(14rem,1fr)_8rem_8rem_8rem_7rem] items-center gap-3 border-b border-koma-border bg-koma-raised/20 px-4 py-2 text-[9px] font-extrabold uppercase tracking-[0.08em] text-koma-muted lg:grid">
+          <div className="hidden grid-cols-[minmax(14rem,1fr)_8rem_8rem_8rem_7rem] items-center gap-3 border-b border-koma-border bg-koma-raised/20 px-4 py-2 text-[10px] font-extrabold uppercase tracking-[0.08em] text-koma-muted lg:grid">
             <span>Ingrediente</span><span>Saldo atual</span><span>Mínimo</span><span>Custo médio</span><span className="text-right">Ações</span>
           </div>
           {filtered.map(insumo => {
@@ -104,16 +104,16 @@ export function EstoqueIngredientesTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="truncate text-xs font-bold text-koma-foreground">{insumo.nome}</h2>
                     <span className={clsx('koma-status-badge', negative ? 'koma-badge-danger' : low ? 'koma-badge-warning' : 'koma-badge-success')}>{negative ? 'Corrigir saldo' : low ? 'Repor' : 'Em dia'}</span>
-                    {linkedIngredientIds.has(insumo.id) && <span className="koma-status-badge koma-badge-info"><Link2 size={10} /> Em uso</span>}
+                    {linkedIngredientIds.has(insumo.id) && <span className="koma-status-badge koma-badge-info"><Link2 size={10} aria-hidden="true" /> Em uso</span>}
                   </div>
-                  <p className="mt-1 text-[9px] text-koma-muted lg:hidden">Atual {current.toFixed(2)} {insumo.unidade_medida} · mínimo {minimum.toFixed(2)} · {currency.format(Number(insumo.preco_medio_custo || 0))}</p>
+                  <p className="mt-1 font-mono tabular-nums text-[11px] text-koma-muted lg:hidden">Atual {current.toFixed(2)} {insumo.unidade_medida} · mín. {minimum.toFixed(2)} · {currency.format(Number(insumo.preco_medio_custo || 0))}</p>
                 </div>
-                <strong className={clsx('hidden font-mono text-xs lg:block', low ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300')}>{current.toFixed(2)} <span className="text-[9px] text-koma-muted">{insumo.unidade_medida}</span></strong>
-                <span className="hidden font-mono text-[10px] text-koma-secondary lg:block">{minimum.toFixed(2)} {insumo.unidade_medida}</span>
-                <span className="hidden font-mono text-[10px] text-koma-secondary lg:block">{currency.format(Number(insumo.preco_medio_custo || 0))}</span>
-                <div className="flex items-center justify-end gap-0.5">
-                  <button type="button" onClick={() => onAdjust(insumo)} className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-[9px] font-bold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"><SlidersHorizontal size={13} /> Ajustar</button>
-                  <button type="button" onClick={() => onEdit(insumo)} className="rounded-lg p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${insumo.nome}`} title="Editar ingrediente"><Edit3 size={13} /></button>
+                <strong className={clsx('hidden font-mono tabular-nums text-xs lg:block', negative ? 'text-rose-700 dark:text-rose-300' : low ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300')}>{current.toFixed(2)} <span className="text-[10px] text-koma-muted">{insumo.unidade_medida}</span></strong>
+                <span className="hidden font-mono tabular-nums text-[11px] text-koma-secondary lg:block">{minimum.toFixed(2)} {insumo.unidade_medida}</span>
+                <span className="hidden font-mono tabular-nums text-[11px] text-koma-secondary lg:block">{currency.format(Number(insumo.preco_medio_custo || 0))}</span>
+                <div className="flex items-center justify-end gap-1">
+                  <button type="button" onClick={() => onAdjust(insumo)} className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"><SlidersHorizontal size={13} aria-hidden="true" /> Ajustar</button>
+                  <button type="button" onClick={() => onEdit(insumo)} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${insumo.nome}`} title="Editar ingrediente"><Edit3 size={14} /></button>
                 </div>
               </article>
             );

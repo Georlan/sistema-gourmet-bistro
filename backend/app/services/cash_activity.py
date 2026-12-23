@@ -31,6 +31,7 @@ def recent_cash_activities(
         Pagamento.restaurante_id == restaurante_id,
         Pagamento.turno_id == turno.id,
         Pagamento.status == "aprovado",
+        Comanda.onboarding_test.is_(False),
     ).order_by(Pagamento.criado_em.desc(), Pagamento.id.desc()).limit(limit).all()
 
     refunds = db.query(
@@ -66,6 +67,7 @@ def recent_cash_activities(
     ).filter(
         PagamentoEstorno.restaurante_id == restaurante_id,
         PagamentoEstorno.turno_id == turno.id,
+        Comanda.onboarding_test.is_(False),
     ).order_by(PagamentoEstorno.criado_em.desc(), PagamentoEstorno.id.desc()).limit(limit).all()
 
     movements = db.query(CaixaMovimentacao, Usuario).outerjoin(

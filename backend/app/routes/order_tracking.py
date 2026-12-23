@@ -372,7 +372,7 @@ def consultar_resumo_pedido_por_token(
         )
         return {
             "id": str(row.id),
-            "delivery_receipt_code": customer_delivery_receipt(row),
+            "delivery_receipt_code": customer_delivery_receipt(row, db=db),
             "status": effective_status,
             "state": state_contract,
             "tipo": row.tipo or "Delivery",
@@ -465,7 +465,7 @@ def consultar_pedido_por_token(
         )
         return {
             "id": comanda.id,
-            "delivery_receipt_code": customer_delivery_receipt(comanda),
+            "delivery_receipt_code": customer_delivery_receipt(comanda, db=db),
             "numero_pedido": comanda.numero_pedido,
             # Compatibilidade legada. Clientes novos devem consumir `state`.
             "status": effective_status,

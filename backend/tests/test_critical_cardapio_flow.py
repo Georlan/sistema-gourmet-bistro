@@ -12,6 +12,7 @@ from app.models import (
     Mesa,
     PrintJob,
     Comanda,
+    Lancamento,
     Cliente,
     OtpChallenge,
     CaixaTurno,
@@ -1297,5 +1298,68 @@ def test_premium_de_homologacao_enfileira_sem_alterar_plano(monkeypatch):
             PrintJob.source_id.in_([resp_data["id"], *lancamento_ids]),
         ).first()
         assert print_job is not None
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("tipo, extras", [
+    ("Balcão", {}),
+    ("Retirada", {"identificador": "QA Retirada", "delivery_telefone": "85999990001"}),
+    ("Entrega", {"identificador": "QA Entrega", "delivery_telefone": "85999990002",
+                 "delivery_endereco": "Rua QA, 123"}),
+])
+def test_pdv_pix_chooses_method_but_waits_for_acceptance(tipo, extras):
+    token = create_access_token(subject="usr_cardapio_100", restaurante_id=100, role="admin")
+    headers = {"Authorization": f"Bearer {token}"}
+    payload = {
+        "tipo": tipo, "delivery_forma_pagamento": "pix",
+        "delivery_status": "producao",
+        "idempotency_key": f"test-pdv-pix-{uuid.uuid4()}",
+        "itens": [{"produto_id": "prod-cardapio-test"}],
+        **extras,
+    }
+    endpoint = "/cardapio/modificadores/venda-direta"
+    created = client.post(endpoint, json=payload, headers=headers)
+    assert created.status_code in (200, 201), created.text
+    order = created.json()
+    assert order["delivery_status"] == "pendente"
+    assert order["delivery_forma_pagamento"] == "pix"
+    assert order["online_payment_status"] is None
+    assert order["valor_pago"] == 0
+    order_id = order["id"]
+    assert client.post(endpoint, json=payload, headers=headers).json()["id"] == order_id
+    pending = client.get("/comandas/delivery/pendentes", headers=headers)
+    assert pending.status_code == 200, pending.text
+    row = next(row for row in pending.json() if row["id"] == order_id)
+    assert row["confirmed_payment_method"] is None
+    cashier_confirmed = tipo == "Balcão"
+    db = SessionLocal()
+    try:
+        ids = [order_id, *[launch["id"] for launch in order["lancamentos"]]]
+        assert db.query(Lancamento).filter_by(restaurante_id=100, comanda_id=order_id).one().status == "pendente"
+        query = db.query(PrintJob).filter(PrintJob.restaurante_id == 100, PrintJob.source_id.in_(ids))
+        assert query.count() == 0
+        assert db.query(Pagamento).filter_by(restaurante_id=100, comanda_id=order_id).count() == 0
+        if cashier_confirmed:
+            receipt = client.post(
+                f"/caixa/comandas/{order_id}/pagar", headers=headers,
+                json={"valor": 25, "metodo": "pix", "idempotency_key": f"recv-pix-{uuid.uuid4()}"},
+            )
+            assert receipt.status_code == 201, receipt.text
+            row = next(row for row in client.get("/comandas/delivery/pendentes", headers=headers).json()
+                       if row["id"] == order_id)
+            assert row["confirmed_payment_method"] == "pix"
+            assert row["valor_pago"] == 25
+            assert row["delivery_status"] == "pendente"
+            db.expire_all()
+            assert query.count() == 0
+        route = f"/comandas/{order_id}/delivery/status?status_novo=aceito"
+        accepted = client.put(route, headers=headers)
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["delivery_status"] == "aceito"
+        assert client.put(route, headers=headers).status_code == 200
+        db.expire_all()
+        assert query.count() == 1
+        assert db.query(Pagamento).filter_by(restaurante_id=100, comanda_id=order_id).count() == int(cashier_confirmed)
     finally:
         db.close()

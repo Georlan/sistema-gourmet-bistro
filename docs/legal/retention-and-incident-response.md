@@ -1,6 +1,6 @@
 # KÔMA — Política interna de retenção e resposta a incidentes
 
-Data de referência: 13/10/2026. Fluxo de incidentes alinhado ao DPA 3.5 vigente; demais políticas não são alteradas por esta revisão.
+Data de referência: 13/10/2026. Referência documental atualizada em 07/12/2026: o [DPA da Legal 3.8](../../src/legal/legalContentV38.ts) preserva a cláusula de incidentes da [Legal 3.5](../../src/legal/legalContentV35.ts). Esta atualização não altera prazos, procedimentos nem aceites históricos.
 
 Documento interno. Não publicar detalhes operacionais que facilitem abuso; a versão pública da Política de Privacidade comunica somente o necessário aos titulares.
 

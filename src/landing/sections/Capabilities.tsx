@@ -29,7 +29,7 @@ export const LANDING_BENEFITS: Benefit[] = [
     num: '01',
     eyebrow: 'MAIS CONTROLE',
     title: 'SAIBA ONDE O DINHEIRO VAI.',
-    description: `Caixa e histórico começam no Pocket. Estoque, financeiro e relatórios completos entram no ${formatPlanScopeText(getFeatureAvailability('inventory'))}.`,
+    description: `Caixa e histórico começam no Pocket. Estoque, compras e relatórios avançados entram no ${formatPlanScopeText(getFeatureAvailability('inventory'))}.`,
     items: [
       { text: 'CAIXA E HISTÓRICO', badge: 'TODOS OS PLANOS' },
       { text: 'ESTOQUE E FINANCEIRO', feature: 'inventory' },

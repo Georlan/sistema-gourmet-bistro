@@ -24,7 +24,7 @@ test('360 consulta auditoria do tenant, pesquisa snapshots e distingue falha de 
     await expect(menu).toBeVisible();
     await menu.click();
   }
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir 360°', exact: true }).click();
   await page.getByRole('button', { name: 'Histórico', exact: true }).click();
   await expect(page.getByText('Registro #42')).toBeVisible();

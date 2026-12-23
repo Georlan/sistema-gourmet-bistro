@@ -7,21 +7,38 @@ async function expectNoHorizontalOverflow(page: import('@playwright/test').Page)
 
 test.describe('checkout público de adesão KÔMA', () => {
   test('salva o contato antes de pedir documento ou cartão e retoma após recarregar', async ({ page }) => {
-    const data = { restaurant_name: 'Bistrô Novo', responsible_name: 'Ana Silva', email: 'ana@example.com', phone: '85999999999', plan: 'premium', billing_cycle: 'anual' };
+    const data = { restaurant_name: 'Bistrô Novo', operation_profile: 'generic', responsible_name: 'Ana Silva', email: 'ana@example.com', phone: '85999999999', plan: 'premium', billing_cycle: 'anual' };
     let saved = false;
-    await page.route('**/api/contracts/payment-methods', route => route.fulfill({ json: { credit_card: true, pix: false, pix_automatic: true, account_money: true, publicKey: 'TEST-public' } }));
+    await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({ json: { checkoutVersion: 'v5', credit_card: false, pix: true, pixMode: 'asaas', publicKey: '' } }));
+    await page.route('**/api/contracts/payment-options*', route => route.fulfill({
+      json: {
+        plan: 'premium',
+        billingCycle: 'anual',
+        options: [
+          { id: 'pix', method: 'pix', label: 'Pix', available: true, totalAmount: '5389.20', surchargeAmount: '0.00', differenceVsPix: '0.00' },
+          { id: 'credit_card', method: 'credit_card', label: 'Cartão de crédito', available: false, availabilityStatus: 'homologation', availabilityReason: 'Em homologação' },
+        ],
+      },
+    }));
     await page.route('**/api/signups', async route => {
       expect(route.request().postDataJSON()).toEqual(data); saved = true;
       await route.fulfill({ status: 201, json: { id: '12345678-1234-1234-1234-123456789012', token: 'private-resume-token-test', message: 'Inscrição recebida.' } });
     });
-    await page.route('**/api/signups/current', route => route.fulfill({ json: { id: '12345678-1234-1234-1234-123456789012', data, receipt: null } }));
+    await page.route('**/api/signups/current', async route => {
+      if (route.request().method() === 'PUT') {
+        await route.fulfill({ json: { id: '12345678-1234-1234-1234-123456789012', token: 'private-resume-token-test', message: 'Inscrição atualizada.' } });
+        return;
+      }
+      await route.fulfill({ json: { id: '12345678-1234-1234-1234-123456789012', data, receipt: null } });
+    });
     await page.goto('/contratar/premium?cobranca=anual');
     await page.getByRole('button', { name: 'Continuar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Vamos começar.' })).toBeVisible();
     await expect(page.getByText('Número do cartão', { exact: true })).toHaveCount(0);
     await page.getByLabel('Nome do restaurante', { exact: true }).fill(data.restaurant_name);
+    await page.getByLabel(/Tipo de operação/).selectOption(data.operation_profile);
     await page.getByLabel('Seu nome', { exact: true }).fill(data.responsible_name);
-    await page.getByLabel('E-mail', { exact: true }).fill(data.email);
+    await page.getByLabel(/E-mail de acesso do administrador/).fill(data.email);
     await page.getByLabel('WhatsApp', { exact: true }).fill(data.phone);
     await page.getByRole('button', { name: 'Salvar e continuar' }).click();
     await expect(page.getByText('Inscrição recebida.', { exact: true })).toBeVisible();
@@ -30,30 +47,32 @@ test.describe('checkout público de adesão KÔMA', () => {
     expect(storage).not.toContain(data.email);
     expect(storage).not.toContain(data.phone);
     await page.reload();
-    await expect(page.getByText('Sua inscrição foi recuperada. Continue de onde parou.')).toBeVisible();
-    await expect(page.getByLabel('E-mail', { exact: true })).toHaveValue(data.email);
-    await expect(page.getByRole('radio', { name: /Saldo Mercado Pago/ })).toBeVisible();
-    await page.getByRole('radio', { name: /Pix Automático/ }).click();
+    await page.getByRole('button', { name: 'Retomar inscrição' }).click();
+    await expect(page.getByText('Inscrição recuperada. Você pode continuar de onde parou.')).toBeVisible();
+    await expect(page.getByLabel(/E-mail de acesso do administrador/)).toHaveValue(data.email);
+    await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+    await expect(page.getByRole('radio', { name: /^Pix\b/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Cartão de crédito/ })).toBeDisabled();
     await expect(page.getByText('Número do cartão', { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/Nenhum Pix avulso será gerado e nenhuma mensalidade fixa será cobrada hoje/)).toBeVisible();
+    await expect(page.getByText(/Nenhum Pix é cobrado hoje\./)).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 
   test('mensal permite salvar a inscrição mesmo com pagamentos indisponíveis', async ({ page }) => {
-    await page.route('**/api/contracts/payment-methods', route => route.fulfill({ json: { credit_card: false, pix: false, pix_automatic: false, account_money: false, publicKey: '' } }));
+    await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({ json: { checkoutVersion: 'v5', credit_card: false, pix: false, publicKey: '' } }));
     await page.route('**/api/signups', route => route.fulfill({ status: 201, json: { id: '12345678-1234-1234-1234-123456789012', token: 'private-resume-token-test', message: 'Inscrição recebida.' } }));
     await page.goto('/contratar/pocket?cobranca=mensal');
-    await expect(page.getByText('7 dias grátis em qualquer forma de pagamento.', { exact: true })).toBeVisible();
+    await expect(page.getByText('7 dias grátis completos.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Continuar', exact: true }).click();
     await page.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Novo');
+    await page.getByLabel(/Tipo de operação/).selectOption('generic');
     await page.getByLabel('Seu nome', { exact: true }).fill('Ana Silva');
-    await page.getByLabel('E-mail', { exact: true }).fill('ana@example.com');
+    await page.getByLabel(/E-mail de acesso do administrador/).fill('ana@example.com');
     await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
     await page.getByRole('button', { name: 'Salvar e continuar' }).click();
     await expect(page.getByText(/temporariamente indisponíveis/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Aceitar e registrar contratação' })).toBeDisabled();
-    await expect(page.getByRole('radio', { name: /Pix Automático/ })).toContainText('indisponível no momento');
-    await expect(page.getByRole('radio', { name: /Saldo Mercado Pago/ })).toContainText('indisponível no momento');
+    await expect(page.getByRole('radio', { name: /Cartão de crédito/ })).toContainText('em homologação');
     await expectNoHorizontalOverflow(page);
   });
 
@@ -67,8 +86,8 @@ test.describe('checkout público de adesão KÔMA', () => {
     const billingSwitch = page.getByRole('group', { name: 'Escolha entre cobrança mensal ou anual' });
     await billingSwitch.getByRole('button', { name: /^Anual\b/ }).click();
 
-    await expect(page.getByText(/É apenas uma referência de preço/)).toBeVisible();
-    await expect(page.getByText(/condições de pagamento são apresentadas na contratação/)).toBeVisible();
+    await expect(page.getByText(/valor mensal equivalente com 10% de desconto na assinatura fixa/)).toBeVisible();
+    await expect(page.getByText(/por ano · Preço no Pix · Outros meios podem ter acréscimos\./).first()).toBeVisible();
     await expect(page.getByText('Pix', { exact: true })).toHaveCount(0);
     await expect(page.getByText('NuPay', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Boleto bancário', { exact: true })).toHaveCount(0);
@@ -79,6 +98,7 @@ test.describe('checkout público de adesão KÔMA', () => {
   test('permite trocar plano e ciclo após contrato gerado quando não há autorização financeira', async ({ page }) => {
     const initialData = {
       restaurant_name: 'Bistrô das Flores',
+      operation_profile: 'generic',
       responsible_name: 'Carlos Lima',
       email: 'carlos@bistro.com',
       phone: '11988887777',
@@ -132,8 +152,19 @@ test.describe('checkout público de adesão KÔMA', () => {
     let postSignupCalled = false;
     let postSignupPayload: any = null;
 
-    await page.route('**/api/contracts/payment-methods', route =>
-      route.fulfill({ json: { credit_card: true, pix: false, pix_automatic: true, account_money: true, publicKey: 'TEST-public' } }),
+    await page.route('**/api/contracts/payment-methods-v2', route =>
+      route.fulfill({ json: { checkoutVersion: 'v5', credit_card: false, pix: true, pixMode: 'asaas', publicKey: '' } }),
+    );
+    await page.route('**/api/contracts/payment-options*', route =>
+      route.fulfill({
+        json: {
+          plan: 'pocket',
+          billingCycle: 'mensal',
+          options: [
+            { id: 'pix', method: 'pix', label: 'Pix', available: true, totalAmount: '129.90', surchargeAmount: '0.00', differenceVsPix: '0.00' },
+          ],
+        },
+      }),
     );
     await page.route('**/api/contracts/KOMA-CTR-20260913-9876543210AB/billing/status', route =>
       route.fulfill({
@@ -172,12 +203,13 @@ test.describe('checkout público de adesão KÔMA', () => {
     );
 
     await page.goto('/contratar/pro?cobranca=anual');
-    await expect(page.getByText('Sua inscrição foi recuperada. Continue de onde parou.')).toBeVisible();
+    await page.getByRole('button', { name: 'Retomar inscrição' }).click();
+    await expect(page.getByText('Inscrição recuperada. Você pode continuar de onde parou.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Trocar plano ou ciclo' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Trocar plano ou ciclo' }).click();
 
-    await expect(page.getByText(/Seus dados foram preservados\. Escolha outro plano ou ciclo\./)).toBeVisible();
+    await expect(page.getByText(/Seus dados foram preservados\./)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Escolha o KÔMA certo para sua operação.' })).toBeVisible();
 
     await page.getByRole('radio', { name: /^Pocket\b/ }).click();
@@ -188,7 +220,7 @@ test.describe('checkout público de adesão KÔMA', () => {
     await expect(page.getByRole('heading', { name: 'Vamos começar.' })).toBeVisible();
     await expect(page.getByLabel('Nome do restaurante', { exact: true })).toHaveValue('Bistrô das Flores');
     await expect(page.getByLabel('Seu nome', { exact: true })).toHaveValue('Carlos Lima');
-    await expect(page.getByLabel('E-mail', { exact: true })).toHaveValue('carlos@bistro.com');
+    await expect(page.getByLabel(/E-mail de acesso do administrador/)).toHaveValue('carlos@bistro.com');
     await expect(page.getByLabel('WhatsApp', { exact: true })).toHaveValue('11988887777');
 
     await page.getByRole('button', { name: 'Salvar e continuar' }).click();
@@ -259,16 +291,16 @@ test.describe('checkout público de adesão KÔMA', () => {
       provisioning: { status: 'ready', message: 'Autorização em andamento' },
     };
 
-    await page.route('**/api/contracts/payment-methods', route =>
-      route.fulfill({ json: { credit_card: true, pix: false, pix_automatic: true, account_money: true, publicKey: 'TEST-public' } }),
+    await page.route('**/api/contracts/payment-methods-v2', route =>
+      route.fulfill({ json: { checkoutVersion: 'v5', credit_card: false, pix: true, pixMode: 'asaas', publicKey: '' } }),
     );
     await page.route('**/api/contracts/KOMA-CTR-20260913-LOCKED123456/billing/status', route =>
       route.fulfill({
         json: {
           protocol: 'KOMA-CTR-20260913-LOCKED123456',
-          billingStatus: 'ready',
-          provider: 'mercado_pago',
-          paymentMethodType: 'pix_automatic',
+          billingStatus: 'pending',
+          provider: 'asaas',
+          paymentMethodType: 'pix',
           isActivated: false,
           restaurantId: null,
           slug: null,
@@ -291,12 +323,13 @@ test.describe('checkout público de adesão KÔMA', () => {
     );
 
     await page.goto('/contratar/premium?cobranca=mensal');
-    await expect(page.getByText('Sua inscrição foi recuperada. Continue de onde parou.')).toBeVisible();
+    await page.getByRole('button', { name: 'Retomar inscrição' }).click();
+    await expect(page.getByText('Inscrição recuperada. Você pode continuar de onde parou.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Trocar plano ou ciclo' }).click();
 
     await expect(
-      page.getByText('Esta contratação já possui uma autorização financeira em andamento. Conclua ou cancele essa autorização antes de alterar o plano.'),
+      page.getByText('Esta contratação possui um meio financeiro em andamento. Cancele a tentativa antes de iniciar outro plano ou ciclo.'),
     ).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Ative seu restaurante.' })).toBeVisible();
 

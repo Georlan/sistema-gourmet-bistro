@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -149,17 +150,17 @@ test('2. Numeração de etapas na sacola: sem benefícios/cupons segue 1 a 4 seq
 
   // Chips no topo
   assert.match(html, /1\. Itens/);
-  assert.match(html, /2\. Receber/);
-  assert.match(html, /3\. Pagamento/);
-  assert.match(html, /4\. Contato/);
+  assert.match(html, /3\. Receber/);
+  assert.match(html, /4\. Pagamento/);
+  assert.match(html, /2\. Contato/);
   assert.doesNotMatch(html, /5\. Contato/);
   assert.doesNotMatch(html, /Cupom/);
 
   // Cabeçalhos das seções sincronizados com a numeração
   assert.match(html, /1\. Seu pedido/);
-  assert.match(html, /2\. Como quer receber\?/);
-  assert.match(html, /3\. Como quer pagar\?/);
-  assert.match(html, /4\. Seu contato/);
+  assert.match(html, /3\. Como quer receber\?/);
+  assert.match(html, /4\. Como quer pagar\?/);
+  assert.match(html, /2\. Seu contato/);
 });
 
 test('3. Numeração de etapas na sacola: com cupons/benefícios segue 1 a 5 sequencial', () => {
@@ -191,17 +192,17 @@ test('3. Numeração de etapas na sacola: com cupons/benefícios segue 1 a 5 seq
 
   // Chips no topo
   assert.match(html, /1\. Itens/);
-  assert.match(html, /2\. Receber/);
-  assert.match(html, /3\. Descontos/);
-  assert.match(html, /4\. Pagamento/);
-  assert.match(html, /5\. Contato/);
+  assert.match(html, /3\. Receber/);
+  assert.match(html, /4\. Descontos/);
+  assert.match(html, /5\. Pagamento/);
+  assert.match(html, /2\. Contato/);
 
   // Cabeçalhos das seções sincronizados
   assert.match(html, /1\. Seu pedido/);
-  assert.match(html, /2\. Como quer receber\?/);
-  assert.match(html, /3\. Descontos &amp; Benefícios/);
-  assert.match(html, /4\. Como quer pagar\?/);
-  assert.match(html, /5\. Seu contato/);
+  assert.match(html, /3\. Como quer receber\?/);
+  assert.match(html, /4\. Descontos &amp; Benefícios/);
+  assert.match(html, /5\. Como quer pagar\?/);
+  assert.match(html, /2\. Seu contato/);
 });
 
 test('4. Dock da vitrine V2: permanece montado com dockHidden={false} nas 4 abas e oculta com dockHidden={true}', () => {
@@ -422,7 +423,10 @@ test('7. Sacola: alternar de entrega para retirada zera a taxa de entrega imedia
   );
 
   assert.doesNotMatch(deliveryHtml, /pb-\[86px\]/);
-  assert.match(deliveryHtml, /pb-\[calc\(86px\+env\(safe-area-inset-bottom,0px\)\)\]/);
+  assert.match(deliveryHtml, /id="cart-overlay"/);
+  const menuCss = readFileSync(new URL('../src/cardapio/v2/komaMenu.css', import.meta.url), 'utf8');
+  assert.match(menuCss, /#cart-overlay\s*\{[^}]*bottom:\s*calc\(76px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(deliveryHtml, /border-t[^"\n]*pb-3[^"\n]*md:pb-5/);
   assert.match(deliveryHtml, /md:pb-5/);
   assert.match(deliveryHtml, /Taxa de entrega/);
   assert.match(deliveryHtml, /R\$\s*12,00/);
@@ -507,7 +511,7 @@ test('8. MenuV2Experience conecta MenuActiveOrderCard e MenuPromotionsShowcase p
   assert.match(html, /1 oferta/);
 });
 
-test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customizado (mesmo com placeholder)', async () => {
+test('9. Hero usa cor da marca quando não há banner customizado (mesmo com placeholder)', async () => {
   const { LOCAL_BANNER_PLACEHOLDER } = await import('../src/cardapio/CardapioTypes');
 
   const htmlWithoutCustomBanner = renderToStaticMarkup(
@@ -532,7 +536,7 @@ test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customiza
     })
   );
 
-  assert.match(htmlWithoutCustomBanner, /km-hero-wave-svg/);
+  assert.match(htmlWithoutCustomBanner, /km-hero-wave-wrap/);
   assert.doesNotMatch(htmlWithoutCustomBanner, /id="brand-banner-hero"/);
   assert.doesNotMatch(htmlWithoutCustomBanner, /km-hero-banner-bg/);
 
@@ -560,5 +564,5 @@ test('9. Hero usa MenuTopWaveBackdrop temático quando não há banner customiza
 
   assert.match(htmlWithCustomBanner, /id="brand-banner-hero"/);
   assert.match(htmlWithCustomBanner, /km-hero-banner-bg/);
-  assert.doesNotMatch(htmlWithCustomBanner, /km-hero-wave-svg/);
+  assert.match(htmlWithCustomBanner, /https:\/\/cdn.example.com\/banner.jpg/);
 });

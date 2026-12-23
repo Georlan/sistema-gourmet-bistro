@@ -1,0 +1,4 @@
+hf,metrica,n,sucessos,falhas,taxa_falhas,mediana_ms,min_ms,max_ms,iqr_ms,p95_ms,metodo
+HF03,httpMs,30,30,0,0,145.875,74.762,688.745,65.007,532.429,Percentil linear indice(n-1)*p; cauda exploratoria; CDP em USB; nao comparar com rede real
+HF03,commandToAckMs,30,30,0,0,444.55,320.3,951.3,151.175,795.555,Percentil linear indice(n-1)*p; cauda exploratoria; CDP em USB; nao comparar com rede real
+HF03,commandToVisualMs,30,30,0,0,703.9,500.3,1545.2,248.1,1450.11,Percentil linear indice(n-1)*p; cauda exploratoria; CDP em USB; nao comparar com rede real

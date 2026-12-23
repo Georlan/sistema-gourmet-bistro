@@ -3,11 +3,12 @@ from __future__ import annotations
 import datetime
 import threading
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from sqlalchemy import func, or_, text
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..models import Comanda, Item, Lancamento, Mesa
 from ..operational_models import (
@@ -114,9 +115,37 @@ def allocate_account_number(
     opened_at: Optional[datetime.datetime] = None,
 ) -> tuple[int, str]:
     """Aloca a Conta # humana no mês OPERACIONAL, serializada no PostgreSQL."""
-    with _ALLOCATION_LOCK:
+    # PG already serializes this tenant/period until transaction end. Never
+    # hold a process-wide mutex across a blocking SQL round trip for other stores.
+    postgres = db.get_bind().dialect.name == "postgresql"
+    with nullcontext() if postgres else _ALLOCATION_LOCK:
         period_ref = _operational_period(opened_at)
         _advisory_number_lock(db, restaurante_id, period_ref)
+        mem_key = (restaurante_id, period_ref)
+        mem_max = _IN_MEMORY_MAX_NUMBER.get(mem_key, 0)
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        from sqlalchemy import case, update
+
+        fast_next = db.execute(
+            update(NumeradorOperacional)
+            .where(
+                NumeradorOperacional.restaurante_id == restaurante_id,
+                NumeradorOperacional.periodo_ref == period_ref,
+            )
+            .values(
+                ultimo_numero=case(
+                    (NumeradorOperacional.ultimo_numero < mem_max, mem_max + 1),
+                    else_=NumeradorOperacional.ultimo_numero + 1,
+                ),
+                atualizado_em=now_utc,
+            )
+            .returning(NumeradorOperacional.ultimo_numero)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
+        if fast_next is not None:
+            _IN_MEMORY_MAX_NUMBER[mem_key] = int(fast_next)
+            return int(fast_next), period_ref
+
         counter = (
             db.query(NumeradorOperacional)
             .filter(
@@ -128,46 +157,48 @@ def allocate_account_number(
         )
         if counter is None:
             start_db, end_db = _month_bounds_database(period_ref)
-            legacy_max = (
+            legacy = (
                 db.query(func.max(Comanda.numero_pedido))
                 .filter(
                     Comanda.restaurante_id == restaurante_id,
                     Comanda.criado_em >= start_db,
                     Comanda.criado_em < end_db,
                 )
-                .scalar()
-                or 0
+                .scalar_subquery()
             )
-            account_max = (
+            account = (
                 db.query(func.max(AtendimentoMesa.numero_conta))
                 .filter(
                     AtendimentoMesa.restaurante_id == restaurante_id,
                     AtendimentoMesa.periodo_ref == period_ref,
                 )
-                .scalar()
-                or 0
+                .scalar_subquery()
             )
+            legacy_max, account_max = db.query(legacy, account).one()
             counter = NumeradorOperacional(
                 restaurante_id=restaurante_id,
                 periodo_ref=period_ref,
-                ultimo_numero=max(int(legacy_max), int(account_max)),
+                ultimo_numero=max(int(legacy_max or 0), int(account_max or 0)),
             )
             db.add(counter)
-            try:
-                db.flush()
-            except Exception:
-                db.rollback()
-                counter = (
-                    db.query(NumeradorOperacional)
-                    .filter(
-                        NumeradorOperacional.restaurante_id == restaurante_id,
-                        NumeradorOperacional.periodo_ref == period_ref,
+            # Insert the first allocated value once. The transaction-scoped
+            # advisory lock excludes concurrent creators on PostgreSQL.
+            if not postgres:
+                try:
+                    db.flush()
+                except Exception:
+                    db.rollback()
+                    counter = (
+                        db.query(NumeradorOperacional)
+                        .filter(
+                            NumeradorOperacional.restaurante_id == restaurante_id,
+                            NumeradorOperacional.periodo_ref == period_ref,
+                        )
+                        .with_for_update()
+                        .first()
                     )
-                    .with_for_update()
-                    .first()
-                )
-                if counter is None:
-                    raise
+                    if counter is None:
+                        raise
 
         mem_key = (restaurante_id, period_ref)
         db_val = int(counter.ultimo_numero or 0)
@@ -645,31 +676,39 @@ def _ensure_related_open_comandas_linked(
     db.flush()
 
 
-def ensure_launch_identity(db: Session, lancamento: Lancamento) -> PedidoIdentidade:
-    existing = (
-        db.query(LancamentoIdentidade)
-        .filter(
-            LancamentoIdentidade.restaurante_id == lancamento.restaurante_id,
-            LancamentoIdentidade.lancamento_id == lancamento.id,
+def ensure_launch_identity(
+    db: Session,
+    lancamento: Lancamento,
+    *,
+    comanda: Comanda | None = None,
+    is_new_launch: bool = False,
+) -> PedidoIdentidade:
+    if not is_new_launch:
+        existing = (
+            db.query(LancamentoIdentidade)
+            .filter(
+                LancamentoIdentidade.restaurante_id == lancamento.restaurante_id,
+                LancamentoIdentidade.lancamento_id == lancamento.id,
+            )
+            .first()
         )
-        .first()
-    )
-    if existing is not None:
-        account = db.query(AtendimentoMesa).filter(
-            AtendimentoMesa.restaurante_id == lancamento.restaurante_id,
-            AtendimentoMesa.id == existing.atendimento_id,
-        ).one()
-        return PedidoIdentidade(
-            atendimento_id=account.id,
-            numero_conta=account.numero_conta,
-            sequencia=existing.sequencia,
-            label=format_order_family_id(account.numero_conta, existing.sequencia),
-        )
+        if existing is not None:
+            account = db.query(AtendimentoMesa).filter(
+                AtendimentoMesa.restaurante_id == lancamento.restaurante_id,
+                AtendimentoMesa.id == existing.atendimento_id,
+            ).one()
+            return PedidoIdentidade(
+                atendimento_id=account.id,
+                numero_conta=account.numero_conta,
+                sequencia=existing.sequencia,
+                label=format_order_family_id(account.numero_conta, existing.sequencia),
+            )
 
-    comanda = db.query(Comanda).filter(
-        Comanda.restaurante_id == lancamento.restaurante_id,
-        Comanda.id == lancamento.comanda_id,
-    ).first()
+    if comanda is None:
+        comanda = db.query(Comanda).filter(
+            Comanda.restaurante_id == lancamento.restaurante_id,
+            Comanda.id == lancamento.comanda_id,
+        ).first()
     if comanda is None:
         raise AtendimentoError("Comanda do lançamento não encontrada", status_code=404)
 
@@ -1238,8 +1277,11 @@ def transfer_items_batch(
 
     items = (
         db.query(Item)
-        .options(joinedload(Item.comanda))
+        # PostgreSQL cannot lock the nullable side of an outer join. Each
+        # Item has a required Comanda; keep both rows locked for payment races.
+        .options(joinedload(Item.comanda, innerjoin=True), selectinload(Item.produto))
         .filter(Item.restaurante_id == restaurante_id, Item.id.in_(normalized))
+        .order_by(Item.comanda_id, Item.id)
         .with_for_update()
         .all()
     )
@@ -1286,14 +1328,32 @@ def transfer_items_batch(
         if destination_command is None:
             raise AtendimentoError("Família destino sem comanda aberta", status_code=409)
 
+    launch_ids = {item.lancamento_id for item in items}
+    launch_labels = {
+        launch_id: format_order_family_id(account_number, sequence)
+        for launch_id, account_number, sequence in db.query(
+            LancamentoIdentidade.lancamento_id, AtendimentoMesa.numero_conta, LancamentoIdentidade.sequencia,
+        ).join(
+            AtendimentoMesa,
+            (AtendimentoMesa.id == LancamentoIdentidade.atendimento_id)
+            & (AtendimentoMesa.restaurante_id == LancamentoIdentidade.restaurante_id),
+        ).filter(
+            LancamentoIdentidade.restaurante_id == restaurante_id,
+            LancamentoIdentidade.lancamento_id.in_(launch_ids),
+        ).all()
+    }
+    missing_launch_ids = launch_ids - launch_labels.keys()
+    if missing_launch_ids:
+        legacy_launches = db.query(Lancamento).filter(
+            Lancamento.restaurante_id == restaurante_id, Lancamento.id.in_(missing_launch_ids),
+        ).all()
+        for launch in legacy_launches:
+            launch_labels[launch.id] = ensure_launch_identity(db, launch).label
+
     origin_by_item = {item.id: item.comanda.mesa_id for item in items}
     for item in items:
         source_account = source_accounts[item.comanda_id]
-        launch = db.query(Lancamento).filter(
-            Lancamento.restaurante_id == restaurante_id,
-            Lancamento.id == item.lancamento_id,
-        ).first()
-        original_order = ensure_launch_identity(db, launch).label if launch is not None else None
+        original_order = launch_labels.get(item.lancamento_id)
         old_command_id = item.comanda_id
         # Atualiza FK e relacionamento no mesmo instante; evita objeto ORM stale
         # após uma transferência parcial dentro da mesma transação.
@@ -1339,7 +1399,8 @@ def transfer_items_batch(
             )
     reconcile_table_principal(db, restaurante_id, target_table, actor_id=actor_id)
     db.flush()
-    return items
+    by_id = {item.id: item for item in items}
+    return [by_id[item_id] for item_id in normalized]
 
 
 def reopen_command_guarded(

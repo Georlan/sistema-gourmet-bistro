@@ -3,6 +3,13 @@
   "include": [
     "/",
     "/index.html",
+    "/super-admin",
+    "/super-admin/*",
+    "/ir",
+    "/ir/*",
+    "/api/operator-browser/login",
+    "/api/operator-browser/resume",
+    "/api/operator-browser/forget",
     "/landing",
     "/landing/",
     "/robots.txt",
@@ -16,7 +23,8 @@
     "/cearatech/qr",
     "/cearatech/qr/",
     "/w/a",
-    "/whatsapp/avisos"
+    "/whatsapp/avisos",
+    "/conectar-impressora"
   ],
   "exclude": []
 }

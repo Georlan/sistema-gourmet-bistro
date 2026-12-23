@@ -1,7 +1,9 @@
+import hashlib
+import json
 import uuid
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy.orm import Session, joinedload
 
@@ -10,8 +12,13 @@ from ..adapters.orders.waiter_modifiers_adapter import WaiterModifiersAdapter
 from ..catalog_addons import (
     CategoriaGrupoModificador,
     category_hierarchy_payload,
+    inherited_modifier_groups,
     effective_modifier_payloads_by_product,
     replace_category_links_for_group,
+    affected_modifier_group_ids,
+    lock_catalog as _lock_catalog,
+    snapshot_required_modifier_feasibility,
+    validate_feasible_required_modifier_groups,
 )
 from ..database import get_db, require_tenant_id
 from ..models import (
@@ -20,9 +27,9 @@ from ..models import (
     Item,
     ItemModificador,
     Lancamento,
+    ModifierGroupCreationReceipt,
     OpcaoModificador,
     Produto,
-    Restaurante,
     ProdutoGrupoModificador,
     Usuario,
 )
@@ -62,8 +69,26 @@ class OpcaoModificadorSnapshot(BaseModel):
     ativo: StrictBool
 
 
+class GrupoModificadorConfigSnapshot(BaseModel):
+    """Editable group state read by the form, independent of option changes."""
+    nome: str
+    tipo: str
+    min_selecoes: int
+    max_selecoes: int
+    validar_limites_no_pedido: StrictBool
+    regra_preco_meio_a_meio: str
+    categoria_ids: List[str]
+    incluir_subcategorias: StrictBool
+    grupo_origem_id: str | None
+    preco_novo_adicional: float | None
+    preco_novo_ovo: float | None
+
+
 class GrupoModificadorCreateV2(GrupoModificadorCreate):
+    validar_limites_no_pedido: StrictBool | None = None
+    produto_ids_anteriores: Optional[List[str]] = None
     opcoes_originais: Optional[List[OpcaoModificadorSnapshot]] = None
+    configuracao_original: GrupoModificadorConfigSnapshot | None = None
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
     grupo_origem_id: Optional[str] = None
@@ -72,11 +97,14 @@ class GrupoModificadorCreateV2(GrupoModificadorCreate):
 
 
 class GrupoModificadorResponseV2(GrupoModificadorResponse):
+    produto_ids_herdados: List[str] = Field(default_factory=list)
+    validar_limites_no_pedido: bool = False
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
     grupo_origem_id: Optional[str] = None
     preco_novo_adicional: Optional[float] = None
     preco_novo_ovo: Optional[float] = None
+    regra_preco_meio_a_meio: str = "maior_preco"
 
 
 class ItemComModificadoresCreate(BaseModel):
@@ -140,6 +168,8 @@ def _serialize_grupo(
         min_selecoes=grupo.min_selecoes,
         max_selecoes=grupo.max_selecoes,
         tipo=grupo.tipo,
+        regra_preco_meio_a_meio=getattr(grupo, "regra_preco_meio_a_meio", None) or "maior_preco",
+        validar_limites_no_pedido=bool(grupo.validar_limites_no_pedido),
         opcoes=[
             OpcaoModificadorResponse(
                 id=op.id,
@@ -215,6 +245,8 @@ def _serialize_grupos(
                 min_selecoes=grupo.min_selecoes,
                 max_selecoes=grupo.max_selecoes,
                 tipo=grupo.tipo,
+                regra_preco_meio_a_meio=getattr(grupo, "regra_preco_meio_a_meio", None) or "maior_preco",
+                validar_limites_no_pedido=bool(grupo.validar_limites_no_pedido),
                 opcoes=[
                     OpcaoModificadorResponse(
                         id=op.id,
@@ -235,10 +267,6 @@ def _serialize_grupos(
             )
         )
     return payloads
-
-
-def _lock_catalog(db: Session, restaurante_id: int) -> None:
-    db.query(Restaurante).filter(Restaurante.id == restaurante_id).with_for_update().one()
 
 
 def _configure_sync(db: Session, rest_id: int, grupo: GrupoModificador, payload: GrupoModificadorCreateV2) -> None:
@@ -383,7 +411,13 @@ def listar_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends
         GrupoModificador.restaurante_id == rest_id,
         GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
     ).all()
-    return _serialize_grupos(grupos, db)
+    result = _serialize_grupos(grupos, db)
+    by_id = {group.id: group for group in result}
+    for pid, ids in inherited_modifier_groups(db, rest_id).items():
+        for gid in ids:
+            if gid in by_id:
+                by_id[gid].produto_ids_herdados.append(pid)
+    return result
 
 
 @router.get("/categorias-hierarquia")
@@ -401,12 +435,15 @@ def listar_modificadores_efetivos(db: Session = Depends(get_db), current_user: U
 
 
 @router.get("/publico/{restaurante_id}", response_model=List[GrupoModificadorResponseV2])
-def listar_grupos_publico(restaurante_id: int, db: Session = Depends(get_db)):
-    grupos = db.query(GrupoModificador).filter(
-        GrupoModificador.restaurante_id == restaurante_id,
-        GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
-    ).all()
-    return _serialize_grupos(grupos, db, include_inactive_options=False)
+def listar_grupos_publico(restaurante_id: int = Path(..., gt=0), db: Session = Depends(get_db)):
+    from .cardapio_digital import public_tenant_scope
+
+    with public_tenant_scope(str(restaurante_id), None, db) as rest_id:
+        grupos = db.query(GrupoModificador).filter(
+            GrupoModificador.restaurante_id == rest_id,
+            GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
+        ).all()
+        return _serialize_grupos(grupos, db, include_inactive_options=False)
 
 
 @router.post("/grupos", response_model=GrupoModificadorResponseV2, status_code=status.HTTP_201_CREATED)
@@ -417,9 +454,43 @@ def criar_grupo(
     current_user: Usuario = Depends(require_permission("catalogo:administrar")),
 ):
     del current_user
-    rest_id = require_tenant_id()
+    return _create_group(payload, background_tasks, db, require_tenant_id())
+
+
+@router.post("/grupos/criacao-confirmada", response_model=GrupoModificadorResponseV2, status_code=status.HTTP_201_CREATED)
+def criar_grupo_confirmado(
+    payload: GrupoModificadorCreateV2,
+    background_tasks: BackgroundTasks,
+    intention_id: uuid.UUID = Header(alias="X-Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    del current_user
+    return _create_group(payload, background_tasks, db, require_tenant_id(), intention_id)
+
+
+def _create_group(
+    payload: GrupoModificadorCreateV2,
+    background_tasks: BackgroundTasks,
+    db: Session,
+    rest_id: int,
+    intention_id: uuid.UUID | None = None,
+) -> GrupoModificadorResponseV2:
     _lock_catalog(db, rest_id)
+    # Read under the same tenant lock as other catalog mutations. A concurrent
+    # submit will see the committed receipt or retry the rolled-back creation.
+    receipt_key = str(intention_id) if intention_id is not None else None
+    if receipt_key is not None:
+        serialized_payload = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(serialized_payload.encode("utf-8")).hexdigest()
+        receipt = db.get(ModifierGroupCreationReceipt, (rest_id, receipt_key))
+        if receipt is not None:
+            if receipt.payload_digest != digest:
+                raise HTTPException(409, "Esta tentativa pertence a outro cadastro de complementos. Confira o cadastro antes de tentar novamente.")
+            return GrupoModificadorResponseV2.model_validate(receipt.response)
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
+    if payload.validar_limites_no_pedido and payload.max_selecoes < payload.min_selecoes:
+        raise HTTPException(422, "O máximo de escolhas deve ser maior ou igual ao mínimo.")
     grupo_id = f"gmod-{uuid.uuid4().hex[:8]}"
     novo_grupo = GrupoModificador(
         id=grupo_id,
@@ -428,6 +499,10 @@ def criar_grupo(
         min_selecoes=payload.min_selecoes,
         max_selecoes=payload.max_selecoes,
         tipo=payload.tipo,
+        validar_limites_no_pedido=bool(payload.validar_limites_no_pedido),
+        regra_preco_meio_a_meio=(
+            payload.regra_preco_meio_a_meio if payload.tipo == "meio_a_meio" else "maior_preco"
+        ),
     )
     db.add(novo_grupo)
     db.flush()
@@ -453,10 +528,25 @@ def criar_grupo(
     _configure_sync(db, rest_id, novo_grupo, payload)
     db.flush()
     sync_linked_complements(db, rest_id, novo_grupo.id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids={novo_grupo.id})
+    result = None
+    if receipt_key is not None:
+        # Use the stored values (including Numeric rounding), as the legacy
+        # response does after commit, without separating the receipt's commit.
+        db.expire_all()
+        result = _serialize_grupo(novo_grupo, db)
+        db.add(ModifierGroupCreationReceipt(
+            restaurante_id=rest_id,
+            intention_id=receipt_key,
+            payload_digest=digest,
+            response=result.model_dump(mode="json"),
+        ))
     db.commit()
-    db.refresh(novo_grupo)
+    if result is None:
+        db.refresh(novo_grupo)
     _notify_catalog_update(background_tasks, rest_id, "Grupo de complementos criado.")
-    return _serialize_grupo(novo_grupo, db)
+    return result if result is not None else _serialize_grupo(novo_grupo, db)
 
 
 class OpcaoDisponibilidadeUpdate(BaseModel):
@@ -514,17 +604,20 @@ def atualizar_cardapio_diario(
         if option.ativo != change.ativo_anterior:
             db.rollback()
             raise HTTPException(409, "O cardápio foi alterado em outro acesso. Atualize e revise novamente.")
-    changed_groups = set()
+    changed_groups = {by_id[change.id].grupo_id for change in payload.opcoes if by_id[change.id].ativo != change.ativo}
+    affected_groups = affected_modifier_group_ids(db, rest_id, changed_groups)
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     updated = 0
     for change in payload.opcoes:
         option = by_id[change.id]
         if option.ativo != change.ativo:
             option.ativo = change.ativo
-            changed_groups.add(option.grupo_id)
             updated += 1
     db.flush()
     for group_id in sorted(changed_groups):
         sync_linked_complements(db, rest_id, group_id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     if updated:
         _notify_catalog_update(background_tasks, rest_id, "Cardápio do dia atualizado.")
@@ -559,13 +652,77 @@ def atualizar_disponibilidade_opcao(
         raise HTTPException(409, "Altere a disponibilidade no complemento de origem.")
     if payload.ativo_anterior is not None and opcao.ativo != payload.ativo_anterior:
         raise HTTPException(409, "A disponibilidade mudou em outro acesso. Atualize o cadastro antes de tentar novamente.")
+    affected_groups = affected_modifier_group_ids(db, rest_id, {opcao.grupo_id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     opcao.ativo = payload.ativo
     db.flush()
     sync_linked_complements(db, rest_id, opcao.grupo_id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     db.refresh(opcao)
     _notify_catalog_update(background_tasks, rest_id, "Disponibilidade de complemento atualizada.")
     return opcao
+
+
+def _replace_direct_links(db, rest_id, grupo_id, product_ids, previous):
+    links = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rest_id, grupo_id=grupo_id).all()
+    by_product = {link.produto_id: link for link in links}
+    if previous is not None and set(previous) != set(by_product):
+        raise HTTPException(409, "Os vínculos mudaram. Reabra o grupo para conferir.")
+    if any(link.min_selecoes is not None and link.produto_id not in product_ids for link in links):
+        db.rollback()
+        raise HTTPException(422, "Remova o grupo na configuração da marmita antes de desvincular.")
+    for link in links:
+        if link.produto_id not in product_ids:
+            db.delete(link)
+    for pid in product_ids - by_product.keys():
+        db.add(ProdutoGrupoModificador(restaurante_id=rest_id, produto_id=pid, grupo_id=grupo_id))
+
+
+class DirectLinks(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    produto_ids: List[str]
+    produto_ids_anteriores: List[str]
+
+
+@router.patch("/grupos/{grupo_id}/produtos")
+def assign_products(
+    grupo_id: str,
+    payload: DirectLinks,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    rest_id = require_tenant_id()
+    _lock_catalog(db, rest_id)
+    group = db.query(GrupoModificador).filter(
+        GrupoModificador.restaurante_id == rest_id,
+        GrupoModificador.id == grupo_id,
+        GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
+    ).first()
+    if not group:
+        raise HTTPException(404, "Grupo não encontrado.")
+    if any(not pid or pid != pid.strip() for pid in payload.produto_ids):
+        raise HTTPException(422, "Produto inválido.")
+    _validate_product_ids(db, rest_id, payload.produto_ids)
+    selected = set(payload.produto_ids)
+    added = selected - set(payload.produto_ids_anteriores)
+    if added:
+        inherited = inherited_modifier_groups(db, rest_id)
+        if any(grupo_id in inherited.get(pid, ()) for pid in added):
+            raise HTTPException(409, "O produto já recebe o grupo da categoria ou família.")
+        if db.query(Produto).filter(Produto.restaurante_id == rest_id, Produto.id.in_(added),
+                                    Produto.marmitaria_tamanho.isnot(None)).first():
+            raise HTTPException(422, "Configure os limites da quentinha em Produtos.")
+    affected = affected_modifier_group_ids(db, rest_id, {grupo_id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected)
+    _replace_direct_links(db, rest_id, grupo_id, selected, payload.produto_ids_anteriores)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected, before=before)
+    db.commit()
+    _notify_catalog_update(background_tasks, rest_id, "Vínculos de complementos atualizados.")
+    return {"produto_ids": sorted(selected)}
 
 
 @router.put("/grupos/{grupo_id}", response_model=GrupoModificadorResponseV2)
@@ -586,7 +743,25 @@ def atualizar_grupo(
     ).first()
     if not grupo:
         raise HTTPException(status_code=404, detail="Grupo não encontrado.")
+    if payload.configuracao_original is not None:
+        current_config = _serialize_grupo(grupo, db).model_dump()
+        expected_config = payload.configuracao_original.model_dump()
+        for field, expected in expected_config.items():
+            actual = current_config[field]
+            if field == "categoria_ids":
+                actual, expected = set(actual), set(expected)
+            if actual != expected:
+                raise HTTPException(409, "O grupo mudou em outro acesso. Feche e reabra o cadastro antes de salvar.")
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
+    strict_limits = (
+        grupo.validar_limites_no_pedido
+        if payload.validar_limites_no_pedido is None
+        else payload.validar_limites_no_pedido
+    )
+    if strict_limits and payload.max_selecoes < payload.min_selecoes:
+        raise HTTPException(422, "O máximo de escolhas deve ser maior ou igual ao mínimo.")
+    affected_groups = affected_modifier_group_ids(db, rest_id, {grupo.id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     if payload.opcoes is not None:
         if payload.opcoes_originais is not None:
             _assert_group_snapshot(db, rest_id, grupo_id, payload.opcoes_originais)
@@ -600,18 +775,13 @@ def atualizar_grupo(
     grupo.min_selecoes = payload.min_selecoes
     grupo.max_selecoes = payload.max_selecoes
     grupo.tipo = payload.tipo
+    grupo.validar_limites_no_pedido = strict_limits
+    grupo.regra_preco_meio_a_meio = (
+        payload.regra_preco_meio_a_meio if payload.tipo == "meio_a_meio" else "maior_preco"
+    )
     if payload.produto_ids is not None:
         product_ids = set(payload.produto_ids)
-        links = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rest_id, grupo_id=grupo_id).all()
-        by_product = {link.produto_id: link for link in links}
-        if any(link.min_selecoes is not None and link.produto_id not in product_ids for link in links):
-            db.rollback()
-            raise HTTPException(422, "Remova o grupo na configuração da marmita antes de desvincular.")
-        for link in links:
-            if link.produto_id not in product_ids:
-                db.delete(link)
-        for pid in product_ids - by_product.keys():
-            db.add(ProdutoGrupoModificador(restaurante_id=rest_id, produto_id=pid, grupo_id=grupo_id))
+        _replace_direct_links(db, rest_id, grupo_id, product_ids, payload.produto_ids_anteriores)
     try:
         replace_category_links_for_group(
             db, restaurante_id=rest_id, grupo_id=grupo_id,
@@ -624,6 +794,8 @@ def atualizar_grupo(
     _configure_sync(db, rest_id, grupo, payload)
     db.flush()
     sync_linked_complements(db, rest_id, grupo.id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     db.refresh(grupo)
     _notify_catalog_update(background_tasks, rest_id, "Grupo de complementos atualizado.")

@@ -11,6 +11,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..domain.orders.types import requires_manual_pix_order_acceptance
 from ..models import Comanda, Lancamento
 from ..online_order_control_models import (
     OnlineOrderControl,
@@ -304,9 +305,8 @@ def auto_accept_online_order_if_enabled(
 ) -> bool:
     """Aceita no servidor um pedido online elegível quando a política está ativa.
 
-    Pagamentos online só entram após aprovação; agendados já podem ser aceitos
-    na chegada, preservando o horário. A função não faz commit: o chamador mantém a atomicidade do
-    fluxo que publicou o pedido.
+    Pix integrado exige aprovação financeira antes do autoaceite.
+    A política não confirma pagamentos. O chamador mantém a atomicidade.
     """
     if control is _UNSET_CONTROL:
         resolved_control = db.query(OnlineOrderControl).filter(
@@ -327,9 +327,8 @@ def auto_accept_online_order_if_enabled(
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
-    if forma_pagamento == "pix" or payment_status:
-        if payment_status != "approved":
-            return False
+    if (requires_manual_pix_order_acceptance(forma_pagamento) or payment_status) and payment_status != "approved":
+        return False
 
     launch = (
         db.query(Lancamento)
@@ -358,14 +357,7 @@ def auto_accept_online_order_if_enabled(
         return False
 
     from ..application.orders.lifecycle import OrderLifecycleCoordinator
-    from ..application.printing import (
-        PrintAction,
-        PrintIntent,
-        PrintSourceType,
-        PrintTrigger,
-        PrintingApplicationService,
-        UniversalPrintingError,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
     before_status = str(comanda.delivery_status or "pendente")
     transition = OrderLifecycleCoordinator.transition_check_status(
@@ -380,25 +372,10 @@ def auto_accept_online_order_if_enabled(
         return False
 
     if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=restaurante_id,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=comanda.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by="Autoaceite online",
-                    idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-                ),
-            )
-        except UniversalPrintingError as exc:
-            logger.warning(
-                "Impressão automática falhou no autoaceite do pedido %s: %s",
-                comanda.id,
-                exc,
-            )
+        try_first_accept_print(
+            db, restaurante_id, comanda.id, "Autoaceite online",
+            operator_user_id or getattr(comanda, "garcom_id", None),
+        )
 
     _audit(
         db,

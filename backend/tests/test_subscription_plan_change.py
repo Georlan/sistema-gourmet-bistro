@@ -18,9 +18,9 @@ from app.contract_models import ContractAcceptance, RestaurantContractAcceptance
 from app.crypt import decrypt_field, encrypt_field
 from app.database import current_restaurante_id, get_db
 from app.legal_config import LEGAL_SOURCE_BLOB_SHA, LEGAL_SOURCE_COMMIT, LEGAL_VERSION
-from app.models import Restaurante, SuperAdminAuditLog
-from app.routes import contracts, saas_billing, subscription_account, super_admin_contracts
-from app.saas_billing_models import SaaSPlanChange, SaaSSubscription
+from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from app.routes import contracts, saas_billing, saas_pix, subscription_account, super_admin_contracts
+from app.saas_billing_models import SaaSCommercialGrant, SaaSPlanChange, SaaSSubscription
 from app.services.billing_service import tenant_commercial_terms
 from app.services.online_payments.service import OnlinePaymentService
 from app.services.restaurant_provisioning import resolve_activation_acceptance
@@ -77,6 +77,7 @@ def plan_change_env(monkeypatch):
     RestaurantContractAcceptance.__table__.create(engine)
     SaaSSubscription.__table__.create(engine)
     SaaSPlanChange.__table__.create(engine)
+    SaaSCommercialGrant.__table__.create(engine)
     Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
     monkeypatch.setattr(contracts, "SessionLocal", Session)
@@ -90,6 +91,7 @@ def plan_change_env(monkeypatch):
     app = FastAPI()
     app.include_router(contracts.router)
     app.include_router(saas_billing.router)
+    app.include_router(saas_pix.contract_router)
     app.include_router(subscription_account.router)
     app.include_router(super_admin_contracts.router, prefix="/api/super-admin")
 
@@ -269,7 +271,7 @@ def test_legacy_pro_to_premium_preserves_waiver_and_changes_terms_after_atomic_a
     assert applied.status_code == 200, applied.text
     assert applied.json()["status"] == "applied"
     assert applied.json()["marketplaceRate"] == "0.000000"
-    assert provider_updates == [("mock-pro-v25", Decimal("329.90"), "premium")]
+    assert provider_updates == [("mock-pro-v25", Decimal("299.90"), "premium")]
 
     assert _fee(Session) == Decimal("0.00")
     db = Session()
@@ -365,13 +367,13 @@ def test_paid_to_pocket_updates_recurrence_and_preserves_zero_commission(
     assert accepted.status_code == 201, accepted.text
     change = accepted.json()
     assert change["providerAction"] == "update_amount"
-    assert change["receipt"]["commercial"]["billingAmount"] == "79.90"
+    assert change["receipt"]["commercial"]["billingAmount"] == "99.90"
     assert change["receipt"]["commercial"]["trialDays"] == 0
     assert _fee(Session) == Decimal("0.00")
 
     applied = client.post(f"/api/subscription/plan-change/{change['id']}/apply")
     assert applied.status_code == 200, applied.text
-    assert updated == [("mock-pro-v25", Decimal("79.90"), "pocket")]
+    assert updated == [("mock-pro-v25", Decimal("99.90"), "pocket")]
     assert _fee(Session) == Decimal("0.00")
 
     db = Session()
@@ -536,11 +538,16 @@ def test_fee_flag_false_still_forces_zero_after_plan_change(plan_change_env, mon
     assert _fee(Session) == Decimal("0.00")
 
 
+@pytest.mark.parametrize(("cutover", "setup_status"), [("false", 409), ("true", 410)])
 def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
     plan_change_env,
     monkeypatch,
+    cutover,
+    setup_status,
 ):
     client, Session = plan_change_env
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", cutover)
+    DirectPixFeeInvoice.__table__.create(Session.kw["bind"])
     _seed_legacy_pro(client, Session)
 
     accepted = client.post(
@@ -558,11 +565,13 @@ def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
     finally:
         db.close()
 
-    monkeypatch.setattr(
-        saas_billing.default_saas_mp_service,
-        "checkout_capabilities",
-        lambda: {"credit_card": True},
-    )
+    def unexpected_provider_call(*_args, **_kwargs):
+        pytest.fail("O checkout inicial consultou um provedor para uma mudança de plano.")
+
+    monkeypatch.setattr(default_saas_mp_service, "checkout_capabilities", unexpected_provider_call)
+    monkeypatch.setattr(default_saas_mp_service, "create_preapproval", unexpected_provider_call)
+    monkeypatch.setattr(saas_pix, "resolve_active_saas_provider", unexpected_provider_call)
+
     setup = client.post(
         f"/api/contracts/{protocol}/billing/setup",
         json={
@@ -571,12 +580,25 @@ def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
             "payer_email": "admin-migracao@koma.test",
         },
     )
-    assert setup.status_code == 409
-    assert "mudança de plano" in setup.text
+    assert setup.status_code == setup_status, setup.text
+    if cutover == "false":
+        assert "mudança de plano" in setup.text
+    else:
+        assert "Meio recorrente antigo indisponível" in setup.text
+
+    pix_select = client.post(f"/api/contracts/{protocol}/billing/pix/select")
+    assert pix_select.status_code == 409
+    assert "mudança de plano" in pix_select.text
 
     db = Session()
     try:
         assert saas_billing.get_billing_setup(db, protocol) is None
+        assert db.query(Restaurante).count() == 1
+        subscription = db.query(SaaSSubscription).one()
+        assert subscription.restaurante_id == TENANT_ID
+        assert subscription.provider_subscription_id == "mock-pro-v25"
+        assert subscription.status == "active"
+        assert db.query(DirectPixFeeInvoice).count() == 0
     finally:
         db.close()
 
@@ -648,3 +670,27 @@ def test_superadmin_cannot_manually_link_acceptance_owned_by_plan_change(plan_ch
     assert response.status_code == 409
     assert "mudança comercial canônica" in response.text
     assert _fee(Session) == Decimal("0.00")
+
+
+def test_plan_change_cannot_transfer_existing_pf_contract_to_pj(plan_change_env, monkeypatch):
+    from app.legal_config import LegalProviderIdentity
+    from app.services import plan_change_service
+
+    client, Session = plan_change_env
+    old_protocol, frozen = _seed_legacy_pro(client, Session)
+    monkeypatch.setattr(
+        plan_change_service, "get_legal_provider_identity",
+        lambda **_: LegalProviderIdentity(
+            name="Empresa Exemplo Ltda.", tax_id="11222333000181",
+            address="Endereço de teste", location="Teste/CE",
+            tax_id_kind="cnpj", identity_version="pj-v1",
+        ),
+    )
+    response = client.post("/api/subscription/plan-change/accept", json=_payload("premium"))
+    assert response.status_code == 409, response.text
+    assert "transição contratual supervisionada" in response.json()["detail"]
+    with Session() as db:
+        assert db.query(SaaSPlanChange).count() == 0
+        assert db.query(ContractAcceptance).count() == 1
+        old = db.query(ContractAcceptance).filter_by(protocol=old_protocol).one()
+        assert old.receipt_snapshot_encrypted == frozen

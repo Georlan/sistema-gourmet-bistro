@@ -534,3 +534,47 @@ def test_check_read_model_does_not_create_missing_identities_or_leak_tenants():
             LancamentoIdentidade.restaurante_id == TENANT,
             LancamentoIdentidade.lancamento_id == launch["id"],
         ).count() == 0
+
+
+def test_serve_launch_batch_is_atomic_and_preserves_the_financial_check():
+    check = _open(1)
+    launch = _launch_items(check["id"], ["primeiro", "segundo", "ainda em preparo"])
+    first, second, preparing = (item["id"] for item in launch["itens"])
+    other_check = _open(2)
+    other_launch = _launch(other_check["id"])
+    other_item = other_launch["itens"][0]["id"]
+    with SessionLocal() as db:
+        db.add(Usuario(
+            id="garcom-servico-lote", restaurante_id=TENANT, nome="Garçom QA",
+            email="garcom-servico-lote@example.test", role="garcom", status="ativo",
+        ))
+        db.query(Item).filter(Item.id.in_([first, second, other_item])).update(
+            {"status": "pronto"}, synchronize_session=False,
+        )
+        db.commit()
+
+    waiter_headers = {"Authorization": f"Bearer {create_access_token(subject='garcom-servico-lote', restaurante_id=TENANT, role='garcom')}"}
+    url = f'/comandas/lancamentos/{launch["id"]}/servir'
+    payload = {"comanda_id": check["id"], "mesa_id": 1, "item_ids": [first, second]}
+
+    for invalid_ids in ([first, preparing], [first, other_item]):
+        denied = client.put(url, headers=waiter_headers, json={**payload, "item_ids": invalid_ids})
+        assert denied.status_code == 409, denied.text
+    assert client.put(url, headers=waiter_headers, json={**payload, "mesa_id": 2}).status_code == 409
+    assert client.put(url, headers=waiter_headers, json={**payload, "item_ids": [first, first]}).status_code == 422
+    with SessionLocal() as db:
+        assert db.get(Item, first).status == "pronto"
+
+    for _ in range(2):
+        served = client.put(url, headers=waiter_headers, json=payload)
+        assert served.status_code == 200, served.text
+        assert served.json() == {"served_ids": [first, second]}
+
+    with SessionLocal() as db:
+        assert db.get(Item, first).status == db.get(Item, second).status == "entregue"
+        assert db.get(Item, preparing).status == "preparando"
+        assert db.get(Item, other_item).status == "pronto"
+        persisted = db.get(Comanda, check["id"])
+        assert not persisted.fechada
+        assert not persisted.valor_pago
+        assert persisted.status_comanda is None

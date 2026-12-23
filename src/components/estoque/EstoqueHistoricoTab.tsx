@@ -200,17 +200,17 @@ export function EstoqueHistoricoTab({
           {search && <button type="button" onClick={() => setSearch('')} aria-label="Limpar busca"><X size={13} /></button>}
         </div>
         <div className="koma-toolbar__actions">
-          <button type="button" onClick={onRefresh} className="koma-btn-secondary" title="Atualizar histórico" aria-label="Atualizar histórico">
-            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+          <button type="button" onClick={onRefresh} className="koma-btn-secondary min-h-10" title="Atualizar histórico" aria-label="Atualizar histórico">
+            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
-          <button type="button" onClick={() => xmlFileInputRef.current?.click()} className="koma-btn-secondary">
-            <FileText size={14} /> Importar NF-e
+          <button type="button" onClick={() => xmlFileInputRef.current?.click()} className="koma-btn-secondary min-h-10">
+            <FileText size={14} aria-hidden="true" /> Importar NF-e
           </button>
-          <button type="button" onClick={onOpenNovaMovimentacaoModal} className="koma-btn-secondary">
-            <SlidersHorizontal size={14} /> Ajuste / perda
+          <button type="button" onClick={onOpenNovaMovimentacaoModal} className="koma-btn-secondary min-h-10">
+            <SlidersHorizontal size={14} aria-hidden="true" /> Ajuste / perda
           </button>
-          <button type="button" onClick={onOpenNovaEntradaModal} className="koma-btn-success">
-            <Plus size={14} /> Nova entrada
+          <button type="button" onClick={onOpenNovaEntradaModal} className="koma-btn-success min-h-11">
+            <Plus size={14} aria-hidden="true" /> Nova entrada
           </button>
         </div>
       </section>}

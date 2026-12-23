@@ -21,6 +21,7 @@ test('details use the shared typography, format time, keep focus and return with
   expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Fechar detalhes', exact: true })).toBeFocused();
+  await dialog.getByText('Mais opções', { exact: true }).click();
   await expect(dialog.getByRole('button', { name: /Reimprimir|Conta Total/ }).first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -138,12 +139,14 @@ test('observation editor can close without saving and order actions stay visible
   const dialog = page.locator('.orders-detail-modal');
   await expect(dialog.getByText('Mais opções', { exact: true })).toHaveCount(0);
   await expect(dialog.locator('.kd-items-disclosure')).toHaveAttribute('open', '');
+  await dialog.getByRole('button', { name: 'Ajustar itens', exact: true }).click();
   const edit = dialog.locator('.orders-detail-modal__edit').first();
   await edit.locator('summary').click();
   await expect(edit.locator('textarea')).toBeFocused();
   await edit.getByRole('button', { name: 'Fechar edição' }).click();
   await expect(edit).not.toHaveAttribute('open', '');
   await expect(edit.locator('summary')).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Reimprimir', exact: true })).toBeVisible();
   expect(scenario.actions).toHaveLength(0);
 });
 
@@ -162,6 +165,7 @@ for (const fail of [false, true]) {
     await showStage(page, 'Mesas');
     await page.locator('.orders-card--salon').first().click();
     const dialog = page.locator('.orders-detail-modal');
+    await dialog.getByText('Mais opções', { exact: true }).click();
     await dialog.getByRole('button', { name: 'Mesclar mesas', exact: true }).click();
     await dialog.getByRole('radio', { name: /^Mesa 8/ }).click();
     expect(writes).toBe(0);

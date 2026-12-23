@@ -32,7 +32,6 @@ class OrderConversation(Base):
     __table_args__ = (
         UniqueConstraint("restaurante_id", "pedido_id", name="uq_order_conversations_tenant_pedido"),
         UniqueConstraint("public_access_token_hash", name="uq_order_conversations_token_hash"),
-        Index("ix_order_conversations_token_hash", "public_access_token_hash", unique=True),
         Index("ix_order_conversations_tenant_updated", "restaurante_id", "updated_at"),
         Index(
             "ix_order_conversations_tenant_open_updated",

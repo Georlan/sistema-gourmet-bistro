@@ -172,3 +172,34 @@ def test_atomic_family_edit_checks_shared_group_snapshot(menu):
     assert stale.value.status_code == 409
     assert db.query(Produto).filter_by(id="pastel-carne").one().preco == 7
     assert db.query(ProdutoFamilia).filter_by(id=family_id).one().nome == "Pastel Médio"
+
+
+def test_direct_assignment_is_scoped_to_variant_and_store(menu):
+    from app.routes.modificadores import DirectLinks, assign_products, listar_grupos
+
+    db, family_id = menu
+
+    def assign(ids, previous=()):
+        return assign_products(
+            "molhos", DirectLinks(produto_ids=ids, produto_ids_anteriores=list(previous)),
+            BackgroundTasks(), db=db, current_user=object(),
+        )
+
+    with pytest.raises(HTTPException) as foreign:
+        assign(["pastel-carne", "pastel-outra-loja"])
+    assert foreign.value.status_code == 422
+    assert db.query(ProdutoGrupoModificador).count() == 0
+    assign(["pastel-queijo"])
+    products = db.query(Produto).filter_by(restaurante_id=91).all()
+    result = effective_modifier_payloads_by_product(db, 91, products)
+    assert not result.get("pastel-carne")
+    assert [g["id"] for g in result["pastel-queijo"]] == ["molhos"]
+    assign([], ["pastel-queijo"])
+    save_groups(db, family_id, ["molhos"])
+    groups = listar_grupos(db=db, current_user=object())
+    assert [g.id for g in groups] == ["molhos"]
+    assert set(groups[0].produto_ids_herdados) == {"pastel-carne", "pastel-queijo"}
+    with pytest.raises(HTTPException) as inherited:
+        assign(["pastel-carne"])
+    assert inherited.value.status_code == 409
+    assert db.query(ProdutoGrupoModificador).count() == 0

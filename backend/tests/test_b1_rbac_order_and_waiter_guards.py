@@ -158,6 +158,8 @@ def test_courier_cannot_read_restaurant_orders_and_customer_pii(char_client, cha
         "/comandas/delivery/pendentes",
         "/comandas/delivery/retiradas/concluidas-recentes",
         "/comandas/delivery/entregas/concluidas-recentes",
+        "/comandas/turno-atual/concluidos",
+        "/comandas/turno-atual/cancelados",
         "/atendimentos/mesas/1",
     ]
     for path in forbidden_reads:

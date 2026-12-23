@@ -14,19 +14,28 @@ test('cardápio fecha o WebSocket ocioso após 60s com a aba oculta', () => {
   assert.match(wsBlock, /if \(stopped \|\| !document\.hidden\) return;/);
 });
 
-test('ao voltar visível cancela o timer, recarrega o catálogo e reconecta', () => {
+test('ao voltar visível cancela o timer, usa o TTL com socket ativo e reconecta', () => {
   const visible = wsBlock.slice(wsBlock.indexOf('clearTimeout(hiddenDisconnectTimer);\n        hiddenDisconnectTimer = undefined;\n      }\n      pausedByHidden = false'));
   assert.match(visible, /pausedByHidden = false/);
-  assert.match(visible, /loadRestaurantData\(true\)/);
+  assert.match(visible, /loadRestaurantData\(true, ws\?\.readyState !== WebSocket\.OPEN\)/);
   assert.match(visible, /connect\(\)/);
 });
 
 test('suspensão por aba oculta não agenda reconexão automática e o cleanup limpa o timer', () => {
-  assert.match(wsBlock, /if \(pausedByHidden \|\| document\.hidden\) return;\s*reconnectTimer = setTimeout\(connect/);
+  assert.match(wsBlock, /if \(pausedByHidden \|\| document\.hidden\) return;\s*reconnectTimer = setTimeout\(\(\) => \{\s*reconnectTimer = undefined;\s*connect\(\);/);
   assert.match(wsBlock, /if \(hiddenDisconnectTimer\) clearTimeout\(hiddenDisconnectTimer\);\s*ws\?\.close\(\);/);
 });
 
-test('cardápio mantém imports estáticos e toast em CSS puro', () => {
-  assert.doesNotMatch(page, /React\.lazy\(/);
+test('cardápio mantém produto, sacola e revisão disponíveis e toast em CSS puro', () => {
+  for (const component of ['CardapioProductModal', 'CardapioCartDrawer', 'CardapioDigital']) {
+    assert.ok(page.includes('import ' + component), component);
+  }
   assert.doesNotMatch(page, /motion\/react|KOMA_EASE_SMOOTH/);
+});
+
+test('reconexão mantém somente um socket e invalida timers e callbacks antigos', () => {
+  assert.match(wsBlock, /if \(ws && ws\.readyState !== WebSocket\.CLOSED\) return;/);
+  assert.match(wsBlock, /if \(reconnectTimer\) \{\s*clearTimeout\(reconnectTimer\);\s*reconnectTimer = undefined;\s*\}\s*const socket = new WebSocket/);
+  assert.match(wsBlock, /socket\.onopen = \(\) => \{\s*if \(stopped \|\| ws !== socket\) return;/);
+  assert.match(wsBlock, /socket\.onmessage = \(event\) => \{\s*if \(stopped \|\| ws !== socket\) return;/);
 });

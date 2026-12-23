@@ -36,6 +36,54 @@ test('prerendered public landing boots the interactive application', async ({ pa
   await expect(page.locator('#koma-software-schema')).toHaveCount(1);
 });
 
+test('a click started on a prerendered plan link survives startup', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 749, height: 912 });
+  const html = await artifact();
+  const manifest = JSON.parse(await readFile(new URL('../dist/.vite/manifest.json', import.meta.url), 'utf8'));
+  const entry = manifest['src/landing/publicMain.tsx'];
+  let startLanding!: () => void;
+  const startup = new Promise<void>(resolve => { startLanding = resolve; });
+
+  await page.route(`${baseURL}/${entry.file}`, async route => {
+    await startup;
+    await route.continue();
+  });
+  await page.route(`${baseURL}/`, route => route.fulfill({ contentType: 'text/html', body: html }));
+  await page.goto('/#planos', { waitUntil: 'commit' });
+
+  const pro = page.getByRole('link', { name: 'CONTRATAR PRO', exact: true });
+  try {
+    await expect(pro).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await pro.evaluate(link => link.scrollIntoView({ block: 'center' }));
+    const bounds = (await pro.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    const link = (await pro.elementHandle())!;
+    const hitLink = () => link.evaluate((element, { x, y }) => ({
+      hit: element.contains(document.elementFromPoint(x, y)),
+      connected: element.isConnected,
+      scrollY: window.scrollY,
+      top: element.getBoundingClientRect().top,
+      target: document.elementFromPoint(x, y)?.className,
+    }), { x, y });
+    const before = await hitLink();
+    expect(before.hit).toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    startLanding();
+    await page.waitForLoadState('load');
+    const after = await hitLink();
+    expect(after.hit, JSON.stringify({ before, after })).toBe(true);
+    await page.mouse.up();
+  } finally {
+    startLanding();
+  }
+
+  await expect(page).toHaveURL(/\/contratar\/pro\?cobranca=mensal$/);
+  await expect(page.getByRole('heading', { name: 'Escolha o KÔMA certo para sua operação.' })).toBeVisible();
+});
+
 test('dedicated landing entry keeps KDS styled without shipping operational CSS', async ({ page, baseURL }) => {
   const html = await artifact();
   const manifest = JSON.parse(await readFile(new URL('../dist/.vite/manifest.json', import.meta.url), 'utf8'));

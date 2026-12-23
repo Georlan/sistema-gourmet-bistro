@@ -1,111 +1,99 @@
-import React from "react";
+import React, { useState } from "react";
 import { SuperAdminFinance } from "./SuperAdminFinance";
+import { SuperAdminAsaasBillingPanel } from "./SuperAdminAsaasBillingPanel";
+import { SuperAdminFoundersPanel } from "./SuperAdminFoundersPanel";
+import { SuperAdminPaymentsTab } from "./SuperAdminPaymentsTab";
 import {
+  Building2,
+  CreditCard,
   ReceiptText,
-  CheckCircle2,
-  Tag,
+  Store,
 } from "lucide-react";
 import type { Tenant } from "./superAdminTypes";
-import {
-  SUBSCRIPTION_PLANS,
-  ANNUAL_DISCOUNT_RATE,
-  formatCurrency,
-  formatPercentage,
-  getSubscriptionPricing,
-} from "../config/subscriptionPlans";
 
 interface SuperAdminBillingTabProps {
   tenants: Tenant[];
   tenantsAvailable?: boolean;
 }
 
+type FinanceSubTab = "company" | "subscriptions" | "restaurants";
+
 export function SuperAdminBillingTab({
   tenants,
   tenantsAvailable = false,
 }: SuperAdminBillingTabProps) {
+  const [subTab, setSubTab] = useState<FinanceSubTab>("subscriptions");
+
+  const tabs = [
+    { id: "subscriptions" as const, label: "Cobranças & Assinaturas", icon: CreditCard },
+    { id: "company" as const, label: "Caixa KÔMA", icon: Building2 },
+    { id: "restaurants" as const, label: "Pagamentos dos Restaurantes", icon: Store },
+  ];
+
   return (
-    <div className="space-y-6">
-      <SuperAdminFinance tenants={tenants} />
-      <details>
-        <summary className="cursor-pointer text-sm font-bold text-koma-muted">Catálogo vigente para novas contratações</summary>
-        <p className="my-2 text-xs text-koma-muted">Referência mensal do catálogo: não é receita recebida e não representa os contratos dos tenants.</p>
-      <div className="bg-koma-card border border-[#1e293b] rounded-xl p-6 shadow-sm space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div className="space-y-4" data-testid="superadmin-finance-hub">
+      <div className="sa-surface p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div>
-            <h3 className="text-base font-bold text-koma-foreground flex items-center gap-2">
-              <ReceiptText className="w-5 h-5 text-[#00b894]" />
-              Catálogo vigente para novas contratações
-            </h3>
-            <p className="text-xs text-koma-muted mt-0.5">
-              Consumido diretamente da fonte oficial ({SUBSCRIPTION_PLANS.length} planos com {formatPercentage(ANNUAL_DISCOUNT_RATE)} de desconto anual)
+            <h2 className="font-display flex items-center gap-2 text-lg font-bold text-koma-foreground">
+              <ReceiptText className="h-5 w-5 text-koma-accent" aria-hidden="true" />
+              Financeiro KÔMA
+            </h2>
+            <p className="mt-0.5 text-xs text-koma-muted">
+              Receita/custos da empresa KÔMA, cobranças SaaS e pagamentos dos consumidores aos lojistas.
             </p>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {SUBSCRIPTION_PLANS.map(plan => {
-            const pricing = getSubscriptionPricing(plan.price);
-            const tenantCount = tenantsAvailable
-              ? tenants.filter(t => t.plan?.toLowerCase() === plan.id).length
-              : null;
-
-            return (
-              <div
-                key={plan.id}
-                className={`rounded-xl p-5 flex flex-col justify-between space-y-4 border ${
-                  plan.recommended
-                    ? "bg-koma-page border-[#00b894] shadow-[0_0_15px_rgba(0,184,148,0.1)]"
-                    : "bg-koma-page/70 border-zinc-800"
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-koma-foreground">{plan.name}</span>
-                    {tenantCount !== null ? (
-                      <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-zinc-800 text-koma-secondary">
-                        {tenantCount} perfil(is)
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-koma-subtle font-mono">
-                        Base isolada
-                      </span>
-                    )}
-                  </div>
-
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-2xl font-extrabold text-koma-foreground">
-                        {formatCurrency(plan.price)}
-                      </span>
-                      <span className="text-xs text-koma-muted">/mês</span>
-                    </div>
-                    <div className="text-xs text-[#00b894] font-semibold mt-0.5">
-                      + {formatPercentage(plan.splitFeeRate)} por pedido online pago
-                    </div>
-                    <div className="text-[11px] text-koma-subtle mt-1 flex items-center gap-1">
-                      <Tag className="w-3 h-3 text-[#00b894]" />
-                      Anual: {formatCurrency(pricing.annualTotal)}/ano ({formatCurrency(pricing.annualMonthlyEquivalent)}/mês)
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-koma-muted">{plan.tagline}</p>
-                  <p className="text-[11px] text-koma-subtle">Tarifas do provedor de pagamento são cobradas separadamente.</p>
-
-                  <div className="pt-2 border-t border-zinc-800/60 space-y-2">
-                    {plan.features.map(f => (
-                      <div key={f} className="flex items-start gap-2 text-xs text-koma-secondary">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#00b894] shrink-0 mt-0.5" />
-                        <span>{f}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          <div className="sa-subtabs">
+            {tabs.map(item => {
+              const Icon = item.icon;
+              const active = subTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSubTab(item.id)}
+                  aria-pressed={active}
+                  className={`sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    active
+                      ? "border-transparent"
+                      : "border-koma-border bg-koma-page text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
+                  }`}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: "var(--sa-nav-active-bg)",
+                          color: "var(--sa-nav-active-text)",
+                        }
+                      : undefined
+                  }
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
-      </details>
+
+      {subTab === "company" && <SuperAdminFinance tenants={tenants} />}
+
+      {subTab === "subscriptions" && (
+        <div className="space-y-6">
+          <SuperAdminAsaasBillingPanel tenants={tenants} />
+          <SuperAdminFoundersPanel tenants={tenants} />
+        </div>
+      )}
+
+      {subTab === "restaurants" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-koma-warning-border bg-koma-warning-bg p-4 text-xs text-koma-warning-text">
+            <strong>Somente leitura e diagnóstico:</strong> Pagamentos de clientes finais (Mercado Pago, PagBank, Pix direto) pertencem aos restaurantes e nunca entram na receita da empresa KÔMA.
+          </div>
+          <SuperAdminPaymentsTab tenants={tenants} tenantsAvailable={tenantsAvailable} />
+        </div>
+      )}
     </div>
   );
 }

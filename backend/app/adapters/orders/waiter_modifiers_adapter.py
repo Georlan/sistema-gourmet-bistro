@@ -43,7 +43,11 @@ from ...models import Comanda, Item, ItemModificador, Lancamento, Usuario
 from ...schemas import LancamentoResponse
 from ...services.order_numbers import gerar_novo_numero_pedido_atomico
 from ...services.shifts import require_open_cash_shift
-from ...waiter_permissions import require_waiter_permission, waiter_permission_enabled
+from ...waiter_permissions import (
+    require_salon_order_operator,
+    require_waiter_permission,
+    waiter_permission_enabled,
+)
 from ...websocket_manager import manager
 
 logger = logging.getLogger("koma.adapters.waiter.modifiers")
@@ -61,6 +65,7 @@ class WaiterModifiersAdapter:
         current_user: Usuario,
     ):
         rid = require_tenant_id()
+        require_salon_order_operator(current_user, "lançar itens em comandas")
         normalized_idempotency_key = (
             lancamento_in.idempotency_key.strip()
             if lancamento_in.idempotency_key
@@ -73,25 +78,6 @@ class WaiterModifiersAdapter:
         ).first()
         if not comanda:
             raise HTTPException(status_code=404, detail="Comanda não encontrada")
-
-        if comanda.fechada:
-            if comanda.mesa_id:
-                nova_comanda = Comanda(
-                    id=f"c-{uuid.uuid4().hex[:8]}",
-                    restaurante_id=rid,
-                    mesa_id=comanda.mesa_id,
-                    garcom_id=lancamento_in.garcom_id or current_user.id,
-                    tipo="Consumo no Local",
-                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
-                    fechada=False,
-                    criado_em=datetime.datetime.now(datetime.timezone.utc),
-                )
-                db.add(nova_comanda)
-                db.flush()
-                comanda = nova_comanda
-                comanda_id = nova_comanda.id
-            else:
-                raise HTTPException(status_code=400, detail="Comanda já fechada. Reabra antes de lançar novos itens.")
 
         def _signature(item):
             return (
@@ -137,6 +123,25 @@ class WaiterModifiersAdapter:
             ).first()
             if existing_launch is not None:
                 return _ensure_replay_matches(existing_launch)
+
+        if comanda.fechada:
+            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
+                nova_comanda = Comanda(
+                    id=f"c-{uuid.uuid4().hex[:8]}",
+                    restaurante_id=rid,
+                    mesa_id=comanda.mesa_id,
+                    garcom_id=lancamento_in.garcom_id or current_user.id,
+                    tipo="Consumo no Local",
+                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
+                    fechada=False,
+                    criado_em=datetime.datetime.now(datetime.timezone.utc),
+                )
+                db.add(nova_comanda)
+                db.flush()
+                comanda = nova_comanda
+                comanda_id = nova_comanda.id
+            else:
+                raise HTTPException(status_code=400, detail="Comanda já fechada. Reabra antes de lançar novos itens.")
 
         has_existing_items = db.query(Item.id).filter(
             Item.restaurante_id == rid,
@@ -213,6 +218,10 @@ class WaiterModifiersAdapter:
             ).first()
             if not novo_lancamento:
                 raise HTTPException(status_code=500, detail="Erro ao recuperar lançamento criado.")
+
+            # Preserve the true SmartPOS origin on the persisted table launch.
+            if getattr(lancamento_in, "origem", None) == "smartpos":
+                novo_lancamento.origem = "smartpos"
 
             # The order core already persists the table session and launch identity.
             novo_lancamento.dispensado_impressao = True

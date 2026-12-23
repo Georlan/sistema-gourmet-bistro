@@ -8,4 +8,4 @@
 .cashier-text-toggle:active { transform: translateY(1px); }
 .cashier-text-toggle:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 3px; }
 @media(prefers-reduced-motion:reduce) { .cashier-text-toggle * { transition: none; } .cashier-text-toggle:hover .cashier-text-toggle__arrow { transform: none; } }
-.cashier-shell .cashier-topbar__actions > .cashier-text-toggle[aria-pressed=true] { background: #b5edd7; color: #0b3e32; border-color: #74ba9e; box-shadow: inset 0 1px 0 #eafff3,0 2px 0 #2c6b5333; }
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > .cashier-text-toggle[aria-pressed=true] { background: #b5edd7; color: #0b3e32; border-color: #74ba9e; box-shadow: inset 0 1px 0 #eafff3,0 2px 0 #2c6b5333; }

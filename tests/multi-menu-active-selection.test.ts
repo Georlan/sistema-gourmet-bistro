@@ -8,7 +8,7 @@ import { planWaiterRepeat } from '../src/domain/waiterRepeatItem';
 import { MenuPanel } from '../src/components/MenuPanel';
 import { MesaConsumptionPanel } from '../src/components/mesas/MesaConsumptionPanel';
 import CashierPdvView from '../src/components/caixa/pdv/CashierPdvView';
-import CashierCatalog from '../src/components/caixa/catalog/CashierCatalog';
+import { CatalogMenuSwitcher } from '../src/components/caixa/catalog/CatalogMenuSwitcher';
 import type { useCashierPdv, PdvCartItem } from '../src/components/caixa/pdv/useCashierPdv';
 import { EMPTY_DELIVERY_ADDRESS } from '../src/domain/deliveryAddress';
 import type { AppSettings, CardapioMenu, DraftItem, Order, Product } from '../src/types';
@@ -291,6 +291,8 @@ test('MesaConsumptionPanel preserves historical items and disables repeat for in
 });
 
 const createMockPdv = (overrides: Partial<ReturnType<typeof useCashierPdv>> = {}): ReturnType<typeof useCashierPdv> => ({
+  pdvRecovery: null,
+  acknowledgeEditedDraft: () => {},
   activePromotions: [],
   configuringPromotion: null,
   setConfiguringPromotion: () => {},
@@ -420,7 +422,7 @@ test('CashierPdvView renders unavailable search matches with active menu status 
   assert.match(html, /Cardápio inativo/);
 });
 
-test('CashierCatalog marks all active simultaneous menus with indicator in cardapio tabs', () => {
+test('CatalogMenuSwitcher shows editing menu and live menu count separately in the collapsed picker', () => {
   const menus: CardapioMenu[] = [
     { id: 'menu-manha', nome: 'Manhã', identificador: 'manha', ordem_exibicao: 1 },
     { id: 'menu-almoco', nome: 'Meio-Dia', identificador: 'almoco', ordem_exibicao: 2 },
@@ -428,37 +430,34 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
   ];
 
   const html = renderToStaticMarkup(
-    createElement(CashierCatalog, {
-      apiBaseUrl: '',
-      authHeaders: {},
-      activeTab: 'cardapio',
-      activeSubTab: 'produtos',
-      setActiveSubTab: () => {},
-      showToast: () => {},
-      apiProdutos: [],
-      apiCategorias: [],
-      suggestedProductCode: '001',
-      hasOnlineMenu: true,
-      hasPrinting: true,
-      fetchProdutos: async () => {},
-      fetchCategorias: async () => {},
-      catalogReady: true,
-      restauranteConfig: {},
-      onRefreshCategorias: async () => {},
-      cardapios: menus,
-      cardapioAtivoId: 'menu-manha',
-      cardapiosAtivosIds: ['menu-manha', 'menu-almoco'],
-      cardapioAtivoNome: 'Manhã',
+    createElement(CatalogMenuSwitcher, {
+      menus,
+      selectedId: 'menu-manha',
+      activeIds: ['menu-manha', 'menu-almoco'],
+      productCounts: new Map(),
+      actions: [],
+      onSelect: () => {},
+      onApplyActiveMenus: async () => null,
+      publishing: false,
     }),
   );
 
-  // 1. Ambos os cardápios operacionais ativos (Manhã e Meio-Dia) exibem o indicador visual de ativo
-  assert.match(html, /<span>Manhã<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-  assert.match(html, /<span>Meio-Dia<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
+  assert.match(html, /aria-label="Cardápio em edição: Manhã"[^>]*aria-expanded="false"/);
+  assert.match(html, /aria-label="Gerenciar cardápio: 2 no ar"[^>]*aria-expanded="false"/);
+  assert.match(html, /role="group" aria-label="Cardápio em edição" hidden=""/);
+  assert.match(html, /<dialog[^>]*aria-labelledby=/);
+  assert.doesNotMatch(html, /<dialog[^>]* open=/);
+  assert.doesNotMatch(html, /aria-label="(?:Manhã|Meio-Dia|Noite), [^"]*produtos?, /);
+  assert.doesNotMatch(html, /Retirar Manhã dos ativos/);
+});
 
-  // 2. O cardápio 'Noite' (inativo) não tem o indicador visual de ativo
-  assert.doesNotMatch(html, /<span>Noite<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-
-  // 3. O botão de gestão de cardápios adicionais ativos reflete o estado
-  assert.match(html, /Retirar Manhã dos ativos/);
+test('shared product retains the same ID and is offered once in the active menu union', () => {
+  const catalog = normalizeCatalogSnapshot({
+    categorias: [{ id: 'doces', nome: 'Sobremesas' }],
+    produtos: [{ id: 'pudim', nome: 'Pudim', categoria_id: 'doces', preco: 12.5,
+      cardapio_id: 'almoco', cardapios_extras_ids: ['noite'] }],
+  });
+  assert.equal(getSellableProducts(catalog.produtos, 'noite')[0].id, 'pudim');
+  assert.equal(getSellableProducts(catalog.produtos, 'almoco', ['almoco', 'noite']).length, 1);
+  assert.equal(getSellableProducts(catalog.produtos, 'manha').length, 0);
 });

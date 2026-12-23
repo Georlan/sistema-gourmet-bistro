@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { expect, test, type Page } from '@playwright/test';
+import { mockCashierBackend, seedCashierSession, commands } from './fixtures/cashier';
 
 async function openNewOrder(page: Parameters<typeof mockCashierBackend>[0]) {
   await mockCashierBackend(page);
@@ -325,7 +325,10 @@ test('PDV phone sales tabs are always visible, left-aligned and scrollbar-free',
     const nav = page.getByRole('navigation', { name: 'Telas desta área' });
     const strip = nav.locator('.cashier-subnav__scroll');
     await expect(nav).toBeVisible();
-    await expect(nav.locator('.cashier-subnav__button')).toHaveCount(4);
+    // Entregas faz parte da operação de Vendas, não dos cadastros de Equipe.
+    await expect(nav.locator('.cashier-subnav__button')).toHaveText([
+      'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Histórico',
+    ]);
     await expect(page.getByRole('button', { name: /(?:Mostrar|Ocultar) telas de Vendas/ })).toHaveCount(0);
     await expect(nav.getByRole('button', { name: 'Novo pedido', exact: true })).toHaveAttribute('aria-current', 'page');
 
@@ -599,4 +602,242 @@ test('PDV checkout dock respects 360/768/1024 layouts and a short mobile viewpor
       await page.screenshot({ path: testInfo.outputPath('light-mobile-cart-360.png') });
     }
   }
+});
+
+for (const failure of ['network', 'http'] as const) {
+  test(`PDV recupera o carrinho visível e a intenção idempotente após falha ${failure}`, async ({ page }) => {
+    await openNewOrder(page);
+    const bodies: Array<Record<string, unknown>> = [];
+    await page.route('**/cardapio/modificadores/venda-direta', async route => {
+      bodies.push(route.request().postDataJSON());
+      if (bodies.length === 1) return failure === 'network' ? route.abort('failed') : route.fulfill({ status: 503, json: { detail: 'Falha controlada de venda' } });
+      return route.fulfill({ status: 201, json: { ...commands[0], id: 'qa-pdv-recovery', mesa_id: null, tipo: 'Retirada', identificador: 'Balcão', numero_pedido: 9001, delivery_status: 'producao' } });
+    });
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    const panel = page.locator('#pdv-order-panel');
+    await panel.locator('.cashier-pdv-cart__notes summary').click();
+    await panel.getByRole('textbox', { name: 'Observação de Risoto da casa' }).fill('Rascunho preservado na queda');
+    await panel.locator('#pdv-submit-btn').click();
+    await expect(page.getByText(failure === 'network' ? 'Envio sem confirmação. Confira em Pedidos.' : 'Erro ao registrar venda: Falha controlada de venda', { exact: true })).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Risoto da casa');
+    await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Rascunho preservado na queda');
+    expect(bodies).toHaveLength(1);
+    await panel.locator('#pdv-submit-btn').click();
+    await expect(page.locator('.orders-board')).toBeVisible();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+}
+
+test('PDV não toma a navegação escolhida em outra área enquanto aguarda falha', async ({ page }) => {
+  await openNewOrder(page);
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/cardapio/modificadores/venda-direta', async route => {
+    await held;
+    await route.fulfill({ status: 503, json: { detail: 'Falha tardia controlada' } });
+  });
+  try {
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    await page.locator('#pdv-submit-btn').click();
+    await expect(page.locator('.orders-board')).toBeVisible();
+    if (!await page.locator('.cashier-sidebar:visible').isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    await page.locator('.cashier-sidebar:visible').getByRole('button', { name: /^Configurações$/ }).click();
+    release();
+    await expect(page.getByText('Erro ao registrar venda: Falha tardia controlada', { exact: true })).toBeVisible();
+    await expect(page.locator('.cashier-topbar h2')).toHaveText('Configurações');
+    await expect(page.locator('#pdv-order-panel')).toHaveCount(0);
+  } finally { release(); }
+});
+
+async function openLargeCatalog(page: Page) {
+  await mockCashierBackend(page);
+  await page.route('**/produtos/catalogo', async (route) => {
+    await route.fulfill({ json: {
+      categorias: [
+        { id: 'cat-pratos', nome: 'Pratos', destino_impressao: 'COZINHA' },
+        { id: 'cat-bebidas', nome: 'Bebidas', destino_impressao: 'BAR' },
+      ],
+      produtos: Array.from({ length: 320 }, (_, index) => ({
+        id: String(1000 + index),
+        nome: index === 319 ? 'Bebida Caju Especial' : `Refeição ${String(index + 1).padStart(3, '0')}`,
+        descricao: index === 319 ? 'Suco da casa' : 'Descrição sintética',
+        preco: 12,
+        categoria_id: index === 319 ? 'cat-bebidas' : 'cat-pratos',
+        ativo: true,
+      })),
+    } });
+  });
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'operacao');
+    sessionStorage.setItem('koma_active_subtab', 'balcao');
+  });
+  await page.goto('/?view=caixa');
+  await expect(page.getByRole('heading', { name: 'Refeição 001', exact: true })).toBeVisible();
+}
+
+test('PDV mounts the first catalog batch but still searches and adds items from the full catalog', async ({ page }) => {
+  await openLargeCatalog(page);
+  const cards = page.getByTestId('cashier-pdv-product-card');
+  await expect(cards).toHaveCount(40);
+  await expect(page.getByText('Bebida Caju Especial', { exact: true })).toHaveCount(0);
+
+  const search = page.getByPlaceholder('Buscar item, descrição ou código');
+  await search.fill('Caju Especial');
+  await expect(cards).toHaveCount(1);
+  const add = cards.getByRole('button', { name: 'Adicionar Bebida Caju Especial rapidamente' });
+  await add.focus();
+  await page.keyboard.press('Enter');
+  await expect(cards.locator('.cashier-pdv-product-card__quantity')).toHaveText('1');
+
+  await search.fill('');
+  await expect(cards).toHaveCount(40);
+  await page.getByRole('button', { name: 'Bebidas', exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.locator('.cashier-pdv-product-card__quantity')).toHaveText('1');
+});
+
+test('PDV continues scrolling and supports keyboard access to the next catalog batch', async ({ page }) => {
+  await openLargeCatalog(page);
+  const cards = page.getByTestId('cashier-pdv-product-card');
+  const scroll = page.locator('.cashier-pdv-product-scroll');
+  await expect(cards).toHaveCount(40);
+
+  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(cards).toHaveCount(80);
+  await expect(page.getByRole('heading', { name: 'Refeição 081', exact: true })).toHaveCount(0);
+
+  const next = page.getByRole('button', { name: 'Mostrar mais produtos' });
+  await next.focus();
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(cards).toHaveCount(120);
+  await expect(page.getByRole('button', { name: 'Personalizar Refeição 081' })).toBeFocused();
+
+  if ((page.viewportSize()?.width ?? 1366) < 1280) {
+    const originalOffset = await scroll.evaluate((element) => element.scrollTop);
+    await page.locator('#pdv-review-btn').click();
+    await page.getByRole('button', { name: 'Escolher itens' }).click();
+    await expect(cards).toHaveCount(120);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(originalOffset);
+  }
+
+  for (const count of [160, 200, 240, 280, 320]) {
+    await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect(cards).toHaveCount(count);
+  }
+  await expect(page.getByRole('heading', { name: 'Bebida Caju Especial' })).toHaveCount(1);
+  await expect(next).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Bebidas', exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('button', { name: 'Todos 320', exact: true }).click();
+  await expect(cards).toHaveCount(40);
+  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
+for (const failure of ['resposta perdida', '200 incompleto']) {
+  test(`PDV exige confirmação após ${failure} e reutiliza a chave ao voltar a rede`, async ({ page, context }) => {
+    await openNewOrder(page);
+    const sends: unknown[] = [];
+    await page.route('**/cardapio/modificadores/venda-direta', route => {
+      sends.push(route.request().postDataJSON());
+      if (sends.length === 1) return failure === 'resposta perdida'
+        ? route.abort('connectionreset') : route.fulfill({ status: 200, json: {} });
+      return route.fulfill({ json: { ...commands[0], id: 'qa-original', numero_pedido: 321, delivery_status: 'producao' } });
+    });
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    const submit = page.locator('#pdv-submit-btn');
+    await submit.click();
+    await expect(page.getByTestId('pdv-unconfirmed')).toContainText('Sem confirmação');
+    await expect(page.getByText('Pedido confirmado e enviado à cozinha.')).toHaveCount(0);
+    await context.setOffline(true);
+    await expect(submit).toBeDisabled();
+    await expect(submit).toHaveText('Sem conexão');
+    await context.setOffline(false);
+    await expect(submit).toHaveText('Tentar novamente');
+    await expect(submit).toBeInViewport();
+    expect(sends).toHaveLength(1);
+    await submit.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+    await expect(page.getByText('Pedido #321 confirmado. Confira em Pedidos.')).toBeVisible();
+    expect(sends).toHaveLength(2);
+    expect(sends[0]).toEqual(sends[1]);
+  });
+}
+
+test('PDV impede outra chave após editar envio incerto até conferir o pedido', async ({ page }) => {
+  await openNewOrder(page);
+  const keys: string[] = [];
+  await page.route('**/cardapio/modificadores/venda-direta', route => {
+    keys.push(route.request().postDataJSON().idempotency_key);
+    if (keys.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { id: 'qa-checked' } });
+  });
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  const submit = page.locator('#pdv-submit-btn');
+  await submit.click();
+  await expect(submit).toHaveText('Tentar novamente');
+  await page.locator('#pdv-order-panel .cashier-pdv-cart__notes summary').click();
+  await page.getByRole('textbox', { name: 'Observação de Risoto da casa' }).fill('Sem cebola');
+  await submit.click();
+  await expect(submit).toBeDisabled();
+  expect(keys).toHaveLength(1);
+  await page.getByRole('button', { name: 'Já conferi em Pedidos' }).click();
+  await expect(submit).toHaveText('Lançar Pedido');
+  expect(keys).toHaveLength(1);
+  await submit.click();
+  await expect.poll(() => new Set(keys).size).toBe(2);
+});
+
+test('PDV repete o envio original quando o primeiro POST cadastrou o cliente', async ({ page }) => {
+  await openNewOrder(page);
+  const sends: Array<Record<string, unknown>> = [];
+  await page.route('**/fidelidade/clientes/lookup?*', route => sends.length
+    ? route.fulfill({ json: { id: 'cliente-criado', nome: 'Cliente QA' } })
+    : route.fulfill({ status: 404, json: { detail: 'Cliente não encontrado' } }));
+  await page.route('**/cardapio/modificadores/venda-direta', route => {
+    sends.push(route.request().postDataJSON());
+    if (sends.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { id: 'qa-original', numero_pedido: 321, delivery_status: 'producao' } });
+  });
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  const cart = page.locator('.cashier-pdv-cart');
+  await cart.locator('details').filter({ hasText: 'Identificação do cliente' }).locator('summary').click();
+  const lookup = page.waitForResponse(res => res.url().includes('/clientes/lookup?') && res.status() === 404);
+  await cart.getByLabel('Telefone', { exact: true }).fill('(11) 98888-7777');
+  await lookup;
+  await cart.getByLabel('Nome', { exact: true }).fill('Cliente QA');
+  const submit = cart.locator('#pdv-submit-btn');
+  await submit.click();
+  await expect(submit).toHaveText('Tentar novamente');
+  // Let the 180 ms phone lookup debounce elapse before the operator retries.
+  await page.waitForTimeout(600);
+  await submit.click();
+  await expect(page.getByText('Pedido #321 confirmado. Confira em Pedidos.')).toBeVisible();
+  expect(sends).toHaveLength(2);
+  expect(sends[0].cliente_id).toBeUndefined();
+  expect(sends[1]).toEqual(sends[0]);
+});
+
+test('PDV mantém a falha de venda visível se as ofertas chegam inválidas na recuperação', async ({ page }) => {
+  await openNewOrder(page);
+  await page.route('**/cardapio/modificadores/venda-direta', route =>
+    route.fulfill({ status: 503, json: { detail: 'Venda em conferência' } }));
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  await page.locator('#pdv-submit-btn').click();
+  await expect(page.getByTestId('pdv-unconfirmed')).toBeVisible();
+  await page.route('**/api/cardapio-digital/promocoes', route => route.fulfill({ json: {} }));
+  const refreshed = page.waitForResponse(res => res.url().endsWith('/api/cardapio-digital/promocoes'));
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_catalog_updated')));
+  await (await refreshed).finished();
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await expect(page.getByRole('alert').filter({ hasText: 'Erro ao registrar venda: Venda em conferência' })).toBeVisible({ timeout: 1200 });
 });

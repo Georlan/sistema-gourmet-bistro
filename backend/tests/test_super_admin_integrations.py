@@ -393,7 +393,20 @@ def test_print_status_with_agents_and_queue(mock_restaurants):
                 last_error="Printer out of paper",
                 idempotency_key="idemp-pj-3",
             )
-            db.add_all([pj1, pj2, pj3])
+            archived = PrintJob(
+                id="pj-test-archived",
+                restaurante_id=901,
+                document_type="producao",
+                destination="COZINHA",
+                source_type="pedido",
+                source_id="100",
+                payload_text="Não pode voltar à fila",
+                status="failed",
+                created_at=now - datetime.timedelta(days=1),
+                last_error="Falha histórica",
+                idempotency_key="idemp-pj-archived",
+            )
+            db.add_all([pj1, pj2, pj3, archived])
             db.commit()
 
     response = client.get("/api/super-admin/restaurantes/901/print-status", headers=headers)

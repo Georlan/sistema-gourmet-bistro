@@ -2,7 +2,8 @@ import React from "react";
 import { Minus, Plus } from "lucide-react";
 import { Product } from "../CardapioTypes";
 import { isGroupedProduct, type GroupedDisplayProduct } from "../catalogGrouping";
-import { getEffectiveProductPrice, getProductBadgeLabel } from "../../domain/productMerchandising";
+import { getCatalogDisplayEffectivePrice } from "../cartPricing";
+import { getProductBadgeLabel } from "../../domain/productMerchandising";
 import { getProductCatalogSignalLabel } from "../cardapioMerchandising";
 import CatalogProductImage from "../components/CatalogProductImage";
 
@@ -16,10 +17,11 @@ export const formatMenuPrice = (value: number): string => currencyFormatter.form
 interface MenuProductCardProps {
   product: Product | GroupedDisplayProduct;
   cartQuantity: number;
-  variant?: "row" | "highlight";
+  variant?: "row" | "highlight" | "hero";
   priority?: boolean;
   orderingEnabled?: boolean;
   closedReason?: string;
+  featureLabel?: string;
   onSelectProduct: (product: Product | GroupedDisplayProduct) => void;
   onFastAdd: (product: Product | GroupedDisplayProduct, event?: React.MouseEvent) => void;
   onFastRemove: (product: Product | GroupedDisplayProduct, event?: React.MouseEvent) => void;
@@ -32,6 +34,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
   priority = false,
   orderingEnabled = true,
   closedReason,
+  featureLabel,
   onSelectProduct,
   onFastAdd,
   onFastRemove,
@@ -40,9 +43,9 @@ const MenuProductCard = React.memo(function MenuProductCard({
   const effectiveClosedReason =
     closedReason?.trim() || "Estabelecimento fechado para pedidos no momento.";
   const isGrouped = isGroupedProduct(product);
-  const badgeLabel = getProductBadgeLabel(product.selo);
+  const badgeLabel = featureLabel || getProductBadgeLabel(product.selo);
   const catalogSignal = getProductCatalogSignalLabel(product.category);
-  const priceInfo = getEffectiveProductPrice(product.price, product.promotionalPrice);
+  const priceInfo = getCatalogDisplayEffectivePrice(product);
 
   const formattedEffective = formatMenuPrice(priceInfo.effectivePrice);
   const formattedOriginal =
@@ -51,7 +54,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
       : null;
 
   const displayPrice =
-    isGrouped && product.hasVariablePrice ? `A partir de ${formattedEffective}` : formattedEffective;
+    priceInfo.isFromPrice ? `A partir de ${formattedEffective}` : formattedEffective;
 
   const hasModifiers = Boolean(
     isGrouped ||
@@ -75,15 +78,16 @@ const MenuProductCard = React.memo(function MenuProductCard({
     onFastRemove(product, e);
   };
 
-  const isHighlight = variant === "highlight";
+  const isHighlight = variant !== "row";
+  const hero = variant === "hero";
 
-  const cardId = isHighlight
+  const cardId = hero ? "koma-art-hero-showcase" : isHighlight
     ? `highlight-product-card-${product.id}`
     : `product-card-${product.id}`;
-  const actionId = isHighlight
+  const actionId = hero ? `btn-hero-fast-add-${product.id}` : isHighlight
     ? `btn-highlight-fast-add-${product.id}`
     : `btn-fast-add-${product.id}`;
-  const qtyId = isHighlight
+  const qtyId = hero ? `hero-qty-${product.id}` : isHighlight
     ? `highlight-qty-${product.id}`
     : `qty-${product.id}`;
 
@@ -98,39 +102,21 @@ const MenuProductCard = React.memo(function MenuProductCard({
           className="km-product-card__hitbox"
           onClick={() => onSelectProduct(product)}
           aria-label={
-            isHighlight
+            hero ? `Ver ${product.name}` : isHighlight
               ? `Abrir destaque ${product.name}, ${displayPrice}`
               : `${product.name}, ${displayPrice}, ver detalhes`
           }
         />
       )}
 
-      {isHighlight && (
-        <div className="km-product-card__media">
-          <CatalogProductImage image={product.image} alt={product.name} priority={priority} width={160} height={136} />
-          {available && (cartQuantity === 0 || hasModifiers) && (
-            <button
-              type="button"
-              id={actionId}
-              disabled={!orderingEnabled}
-              className="km-add-fab"
-              onClick={handleQuickAdd}
-              title={orderingEnabled ? undefined : effectiveClosedReason}
-              aria-label={
-                orderingEnabled
-                  ? `Adicionar ${product.name} à sacola`
-                  : `${product.name} — ${effectiveClosedReason}`
-              }
-            >
-              <Plus size={17} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      )}
+      <div className="km-product-card__media">
+        <CatalogProductImage image={product.image} alt={product.name} priority={priority} width={320} height={240} />
+      </div>
 
       <div className="km-product-card__info">
+        <h3 className="km-product-card__title">{product.name}</h3>
         {(!available || badgeLabel || catalogSignal || product.destaque) && (
-          <div>
+          <div className="km-product-card__signal">
             {!available && <span className="km-badge km-badge--muted">Esgotado</span>}
             {available && badgeLabel && <span className="km-badge">{badgeLabel}</span>}
             {available && !badgeLabel && catalogSignal && (
@@ -142,9 +128,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
           </div>
         )}
 
-        <h3 className="km-product-card__title">{product.name}</h3>
-
-        {!isHighlight && product.description && (
+        {product.description && (
           <p className="km-product-card__desc">{product.description}</p>
         )}
 
@@ -158,20 +142,23 @@ const MenuProductCard = React.memo(function MenuProductCard({
                 type="button"
                 className="km-qty-btn"
                 onClick={handleQuickRemove}
-                aria-label={`Remover uma unidade de ${product.name}`}
+                aria-label={hero ? "Diminuir quantidade" : `Remover uma unidade de ${product.name}`}
               >
                 <Minus size={13} aria-hidden="true" />
               </button>
-              <span className="km-qty-value" id={qtyId}>{cartQuantity}</span>
+              <span aria-live="polite" className="km-qty-value" id={qtyId}>{cartQuantity}</span>
               <button
                 type="button"
+                id={hero ? actionId : undefined}
                 disabled={!orderingEnabled}
                 className="km-qty-btn km-qty-btn--add"
                 onClick={handleQuickAdd}
                 title={orderingEnabled ? undefined : effectiveClosedReason}
                 aria-label={
                   orderingEnabled
-                    ? `Adicionar mais uma unidade de ${product.name}`
+                    ? hero
+                      ? "Aumentar quantidade"
+                      : `Adicionar mais uma unidade de ${product.name}`
                     : `${product.name} — ${effectiveClosedReason}`
                 }
               >
@@ -180,12 +167,12 @@ const MenuProductCard = React.memo(function MenuProductCard({
             </div>
           )}
 
-          {!isHighlight && available && (cartQuantity === 0 || hasModifiers) && (
+          {available && (cartQuantity === 0 || hasModifiers) && (
             <button
               type="button"
               id={actionId}
               disabled={!orderingEnabled}
-              className="km-add-pill"
+              className="km-add-circle"
               style={{ marginLeft: "auto" }}
               onClick={handleQuickAdd}
               title={orderingEnabled ? undefined : effectiveClosedReason}
@@ -195,22 +182,12 @@ const MenuProductCard = React.memo(function MenuProductCard({
                   : `${product.name} — ${effectiveClosedReason}`
               }
             >
-              <span>{orderingEnabled ? (hasModifiers ? "Escolher" : "Adicionar") : "Fechado"}</span>
-              {orderingEnabled && (
-                <span className="km-add-pill__circle">
-                  <Plus size={14} aria-hidden="true" />
-                </span>
-              )}
+              <Plus size={22} aria-hidden="true" />
             </button>
           )}
         </div>
       </div>
 
-      {!isHighlight && (
-        <div className="km-product-card__media">
-          <CatalogProductImage image={product.image} alt={product.name} priority={priority} width={92} height={92} />
-        </div>
-      )}
     </article>
   );
 });

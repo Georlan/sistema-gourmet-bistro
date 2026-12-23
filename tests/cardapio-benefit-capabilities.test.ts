@@ -16,10 +16,11 @@ const brand = (benefits?: BrandConfig['benefits']): BrandConfig => ({
   categories: [], products: [product], colors: { primary: '#00b894', background: '#090a0f' },
   paymentMethods: [{ type: 'Dinheiro', accepted: [] }], benefits,
 });
-function cart(benefits?: BrandConfig['benefits']) {
+function cart(benefits?: BrandConfig['benefits'], cashbackBalance = 20) {
   return renderToStaticMarkup(createElement(CardapioCartDrawer, {
     cart: [{ id: 'cart-pudding', product, quantity: 1, selectedOptions: {}, notes: '' }],
-    restaurantId: '96571', brandConfig: brand(benefits), user: { name: 'Cliente', cashback: 20, saldo_cashback: 20 },
+    restaurantId: '96571', brandConfig: brand(benefits),
+    user: { name: 'Cliente', cashback: cashbackBalance, saldo_cashback: cashbackBalance },
     initialCouponCode: 'PRIVADO', onClose: noop, onUpdateQty: noop, onRemoveItem: noop, onPlaceOrder: noop,
   }));
 }
@@ -28,26 +29,52 @@ test('checkout omite descontos e saldo legado sem capacidades, inclusive enquant
   for (const capabilities of [undefined, { coupons: false, loyalty: false, cashback: false }]) {
     const html = cart(capabilities);
     assert.doesNotMatch(html, /cart-discounts|Código do cupom|Saldo de Cashback|Pix é pago agora/);
-    assert.match(html, /3\. Como quer pagar/);
-    assert.match(html, /4\. Seu contato/);
+    assert.match(html, /4\. Como quer pagar/);
+    assert.match(html, /2\. Seu contato/);
   }
 });
 
-test('checkout distingue cupom de cashback e mantém formulários habilitados', () => {
-  const couponOnly = cart({ coupons: true, loyalty: false, cashback: false });
+test('checkout distingue cupom de cashback com e sem saldo, mantendo numeração contínua', () => {
+  const couponOnly = cart({ coupons: true, loyalty: false, cashback: false }, 0);
+  assert.match(couponOnly, /cart-discounts/);
   assert.match(couponOnly, /Código do cupom/);
   assert.doesNotMatch(couponOnly, /Saldo de Cashback/);
-  const cashbackOnly = cart({ coupons: false, loyalty: true, cashback: true });
-  assert.doesNotMatch(cashbackOnly, /Código do cupom/);
-  assert.match(cashbackOnly, /Saldo de Cashback/);
+  assert.match(couponOnly, /5\. Como quer pagar/);
+
+  const couponAndCashbackZero = cart({ coupons: true, loyalty: true, cashback: true }, 0);
+  assert.match(couponAndCashbackZero, /cart-discounts/);
+  assert.match(couponAndCashbackZero, /Código do cupom/);
+  assert.doesNotMatch(couponAndCashbackZero, /Saldo de Cashback/);
+  assert.match(couponAndCashbackZero, /5\. Como quer pagar/);
+
+  const couponAndCashbackPositive = cart({ coupons: true, loyalty: true, cashback: true }, 20);
+  assert.match(couponAndCashbackPositive, /cart-discounts/);
+  assert.match(couponAndCashbackPositive, /Código do cupom/);
+  assert.match(couponAndCashbackPositive, /Saldo de Cashback/);
+  assert.match(couponAndCashbackPositive, /5\. Como quer pagar/);
+
+  const cashbackOnlyWithBalance = cart({ coupons: false, loyalty: true, cashback: true }, 20);
+  assert.match(cashbackOnlyWithBalance, /cart-discounts/);
+  assert.doesNotMatch(cashbackOnlyWithBalance, /Código do cupom/);
+  assert.match(cashbackOnlyWithBalance, /Saldo de Cashback/);
+  assert.match(cashbackOnlyWithBalance, /5\. Como quer pagar/);
+
+  const cashbackOnlyZeroBalance = cart({ coupons: false, loyalty: true, cashback: true }, 0);
+  assert.doesNotMatch(cashbackOnlyZeroBalance, /cart-discounts|Código do cupom|Saldo de Cashback/);
+  assert.match(cashbackOnlyZeroBalance, /4\. Como quer pagar/);
 });
 
-test('painel de benefícios mostra apenas a modalidade habilitada', () => {
+test('painel de benefícios mostra apenas a modalidade habilitada sem esconder fidelidade quando não há cupom', () => {
   const drawer = (capabilities: BrandConfig['benefits']) => renderToStaticMarkup(createElement(CardapioBenefitsDrawer, {
     restaurantId: '96571', isOpen: true, capabilities, onClose: noop, onAuthClick: noop, onUseCoupon: noop,
   }));
   assert.equal(drawer({ coupons: false, loyalty: false, cashback: false }), '');
-  const html = drawer({ coupons: true, loyalty: false, cashback: false });
-  assert.match(html, /Ofertas/);
-  assert.doesNotMatch(html, />Créditos<|>Pontos</);
+  const couponsOnly = drawer({ coupons: true, loyalty: false, cashback: false });
+  assert.match(couponsOnly, /Ofertas/);
+  assert.doesNotMatch(couponsOnly, />Créditos<|>Pontos</);
+
+  const loyaltyWithoutCoupons = drawer({ coupons: false, loyalty: true, cashback: true });
+  assert.doesNotMatch(loyaltyWithoutCoupons, />Ofertas</);
+  assert.match(loyaltyWithoutCoupons, /Créditos/);
+  assert.match(loyaltyWithoutCoupons, /Pontos/);
 });

@@ -1,18 +1,24 @@
 import uuid
 import datetime
+from hashlib import sha256
 import json
 import re
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request, Body
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import and_, func, or_
-from typing import List, Optional
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy import and_, exists, func, or_
+from typing import List, Literal, Optional
 from time import perf_counter
 from pydantic import BaseModel, Field
 import logging
 
 from ..database import get_db, current_restaurante_id, require_tenant_id, tenant_session_scope
 from ..config import settings
+from ..domain.orders.state_machine import OrderStateMachine
+from ..domain.orders.types import FulfillmentType, normalize_to_fulfillment
 from ..models import (
+    CaixaTurno,
     Comanda,
     Mesa,
     Usuario,
@@ -24,7 +30,7 @@ from ..models import (
     Restaurante,
 )
 from ..schemas import (
-    ComandaResponse, ComandaDetail, ComandaCreate,
+    ComandaResponse, ComandaDetail, ComandaCreate, ExternalOrderSource,
     LancamentoCreate, ItemResponse, ItemUpdate,
     MotoboyCreate, MotoboyResponse, VendaDiretaCreate
 )
@@ -38,6 +44,7 @@ from ..security import (
 )
 from ..websocket_manager import manager
 from ..services.order_read_projection import project_check_details
+from ..services.courier_order_projection import load_external_order_sources
 from ..services.order_financials import payable_total
 from ..services.inventory import consumir_estoque_dos_itens, estornar_estoque_dos_itens
 from ..services.atendimentos import (
@@ -51,6 +58,7 @@ from ..application.printing import (
     UniversalPrintingError,
 )
 from ..waiter_permissions import (
+    is_waiter,
     require_order_reader,
     require_salon_order_operator,
     require_waiter_permission,
@@ -71,7 +79,7 @@ router = APIRouter(
 
 from ..services.shifts import require_open_cash_shift
 from ..services.order_numbers import gerar_novo_numero_pedido_atomico as gerar_novo_numero_pedido
-from ..domain.orders.types import OrderStatus, normalize_to_order_status
+from ..domain.orders.types import OrderStatus, normalize_to_order_status, uses_table_order_family
 
 
 def _agendar_notificacao_whatsapp_status(
@@ -87,18 +95,9 @@ def _agendar_notificacao_whatsapp_status(
 
 # ----------------- READ ENDPOINTS -----------------
 
-def _operational_online_payment_filter():
-    """Garante que pedidos originados com cobrança Pix online só aparecem no Caixa após aprovação."""
-    return or_(
-        Comanda.online_payment_status.in_(("approved", "pending_released")),
-        and_(
-            Comanda.online_payment_status.is_(None),
-            or_(
-                Comanda.delivery_forma_pagamento.is_(None),
-                Comanda.delivery_forma_pagamento != "pix",
-            ),
-        ),
-    )
+from ..services.cash_reconciliation import (
+    operational_online_payment_filter as _operational_online_payment_filter,
+)
 
 
 @router.get("/", response_model=List[ComandaResponse])
@@ -135,9 +134,9 @@ def get_comandas_detalhes(
     """
     require_order_reader(current_user)
     query = db.query(Comanda).options(
-        joinedload(Comanda.itens).joinedload(Item.produto),
+        selectinload(Comanda.itens).joinedload(Item.produto),
         joinedload(Comanda.criada_por),
-        selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+        selectinload(Comanda.lancamentos),
     ).filter(
         Comanda.restaurante_id == require_tenant_id(),
         _operational_online_payment_filter(),
@@ -147,6 +146,13 @@ def get_comandas_detalhes(
     if fechada is not None:
         query = query.filter(Comanda.fechada == fechada)
     checks = query.order_by(Comanda.criado_em.asc(), Comanda.id.asc()).all()
+    for check in checks:
+        items_by_launch: dict[str, list[Item]] = {}
+        for item in check.itens:
+            if item.lancamento_id:
+                items_by_launch.setdefault(item.lancamento_id, []).append(item)
+        for launch in check.lancamentos:
+            set_committed_value(launch, "itens", items_by_launch.get(launch.id, []))
     return project_check_details(db, checks, require_tenant_id())
 
 @router.get("/{comanda_id}", response_model=ComandaDetail)
@@ -178,6 +184,13 @@ def get_comanda(comanda_id: str, db: Session = Depends(get_db), current_user: Us
 
 # ----------------- WRITE/ACTION ENDPOINTS -----------------
 
+def _find_pickup_open_replay(db: Session, tenant_id: int, key: str, fingerprint: str) -> Comanda | None:
+    existing = db.query(Comanda).filter_by(restaurante_id=tenant_id, idempotency_key=key).first()
+    if existing and existing.idempotency_fingerprint != fingerprint:
+        raise HTTPException(status_code=409, detail="A chave já foi usada para abrir outra retirada.")
+    return existing
+
+
 @router.post("/", response_model=ComandaResponse, status_code=status.HTTP_201_CREATED)
 def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
@@ -195,6 +208,18 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
         require_salon_order_operator(current_user, "abrir comandas de mesa")
 
     rid = require_tenant_id()
+    pickup_key = None
+    fingerprint = None
+    if comanda_in.idempotency_key:
+        if comanda_in.tipo != "Retirada" or comanda_in.mesa_id is None:
+            raise HTTPException(status_code=422, detail="A chave de abertura exige uma retirada vinculada a uma mesa.")
+        pickup_key = f"abrir-retirada:{comanda_in.idempotency_key}"
+        intent = comanda_in.model_dump_json(exclude={"idempotency_key"})
+        fingerprint = sha256(f"{current_user.id}:{intent}".encode()).hexdigest()
+        existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+        if existing is not None:
+            return existing
+
     require_open_cash_shift(db, rid)
 
     # 1. Validar se a mesa existe (se mesa_id for informado)
@@ -213,6 +238,11 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Mesa {comanda_in.mesa_id} não encontrada"
             )
+
+        if pickup_key is not None and fingerprint is not None:
+            existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+            if existing is not None:
+                return existing
 
         # 2. A mesma mesa pode ter comandas separadas por cliente (apenas Consumo no Local).
         if comanda_in.tipo == "Consumo no Local":
@@ -296,13 +326,24 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
             delivery_telefone=comanda_in.delivery_telefone,
             delivery_endereco=comanda_in.delivery_endereco,
             delivery_taxa=comanda_in.delivery_taxa,
-            motoboy_id=comanda_in.motoboy_id
+            motoboy_id=comanda_in.motoboy_id,
+            idempotency_key=pickup_key,
+            idempotency_fingerprint=fingerprint,
+            idempotency_fingerprint_version=1 if pickup_key else None,
         )
         db.add(nova_comanda)
         db.flush()
         if nova_comanda.tipo == "Consumo no Local" and nova_comanda.mesa_id is not None:
             ensure_atendimento_for_comanda(db, nova_comanda, actor_id=current_user.id)
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        if pickup_key is not None and fingerprint is not None:
+            existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+            if existing is not None:
+                return existing
+        logger.exception("Conflito ao abrir comanda")
+        raise HTTPException(status_code=409, detail="Não foi possível abrir a comanda. Atualize e tente novamente.")
     except HTTPException:
         raise
     except Exception:
@@ -575,16 +616,52 @@ def fechar_comanda(
                 "as comandas abertas da mesa com auditoria."
             ),
         )
+    is_marketplace_prepaid = False
+    if valor_pago + 0.01 < total_devido and str(comanda.online_payment_status or "").strip().lower() == "approved":
+        ext_info = load_external_order_sources(
+            db,
+            rest_id,
+            [comanda.id],
+            launch_ids=[str(l.id) for l in (comanda.lancamentos or [])],
+        ).get(comanda.id)
+        if ext_info:
+            # Verifica se a referência externa confirma pagamento pré-pago no marketplace
+            from ..models import ExternalOrderReference
+            launch_ids = [str(l.id) for l in (comanda.lancamentos or [])]
+            ext_ref = (
+                db.query(ExternalOrderReference)
+                .filter(
+                    ExternalOrderReference.restaurante_id == rest_id,
+                    (ExternalOrderReference.internal_order_id == comanda.id)
+                    | (ExternalOrderReference.internal_order_id.in_(launch_ids)),
+                )
+                .first()
+            )
+            if ext_ref is not None and isinstance(ext_ref.raw_payload, dict) and ext_ref.raw_payload.get("payment_status") == "prepaid":
+                is_marketplace_prepaid = True
+
     if valor_pago + 0.01 < total_devido:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Não é possível fechar uma comanda com saldo em aberto. "
-                f"Valor devido: R${total_devido:.2f}. Valor pago: R${valor_pago:.2f}"
-            ),
-        )
+        if not is_marketplace_prepaid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Não é possível fechar uma comanda com saldo em aberto. "
+                    f"Valor devido: R${total_devido:.2f}. Valor pago: R${valor_pago:.2f}"
+                ),
+            )
 
     status_anterior = comanda.delivery_status
+    fulfillment = normalize_to_fulfillment(comanda.tipo)
+    if status_anterior is not None or fulfillment != FulfillmentType.DINE_IN:
+        current_status = normalize_to_order_status(status_anterior)
+        if current_status != OrderStatus.COMPLETED and OrderStatus.COMPLETED not in (
+            OrderStateMachine.get_allowed_targets(current_status, fulfillment)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Confirme o preparo ou o despacho do pedido antes de registrar a entrega.",
+            )
+
     comanda.fechada = True
     comanda.fechado_em = datetime.datetime.now(datetime.timezone.utc)
     if comanda.delivery_status is not None or comanda.tipo in {"Delivery", "Entrega", "Retirada", "Viagem", "balcao", "balcão"}:
@@ -624,12 +701,17 @@ def fechar_comanda(
 
 # ----------------- ITEM CANCELLATION ENDPOINT -----------------
 
+class CancelItemRequest(BaseModel):
+    client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
 @router.put("/itens/{item_id}/cancelar", response_model=ItemResponse)
 def cancelar_item(
     item_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_garcom: Usuario = Depends(get_current_user)
+    current_garcom: Usuario = Depends(get_current_user),
+    cancel_data: Optional[CancelItemRequest] = Body(default=None),
 ):
     """
     Cancela um item específico de uma comanda (requer autenticação do garçom).
@@ -738,7 +820,14 @@ def cancelar_item(
     queue_order_tracking_refresh(db, rest_id, comanda.id)
     db.commit()
     db.refresh(item)
-    background_tasks.add_task(manager.broadcast, {"event": "tables_updated"}, rest_id)
+    background_tasks.add_task(manager.broadcast, {
+        "event": "tables_updated",
+        "detail": {
+            "type": "item_cancelled",
+            "comanda_id": comanda.id,
+            "client_request_id": cancel_data.client_request_id if cancel_data else None,
+        },
+    }, rest_id)
     return item
 
 @router.put("/itens/{item_id}", response_model=ItemResponse)
@@ -897,9 +986,9 @@ def update_item_details(
     return item
 
 class KdsBatchReadyRequest(BaseModel):
-    # A single launch cannot contain more than forty separately persisted items
-    # in one operator action. No cross-order or cross-tenant bulk mutations.
+    # Bound each write. Larger launches can be confirmed in successive batches.
     item_ids: List[str] = Field(min_length=1, max_length=40)
+    client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class KdsBatchReadyResponse(BaseModel):
@@ -908,8 +997,27 @@ class KdsBatchReadyResponse(BaseModel):
     delivery_status: Optional[str] = None
 
 
-def _advance_kds_check_if_all_ready(db: Session, comanda: Comanda, rest_id: int, operator_id: str) -> bool:
-    """A shared canonical projection for single-item and batch KDS confirmation."""
+def _advance_kds_check_if_all_ready(
+    db: Session, comanda: Comanda, launch_id: str, rest_id: int, operator_id: str,
+) -> bool:
+    """Reconcile table launches independently and digital checks as a whole."""
+    if uses_table_order_family(comanda.tipo, comanda.mesa_id):
+        still_preparing = db.query(Item.id).filter(
+            Item.restaurante_id == rest_id, Item.comanda_id == comanda.id,
+            Item.lancamento_id == launch_id,
+            or_(Item.status.is_(None), Item.status == "preparando"),
+        ).first()
+        if still_preparing:
+            return False
+        launch = db.query(Lancamento).filter(
+            Lancamento.restaurante_id == rest_id, Lancamento.comanda_id == comanda.id,
+            Lancamento.id == launch_id, Lancamento.status.in_(("aceito", "producao")),
+        ).first()
+        if launch is None:
+            return False
+        launch.status = "pronto"
+        return True
+
     if normalize_to_order_status(comanda.delivery_status) not in {OrderStatus.ACCEPTED, OrderStatus.PREPARING}:
         return False
     active_items = db.query(Item).filter(
@@ -921,9 +1029,17 @@ def _advance_kds_check_if_all_ready(db: Session, comanda: Comanda, rest_id: int,
         outcome = OrderLifecycleCoordinator.transition_check_status(
             db, restaurant_id=rest_id, comanda_id=comanda.id,
             target_status="pronto", operator_user_id=operator_id, commit=False,
+            locked_comanda=comanda,
         )
         return bool(outcome.changed)
     return False
+
+
+def _require_ifood_preparation_started(db, rest_id, comanda):
+    from ..services.ifood_schedule import ifood_schedule_for_check
+
+    if comanda.delivery_status == "aceito" and ifood_schedule_for_check(db, rest_id, comanda.id):
+        raise HTTPException(status_code=409, detail="Inicie no Caixa o preparo do pedido agendado do iFood.")
 
 
 @router.put("/kds/itens/prontos", response_model=KdsBatchReadyResponse)
@@ -954,6 +1070,7 @@ def update_kds_items_ready(
         raise HTTPException(status_code=409, detail="Pedido indisponível para preparo.")
     if comanda.delivery_status in {"analise", "pendente", "recusado", "transito", "finalizado"}:
         raise HTTPException(status_code=409, detail="O pedido não está autorizado para preparo.")
+    _require_ifood_preparation_started(db, rest_id, comanda)
     items = db.query(Item).filter(
         Item.restaurante_id == rest_id, Item.id.in_(ids),
     ).order_by(Item.id).with_for_update().all()
@@ -971,15 +1088,78 @@ def update_kds_items_ready(
             changed = True
     if changed:
         db.flush()
-    # Reconcile a legacy all-ready check even when this is an idempotent replay.
-    lifecycle_changed = _advance_kds_check_if_all_ready(db, comanda, rest_id, current_user.id)
+    # Reconcile an all-ready launch or digital check even on an idempotent replay.
+    lifecycle_changed = _advance_kds_check_if_all_ready(db, comanda, items[0].lancamento_id, rest_id, current_user.id)
+    final_delivery_status = comanda.delivery_status
     if changed or lifecycle_changed:
+        manager.queue_committed_broadcast(
+            db,
+            {
+                "event": "tables_updated",
+                "detail": {
+                    "type": "kds_items_ready",
+                    "comanda_id": comanda.id,
+                    "client_request_id": payload.client_request_id,
+                    "resource": "salon" if uses_table_order_family(comanda.tipo, comanda.mesa_id) else "digital",
+                },
+            },
+            rest_id,
+        )
         db.commit()
-        db.refresh(comanda)
-        background_tasks.add_task(manager.broadcast, {"event": "tables_updated"}, rest_id)
     # Numeric metrics only: never put customer names, tokens or item IDs in logs.
     logger.info("kds_batch_ready count=%d changed=%s duration_ms=%.1f", len(ids), changed, (perf_counter() - started_at) * 1000)
-    return KdsBatchReadyResponse(confirmed_ids=ids, already_ready_ids=already_ready, delivery_status=comanda.delivery_status)
+    return KdsBatchReadyResponse(confirmed_ids=ids, already_ready_ids=already_ready, delivery_status=final_delivery_status)
+
+
+class ServeLaunchItemsRequest(BaseModel):
+    comanda_id: str = Field(min_length=1, max_length=128)
+    mesa_id: int = Field(gt=0)
+    item_ids: List[str] = Field(min_length=1, max_length=40)
+
+
+@router.put("/lancamentos/{launch_id}/servir")
+def serve_launch_items(
+    launch_id: str,
+    payload: ServeLaunchItemsRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    require_salon_order_operator(current_user, "servir itens do salão")
+    if not is_waiter(current_user):
+        ensure_permission(current_user, "pedidos:alterar_status")
+
+    rid = require_tenant_id()
+    ids = [item_id.strip() for item_id in payload.item_ids]
+    if any(not item_id for item_id in ids) or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=422, detail="IDs de itens inválidos ou repetidos.")
+
+    check = db.query(Comanda).filter(
+        Comanda.restaurante_id == rid, Comanda.id == payload.comanda_id,
+    ).with_for_update().first()
+    if check is None:
+        raise HTTPException(status_code=404, detail="Comanda não encontrada.")
+    if (check.fechada or check.tipo != "Consumo no Local" or check.mesa_id != payload.mesa_id
+        or check.delivery_status in {"recusado", "finalizado"}):
+        raise HTTPException(status_code=409, detail="O atendimento mudou. Confira a mesa antes de servir.")
+
+    items = db.query(Item).filter(
+        Item.restaurante_id == rid, Item.comanda_id == check.id,
+        Item.lancamento_id == launch_id, Item.id.in_(ids),
+    ).order_by(Item.id).with_for_update().all()
+    if len(items) != len(ids) or any(item.status not in {"pronto", "entregue"} for item in items):
+        raise HTTPException(status_code=409, detail="O pedido mudou. Confira os itens prontos antes de servir.")
+
+    ready = [item for item in items if item.status == "pronto"]
+    for item in ready:
+        item.status = "entregue"
+    if ready:
+        manager.queue_committed_broadcast(
+            db,
+            {"event": "tables_updated", "detail": {"type": "item_status_updated", "comanda_id": check.id}},
+            rid,
+        )
+        db.commit()
+    return {"served_ids": ids}
 
 
 @router.put("/itens/{item_id}/status", response_model=ItemResponse)
@@ -1038,6 +1218,8 @@ def update_item_status(
     if user_role == "cozinha" and locked_check.delivery_status in {"pendente", "analise", "transito"}:
         raise HTTPException(status_code=409, detail="Pedido indisponível para preparo.")
 
+    _require_ifood_preparation_started(db, rest_id, locked_check)
+
     item = db.query(Item).filter(
         Item.restaurante_id == rest_id,
         Item.id == item_id,
@@ -1069,18 +1251,24 @@ def update_item_status(
     item.status = status
     db.flush()
     if avancar_pedido and status == "pronto":
-        _advance_kds_check_if_all_ready(db, locked_check, rest_id, current_garcom.id)
-    db.commit()
-    db.refresh(item)
-
+        _advance_kds_check_if_all_ready(db, locked_check, item.lancamento_id, rest_id, current_garcom.id)
+    response_item = ItemResponse.model_validate(item)
     # The opt-in KDS transition above shares the canonical order transaction.
     # Item readiness is a production signal only. Customer-facing "ready" status
     # belongs to the canonical order lifecycle and is emitted only when the
     # operator explicitly advances the order to `pronto`.
-    background_tasks.add_task(manager.broadcast, {"event": "tables_updated"}, rest_id)
+    manager.queue_committed_broadcast(
+        db,
+        {
+            "event": "tables_updated",
+            "detail": {"type": "item_status_updated", "comanda_id": locked_check.id},
+        },
+        rest_id,
+    )
+    db.commit()
     if kds_started_at is not None:
         logger.info("kds_item_ready duration_ms=%.1f", (perf_counter() - kds_started_at) * 1000)
-    return item
+    return response_item
 
 
 # ----------------- DELIVERY & MOTOBOYS ENDPOINTS -----------------
@@ -1110,7 +1298,7 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
     checks = (
         db.query(Comanda)
         .options(
-            joinedload(Comanda.itens).joinedload(Item.produto),
+            selectinload(Comanda.itens).joinedload(Item.produto),
             joinedload(Comanda.criada_por),
             selectinload(Comanda.lancamentos)
             .selectinload(Lancamento.itens)
@@ -1133,7 +1321,31 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         .order_by(Comanda.criado_em.asc(), Comanda.id.asc())
         .all()
     )
-    return project_check_details(db, checks, rest_id)
+    details = project_check_details(db, checks, rest_id)
+    from ..application.printing.acceptance import load_unqueued_first_prints
+    print_failures = load_unqueued_first_prints(
+        db, rest_id, [detail.id for detail in details if detail.delivery_status not in ("pendente", "analise")],
+    )
+    known_launch_ids = [str(launch.id) for detail in details for launch in (detail.lancamentos or ())]
+    sources = load_external_order_sources(
+        db,
+        rest_id,
+        [detail.id for detail in details],
+        launch_ids=known_launch_ids,
+    )
+    for detail in details:
+        detail.impressao_primeira_via_falhou = detail.id in print_failures
+        info = sources.get(detail.id)
+        if info:
+            detail.source = ExternalOrderSource(channel=info['channel'])
+            detail.delivered_by = info.get('delivered_by')
+            detail.pending_external_confirm = bool(info.get('pending_external_confirm'))
+            detail.has_sync_divergence = bool(info.get('has_sync_divergence'))
+            detail.outbound_status = info.get('outbound_status')
+            detail.prepaid_platform_fee = info.get('prepaid_platform_fee')
+            detail.payment_needs_review = bool(info.get('payment_needs_review'))
+            detail.payment_review_reason = info.get('payment_review_reason')
+    return details
 
 
 @router.get("/{comanda_id}/modalidade/opcoes")
@@ -1317,12 +1529,82 @@ def converter_delivery_para_retirada(
     return comanda
 
 
+class CurrentShiftSummary(BaseModel):
+    id: int
+    aberto_em: datetime.datetime
+
+
+class ShiftOrderHistoryRow(BaseModel):
+    id: str
+    numero_pedido: int
+    mesa_id: int | None
+    tipo: str | None
+    fechado_em: datetime.datetime
+
+
+class ShiftOrderHistoryResponse(BaseModel):
+    turno: CurrentShiftSummary | None
+    pedidos: list[ShiftOrderHistoryRow]
+    mais_resultados: bool
+
+
+@router.get("/turno-atual/{situacao}", response_model=ShiftOrderHistoryResponse)
+def listar_pedidos_encerrados_turno_atual(
+    situacao: Literal["concluidos", "cancelados"],
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Histórico operacional pelo instante de encerramento, não pelo pagamento."""
+    require_order_reader(current_user)
+    rid = require_tenant_id()
+    turno = db.query(CaixaTurno.id, CaixaTurno.aberto_em, CaixaTurno.fechado_em).filter(
+        CaixaTurno.restaurante_id == rid,
+        CaixaTurno.status == "aberto",
+    ).order_by(CaixaTurno.aberto_em.desc(), CaixaTurno.id.desc()).first()
+    if turno is None or turno.aberto_em is None:
+        return ShiftOrderHistoryResponse(turno=None, pedidos=[], mais_resultados=False)
+
+    base_items = (Item.restaurante_id == rid, Item.comanda_id == Comanda.id)
+    has_item = exists().where(*base_items)
+    has_active_item = exists().where(
+        *base_items, or_(Item.status.is_(None), Item.status != "cancelado"),
+    )
+    has_cancelled_item = exists().where(*base_items, Item.status == "cancelado")
+    delivery_status = func.coalesce(func.lower(Comanda.delivery_status), "")
+    cancelled = or_(
+        delivery_status.in_(("recusado", "rejected", "cancelado", "canceled", "cancelled")),
+        and_(has_cancelled_item, ~has_active_item),
+    )
+    condition = cancelled if situacao == "cancelados" else and_(
+        ~cancelled, or_(has_item, delivery_status == "finalizado"),
+    )
+    limit = 50
+    rows = db.query(
+        Comanda.id, Comanda.numero_pedido, Comanda.mesa_id, Comanda.tipo, Comanda.fechado_em,
+    ).filter(
+        Comanda.restaurante_id == rid,
+        Comanda.fechada.is_(True),
+        Comanda.fechado_em >= turno.aberto_em,
+        Comanda.fechado_em < (turno.fechado_em or datetime.datetime.now(datetime.timezone.utc)),
+        condition,
+    ).order_by(Comanda.fechado_em.desc(), Comanda.id.desc()).limit(limit + 1).all()
+    return ShiftOrderHistoryResponse(
+        turno=CurrentShiftSummary(id=turno.id, aberto_em=turno.aberto_em),
+        pedidos=[ShiftOrderHistoryRow(**row._asdict()) for row in rows[:limit]],
+        mais_resultados=len(rows) > limit,
+    )
+
+
 def _completed_fulfillment_query(db: Session):
-    """Load the history DTO relationships in batches before serialization."""
+    """Um pedido cancelado pode estar fechado, mas não configura entrega/retirada concluída."""
     return db.query(Comanda).options(
         joinedload(Comanda.criada_por),
         selectinload(Comanda.itens).joinedload(Item.produto),
         selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+    ).filter(
+        func.coalesce(func.lower(Comanda.delivery_status), "").not_in(
+            ("recusado", "rejected", "cancelado", "canceled", "cancelled"),
+        )
     )
 
 
@@ -1452,6 +1734,14 @@ def cadastrar_motoboy(
             motoboy.nome = nome_clean
             motoboy.telefone = tel_clean
             motoboy.ativo = ativo_req
+            if not ativo_req:
+                from ..services.courier_realtime import queue_courier_revocation
+                db.query(MotoboyTokenAtivo).filter(
+                    MotoboyTokenAtivo.motoboy_id == motoboy.id,
+                    MotoboyTokenAtivo.restaurante_id == rest_id,
+                    MotoboyTokenAtivo.revogado == False,
+                ).update({MotoboyTokenAtivo.revogado: True})
+                queue_courier_revocation(db, rest_id, motoboy.id)
             if usuario_existente.status == "inativo" and ativo_req:
                 usuario_existente.status = "ativo"
         else:

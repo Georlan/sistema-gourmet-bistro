@@ -8,12 +8,13 @@ export function createIdleReconciliation(options: {
   visible: () => boolean;
   connected: boolean;
   healthyIntervalMs?: number;
+  eventCoalesceMs?: number;
   setTimer: (callback: () => void, delay: number) => number;
   clearTimer: (id: number) => void;
 }) {
   let disposed = false;
   let running = false;
-  let dirty = false;
+  let dirty: 'deferred' | 'urgent' | null = null;
   let eventTimer: number | undefined;
   let periodicTimer: number | undefined;
   let connected = options.connected;
@@ -26,7 +27,7 @@ export function createIdleReconciliation(options: {
     if (eventTimer !== undefined) options.clearTimer(eventTimer);
     if (periodicTimer !== undefined) options.clearTimer(periodicTimer);
     eventTimer = periodicTimer = undefined;
-    dirty = false;
+    dirty = null;
     running = true;
     try { await options.refresh(); }
     catch { /* The resource owner renders errors; reconciliation must keep retrying. */ }
@@ -34,27 +35,37 @@ export function createIdleReconciliation(options: {
       running = false;
       if (!disposed) {
         armPeriodic();
-        if (dirty && options.visible()) invalidate();
+        if (dirty && options.visible()) {
+          if (dirty === 'urgent') void run();
+          else invalidate();
+        }
       }
     }
   };
   const request = () => {
     if (disposed) return;
-    dirty = true;
+    dirty = 'urgent';
     if (!running && options.visible()) void run();
     else if (!running && periodicTimer === undefined) armPeriodic();
   };
   const invalidate = () => {
     if (disposed) return;
-    dirty = true;
+    dirty ??= 'deferred';
     // First event starts the window: a continuous burst cannot postpone forever.
     if (!running && options.visible() && eventTimer === undefined) {
-      eventTimer = options.setTimer(() => { eventTimer = undefined; void run(); }, EVENT_COALESCE_MS);
+      eventTimer = options.setTimer(() => { eventTimer = undefined; void run(); }, options.eventCoalesceMs ?? EVENT_COALESCE_MS);
     }
   };
   request();
   return {
     invalidate,
+    invalidateNow: request,
+    pollIfIdle() {
+      // A fallback tick samples current state, not a new event. A read that
+      // already covers it should not queue another after the command ends.
+      if (disposed || running || dirty || !options.visible()) return;
+      void run();
+    },
     resume: invalidate,
     setConnected(value: boolean) {
       if (disposed || connected === value) return;

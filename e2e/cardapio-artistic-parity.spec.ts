@@ -1,4 +1,4 @@
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test, type Page, type WebSocketRoute} from '@playwright/test';
 import {publicMenuPayload} from './fixtures/menu-parity';
 
 async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise<void>) {
@@ -8,7 +8,10 @@ async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise
   mutate?.(payload);
   let rankingRequests=0;
   const orders:any[]=[];
-  await page.routeWebSocket('**/ws/**',()=>{});
+  let catalogSocket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws/**', socket => {
+    if (new URL(socket.url()).pathname === '/ws/cliente') catalogSocket = socket;
+  });
   await page.route('http://127.0.0.1:8000/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path === '/cardapio/pedidos' && route.request().method() === 'POST') { orders.push(route.request().postDataJSON()); return route.fulfill({status:201,json:{comanda_id:'local-order',numero_pedido:123,total:24}}); }
@@ -18,7 +21,13 @@ async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise
   });
   await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
   await expect(page.locator('#koma-artistic-canvas')).toBeVisible();
-  return {payload,orders,rankingRequests:()=>rankingRequests};
+  return {
+    payload, orders, rankingRequests: () => rankingRequests,
+    async notifyConfigUpdated() {
+      await expect.poll(() => Boolean(catalogSocket)).toBe(true);
+      catalogSocket?.send(JSON.stringify({ event: 'config_updated' }));
+    },
+  };
 }
 
 test('destaque escolhido pelo restaurante substitui ranking sem alegar ser o mais vendido', async ({ page }) => {
@@ -299,7 +308,7 @@ test('recomendação manual da sacola usa SKU escolhido em vez do motor automát
   await expect(cart).toBeVisible();
   await cart.getByRole('button',{name:'Aumentar Vinho Tinto Sangiovese (Taça)',exact:true}).first().evaluate(button=>{for(let i=0;i<10;i++)(button as HTMLButtonElement).click();});
   await expect(cart.locator('#cart-items')).toContainText('20× Vinho');
-  await expect(cart.locator('#btn-confirm-order')).toHaveAccessibleName('Continuar para receber');
+  await expect(cart.locator('#btn-confirm-order')).toHaveAccessibleName('Continuar para contato');
   if ((page.viewportSize()?.width || 0) < 768) {
     await expect(page.locator('#koma-art-dock')).toBeVisible();
   } else {
@@ -360,14 +369,16 @@ test('recomendação manual da sacola usa SKU escolhido em vez do motor automát
   if(!await page.locator('#cart-drawer-container').isVisible())await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   state.payload.restaurante.aceitando_pedidos=false;
   state.payload.restaurante.motivo_indisponibilidade='Pausa de teste';
-  // Retomar a aba usa o mesmo refresh do evento real e conserva a sacola.
-  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  // A alteração de configuração invalida o cache pelo canal do Cardápio.
+  await state.notifyConfigUpdated();
   await expect(page.locator('#btn-confirm-order')).toBeDisabled();
   await expect(page.locator('#btn-confirm-order')).toHaveAccessibleName('Pedidos pausados');
   state.payload.restaurante.aceitando_pedidos=true;
   state.payload.restaurante.formas_pagamento_aceitas=[];
-  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await state.notifyConfigUpdated();
   await expect(page.locator('#btn-confirm-order')).toHaveAccessibleName('Pagamento indisponível');
+  await expect(page.locator('#cart-items')).toContainText('Vinho Tinto');
+  expect(state.orders).toHaveLength(0);
  });
 
 test('busca canônica ignora acentos e informa ausência de resultados',async({page})=>{
@@ -388,16 +399,16 @@ test('consumo local não exige mesa ou endereço e envia uma única vez',async({
   if(!await page.locator('#cart-drawer-container').isVisible())await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   const cart=page.locator('#cart-drawer-container');
   await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#input-guest-name').fill('Cliente local');
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button',{name:/^Consumo local/}).click();
   await expect(cart.locator('#delivery-address-logradouro')).toHaveCount(0);
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
   await cart.locator('#btn-confirm-order').click();
-  await cart.locator('#input-guest-name').fill('Cliente local');
-  await cart.locator('#input-guest-phone').fill('85999999999');
-  await cart.locator('#btn-confirm-order').click();
   await page.locator('#btn-place-order-final').click();
-  await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+  await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
   expect(state.orders).toHaveLength(1);
   expect(state.orders[0]).toMatchObject({tipo_pedido:'consumo_local',taxa_entrega:0});
   expect(state.orders[0].mesa_id).toBeUndefined();
@@ -439,10 +450,9 @@ for (const firstField of ['phone','name'] as const) {
     await cart.getByRole('button',{name:/^Retirada/}).click();
     await cart.getByRole('button',{name:'Pagamento',exact:true}).click();
     await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
-    await cart.getByRole('button',{name:'Contato',exact:true}).click();
     await cart.locator('#btn-confirm-order').click();
     await page.locator('#btn-place-order-final').click();
-    await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+    await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
     expect(state.orders).toHaveLength(1);
     expect(state.orders[0]).toMatchObject({cliente_nome:'Cliente local',cliente_telefone:'85999999999'});
   });
@@ -475,8 +485,12 @@ test('categorias permanecem visíveis ao navegar pelo cardápio', async ({page})
   await menu(page);
   const nav = page.locator('.km-sticky-nav');
   await page.locator('#catalog-feed').scrollIntoViewIfNeeded();
-  await expect.poll(async () => (await nav.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(-1);
-  await expect.poll(async () => (await nav.boundingBox())?.y ?? 100).toBeLessThanOrEqual(2);
+  const search = page.locator('.km-search-bar');
+  await expect.poll(async () => (await search.boundingBox())?.y ?? 100).toBeLessThanOrEqual(7);
+  const box = (await search.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await nav.boundingBox())?.y ?? -100).toBeGreaterThanOrEqual(box.y + box.height);
+  await expect.poll(async () => (await nav.boundingBox())?.y ?? 100).toBeLessThanOrEqual(box.y + box.height + 8);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await nav.getByRole('button', {name: 'Bebidas', exact: true}).click();
   await expect.poll(async () => (await page.locator('#km-cat-bebidas').boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(50);
@@ -511,3 +525,39 @@ for (const width of [320, 360, 390, 430]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
+
+test('Desfazer fica dentro da sacola, preserva a quantidade e libera o avanço imediato', async ({ page }) => {
+  await menu(page, p => {
+    p.produtos.push({ id: 202, nome: 'Suco natural', preco: 10, categoria_id: 20, grupos_modificadores: [] });
+  });
+  await page.locator('#btn-hero-fast-add-201').click();
+  await page.locator('#btn-fast-add-202').click();
+  await page.locator('.km-bag-fab').click();
+  const cart = page.locator('#cart-drawer-container');
+  const remove = cart.getByRole('button', { name: 'Remover Suco natural', exact: true });
+  await cart.getByRole('button', { name: 'Aumentar Suco natural', exact: true }).click();
+  await remove.click();
+  const undo = cart.getByRole('button', { name: 'Desfazer' });
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(cart.locator('#cart-items')).toContainText('2× Suco natural');
+  await remove.click();
+  await expect(undo).toBeVisible();
+  await cart.locator('#btn-confirm-order').click({ timeout: 2500 });
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await expect(undo).toHaveCount(0);
+});
+
+test('Desfazer soma a quantidade removida ao mesmo item readicionado pelas sugestões', async ({ page }) => {
+  await menu(page, p => { p.restaurante.recomendacoes_sacola_ids = ['301']; });
+  await page.locator('#btn-fast-add-301').click();
+  await page.locator('.km-bag-fab').click();
+  const cart = page.locator('#cart-drawer-container');
+  await cart.getByRole('button', { name: 'Aumentar Pizza de batata', exact: true }).click();
+  await cart.getByRole('button', { name: 'Remover Pizza de batata', exact: true }).click();
+  await cart.locator('[data-empty-suggestion="true"]').getByRole('button', { name: 'Adicionar' }).click();
+  await cart.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(cart.locator('#cart-items')).toContainText('3× Pizza de batata');
+  await expect(cart.getByRole('button', { name: 'Remover Pizza de batata', exact: true })).toHaveCount(1);
+  await expect(cart.locator('summary')).toContainText('R$ 120,00');
+});

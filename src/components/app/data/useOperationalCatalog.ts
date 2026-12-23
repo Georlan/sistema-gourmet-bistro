@@ -6,6 +6,8 @@ import { getOperationalAccessToken } from '../../../utils/authSession';
 
 import type { OperationalRequestContext } from '../operationalContracts';
 const EMPTY_CATALOG: CatalogSnapshot = { produtos: [], categorias: [] };
+const INITIAL_CATALOG_RETRY_MS = 8_000;
+const DISCONNECTED_CATALOG_REFRESH_MS = 40_000;
 export const CATALOG_REFRESH_COALESCE_WINDOW_MS = 500;
 
 export const createCatalogRefreshCoalescer = (
@@ -17,21 +19,20 @@ export const createCatalogRefreshCoalescer = (
   let pendingFollowUpTask: (() => Promise<boolean>) | null = null;
   let lastCompletedAt = 0;
 
-  const startExecution = (scope: string, task: () => Promise<boolean>): Promise<void> => {
-    const execution = (async () => {
+  const startExecution = (task: () => Promise<boolean>): Promise<void> => {
+    const execution: Promise<void> = (async () => {
       const succeeded = await task();
-      if (succeeded && activeScope === scope) {
+      if (succeeded && inFlight === execution) {
         lastCompletedAt = now();
       }
     })().finally(() => {
-      if (inFlight === execution) {
-        inFlight = null;
-      }
+      // A leitura pode terminar depois de uma troca de sessão ou de um reset.
+      if (inFlight !== execution) return;
+      inFlight = null;
       const nextTask = pendingFollowUpTask;
       pendingFollowUpTask = null;
-      if (nextTask && activeScope === scope) {
-        void startExecution(scope, nextTask);
-      }
+      // Quem aguarda a atualização também espera pela leitura enfileirada.
+      if (nextTask) return startExecution(nextTask);
     });
 
     inFlight = execution;
@@ -63,7 +64,7 @@ export const createCatalogRefreshCoalescer = (
         return Promise.resolve();
       }
 
-      return startExecution(scope, task);
+      return startExecution(task);
     },
     reset() {
       activeScope = null;
@@ -78,6 +79,7 @@ type BoundaryProps = Pick<OperationalRequestContext, 'handleLogout'> & {
   portal: 'garcom' | 'caixa';
   isAuthenticated: boolean;
   isWsConnected: boolean;
+  deferInitialMs?: number;
 };
 
 /** Owns the atomic live catalog and connectivity fallback shared by operational roles. */
@@ -86,10 +88,13 @@ export function useOperationalCatalog({
   handleLogout,
   isAuthenticated,
   isWsConnected,
+  deferInitialMs = 0,
 }: BoundaryProps) {
   const token = isAuthenticated ? getOperationalAccessToken(portal) : '';
   const scope = token ? `${portal}:${token}` : null;
   const [snapshot, setSnapshot] = useState<{ scope: string; data: CatalogSnapshot } | null>(null);
+  const catalog = snapshot?.scope === scope ? snapshot.data : null;
+  const isProductsLoaded = catalog !== null;
   const catalogAbortRef = useRef<AbortController | null>(null);
 
   const catalogRequestRef = useRef(0);
@@ -139,41 +144,50 @@ export function useOperationalCatalog({
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    fetchLiveCatalog();
+    let initialTimer: number | null = null;
+    if (deferInitialMs > 0) {
+      initialTimer = window.setTimeout(() => {
+        initialTimer = null;
+        fetchLiveCatalog();
+      }, deferInitialMs);
+    } else {
+      fetchLiveCatalog();
+    }
     const cancel = () => {
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
       ++catalogRequestRef.current;
       catalogAbortRef.current?.abort();
       catalogCoalescerRef.current.reset();
     };
     return cancel;
-  }, [isAuthenticated, fetchLiveCatalog]);
+  }, [isAuthenticated, deferInitialMs, fetchLiveCatalog]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    if (isWsConnected) return;
+    if (!isAuthenticated || (isWsConnected && isProductsLoaded)) return;
 
     const refreshIfVisible = () => {
-      if (document.hidden) return;
+      if (document.hidden || !navigator.onLine) return;
       fetchLiveCatalog({ coalesce: true });
     };
     const handleVisibilityChange = () => {
-      if (!document.hidden) fetchLiveCatalog({ coalesce: true });
+      if (!isWsConnected) refreshIfVisible();
     };
 
-    const interval = setInterval(refreshIfVisible, 40000); // fallback only while the app is visible
+    const interval = setInterval(
+      refreshIfVisible,
+      isProductsLoaded ? DISCONNECTED_CATALOG_REFRESH_MS : INITIAL_CATALOG_RETRY_MS,
+    );
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, isWsConnected, fetchLiveCatalog]);
+  }, [isAuthenticated, isProductsLoaded, isWsConnected, fetchLiveCatalog]);
 
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      fetchLiveCatalog({ coalesce: true });
-      window.dispatchEvent(new Event('koma_orders_updated'));
       window.dispatchEvent(new Event('koma_customers_updated'));
     };
     const handleOffline = () => {
@@ -187,11 +201,10 @@ export function useOperationalCatalog({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [fetchLiveCatalog]);
-  const catalog = snapshot?.scope === scope ? snapshot.data : null;
+  }, []);
   const data = catalog ?? EMPTY_CATALOG;
   return {
-    isProductsLoaded: catalog !== null,
+    isProductsLoaded,
     liveProdutos: data.produtos,
     liveCategorias: data.categorias,
     cardapio_ativo_id: data.cardapio_ativo_id,

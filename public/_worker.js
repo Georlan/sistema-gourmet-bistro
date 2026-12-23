@@ -1,3 +1,4 @@
+import { forwardOperatorBrowser } from '../functions/operator-browser-gateway.mjs';
 import { onRequest as serveAsset } from '../functions/assets/[[catchall]].ts';
 
 const BRAND_HOSTS = new Set(['komafood.com.br', 'www.komafood.com.br']);
@@ -119,10 +120,36 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const primaryAppOrigin = 'https://app.komafood.com.br';
+      const configuredQaOrigin = String(env.KOMA_BROWSER_SESSION_QA_ORIGIN || '');
+      const isIsolatedQa = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev$/.test(configuredQaOrigin)
+        && url.origin === configuredQaOrigin
+        && /^https:\/\/[a-z0-9.-]+\/?$/i.test(apiBaseUrl)
+        && !/sistema-gourmet-bistro-production\.up\.railway\.app/i.test(apiBaseUrl);
+      if (url.pathname.startsWith('/api/operator-browser/')) {
+        return forwardOperatorBrowser(request, {
+          enabled: env.KOMA_BROWSER_SESSION_ENABLED === 'true',
+          appOrigin: isIsolatedQa ? configuredQaOrigin : primaryAppOrigin,
+          apiOrigin: apiBaseUrl,
+          edgeKey: env.KOMA_BROWSER_SESSION_EDGE_KEY,
+        });
+      }
       if ((request.method === 'GET' || request.method === 'HEAD') && /^\/cearatech(?:\/qr)?\/?$/.test(url.pathname)) {
         url.pathname = url.pathname.replace('/cearatech', '/siaratech');
         return new Response(null, { status: 308, headers: {
           ...securityHeaders, Location: url.href, 'Cache-Control': 'no-store',
+        } });
+      }
+      if ((request.method === 'GET' || request.method === 'HEAD')
+        && (url.hostname === 'app.komafood.com.br' || BRAND_HOSTS.has(url.hostname))
+        && (url.pathname === '/super-admin' || url.pathname.startsWith('/super-admin/'))) {
+        const centralTarget = new URL('https://central.komafood.com.br/');
+        const tenantParam = url.searchParams.get('tenant');
+        const financeParam = url.searchParams.get('finance');
+        if (tenantParam) centralTarget.searchParams.set('tenant', tenantParam);
+        if (financeParam) centralTarget.searchParams.set('finance', financeParam);
+        return new Response(null, { status: 308, headers: {
+          ...securityHeaders, Location: centralTarget.href, 'Cache-Control': 'no-store',
         } });
       }
       if (url.pathname.startsWith('/assets/')) return serveAsset({ next: () => env.ASSETS.fetch(request) });
@@ -139,6 +166,16 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         // Allow the crawler to see the noindex response instead of hiding it
         // behind Disallow. Tenant public menus retain their existing indexing.
         response = new Response('User-agent: *\nAllow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      } else if ((url.origin === primaryAppOrigin || isIsolatedQa)
+        && (request.method === 'GET' || request.method === 'HEAD')
+        && (url.pathname === '/ir' || url.pathname.startsWith('/ir/'))) {
+        // Serve the operational shell without redirecting or dropping the
+        // destination. The browser still performs all authorization.
+        response = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
+      } else if (url.pathname === '/conectar-impressora' && (request.method === 'GET' || request.method === 'HEAD')) {
+        // Serve the shell without redirecting; the browser consumes the
+        // temporary fragment without forwarding it to the worker or API.
+        response = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
       } else if (landing && (request.method === 'GET' || request.method === 'HEAD')) {
         const assetUrl = new URL('/seo-landing', url.origin);
         response = await env.ASSETS.fetch(new Request(assetUrl, request));
@@ -173,14 +210,15 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         if (policy) headers.set('Content-Security-Policy', withPublicLandingAnalyticsCsp(policy));
       }
       headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-      if (url.pathname === '/w/a' || url.pathname === '/whatsapp/avisos') {
+      const privateUtility = ['/w/a', '/whatsapp/avisos', '/conectar-impressora'].includes(url.pathname);
+      if (privateUtility) {
         headers.set('Referrer-Policy', 'no-referrer');
         headers.set('X-Robots-Tag', 'noindex, nofollow');
       }
       // Public legal documents remain accessible, but their generic SPA shell
       // must not compete with the canonical marketing landing in brand search.
       const publicLegalPage = brandHost && /^\/legal(?:\/|$)/.test(url.pathname);
-      if (privateHost || publicLegalPage || (brandHost && LANDING_PATHS.has(url.pathname) && !landing) || response.status === 404) {
+      if (!privateUtility && (privateHost || publicLegalPage || (brandHost && LANDING_PATHS.has(url.pathname) && !landing) || response.status === 404)) {
         headers.set('X-Robots-Tag', 'noindex');
       } else if (landing) {
         headers.set('X-Robots-Tag', 'index, follow, max-image-preview:large');

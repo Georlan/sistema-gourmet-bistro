@@ -27,6 +27,7 @@ const contractDocumentsPanel = readFileSync('src/components/assinatura/ContractD
 test('rotas legal e contratação são públicas e isoladas do app operacional', () => {
   assert.match(main, /pathname\.startsWith\("\/legal"\)/);
   assert.match(main, /pathname\.startsWith\("\/contratar"\)/);
+  assert.match(main, /pathname === "\/planos"/);
   assert.match(main, /import\("\.\/legal\/LegalPage"\)/);
   assert.match(main, /import\("\.\/legal\/PlanContractPageV2"\)/);
   assert.match(main, /isPublicCommercialRoute\(\)/);
@@ -118,17 +119,19 @@ test('contratação registra clickwrap com identidade, evidência e comprovante'
   assert.doesNotMatch(planContract, /defaultChecked/i);
 });
 
-test('checkout reconhece cartão e Pix universal', () => {
-  assert.match(planContract, /type BillingMethod = 'credit_card' \| 'pix'/);
+test('checkout reconhece opções Asaas e Pix universal', () => {
+  assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'debit_card' \| 'boleto' \| 'pix_automatic'/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
   assert.doesNotMatch(planContract, /Saldo Mercado Pago/);
+  assert.match(planContract, /!checkoutV5 && billingMethod === 'credit_card' && capabilities\.credit_card/);
   assert.match(planContract, /\/billing\/pix\/select/);
   assert.match(planContract, /\/billing\/activate-free/);
   assert.match(planContract, /payment-methods-v2/);
+  assert.match(planContract, /payment-options/);
 });
 
-test('proveniência jurídica fixa commit e blob da Legal 3.5 sem documento fiscal pessoal', () => {
-  assert.match(legalEvidence, /legalContentV35/);
+test('proveniência jurídica fixa commit e blob da Legal 3.8 sem documento fiscal pessoal', () => {
+  assert.match(legalEvidence, /legalContentV38/);
   assert.match(legalEvidence, /LEGAL_SOURCE_COMMIT = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /LEGAL_SOURCE_BLOB_SHA = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /requireDocument\('termos'\)/);
@@ -221,7 +224,7 @@ test('Legal 3.5 publica modernização jurídica com CRM, PagBank e Pix Direto',
   const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV35');
   assert.equal(LEGAL_VERSION, '3.5');
   assert.match(legalV35, /from '\.\/legalContentV34'/);
-  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV35'/);
+  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV38'/);
   const serialized = JSON.stringify(LEGAL_DOCUMENTS);
   for (const amount of ['79,90', '179,90', '329,90', '862,92', '1.942,92', '3.562,92']) {
     assert.ok(serialized.includes(`R$ ${amount}`), `Preço ausente: ${amount}`);
@@ -336,4 +339,26 @@ test('Legal 3.5 preserva garantias do WhatsApp, estorno de Pix e notificação D
   const planosStr = JSON.stringify(planos);
   assert.doesNotMatch(planosStr, /enquanto vigente a política de comissão zero/);
   assert.doesNotMatch(planosStr, /caso a política de comissão zero seja alterada/);
+});
+
+test('Legal 3.7 apresenta oferta V4 e conserva o compromisso Founders', async () => {
+  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV37');
+  assert.equal(LEGAL_VERSION, '3.7');
+  const commercial = JSON.stringify(LEGAL_DOCUMENTS.find(d => d.slug === 'planos'));
+  for (const amount of ['99,90','179,90','299,90','1.078,92','1.942,92','3.238,92','89,91','161,91','269,91','79,90']) {
+    assert.ok(commercial.includes('R$ ' + amount), 'Preço ausente: ' + amount);
+  }
+  assert.doesNotMatch(commercial, /R\$ (?:329,90|3\.562,92|296,91|862,92)/);
+  assert.match(commercial, /Nenhum totem é incluído nas novas ofertas/);
+  assert.match(commercial, /licenças adicionais homologadas gratuitas/);
+});
+
+test('Legal 3.8 formaliza Pix por ciclo com tarifa absorvida e regra pós-estorno 05.12', async () => {
+  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContent');
+  assert.equal(LEGAL_VERSION, '3.8');
+  const commercial = JSON.stringify(LEGAL_DOCUMENTS.find(d => d.slug === 'planos'));
+  assert.match(commercial, /Pix por QR Code dinâmico interoperável \(provedor Asaas\)/);
+  assert.match(commercial, /tarifa do meio Pix absorvida pelo KÔMA/);
+  assert.match(commercial, /estorno parcial concluído não revoga o acesso ao período pago/);
+  assert.match(commercial, /Estorno integral concluído referente ao ciclo vigente encerra a cobertura paga daquele ciclo/);
 });

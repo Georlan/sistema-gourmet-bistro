@@ -19,7 +19,7 @@ compartilham **1 única conexão dedicada por processo** via
 `PostgresListenMultiplexer` (`application_name=koma-listen-multiplexer`). O teto
 teórico cai de **7 para 5 conexões por processo**; duas versões em rolling
 deploy passam de **14 para 10 sessões** (folga de 5 no limite `pool_size=15` do
-Supavisor Session Mode). Migrações usam porta 6543. Homologação tem banco distinto.
+Supavisor Session Mode). Migrações usam porta 6543. QA local e CI usam banco isolado da produção.
 
 Os logs Supavisor de 2026-10-01 06:28:35 UTC registraram limite de sessão
 `pool_size=15`, junto ao 500 de categorias do tenant 6. Esse limite é distinto
@@ -33,9 +33,7 @@ preservar a identidade/RLS do runtime e validar reconexão e polling fallback.
 
 ## Homologação
 
-- Railway projeto `Koma Homologacao`, serviço `Koma`, root `/backend`, `sfo`, **2 réplicas**, healthcheck `/health/ready`.
-- `DATABASE_URL` e `MIGRATION_DATABASE_URL` apontam para um Postgres Railway privado, distinto do Supabase de produção. O serviço `purge-validator` fica sem source GitHub/auto-deploy para não atualizar usuário QA a cada push da `main`.
-- Ambiente isolado para `capacity:five-tenants`; não enviar email/WhatsApp real nem cobrar pagamentos reais.
+A [política de infraestrutura econômica](infra-frugal-capacity.md) registra a interrupção das implantações permanentes em 11/10/2026. O inventário acessível do Railway em 04/12/2026 mostrava apenas o projeto `passionate-truth` e o ambiente `production`. O projeto histórico `Koma Homologacao` e o banco privado de QA são referências de topologia anterior. Use QA local e CI com banco isolado, dados sintéticos e sem cobrança ou comunicação real. Preserve a proteção de host de `capacity:five-tenants`.
 
 ## Alterações controladas
 

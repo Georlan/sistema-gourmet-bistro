@@ -1,3 +1,4 @@
+import asyncio
 import jwt
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
@@ -8,7 +9,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 from .config import settings
-from .database import get_db
+from .database import _effective_tenant_id, get_db
 from .models import Restaurante, Usuario
 from .session_models import UserSessionVersion
 from .support_models import SupportOperatorUser, SupportSession
@@ -58,6 +59,8 @@ PERMISSION_ROLES = MappingProxyType({
     "equipe:administrar": frozenset({"admin", "gerente", "caixa"}),
     "estoque:consultar": frozenset({"admin", "gerente", "caixa"}),
     "estoque:administrar": frozenset({"admin", "gerente", "caixa"}),
+    "financeiro:consultar": frozenset({"admin", "gerente", "caixa"}),
+    "financeiro:administrar": frozenset({"admin", "gerente", "caixa"}),
     "relatorios:consultar": frozenset({"admin", "gerente", "caixa"}),
     "relatorios:administrar": frozenset({"admin", "gerente", "caixa"}),
     "catalogo:administrar": frozenset({"admin", "gerente", "caixa"}),
@@ -131,6 +134,13 @@ def revoke_user_sessions(db: Session, *, user_id: str, restaurante_id: int) -> i
     return int(session_version.token_version)
 
 
+def qa_staff_access_remaining(user: Usuario) -> timedelta | None:
+    expires_at = getattr(user, "qa_access_expires_at", None)
+    if expires_at is None:
+        return None
+    return expires_at.replace(tzinfo=expires_at.tzinfo or timezone.utc) - datetime.now(timezone.utc)
+
+
 def create_access_token(
     subject: Union[str, Any],
     restaurante_id: int,
@@ -191,7 +201,12 @@ def create_access_token(
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
 
-def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
+def _authenticated_user_from_token(
+    token: str,
+    db: Session,
+    *,
+    release_transaction: bool = True,
+) -> Usuario:
     """Valida assinatura, tenant, geração de sessão e estado atual da conta.
 
     O JWT seleciona o escopo RLS da requisição, mas nunca é a fonte final de
@@ -330,6 +345,12 @@ def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
             detail="Conta de usuário pendente, inativa ou bloqueada.",
         )
 
+    qa_remaining = qa_staff_access_remaining(user)
+    if qa_remaining is not None and qa_remaining <= timedelta():
+        if db.in_transaction():
+            db.rollback()
+        raise credentials_exception
+
     # Check SaaS tenant status
     if restaurante_id and restaurante_id > 0 and tenant_saas_status == "suspended":
         if db.in_transaction():
@@ -340,12 +361,21 @@ def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
         )
 
     # O restante da requisição só precisa dos campos já carregados do usuário.
-    # Destacar antes do rollback preserva esses escalares sem manter a conexão
-    # ocupada durante a fila entre a dependência de autenticação e a rota.
+    # Em rotas síncronas cujo tenant já está vinculado na sessão e no contexto,
+    # preservar a transação aberta evita um segundo checkout no QueuePool e uma
+    # segunda chamada a set_config() na execução imediata da rota.
     db.expunge(user)
-    if db.in_transaction():
+    keep_open = not release_transaction and _effective_tenant_id(db) == restaurante_id
+    if not keep_open and db.in_transaction():
         db.rollback()
     return user
+
+def _should_release_auth_transaction(request: Request | None) -> bool:
+    if request is None:
+        return True
+    endpoint = request.scope.get("endpoint") if hasattr(request, "scope") else None
+    return endpoint is None or asyncio.iscoroutinefunction(endpoint)
+
 
 def get_current_garcom_optional(
     request: Request,
@@ -360,7 +390,9 @@ def get_current_garcom_optional(
     """
     if not token:
         return None
-    current_user = _authenticated_user_from_token(token, db)
+    current_user = _authenticated_user_from_token(
+        token, db, release_transaction=_should_release_auth_transaction(request),
+    )
     _enforce_support_read_only(request, current_user)
     return current_user
 
@@ -368,6 +400,8 @@ def get_current_garcom_optional(
 def _required_authenticated_user(
     token: Optional[str],
     db: Session,
+    *,
+    release_transaction: bool = True,
 ) -> Usuario:
     if not token:
         raise HTTPException(
@@ -375,7 +409,9 @@ def _required_authenticated_user(
             detail="Credenciais inválidas ou ausentes.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return _authenticated_user_from_token(token, db)
+    return _authenticated_user_from_token(
+        token, db, release_transaction=release_transaction,
+    )
 
 
 def get_current_user(
@@ -389,7 +425,9 @@ def get_current_user(
     dependem diretamente de get_current_user em vez dos factories de permissão.
     A única mutação própria do suporte usa uma dependência separada e explícita.
     """
-    current_user = _required_authenticated_user(token, db)
+    current_user = _required_authenticated_user(
+        token, db, release_transaction=_should_release_auth_transaction(request),
+    )
     _enforce_support_read_only(request, current_user)
     return current_user
 
@@ -426,6 +464,11 @@ def ensure_permission(current_user: Optional[Usuario], permission: str) -> Usuar
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Conta de usuário pendente, inativa ou bloqueada."
         )
+
+    if getattr(current_user, "qa_access_expires_at", None) is not None and permission in {
+        "equipe:administrar", "financeiro:administrar", "privacidade:administrar",
+    }:
+        raise HTTPException(403, "Permissão reservada ao proprietário definitivo.")
 
     user_role = (current_user.role or current_user.cargo or "garcom").lower().strip()
     if user_role in ("admin", "superadmin"):
@@ -635,28 +678,41 @@ def verify_motoboy_token(token: str, db: Optional[Any] = None) -> dict:
         )
 
 
+import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict
 
 class IPRateLimiter:
-    """Rate limiter em memória com janela deslizante de 60 segundos."""
-    def __init__(self, requests_per_minute: int = 30):
+    """Rate limiter em memória thread-safe e limitado com janela deslizante configurável."""
+    def __init__(self, requests_per_minute: int = 30, max_entries: int = 8192, window_seconds: float = 60.0):
         self.requests_per_minute = requests_per_minute
-        self.history = defaultdict(list)
+        self.max_entries = max_entries
+        self.window_seconds = max(1.0, float(window_seconds))
+        self.history: OrderedDict[str, list[float]] = OrderedDict()
+        self._lock = threading.Lock()
 
-    def check(self, request: Any):
-        client_ip = request.client.host if request and hasattr(request, 'client') and request.client else "127.0.0.1"
+    def check(self, request: Any, *, key_suffix: str = ""):
+        from .services.client_ip import resolve_client_ip
+
+        client_ip = resolve_client_ip(request)
+        bucket_key = f"{client_ip}|{key_suffix}" if key_suffix else client_ip
         now = time.time()
-        cutoff = now - 60.0
+        cutoff = now - self.window_seconds
 
-        # Purga requisições com mais de 60 segundos
-        timestamps = [t for t in self.history[client_ip] if t > cutoff]
-        if len(timestamps) >= self.requests_per_minute:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Muitas requisições. Aguarde um momento antes de tentar novamente."
-            )
-        timestamps.append(now)
-        self.history[client_ip] = timestamps
+        with self._lock:
+            timestamps = [t for t in self.history.get(bucket_key, ()) if t > cutoff]
+            if len(timestamps) >= self.requests_per_minute:
+                if timestamps:
+                    self.history[bucket_key] = timestamps
+                    self.history.move_to_end(bucket_key)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Muitas requisições. Aguarde um momento antes de tentar novamente."
+                )
+            timestamps.append(now)
+            self.history[bucket_key] = timestamps
+            self.history.move_to_end(bucket_key)
+            while len(self.history) > self.max_entries:
+                self.history.popitem(last=False)
 
 motoboy_rate_limiter = IPRateLimiter(requests_per_minute=30)

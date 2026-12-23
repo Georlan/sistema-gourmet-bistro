@@ -56,6 +56,7 @@ test('rede lista unidades autorizadas e troca sem outro login, preservando outra
   });
   await page.route(`${API_ORIGIN}/auth/login`, () => { throw new Error('A troca entre unidades não deve pedir outro login'); });
   const dialog = await openSwitch(page);
+  await expect(dialog.getByText('Loja atual · ID 1', { exact: true })).toBeVisible();
   await expect(dialog.getByText('Rede Rede Demo', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Filial Centro', exact: true }).click();

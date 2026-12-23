@@ -7,6 +7,7 @@ que os adapters Linux/Windows, mas nunca escreve no CUPS, Spooler ou /dev/usb.
 from __future__ import annotations
 
 import json
+from html import escape
 import logging
 import sys
 import threading
@@ -337,6 +338,7 @@ class SimulatorServer:
 def start_simulator_server(
     adapter_name: str,
     agent_id_provider: Optional[Callable[[], str]] = None,
+    status_provider: Optional[Callable[[], dict[str, Any]]] = None,
 ) -> Optional[SimulatorServer]:
     """Sobe a ponte local na mesma faixa já autorizada pelo CSP do Kôma."""
 
@@ -387,10 +389,51 @@ def start_simulator_server(
             self._cors()
             self.end_headers()
 
+        def _show_agent_status(self) -> None:
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            if host not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+                self.send_error(403)
+                return
+            status = status_provider()
+            label = escape(status["label"])
+            printer = escape(status["printer_label"]) if status["state"] == "connected" else ""
+            version = escape(status["version"] or "Não informada")
+            seen = status["last_contact_at"]
+            contact = time.strftime("%H:%M:%S", time.localtime(seen)) if seen is not None else "Ainda não recebido"
+            encoded = f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>KÔMA Print</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;background:#0f1b17;color:#e9f4ef;font:16px/1.5 system-ui,sans-serif}}
+main{{width:min(calc(100% - 28px),580px);margin:clamp(20px,8vh,80px) auto}}
+header{{border-bottom:1px solid #426054;margin-bottom:18px}}h1{{font-size:28px;letter-spacing:-.02em;margin:0 0 10px}}
+section,details{{background:#172a22;border:1px solid #426054;border-radius:16px;padding:16px;margin-bottom:12px}}
+h2{{font-size:20px;line-height:1.3;margin:0}}p{{color:#bed6c9;margin:6px 0 0}}
+a{{color:#082218;background:#66dec0;border-radius:10px;padding:10px 16px;display:inline-flex;min-height:44px;font-weight:650}}
+summary{{cursor:pointer;font-weight:650;min-height:24px}}dl{{margin:12px 0 0}}dd{{margin:0 0 6px}}dt{{color:#bed6c9;font-size:14px}}
+:focus-visible{{outline:2px solid #9af4db;outline-offset:4px}}
+</style></head><body><main><header><h1>KÔMA Print</h1></header>
+<section aria-label="Estado da impressão"><h2>{label}</h2>
+{'<p>' + printer + '</p>' if printer else ''}<p>Abra Impressão no Caixa para ver a fila ou imprimir um teste.</p></section>
+<details><summary>Detalhes para o suporte</summary><dl><dt>Último sinal</dt><dd>{contact}</dd><dt>Versão</dt><dd>{version}</dd></dl></details>
+<a href="https://app.komafood.com.br/?view=caixa" rel="noreferrer">Abrir KÔMA</a>
+</main></body></html>""".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(encoded)
+
         def do_GET(self) -> None:
             if self._reject_origin():
                 return
             path = urlparse(self.path).path
+            if path == "/agent/status" and status_provider is not None:
+                self._show_agent_status()
+                return
             if path == "/simulator/auto/status":
                 self._send_json(200, auto_state.snapshot())
                 return

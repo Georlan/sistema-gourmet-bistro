@@ -112,6 +112,7 @@ export function mapBackendComandaToOperationalOrder({
     identificador,
     statusComanda: comanda.status_comanda || null,
     deliveryStatus: comanda.delivery_status || null,
+    ifoodPreparationStartsAt: comanda.ifood_preparation_starts_at ?? null,
     deliveryTax: Number(comanda.delivery_taxa) || 0,
     discountTotal:
       (Number(comanda.valor_desconto_cupom) || 0) +
@@ -126,7 +127,9 @@ export function mapBackendComandaToOperationalOrder({
         - (Number(comanda.valor_desconto_cashback) || 0),
     ),
     deliveryAddress: comanda.delivery_endereco || null,
+    deliveryNeighborhood: comanda.delivery_bairro ?? undefined,
     paymentMethod: comanda.delivery_forma_pagamento || null,
+    confirmedPaymentMethod: comanda.confirmed_payment_method || null,
     onlinePaymentStatus: comanda.online_payment_status || null,
     changeFor: comanda.delivery_troco_para == null ? null : Number(comanda.delivery_troco_para),
     motoboyId: comanda.motoboy_id ?? null,

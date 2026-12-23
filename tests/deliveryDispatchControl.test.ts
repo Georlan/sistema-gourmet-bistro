@@ -62,7 +62,6 @@ function workspaceProps(): CaixaOrdersWorkspaceProps {
   return {
     columns: { tableProduction: [], digitalProduction: [], tableClosing: [], digitalFinalization: [] },
     pendingCashPayments: [],
-    insights: { oldestOrder: '1 min', openValue: 33, actionMetric: { label: 'sem pendências', value: 0, needsAttention: false } },
     search: { query: '', onChange: noop },
     acceptance: { orders: [], pendingOrderIds: new Set<string>(), automatic: false, drawerOpen: false, onAutomaticChange: noop, onDrawerChange: noop },
     navigation: { stage: 'digital', expandedCardIds: {}, onStageChange: noop, onToggleCard: noop },
@@ -160,7 +159,7 @@ test('kanban separa preparo, despacho e finalização de delivery', () => {
   invoke(button(view, 'Marcar como pronto'), 'onClick', { stopPropagation: noop });
   invoke(button(view, 'Despachar pedido'), 'onClick', { stopPropagation: noop });
   assert.equal(elements(view).filter(e => e.type === 'button' && textOf(e).includes('Trocar entregador')).length, 0);
-  invoke(button(view, 'Fechar e pagar'), 'onClick', { stopPropagation: noop });
+  invoke(button(view, 'Receber pagamento'), 'onClick', { stopPropagation: noop });
 
   assert.deepEqual(calls, [
     'advance:delivery-production',

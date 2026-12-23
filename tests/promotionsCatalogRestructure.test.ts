@@ -7,7 +7,7 @@ import {
   getCashierNavigationTarget,
   normalizeCashierNavigationState,
 } from '../src/components/caixa/navigation/cashierNavigation';
-import { buildSectionPersistedPayload, type RestaurantConfigSnapshot } from '../src/components/cardapio/CardapioDigitalSettingsPanel';
+import { buildSectionPersistedPayload, type RestaurantConfigSnapshot } from '../src/components/cardapio/storeAppearanceConfig';
 import {
   getEffectiveProductPrice,
   getProductBadgeLabel,
@@ -245,13 +245,12 @@ test('promoções universais suportam Compre e Ganhe (brinde simples ou produto)
   assert.equal(getPromotionTypeLabel('desconto_item'), 'Desconto agendado');
 });
 
-test('PromotionsSettings e MarmitariaOfferTemplates não possuem hardcodes de tenant/produto/preço nem drawer de bebida oculta', () => {
+test('PromotionsSettings não possui hardcodes de tenant/produto/preço nem drawer de bebida oculta', () => {
   const settings = source('../src/components/cardapio/PromotionsSettings.tsx');
-  const legacyTemplates = source('../src/components/cardapio/MarmitariaOfferTemplates.tsx');
   const publicPage = source('../src/cardapio/CardapioPage.tsx');
   const wizard = source('../src/cardapio/components/CardapioPromotionWizard.tsx');
 
-  for (const content of [settings, legacyTemplates]) {
+  for (const content of [settings]) {
     assert.doesNotMatch(content, /pitulinha|pithulinha|pituchulinha|pitchulinha/i);
     assert.doesNotMatch(content, /R\$\s*22|R\$\s*16|22\.00|16\.00/);
     assert.doesNotMatch(content, /bebida-combo|Cadastrar bebida exclusiva para o combo|Criar bebida apenas para promoções/);
@@ -262,7 +261,9 @@ test('PromotionsSettings e MarmitariaOfferTemplates não possuem hardcodes de te
   assert.match(settings, /desconto_item/);
   assert.match(settings, /brinde_nome/);
   assert.match(settings, /quantidades/);
-  assert.match(publicPage, /componentes\.length >= 1 && p\.componentes\.length <= 4/);
+  const publicMapper = source('../src/cardapio/mapPublicMenuBrand.ts');
+  assert.match(publicPage, /mapPublicMenuBrand\(payload,/);
+  assert.match(publicMapper, /componentes\.length >= 1 && p\.componentes\.length <= 4/);
   assert.match(publicPage, /slotQuantities=\{selectedPromotion\.quantidades\}/);
   assert.match(wizard, /steps\.length < 1[\s\S]*steps\.length > 4/);
   assert.match(wizard, /Brinde incluso:/);

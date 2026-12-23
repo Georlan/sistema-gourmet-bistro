@@ -49,3 +49,8 @@ test('saldo integral de delivery inclui frete mesmo sem seleção de itens', () 
   assert.equal(shouldAutoCloseDigitalOrderAfterPayment(order, [], 93), false);
   assert.equal(shouldAutoCloseDigitalOrderAfterPayment(order, [], 98), true);
 });
+
+test('pagamento integral mantém retirada ou entrega aguardando confirmação operacional', () => {
+  assert.equal(shouldAutoCloseDigitalOrderAfterPayment(digitalOrder(), [], 93, true), false);
+  assert.equal(shouldAutoCloseDigitalOrderAfterPayment(digitalOrder({ deliveryStatus: 'transito' }), [], 93, true), false);
+});

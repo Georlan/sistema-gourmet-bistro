@@ -10,6 +10,7 @@ import java.util.UUID
  */
 enum class PrintReceiptStage {
     RECEBIDO_LOCAL,
+    ENVIO_INCERTO,
     ENVIADO_TRANSPORTE,
     CONFIRMADO_BACKEND,
     IMPRESSO_FISICAMENTE_VERIFICADO,
@@ -68,7 +69,7 @@ data class PrinterPaperProfile(
         )
 
         private val KA1445_REGEX = Regex(
-            "(?:^|\\b|_)(?:KA[-\\s_]?1445|KA7|KAPBOM|KPRINTER|MTP[-\\s_]?(?:II|2)|MPT[-\\s_]?(?:II|2)|POS[-\\s_]?58|ZJ[-\\s_]?58|XP[-\\s_]?58|RPP02|PT[-\\s_]?210|MOBILE\\s+PRINTER|58\\s*MM)(?:\\b|_|$)",
+            "(?:^|\\b|_)(?:KA[-\\s_]?1445|KA7|KAPBOM|KPRINTER|MTP[-\\s_]?(?:II|2)|MPT[-\\s_]?(?:II|2)|POS[-\\s_]?58|ZJ[-\\s_]?58|XP[-\\s_]?58|RPP02N?|PT[-\\s_]?210|GOOJPRT|LELONG|GOLDENSKY|BLUEPRINT|INNERPRINTER|KNUP|TOMATE|MINI\\s*THERMAL|MOBILE\\s+PRINTER|58\\s*MM)(?:\\b|_|$)",
             RegexOption.IGNORE_CASE,
         )
 
@@ -108,6 +109,8 @@ data class BluetoothPrinterDevice(
     val bluetoothEnabled: Boolean = true,
     val permissionGranted: Boolean = true,
     val profile: PrinterPaperProfile = PrinterPaperProfile.infer(name),
+    // An unfamiliar device may be selected deliberately, never by default.
+    val eligibleForAutomaticSelection: Boolean = true,
 ) {
     val normalizedAddress: String = normalizeMacAddress(address)
     val uri: String = "bluetooth://$normalizedAddress"
@@ -164,6 +167,16 @@ data class JournalEntry(
     val errorMessage: String? = null,
 )
 
+const val PRINT_ANDROID_PROTOCOL_VERSION = 2
+
+val PRINT_ANDROID_REMOTE_CAPABILITIES: List<String> = listOf(
+    "test_bluetooth",
+    "request_diagnostics",
+    "sync_config",
+    "update_print_config",
+    "recover_communication",
+)
+
 data class AgentCommand(
     val id: String,
     val action: String,
@@ -171,11 +184,32 @@ data class AgentCommand(
     val printerUri: String? = null,
 )
 
+data class RemoteDeviceCommand(
+    val id: String,
+    val commandType: String,
+    val paramsJson: String = "{}",
+    val nonce: String = "",
+    val signatureHmac: String = "",
+    val minProtocolVersion: Int = 1,
+    val expiresAt: String? = null,
+    val correlationId: String? = null,
+)
+
+data class AndroidRemoteConfigState(
+    val pollingProfile: String = "balanced",
+    val paperWidthMm: Int = 58,
+    val preferredPrinterAddress: String? = null,
+    val appliedConfigRev: Int = 0,
+    val appliedConfigHash: String = "",
+)
+
 data class AgentCommandResult(
     val success: Boolean,
     val code: String,
     val message: String,
     val printerName: String? = null,
+    val requiresLocalConfirmation: Boolean = false,
+    val evidenceJson: String = "{}",
 )
 
 data class HeartbeatResponse(
@@ -183,10 +217,14 @@ data class HeartbeatResponse(
     val agentId: String,
     val restauranteId: Int,
     val command: AgentCommand? = null,
+    val remoteCommands: List<RemoteDeviceCommand> = emptyList(),
+    val desiredConfigRev: Int = 0,
+    val desiredConfigJson: String? = null,
 )
 
 data class RegisteredAgentCredentials(
     val agentId: String,
     val restauranteId: Int,
     val agentToken: String,
+    val restaurantName: String = "Restaurante KÔMA",
 )

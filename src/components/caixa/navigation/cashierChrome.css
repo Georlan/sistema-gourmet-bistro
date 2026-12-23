@@ -179,7 +179,7 @@
   border-color: var(--koma-border-strong);
 }
 .cashier-shell .cashier-nav-child { min-height: 2rem; font-size: .75rem; }
-.cashier-shell .cashier-nav-child[aria-current="page"] {
+.cashier-shell .cashier-nav-child[data-active="true"] {
   background: var(--koma-accent-soft);
   color: var(--koma-accent-text);
 }
@@ -221,7 +221,7 @@
   font-size: 1.2rem !important;
   letter-spacing: -.035em;
 }
-.cashier-shell .cashier-topbar button {
+.cashier-shell .cashier-topbar button:not(:where(.cashier-billing-notice *)) {
   min-height: 2.5rem;
   border-radius: .9rem;
   font-size: .75rem;
@@ -410,7 +410,7 @@
 .cashier-shell [data-collapsible="icon"] .cashier-operator { padding: .4rem; }
 @media (max-width: 1023px) {
   .cashier-shell .cashier-sidebar__utility-button,
-  .cashier-shell .cashier-topbar button,
+  .cashier-shell .cashier-topbar button:not(:where(.cashier-billing-notice *)),
   .cashier-shell .cashier-subnav__button { min-width: 2.75rem; min-height: 2.75rem; }
   .cashier-shell .cashier-sidebar--mobile [data-sidebar="menu-button"] { min-height: 3rem; }
   .cashier-shell .cashier-nav-child { min-height: 2.75rem; }
@@ -419,7 +419,7 @@
   .cashier-shell .cashier-subnav__button { padding-inline: .75rem; }
 }
 @media (pointer: coarse) {
-  .cashier-shell .cashier-topbar button,
+  .cashier-shell .cashier-topbar button:not(:where(.cashier-billing-notice *)),
   .cashier-shell .cashier-sidebar button { min-height: 2.75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -428,7 +428,7 @@
 }
 
 /* Readable operation palette, scoped to Caixa rather than changing other apps. */
-.cashier-shell {
+:is(.cashier-shell, .cashier-checkout) {
   --koma-topbar-bg: var(--koma-surface-panel);
   /* Rebind legacy Tailwind aliases at the same scope as the operation palette. */
   --color-koma-canvas: var(--koma-surface-canvas);
@@ -444,7 +444,7 @@
   --color-koma-border: var(--koma-border-default);
   --color-koma-border-strong: var(--koma-border-strong);
 }
-[data-koma-theme="dark"] .cashier-shell {
+[data-koma-theme="dark"] :is(.cashier-shell, .cashier-checkout) {
   --koma-main-bg: var(--koma-surface-canvas);
   --koma-surface-page: #13231b;
   --koma-surface-canvas: #15271e;
@@ -478,7 +478,7 @@
 }
 .cashier-shell .cashier-topbar__actions { gap: .4rem; }
 /* Utility actions: distinct hit areas, one raised focus for unread conversations. */
-.cashier-shell .cashier-topbar__actions > button {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: 2.75rem; padding: .5rem .75rem;
   color: var(--koma-text-primary); background: var(--koma-surface-card);
@@ -488,14 +488,14 @@
   transition: color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 
-.cashier-shell .cashier-topbar__actions > #btn-caixa-conversas-drawer[data-unread="true"] {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-caixa-conversas-drawer[data-unread="true"] {
   background: var(--kc-chrome-selected); color: var(--kc-chrome-on-selected);
 }
-.cashier-shell .cashier-topbar__actions > #btn-modo-pdv-fullscreen[aria-pressed="true"] {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-modo-pdv-fullscreen[aria-pressed="true"] {
   background: var(--koma-accent-soft); color: var(--koma-accent-text);
 }
 @media (hover: hover) {
-  .cashier-shell .cashier-topbar__actions > button:hover:not(:disabled) {
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button:hover:not(:disabled) {
     background: var(--koma-surface-raised); border-color: var(--koma-border-strong);
     box-shadow: inset 0 1px 0 #ffffff35, 0 3px 0 #082d2066; transform: translateY(-1px);
   }
@@ -508,12 +508,28 @@
   padding: .35rem 1rem .6rem !important;
 }
 .cashier-shell .cashier-subnav__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 2.5rem;
   border-color: transparent;
   border-radius: .75rem;
   font-family: var(--koma-font-body);
   font-weight: 550;
   font-size: .85rem;
+}
+.cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) {
+  color: color-mix(in srgb, var(--koma-text-muted) 56%, var(--koma-surface-panel));
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  cursor: not-allowed;
+}
+.cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) .cashier-subnav__label {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+[data-koma-theme="light"] .cashier-shell .cashier-subnav__button:is(.is-locked, :disabled) {
+  color: color-mix(in srgb, var(--koma-text-muted) 68%, var(--koma-surface-panel));
 }
 .cashier-shell .cashier-subnav__button.is-active {
   background: var(--kc-chrome-selected);
@@ -534,7 +550,7 @@
 }
 
 /* Soft light surfaces: retain contrast without filling the workspace with white. */
-[data-koma-theme="light"] .cashier-shell {
+[data-koma-theme="light"] :is(.cashier-shell, .cashier-checkout) {
   --koma-surface-page: #dce2dc;
   --koma-surface-canvas: #dfe6df;
   --koma-surface-shell: #e8ede6;
@@ -554,10 +570,10 @@
 .cashier-shell #btn-caixa-theme { display: inline-grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; color: var(--koma-text-primary); background: var(--koma-surface-raised); border: 1px solid var(--koma-border-default); border-radius: .8rem; cursor: pointer; }
 .cashier-shell #btn-caixa-theme:disabled { opacity: .7; cursor: wait; }
 @media (max-width: 767px) { .cashier-shell .cashier-topbar__art { display: none; } }
-[data-koma-theme="dark"] .cashier-shell { --koma-surface-canvas: #14251c; --koma-surface-card: #2c493b; --koma-surface-raised: #385746; --koma-border-default: #5c7c68; }
+[data-koma-theme="dark"] :is(.cashier-shell, .cashier-checkout) { --koma-surface-canvas: #14251c; --koma-surface-card: #2c493b; --koma-surface-raised: #385746; --koma-border-default: #5c7c68; }
 
 .cashier-shell .cashier-subnav__arrow.is-unneeded { display: none; }
-.cashier-shell .cashier-subnav__button:hover:not(.is-active) { background: var(--koma-surface-raised); color: var(--koma-text-primary); }
+.cashier-shell .cashier-subnav__button:hover:not(.is-active):not(:disabled) { background: var(--koma-surface-raised); color: var(--koma-text-primary); }
 .cashier-theme-toggle__symbols { position: relative; display: block; width: 20px; height: 20px; }
 .cashier-theme-toggle__symbols svg { position: absolute; inset: 0; transition: opacity 180ms ease, transform 220ms ease; }
 .cashier-theme-toggle__symbols[data-theme="dark"] .cashier-theme-toggle__moon,
@@ -576,8 +592,8 @@
 .cashier-sidebar__edge { position: fixed; top: 0; bottom: 0; left: 0; width: 14px; z-index: 45; touch-action: pan-y; }
 .cashier-sidebar--mobile { touch-action: pan-y; }
 @media (prefers-reduced-motion: reduce) {
-  .cashier-shell .cashier-topbar__actions > button,.cashier-topbar__control > svg,.cashier-theme-toggle__symbols svg,.cashier-sidebar__rail > span { transition: none; }
-  .cashier-shell .cashier-topbar__actions > button:hover,.cashier-topbar__control:hover > svg { transform: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button,.cashier-topbar__control > svg,.cashier-theme-toggle__symbols svg,.cashier-sidebar__rail > span { transition: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button:hover,.cashier-topbar__control:hover > svg { transform: none; }
 }
 /* Both the occupied width and its fixed content follow the pointer. */
 [data-kc-dragging] > div { width: var(--kc-sidebar-drag-width) !important; transition: none !important; }
@@ -599,16 +615,53 @@
 .cashier-shell [data-collapsible="icon"] .cashier-operator { padding: .25rem; justify-content: center; }
 .cashier-shell [data-collapsible="icon"] .cashier-operator__avatar { width: 32px; height: 32px; flex-basis: 32px; }
 
-.cashier-feedback-inline { max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--koma-text-secondary); font-size: .75rem; font-weight: 500; }
-@media(max-width:640px) { .cashier-feedback-inline { max-width: 7rem; } }
+
+/* Operational notices share the same header lane as the Caixa illustration. */
+/* Phones already anchor the notice with their sticky header. */
+@media (min-width: 640px) and (max-width: 1199px) {
+  .cashier-shell .cashier-topbar { position: relative; }
+}
+.cashier-topbar__status {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 26rem;
+  pointer-events: none;
+}
+.cashier-topbar__status:empty { margin-inline-start: -.5rem; }
+.cashier-topbar__status-message {
+  display: block;
+  padding: .35rem .65rem;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .75rem;
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.cashier-topbar__status-message[data-tone="success"] {
+  border-color: var(--koma-accent-border);
+}
+@media (max-width: 1199px) {
+  .cashier-topbar__status {
+    position: absolute;
+    inset-block-start: calc(100% + .25rem);
+    inset-inline-start: .65rem;
+    z-index: 80;
+    inline-size: max-content;
+    max-inline-size: min(26rem, calc(100% - 1.3rem));
+  }
+  .cashier-topbar__status-message { box-shadow: 0 4px 16px #00170c55; }
+}
+
 /* Restaurant identity remains available on short POS screens as well. */
 .cashier-shell .cashier-sidebar__footer .cashier-operator { display: flex !important; }
 @media(max-width:639px) {
-  .cashier-shell .cashier-topbar__actions > #btn-caixa-conversas-drawer > span:not([role=status]) { display: none; }
-  .cashier-shell .cashier-topbar__actions > button { min-width: 44px; width: 44px; padding-inline: .35rem; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-caixa-conversas-drawer > span:not([role=status]) { display: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button { min-width: 44px; width: 44px; padding-inline: .35rem; }
   .cashier-shell .cashier-topbar__actions { gap: .25rem; }
   .cashier-shell .cashier-topbar__identity { flex: 1; }
-  .cashier-shell .cashier-feedback-inline { display: block; position: fixed; top: .75rem; left: 50%; z-index: 80; transform: translateX(-50%); width: max-content; max-width: min(90vw, 24rem); padding: .65rem .85rem; border: 1px solid var(--koma-border-strong); border-radius: .75rem; background: var(--koma-surface-raised); color: var(--koma-text-primary); box-shadow: 0 4px 16px #00170c55; white-space: normal; text-align: center; }
 }
 
 /* Horizontal management tabs: the track belongs to the content, not the
@@ -664,8 +717,384 @@
     flex: 1 1 auto;
     justify-content: center;
     text-align: center;
-    min-height: 34px;
+    min-height: 2.75rem;
     padding: 3px 10px;
     font-size: .78rem;
   }
+}
+
+/* A closed shift covers the sales workspace, not account controls or dialogs. */
+.cashier-shell .cashier-content:has(> .cashier-shift-blocker) {
+  isolation: isolate;
+}
+
+/* Mobile subscription notices disclose details without a backdrop or focus trap. */
+.cashier-shell .cashier-billing-notice__chip {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-width: 1px;
+  border-radius: 50%;
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  box-shadow: 0 4px 12px #061d1338;
+}
+.cashier-shell .cashier-billing-notice__chip[data-restricted="true"] {
+  background: var(--koma-surface-raised);
+  border-color: #e27889;
+}
+.cashier-shell :is(.cashier-billing-notice__chip, .cashier-billing-notice__close):focus-visible {
+  outline: 2px solid var(--koma-border-strong);
+  outline-offset: 1px;
+}
+.cashier-shell .cashier-billing-notice {
+  /* Outside the page flow, above the fixed dock and the primary cart action. */
+  position: fixed;
+  right: max(.75rem, env(safe-area-inset-right));
+  bottom: calc(8rem + env(safe-area-inset-bottom));
+  z-index: 39;
+}
+.cashier-shell .cashier-billing-notice__details {
+  position: absolute;
+  inset: auto 0 calc(100% + .375rem) auto;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: min(40dvh, calc(100dvh - 13rem));
+  overflow: auto;
+  box-shadow: 0 8px 28px #061d1335;
+}
+.cashier-shell .cashier-billing-notice__details > div { flex-basis: 100%; }
+.cashier-shell .cashier-billing-notice__details > div:first-of-type { padding-right: 2.5rem; }
+.cashier-shell .cashier-billing-notice__close {
+  position: absolute;
+  top: .125rem;
+  right: .125rem;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+/* A quiet reminder: the glyph hops, but the click target never moves. */
+.cashier-shell .cashier-billing-notice__chip {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+  cursor: pointer;
+}
+.cashier-shell .cashier-billing-notice__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: .5rem;
+  color: var(--koma-text-primary);
+  background: var(--koma-surface-card);
+}
+.cashier-shell .cashier-billing-notice__chip[data-payment-due="true"] .cashier-billing-notice__icon {
+  color: var(--koma-warning-text);
+  background: var(--koma-warning-bg);
+}
+.cashier-shell .cashier-billing-notice__chip:is(:active, [aria-expanded="true"]) {
+  box-shadow: inset 0 0 0 1px var(--koma-border-strong), 0 3px 10px #061d1338;
+}
+@media (hover: hover) {
+  .cashier-shell .cashier-billing-notice__chip:hover {
+    background: var(--koma-surface-card);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cashier-shell .cashier-billing-notice__details:not(.hidden) {
+    animation: koma-billing-details-in 160ms ease-out both;
+  }
+}
+@keyframes koma-billing-details-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Desktop: the account status belongs to the Cashier utility toolbar. */
+@media (min-width: 1024px) {
+  /* The blurred toolbar is its own stacking context; raise it above the subnav only while open. */
+  .cashier-shell .cashier-topbar:has(.cashier-billing-notice__chip[aria-expanded="true"]) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .cashier-shell .cashier-billing-notice {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    z-index: 45;
+    flex: 0 0 auto;
+  }
+  .cashier-shell .cashier-topbar__actions:has(.cashier-billing-notice) { align-items: center; }
+  .cashier-shell .cashier-billing-notice__chip {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    width: auto;
+    height: 2.5rem;
+    max-width: clamp(9rem, 18vw, 15rem);
+    padding-inline: .45rem .7rem;
+    color: var(--koma-text-primary);
+    background: var(--koma-surface-card);
+    border-color: var(--koma-border-default);
+    border-radius: .8rem;
+    font: 600 .8rem/1.2 var(--koma-font-body);
+    box-shadow: inset 0 1px 0 #ffffff20, 0 2px 0 #082d2059;
+  }
+  .cashier-shell .cashier-billing-notice__chip[data-restricted="true"] {
+    background: var(--koma-surface-card);
+    border-color: var(--koma-border-default);
+  }
+  .cashier-shell .cashier-billing-notice__chip[data-restricted="true"] .cashier-billing-notice__icon {
+    color: var(--koma-danger-text);
+    background: var(--koma-danger-bg);
+  }
+  .cashier-shell .cashier-billing-notice__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cashier-shell .cashier-billing-notice__chevron { flex: none; color: var(--koma-text-secondary); }
+  .cashier-shell .cashier-billing-notice__chip[aria-expanded="true"] {
+    border-color: var(--koma-border-strong);
+    background: var(--koma-surface-raised);
+  }
+  .cashier-shell .cashier-billing-notice__chip[aria-expanded="true"] .cashier-billing-notice__chevron { transform: rotate(180deg); }
+  .cashier-shell .cashier-billing-notice__details {
+    inset: calc(100% + .5rem) 0 auto auto;
+    max-height: min(55dvh, calc(100dvh - 5.5rem));
+    width: min(22rem, calc(100vw - 2rem));
+    border-color: var(--koma-border-strong);
+    background: var(--koma-surface-dialog);
+    padding: .9rem;
+    gap: .85rem;
+  }
+  .cashier-shell .cashier-billing-notice__details > div:last-child:not(:first-of-type) {
+    border-top: 1px solid var(--koma-border-default);
+    padding-top: .75rem;
+  }
+  .cashier-shell .cashier-billing-notice__eyebrow {
+    color: var(--koma-text-secondary);
+    font: 600 .6875rem/1.3 var(--koma-font-body);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    margin-bottom: .25rem;
+  }
+  .cashier-shell .cashier-billing-notice__title {
+    font: 600 1rem/1.35 var(--koma-font-display);
+    font-variant-numeric: tabular-nums;
+  }
+  .cashier-shell .cashier-billing-notice__amount {
+    display: block;
+    font-size: 1.125rem;
+    line-height: 1.35;
+    margin-top: .15rem;
+  }
+  .cashier-shell .cashier-billing-notice__action {
+    color: var(--koma-action-text);
+    background: var(--koma-action-bg);
+    border-color: transparent;
+  }
+  .cashier-shell .cashier-billing-notice__action:hover { background: var(--koma-action-hover, var(--koma-action-bg)); }
+}
+
+/* Produtos: use the real header without borrowing any width from the category rail. */
+.cashier-topbar__catalog-slot { display: contents; }
+.cashier-topbar__tools,
+.cashier-topbar__toolset { display: contents; }
+
+.cashier-shell .cashier-topbar__tools-trigger { display: none; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] { position: relative; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] h2 { flex: 0 0 auto; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { flex: 1 1 auto; }
+
+.koma-catalog-menu-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  gap: .375rem;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding-inline: .6rem;
+  border-radius: .7rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  color: var(--koma-text-primary);
+  white-space: nowrap;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__edit {
+  flex: 0 1 auto;
+  max-inline-size: 14rem;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__live {
+  flex: 0 0 auto;
+  border-color: var(--koma-success-border);
+  background: var(--koma-success-bg);
+  color: var(--koma-success-text);
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__live[data-published='false'] {
+  border-color: var(--koma-warning-border);
+  background: var(--koma-warning-bg);
+  color: var(--koma-warning-text);
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger:is(:hover,[aria-expanded='true']) {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+}
+
+.koma-catalog-menu-header__picker {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + .375rem);
+  z-index: 90;
+  inline-size: min(19rem, calc(100vw - 1.5rem));
+  max-block-size: min(23rem, calc(100dvh - 5rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .45rem;
+  border-radius: .75rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  box-shadow: 0 12px 30px #00180b45;
+}
+
+.koma-catalog-menu-header__dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: min(28rem, calc(100vw - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: .9rem;
+  border: 1px solid var(--koma-border-strong);
+  background: var(--koma-surface-card);
+  color: var(--koma-text-primary);
+}
+.koma-catalog-menu-header__dialog::backdrop { background: rgb(0 12 6 / .58); }
+.koma-catalog-menu-header__dialog-body { padding: .875rem; }
+.koma-catalog-menu-header__publish-list { max-block-size: min(18rem, 43dvh); overflow-y: auto; overscroll-behavior: contain; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__picker button,
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__dialog button { box-shadow: none; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch {
+  appearance: none;
+  position: relative;
+  flex: 0 0 2.25rem;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  min-block-size: 1.25rem !important;
+  min-inline-size: 2.25rem !important;
+  padding: 0;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: 999px;
+  background: var(--koma-surface-raised);
+}
+.koma-catalog-menu-header__switch::before {
+  content: '';
+  position: absolute;
+  inset-block-start: .14rem;
+  inset-inline-start: .14rem;
+  inline-size: .85rem;
+  block-size: .85rem;
+  border-radius: 50%;
+  background: var(--koma-text-secondary);
+}
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:checked {
+  background: var(--koma-action-bg);
+  border-color: var(--koma-action-bg);
+}
+.koma-catalog-menu-header__switch:checked::before {
+  inset-inline-start: auto;
+  inset-inline-end: .14rem;
+  background: var(--koma-action-text);
+}
+.koma-catalog-menu-header__switch:disabled { opacity: .55; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:focus-visible { outline: none; }
+
+@media (min-width: 1024px) {
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger { min-block-size: 2.25rem; }
+}
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__art { display: none; }
+}
+@media (max-width: 767px) {
+  .cashier-shell .cashier-topbar:is([data-catalog-header='true'], [data-online-menu-header='true']) { position: sticky; }
+  /* Secondary tools already have an accessible compact menu. Keep the area
+     name and billing notice visible instead of squeezing the title. */
+  .cashier-shell .cashier-topbar[data-online-menu-header='true'] h2 {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.15;
+  }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { gap: .35rem !important; }
+  .koma-catalog-menu-header { position: static; gap: .25rem; }
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger { padding-inline: .375rem; }
+  .koma-catalog-menu-header__picker {
+    inset-inline-start: .65rem;
+    max-inline-size: calc(100% - 1.3rem);
+  }
+  .cashier-topbar__tools[data-compact='true'] { display: block; }
+  .cashier-shell .cashier-topbar__tools[data-compact='true'] .cashier-topbar__tools-trigger {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding: .4rem;
+    border: 1px solid var(--koma-border-default);
+    background: var(--koma-surface-card);
+    color: var(--koma-text-primary);
+  }
+  .cashier-topbar__tools-unread {
+    position: absolute;
+    inset-block-start: .45rem;
+    inset-inline-end: .45rem;
+    inline-size: .4rem;
+    block-size: .4rem;
+    border-radius: 50%;
+    background: var(--koma-action-bg);
+  }
+  .cashier-topbar__tools[data-compact='true'] .cashier-topbar__toolset {
+    display: none;
+    position: absolute;
+    inset-inline-end: .65rem;
+    inset-block-start: calc(100% + .375rem);
+    z-index: 90;
+    padding: .45rem;
+    gap: .35rem;
+    border-radius: .75rem;
+    border: 1px solid var(--koma-border-default);
+    background: var(--koma-surface-card);
+    box-shadow: 0 12px 30px #00180b45;
+  }
+  .cashier-topbar__tools[data-compact='true'][data-open='true'] .cashier-topbar__toolset {
+    display: flex;
+  }
+  .cashier-topbar[data-online-menu-header='true'] .cashier-topbar__toolset {
+    max-inline-size: calc(100% - 1.3rem);
+    flex-wrap: wrap;
+  }
+  [data-koma-setup-mode='true'] .cashier-shell .cashier-topbar[data-catalog-header='true'] h2,
+  .cashier-shell[data-koma-setup-mode='true'] .cashier-topbar[data-catalog-header='true'] h2 { display: block; }
+  [data-koma-setup-mode='true'] .cashier-topbar[data-catalog-header='true'] > div:first-child::after { content: none; }
+}
+@media (forced-colors: active) {
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:checked { border: 2px solid Highlight; }
+  .koma-catalog-menu-header__switch:checked::before { background: Highlight; }
 }

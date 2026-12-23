@@ -101,3 +101,62 @@ def test_audit_failure_rolls_back_benefit(restaurants):
     finally:
         event.remove(SuperAdminAuditLog, 'before_insert', fail_audit)
     assert client.get(url(a)).json()['overrides'] == {}
+
+
+def test_batch_update_applies_atomically_and_audits(restaurants):
+    authorize()
+    a, b = restaurants
+
+    setup = client.patch(url(a, 'printing'), json={'mode': 'grant', 'reason': 'Setup inicial'})
+    assert setup.status_code == 200
+
+    # Mixed batch: keep kds granted, revoke loyalty, return printing to baseline
+    response = client.put(
+        url(a),
+        json={
+            'changes': [
+                {'capability': 'kds', 'mode': 'grant'},
+                {'capability': 'loyalty', 'mode': 'revoke'},
+                {'capability': 'printing', 'mode': 'baseline'},
+            ],
+            'reason': 'Pacote comercial personalizado em lote',
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['effective']['kds'] is True
+    assert body['effective']['loyalty'] is False
+    assert body['effective']['printing'] is False
+    assert 'printing' not in body['overrides']
+    assert body['overrides']['kds'] == {'enabled': True, 'source': 'manual'}
+    assert body['overrides']['loyalty'] == {'enabled': False, 'source': 'manual'}
+
+    # Tenant B remains untouched
+    assert client.get(url(b)).json()['overrides'] == {}
+
+    # Rejects invalid reason or unknown capability without partial mutation
+    assert client.put(url(a), json={'changes': [{'capability': 'kds', 'mode': 'revoke'}], 'reason': 'ok'}).status_code == 422
+    assert client.put(
+        url(a),
+        json={
+            'changes': [
+                {'capability': 'coupons', 'mode': 'grant'},
+                {'capability': 'smartpos', 'mode': 'grant'},
+            ],
+            'reason': 'Tentativa invalida em lote',
+        },
+    ).status_code == 422
+    assert 'coupons' not in client.get(url(a)).json()['overrides']
+
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, a):
+            batch_logs = db.query(SuperAdminAuditLog).filter_by(
+                restaurante_id=a, action='SUPERADMIN_CAPABILITY_BATCH_UPDATE'
+            ).all()
+            assert len(batch_logs) == 1
+            assert batch_logs[0].actor == 'owner@example.test'
+            assert batch_logs[0].reason == 'Pacote comercial personalizado em lote'
+            assert len(batch_logs[0].after_data['changes']) == 3
+    finally:
+        db.close()

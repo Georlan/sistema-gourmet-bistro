@@ -46,7 +46,7 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   // 4. Indicador visual antes do botão principal quando faltar opção obrigatória
   assert.match(
     modalSource,
-    /Escolha \$\{unsatisfiedModifiers\.map\(\(m\) => m\.title\)\.join\(", "\)\} para continuar/,
+    /Escolha \$\{unsatisfiedModifiers\[0\]\?\.title\} para continuar/,
     'Deve exibir aviso orientando a seleção de modificadores obrigatórios',
   );
 

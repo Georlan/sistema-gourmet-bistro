@@ -32,9 +32,11 @@ test('public entry is separate from operational CSS and retains the real product
   assert.match(vite, /publicMarketing: path\.resolve\(__dirname, 'src\/landing\/publicMain\.tsx'\)/);
   assert.match(prerender, /collectCss\('src\/landing\/publicMain\.tsx'\)/);
   assert.match(prerender, /operationalCss/);
-  assert.match(prerender, /shell\.replace\(operationalScript, publicScript\)/);
+  assert.match(prerender, /shell\.replace\(operationalScript, ''\)/);
+  assert.match(prerender, /<script type="module" async crossorigin/);
   assert.match(entry, /initAnalytics\(\)/);
-  assert.match(entry, /<AnalyticsProvider><LandingPage \/><\/AnalyticsProvider>/);
+  assert.match(entry, /hydrateRoot\(/);
+  assert.match(entry, /<LandingPage prerendered \/>/);
   assert.match(baseCss, /komaFoundation\.css/);
   assert.match(baseCss, /kdsWorkspace\.css/);
   assert.match(baseCss, /waiterOperational\.css/);

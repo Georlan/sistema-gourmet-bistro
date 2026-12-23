@@ -39,8 +39,7 @@ function workspace(orders = [check()]): CaixaOrdersWorkspaceProps {
   return {
     columns: { tableProduction: slices.tableOrdersInProduction.map(card), digitalProduction: [],
       tableClosing: slices.tableOrdersReady.map(card), digitalFinalization: [] },
-    pendingCashPayments: [], insights: { oldestOrder: '2 min', openValue: 160,
-      actionMetric: { label: 'prontos para concluir', value: 1, needsAttention: true } },
+    pendingCashPayments: [],
     search: { query: '', onChange: noop },
     acceptance: { orders: [], pendingOrderIds: new Set<string>(), automatic: false, drawerOpen: false, onAutomaticChange: noop, onDrawerChange: noop },
     navigation: { stage: 'salon', expandedCardIds: {}, onStageChange: noop, onToggleCard: noop },
@@ -242,7 +241,7 @@ test('digital actions and compact expansion are controlled without changing supp
   const view = CaixaOrdersWorkspace(props);
   let stopped = 0;
   invoke(button(view, 'Pronto para retirada'), 'onClick', { stopPropagation: () => stopped++ });
-  invoke(button(view, 'Finalizar pedido'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Confirmar retirada'), 'onClick', { stopPropagation: () => stopped++ });
   invoke(button(view, '+ 1 mais itens (expandir)'), 'onClick', { stopPropagation: noop });
   assert.equal(stopped, 2);
   assert.deepEqual(calls, [production, closing, 'sim-prod-digital-25']);
@@ -302,8 +301,8 @@ test('search, autoaccept and pending drawer report controlled changes and comple
       acceptDigitalOrder: value => calls.push(value), rejectDigitalOrder: value => calls.push(value) },
   });
   invoke(find(view, element => element.props.placeholder === 'Buscar mesa, cliente, telefone ou item'), 'onChange', { target: { value: 'Varanda' } });
-  invoke(find(view, element => element.props['aria-label'] === 'Aceitar pedidos online automaticamente'), 'onChange', { target: { checked: true } });
-  invoke(button(view, 'Confirmar Recebimento'), 'onClick');
+  invoke(find(view, element => element.type === 'input' && element.props['aria-label'] === 'Aceitar pedidos online automaticamente'), 'onChange', { target: { checked: true } });
+  invoke(button(view, 'Confirmar recebimento'), 'onClick');
   invoke(button(view, 'Rejeitar'), 'onClick');
   invoke(button(view, 'Aceitar'), 'onClick');
   invoke(button(view, 'Recusar'), 'onClick');
@@ -405,7 +404,7 @@ test('details groups visible units and delegates print/transfer/cancellation wit
   assert.match(markup, /2×/);
   assert.doesNotMatch(markup, /Item cancelado/);
   assert.doesNotMatch(markup, /option value="7"/);
-  for (const label of ['Reimprimir Total', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
+  for (const label of ['Reimprimir', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
     invoke(button(view, label), 'onClick');
   }
   assert.deepEqual(calls, ['full', 'values', 'consumption']);
@@ -597,12 +596,14 @@ test('cards e detalhes exibem tag da Maquininha para origem smartpos e botão r�
   };
   const html = renderToStaticMarkup(createElement(CaixaOrdersWorkspace, viewProps));
   assert.match(html, /data-origin="smartpos"/);
-  assert.match(html, /\/brand\/cashier\/smartpos-tag-v1\.svg/);
+  assert.match(html, /orders-card__recency-group/);
+  assert.match(html, /orders-card__recency--smartpos/);
+  assert.doesNotMatch(html, /smartpos-tag-v1\.svg/);
   assert.match(html, />Maquininha</);
 
   const view = CaixaOrdersWorkspace(viewProps);
   let stopped = 0;
-  invoke(button(view, 'Pronto'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Pronto para servir'), 'onClick', { stopPropagation: () => stopped++ });
   assert.equal(stopped, 1);
   assert.deepEqual(markedReady, [props.columns.tableProduction[0].order]);
 

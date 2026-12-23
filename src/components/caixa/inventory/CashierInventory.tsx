@@ -1,3 +1,5 @@
+import { useActionDialog } from '../../shared/useActionDialog';
+import { lazy, Suspense } from 'react';
 import { Product } from '../../../types';
 import { ContagemEstoqueModal } from '../../estoque/ContagemEstoqueModal';
 import { EntradaManualModal } from '../../estoque/EntradaManualModal';
@@ -6,6 +8,9 @@ import { EstoqueFornecedoresTab } from '../../estoque/EstoqueFornecedoresTab';
 import { EstoqueHistoricoTab } from '../../estoque/EstoqueHistoricoTab';
 import { EstoqueIngredientesTab } from '../../estoque/EstoqueIngredientesTab';
 import { FichaTecnicaModal } from '../../estoque/FichaTecnicaModal';
+
+const EstoqueLotesPerdasTab = lazy(() => import('../../estoque/EstoqueLotesPerdasTab'));
+const EstoqueProducaoTab = lazy(() => import('../../estoque/EstoqueProducaoTab'));
 import { MovimentacaoEstoqueModal } from '../../estoque/MovimentacaoEstoqueModal';
 import { OperationalBanner } from '../../shared/OperationalBanner';
 import type { CashierNotice } from '../cashierContracts';
@@ -41,6 +46,7 @@ export default function CashierInventory({
   apiProdutos,
   isLoading,
 }: Props) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const {
     estoqueInsumos,
     notasEntrada,
@@ -111,7 +117,7 @@ export default function CashierInventory({
     setAjusteJustificativa,
     handleSaveInsumo,
     handleAjustarEstoque,
-  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory });
+  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast });
 
   const {
     showNewDistModal,
@@ -130,10 +136,11 @@ export default function CashierInventory({
     setDistFormLeadTime,
     handleSaveDistribuidor,
     handleDeleteDistribuidor,
-  } = useCashierSupplierEditor({ apiBaseUrl, authHeaders, refreshInventory });
+  } = useCashierSupplierEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast, ask: actionDialog.ask });
 
   return (
     <>
+      {actionDialog.dialog}
       {activeTab === 'estoque' && activeSubTab === 'insumos' && (
         <div className="space-y-4">
           <OperationalBanner
@@ -269,6 +276,7 @@ export default function CashierInventory({
         <div className="space-y-4">
           <OperationalBanner
             id="stock-inventory-heading"
+            screenTitle={sessoesContagemEstoque.length === 0 ? 'Inventário' : undefined}
             eyebrow="CONFERÊNCIA"
             title={sessoesContagemEstoque.length === 0 ? 'Faça a primeira' : 'Estoque real'}
             accent={sessoesContagemEstoque.length === 0 ? 'conferência' : 'sob controle'}
@@ -358,7 +366,31 @@ export default function CashierInventory({
           />
         </div>
       )}
+      {activeSubTab === 'lotes' && (
+        <Suspense fallback={<div className="p-6 text-xs text-koma-muted">Carregando lotes FEFO...</div>}>
+          <EstoqueLotesPerdasTab
+            apiBaseUrl={apiBaseUrl}
+            authHeaders={authHeaders}
+            insumos={estoqueInsumos}
+            distribuidores={distribuidores}
+            showToast={showToast}
+            onChanged={() => void refreshInventory()}
+          />
+        </Suspense>
+      )}
+      {activeSubTab === 'producao' && (
+        <Suspense fallback={<div className="p-6 text-xs text-koma-muted">Carregando produção e sub-receitas...</div>}>
+          <EstoqueProducaoTab
+            apiBaseUrl={apiBaseUrl}
+            authHeaders={authHeaders}
+            insumos={estoqueInsumos}
+            showToast={showToast}
+            onChanged={() => void refreshInventory()}
+          />
+        </Suspense>
+      )}
       <CashierIngredientDialogs
+        showToast={showToast}
         showNewInsumoModal={showNewInsumoModal}
         setShowNewInsumoModal={setShowNewInsumoModal}
         insumoFormNome={insumoFormNome}
@@ -378,6 +410,7 @@ export default function CashierInventory({
       />
 
       <CashierStockAdjustmentDialog
+        showToast={showToast}
         showAjusteInsumoModal={showAjusteInsumoModal}
         selectedInsumo={selectedInsumo}
         setShowAjusteInsumoModal={setShowAjusteInsumoModal}
@@ -412,6 +445,9 @@ export default function CashierInventory({
           produtos={apiProdutos}
           insumos={estoqueInsumos}
           fichas={fichasTecnicas}
+          apiBaseUrl={apiBaseUrl}
+          authHeaders={authHeaders}
+          showToast={showToast}
           onClose={() => setShowFichaTecnicaModal(false)}
           onSave={saveRecipe}
         />

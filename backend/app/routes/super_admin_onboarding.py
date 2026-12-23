@@ -1,7 +1,10 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
+import hashlib
 import logging
 import math
 import re
+import secrets
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -19,6 +22,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from ..database import Base, SessionLocal, tenant_session_scope
 from ..models import ConfiguracaoRestaurante, Restaurante, SuperAdminAuditLog, Usuario
@@ -35,65 +39,27 @@ from ..services.tenant_id_reuse import (
     reserve_superadmin_tenant_id,
     suggest_reusable_tenant_ids,
 )
+from ..services.universal_presets import (
+    DEFAULT_TRIAL_DAYS,
+    EMAIL_RE as _EMAIL_RE,
+    RESERVED_SLUGS,
+    SLUG_RE as _SLUG_RE,
+)
+from ..services.universal_provisioning import (
+    UniversalProvisioningInput,
+    create_default_trial as _create_default_trial,
+    lock_onboarding_transaction as _lock_onboarding_transaction,
+    provision_restaurant,
+    reserve_restaurant_id as _reserve_restaurant_id,
+    restaurant_trials,
+    slug_owner_id as _slug_owner_id,
+)
 from .super_admin import _discover_restaurant_ids, get_current_admin
 
 logger = logging.getLogger("koma.super_admin.onboarding")
 router = APIRouter(prefix="/super-admin", tags=["SuperAdmin"])
 
-_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-RESERVED_SLUGS = {
-    "www",
-    "central",
-    "admin",
-    "superadmin",
-    "super-admin",
-    "api",
-    "app",
-    "static",
-    "assets",
-    "mail",
-    "smtp",
-    "cardapio",
-    "caixa",
-    "garcom",
-    "entregador",
-    "motoboy",
-    "sistema-gourmet-bistro",
-}
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-DEFAULT_TRIAL_DAYS = 7
 MAX_TRIAL_ACTION_DAYS = 90
-
-restaurant_trials = Table(
-    "restaurant_trials",
-    Base.metadata,
-    Column(
-        "restaurante_id",
-        Integer,
-        ForeignKey("restaurantes.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("trial_started_at", DateTime(timezone=True), nullable=False),
-    Column("trial_ends_at", DateTime(timezone=True), nullable=False),
-    Column("trial_status", String(20), nullable=False),
-    Column(
-        "created_at",
-        DateTime(timezone=True),
-        default=lambda: datetime.datetime.now(datetime.timezone.utc),
-        nullable=False,
-    ),
-    Column(
-        "updated_at",
-        DateTime(timezone=True),
-        default=lambda: datetime.datetime.now(datetime.timezone.utc),
-        nullable=False,
-    ),
-    CheckConstraint(
-        "trial_status IN ('active', 'ended', 'converted')",
-        name="ck_restaurant_trials_status",
-    ),
-    extend_existing=True,
-)
 
 
 class TenantOnboardingRequest(BaseModel):
@@ -213,61 +179,8 @@ def _normalize_payload(payload: TenantOnboardingRequest) -> dict[str, str]:
     }
 
 
-def _reserve_restaurant_id(
-    db,
-    *,
-    requested_id: int | None = None,
-    allow_id_reuse: bool = False,
-    excluded_ids: set[int] | None = None,
-) -> int:
-    """Reserva um ID para novo tenant sem manipular manualmente a sequência (`setval`).
-
-    - Nos fluxos exclusivos do Super Admin (`allow_id_reuse=True`), sugere o menor ID
-      desocupado que passa na verificação completa de elegibilidade (ou valida o ID
-      escolhido manualmente).
-    - Nos fluxos automáticos públicos (`allow_id_reuse=False`), utiliza alocação
-      sequencial segura.
-    """
-    if allow_id_reuse:
-        tenant_id, _ = reserve_superadmin_tenant_id(
-            db,
-            requested_id=requested_id,
-            excluded_ids=excluded_ids,
-        )
-        return tenant_id
-    return reserve_sequential_tenant_id(db, excluded_ids=excluded_ids)
-
-
 def _serialize_conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
-
-
-def _slug_owner_id(db, slug: str) -> int | None:
-    if db.get_bind().dialect.name == "postgresql":
-        value = db.execute(
-            text("SELECT id FROM koma_internal.resolve_public_restaurant(:identifier)"),
-            {"identifier": slug},
-        ).scalar_one_or_none()
-        return int(value) if value is not None else None
-
-    value = db.execute(
-        text(
-            "SELECT id FROM restaurantes "
-            "WHERE lower(COALESCE(slug, '')) = lower(:slug) LIMIT 1"
-        ),
-        {"slug": slug},
-    ).scalar_one_or_none()
-    return int(value) if value is not None else None
-
-
-def _lock_onboarding_transaction(db) -> None:
-    """Serializa somente provisionamentos para tornar duplo clique seguro."""
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(
-            text(
-                "SELECT pg_advisory_xact_lock(hashtext('koma-superadmin-onboarding'))"
-            )
-        )
 
 
 def _utc_now() -> datetime.datetime:
@@ -329,27 +242,6 @@ def _read_trial(db, tenant_id: int):
     ).mappings().one_or_none()
 
 
-def _create_default_trial(db, tenant_id: int) -> dict[str, Any]:
-    started_at = _utc_now()
-    ends_at = started_at + datetime.timedelta(days=DEFAULT_TRIAL_DAYS)
-    db.execute(
-        restaurant_trials.insert().values(
-            restaurante_id=tenant_id,
-            trial_started_at=started_at,
-            trial_ends_at=ends_at,
-            trial_status="active",
-            created_at=started_at,
-            updated_at=started_at,
-        )
-    )
-    return {
-        "started_at": started_at,
-        "ends_at": ends_at,
-        "status": "active",
-        "days": DEFAULT_TRIAL_DAYS,
-    }
-
-
 def _parse_tenant_id(tenant_id: str) -> int:
     try:
         parsed = int(tenant_id)
@@ -363,10 +255,57 @@ def _parse_tenant_id(tenant_id: str) -> int:
         )
 
 
+def resolve_onboarding_release_readiness(
+    snapshot: dict[str, Any],
+    subscription: Any | None,
+) -> tuple[dict[str, Any], bool, str]:
+    """Unifica cálculo de blockers e readyForRelease para evitar estado 4/4 sem blockers e bloqueado."""
+    readiness = snapshot["readiness"]
+    blockers = list(readiness.get("blockers") or [])
+    trial_started = bool(readiness.get("trialStarted"))
+    operation_released = bool(readiness.get("operationReleased"))
+    ready_for_release = bool(snapshot.get("readyForRelease"))
+
+    if trial_started or operation_released:
+        return readiness, ready_for_release, "released"
+
+    if ready_for_release:
+        return readiness, True, "ready_for_release"
+
+    if not blockers:
+        operations = snapshot.get("operations") or {}
+        for op_blocker in operations.get("blockers") or []:
+            if op_blocker not in blockers:
+                blockers.append(str(op_blocker))
+
+        steps = snapshot.get("steps") or {}
+        for step_key in ("profile", "hours", "catalog", "operations"):
+            if steps and not steps.get(step_key) and step_key not in blockers:
+                blockers.append(step_key)
+
+        onboarding = snapshot.get("onboarding") or {}
+        if not blockers and subscription is None and (
+            onboarding.get("provisionalPreparation") or onboarding.get("mode") == "commercial"
+        ):
+            blockers.append("contract")
+
+        if not blockers:
+            blockers.append("trial")
+
+        unified_readiness = {
+            **readiness,
+            "blockers": blockers,
+        }
+        return unified_readiness, False, "blocked"
+
+    return readiness, False, "blocked"
+
+
 def _commercial_release_preview(
     db, tenant_id: int, *, require_subscription: bool = True
 ) -> dict[str, Any]:
     # Import here to keep the existing route composition free of circular imports.
+    from ..services.restaurant_provisioning import get_active_operational_qa_record
     from .onboarding import _build_onboarding_status
 
     snapshot = _build_onboarding_status(
@@ -379,6 +318,15 @@ def _commercial_release_preview(
     )
     if subscription is None and require_subscription:
         raise HTTPException(status_code=409, detail="Restaurante sem assinatura comercial vinculada.")
+    qa_record = (
+        get_active_operational_qa_record(db, tenant_id)
+        if subscription is None and isinstance(db, Session)
+        else None
+    )
+    unified_readiness, ready_for_release, release_status = resolve_onboarding_release_readiness(
+        snapshot,
+        subscription,
+    )
     return {
         "restaurant": snapshot["restaurant"],
         "subscription": {
@@ -395,17 +343,25 @@ def _commercial_release_preview(
         "progress": snapshot["progress"],
         "payments": snapshot["payments"],
         "onboarding": snapshot["onboarding"],
+        "operationalQa": {
+            "active": qa_record is not None,
+            "startedAt": qa_record.get("started_at") if qa_record else None,
+            "expiresAt": qa_record.get("expires_at") if qa_record else None,
+            "hours": qa_record.get("hours") if qa_record else None,
+            "hasToken": bool(qa_record and qa_record.get("qa_token_hash")),
+        },
         "trial": snapshot["trial"],
-        "readiness": snapshot["readiness"],
-        "readyForRelease": snapshot["readyForRelease"],
-        "trialStarted": snapshot["readiness"]["trialStarted"],
+        "readiness": unified_readiness,
+        "readyForRelease": ready_for_release,
+        "releaseStatus": release_status,
+        "trialStarted": unified_readiness["trialStarted"],
     }
 
 
 @router.get("/onboarding/restaurantes/{tenant_id}/release")
 def preview_commercial_release(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     tenant_id_int = _parse_tenant_id(tenant_id)
     db = SessionLocal()
@@ -420,7 +376,7 @@ def preview_commercial_release(
 def update_super_admin_operations(
     tenant_id: str,
     payload: SuperAdminOperationsUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Corrige a política canônica de modalidades sem configurar domínios especializados."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -502,7 +458,7 @@ def update_super_admin_operations(
 def super_admin_bootstrap_tables(
     tenant_id: str,
     payload: SuperAdminTableBootstrapRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Atalho auditável de implantação para criar/completar mesas do salão."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -551,7 +507,7 @@ def super_admin_bootstrap_tables(
 def update_operational_qa(
     tenant_id: str,
     payload: SuperAdminOperationalQaRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Liberação temporária para homologação sem fingir contrato ou faturamento.
 
@@ -562,6 +518,7 @@ def update_operational_qa(
     from ..services.restaurant_provisioning import (
         QA_OPERATION_END,
         QA_OPERATION_START,
+        clear_operational_qa_cache,
         is_provisional_preparation,
         is_superadmin_operational_qa_active,
     )
@@ -598,18 +555,24 @@ def update_operational_qa(
 
             active = is_superadmin_operational_qa_active(db, tenant_id_int)
             now = datetime.datetime.now(datetime.timezone.utc)
+            raw_qa_token: str | None = None
+            qa_menu_path: str | None = None
             if payload.action == "start":
                 if active:
                     raise HTTPException(status_code=409, detail="Janela de QA já ativa. Encerre antes de reiniciar.")
-                if not is_provisional_preparation(db, tenant_id_int):
+                if not is_provisional_preparation(db, tenant_id_int, allow_qa=False):
                     raise HTTPException(status_code=409, detail="Restaurante não está em implantação provisória.")
                 expires_at = now + datetime.timedelta(hours=payload.hours)
                 action = QA_OPERATION_START
+                raw_qa_token = f"{tenant_id_int}.{secrets.token_urlsafe(24)}"
+                qa_token_hash = hashlib.sha256(raw_qa_token.encode("utf-8")).hexdigest()
+                qa_menu_path = f"/c/{restaurante.slug}?qa_token={raw_qa_token}"
                 after = {
                     "mode": "operational_qa",
                     "started_at": now.isoformat(),
                     "expires_at": expires_at.isoformat(),
                     "hours": payload.hours,
+                    "qa_token_hash": qa_token_hash,
                     "commercial_contract_created": False,
                     "subscription_created": False,
                 }
@@ -629,8 +592,9 @@ def update_operational_qa(
                 after_data=after,
             ))
             db.commit()
+            clear_operational_qa_cache(db, tenant_id_int)
 
-            return {
+            response_payload = {
                 "restaurantId": str(tenant_id_int),
                 "qaActive": payload.action == "start",
                 "expiresAt": expires_at.isoformat(),
@@ -639,6 +603,10 @@ def update_operational_qa(
                 "message": "Homologação operacional temporária liberada." if payload.action == "start"
                     else "Homologação operacional encerrada.",
             }
+            if raw_qa_token is not None:
+                response_payload["qaAccessToken"] = raw_qa_token
+                response_payload["qaMenuPath"] = qa_menu_path
+            return response_payload
     except HTTPException:
         if db.in_transaction():
             db.rollback()
@@ -651,7 +619,7 @@ def update_operational_qa(
 def release_commercial_operation(
     tenant_id: str,
     payload: SuperAdminReleaseRequest | None = None,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Starts the commercial trial only after an explicit SuperAdmin release."""
     from ..services.onboarding_trial import ensure_trial_started_after_onboarding
@@ -718,7 +686,7 @@ def release_commercial_operation(
 
 
 @router.get("/trials")
-def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_trials(admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read"))):
     """Lista o entitlement de teste grátis sem inferir cobrança ou MRR."""
     from ..services.restaurant_provisioning import is_provisional_preparation
 
@@ -743,7 +711,7 @@ def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
                     .filter(SaaSSubscription.restaurante_id == tenant_id)
                     .one_or_none()
                 )
-                provisional_prep = is_provisional_preparation(db, tenant_id)
+                provisional_prep = is_provisional_preparation(db, tenant_id, allow_qa=False)
                 result.append(
                     {
                         "restaurantId": str(tenant_id),
@@ -792,7 +760,7 @@ def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
 def update_trial(
     tenant_id: str,
     payload: TrialActionRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Concede, estende, encerra ou renova trial com motivo e auditoria append-only.
 
@@ -957,7 +925,7 @@ def update_trial(
 def get_tenant_id_eligibility(
     candidate_id: int | None = None,
     limit: int = 10,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     """Retorna o menor ID elegível sugerido e o diagnóstico de elegibilidade para o Super Admin."""
     _ = admin
@@ -989,176 +957,62 @@ def get_tenant_id_eligibility(
 @router.post("/restaurantes", status_code=status.HTTP_201_CREATED)
 def create_tenant(
     payload: TenantOnboardingRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
-    """Cria restaurante, administrador inicial, defaults e auditoria sem SQL manual.
-
-    Sugere e utiliza o menor ID elegível (ou o ID manualmente escolhido pelo Super Admin
-    após verificação completa de elegibilidade), sem manipular a sequência PostgreSQL.
-    Depois disso, todas as escritas são executadas sob o mesmo tenant/RLS e confirmadas
-    em um único commit. O fluxo não cria conta Mercado Pago nem integrações externas:
-    o novo restaurante nasce explicitamente desconectado, recebe 7 dias grátis de SaaS e
-    conecta o recebedor do Cardápio Online depois via OAuth.
-    """
+    """Cria restaurante, administrador inicial, defaults e auditoria via motor central."""
     normalized = _normalize_payload(payload)
     db = SessionLocal()
-    tenant_id: int | None = None
-
     try:
-        with provisioning_concurrency_guard():
-            excluded_ids: set[int] = set()
-            max_attempts = 1 if payload.restaurant_id is not None else 5
-
-            for attempt in range(max_attempts):
-                tenant_id, id_selection_mode = reserve_superadmin_tenant_id(
-                    db,
-                    requested_id=payload.restaurant_id,
-                    excluded_ids=excluded_ids,
-                )
-
-                try:
-                    with tenant_session_scope(db, tenant_id):
-                        _lock_onboarding_transaction(db)
-                        assert_tenant_id_eligible_in_locked_tx(
-                            db,
-                            tenant_id,
-                            requested_id=payload.restaurant_id,
-                        )
-
-                        if _slug_owner_id(db, normalized["slug"]) is not None:
-                            raise _serialize_conflict(
-                                "O slug/subdomínio informado já está em uso por outro restaurante."
-                            )
-
-                        restaurante = Restaurante(
-                            id=tenant_id,
-                            nome=normalized["name"],
-                            slug=normalized["slug"],
-                            plano=normalized["plan"],
-                            saas_status="active",
-                        )
-                        db.add(restaurante)
-                        db.flush()
-
-                        trial = _create_default_trial(db, tenant_id)
-
-                        config = ConfiguracaoRestaurante(
-                            restaurante_id=tenant_id,
-                            impressao_nome_restaurante=normalized["name"],
-                        )
-                        db.add(config)
-
-                        initial_admin = Usuario(
-                            restaurante_id=tenant_id,
-                            nome=normalized["admin_name"],
-                            email=normalized["admin_email"],
-                            cargo="admin",
-                            status="ativo",
-                            senha_hash=get_password_hash(payload.temporary_password),
-                        )
-                        db.add(initial_admin)
-                        db.flush()
-
-                        audit = SuperAdminAuditLog(
-                            restaurante_id=tenant_id,
-                            actor=str(admin.get("user") or "superadmin"),
-                            action="SUPERADMIN_TENANT_ONBOARD",
-                            reason="Provisionamento inicial de restaurante pelo Super Admin",
-                            before_data=None,
-                            after_data={
-                                "restaurante_id": tenant_id,
-                                "id_selection_mode": id_selection_mode,
-                                "requested_restaurant_id": payload.restaurant_id,
-                                "nome": normalized["name"],
-                                "slug": normalized["slug"],
-                                "plano": normalized["plan"],
-                                "saas_status": "active",
-                                "trial_status": trial["status"],
-                                "trial_started_at": trial["started_at"].isoformat(),
-                                "trial_ends_at": trial["ends_at"].isoformat(),
-                                "trial_days": trial["days"],
-                                "admin_user_id": initial_admin.id,
-                                "admin_email": normalized["admin_email"],
-                                "mercado_pago": "disconnected",
-                            },
-                        )
-                        db.add(audit)
-                        db.commit()
-
-                        logger.info(
-                            "SUPERADMIN TENANT ONBOARDED tenant=%s mode=%s actor=%s plan=%s trial_days=%s",
-                            tenant_id,
-                            id_selection_mode,
-                            admin.get("user"),
-                            normalized["plan"],
-                            DEFAULT_TRIAL_DAYS,
-                        )
-
-                        return {
-                            "id": str(tenant_id),
-                            "idSelectionMode": id_selection_mode,
-                            "name": normalized["name"],
-                            "subdomain": normalized["slug"],
-                            "plan": normalized["plan"],
-                            "status": "ACTIVE",
-                            "onlinePaymentStatus": "disconnected",
-                            "trial": {
-                                "status": "active",
-                                "startedAt": trial["started_at"].isoformat(),
-                                "endsAt": trial["ends_at"].isoformat(),
-                                "daysRemaining": DEFAULT_TRIAL_DAYS,
-                                "daysGranted": DEFAULT_TRIAL_DAYS,
-                            },
-                            "admin": {
-                                "id": initial_admin.id,
-                                "name": normalized["admin_name"],
-                                "email": normalized["admin_email"],
-                                "status": "ativo",
-                            },
-                            "paths": {
-                                "cashier": "/?view=caixa",
-                                "publicMenu": f"/c/{normalized['slug']}",
-                            },
-                            "message": "Restaurante provisionado com 7 dias grátis.",
-                        }
-                except HTTPException as exc:
-                    if (
-                        payload.restaurant_id is None
-                        and exc.status_code == status.HTTP_409_CONFLICT
-                        and "slug/subdomínio" not in str(exc.detail)
-                        and attempt + 1 < max_attempts
-                    ):
-                        excluded_ids.add(tenant_id)
-                        continue
-                    raise
-                except IntegrityError:
-                    if db.in_transaction():
-                        db.rollback()
-                    if payload.restaurant_id is None and attempt + 1 < max_attempts:
-                        excluded_ids.add(tenant_id)
-                        continue
-                    raise
+        result = provision_restaurant(
+            db,
+            UniversalProvisioningInput(
+                name=normalized["name"],
+                subdomain=normalized["slug"],
+                explicit_subdomain=True,
+                plan=normalized["plan"],
+                operation_profile="generic",
+                admin_name=normalized["admin_name"],
+                admin_email=normalized["admin_email"],
+                admin_password=payload.temporary_password,
+                requested_restaurant_id=payload.restaurant_id,
+                defer_trial=False,
+                audit_action="SUPERADMIN_TENANT_ONBOARD",
+                audit_reason="Provisionamento inicial de restaurante pelo Super Admin",
+                commercial_terms_status="not_contracted",
+            ),
+            origin="super_admin",
+            actor=str(admin.get("user") or "superadmin"),
+            allow_id_reuse=True,
+            dry_run=False,
+            password_hasher=get_password_hash,
+        )
+        return {
+            "id": result["id"],
+            "idSelectionMode": result["idSelectionMode"],
+            "name": result["name"],
+            "subdomain": result["subdomain"],
+            "plan": result["plan"],
+            "status": result["status"],
+            "onlinePaymentStatus": result["onlinePaymentStatus"],
+            "trial": result["trial"],
+            "admin": {
+                "id": result["admin"]["id"],
+                "name": result["admin"]["name"],
+                "email": result["admin"]["email"],
+                "status": result["admin"]["status"],
+            },
+            "paths": result["paths"],
+            "message": "Restaurante provisionado com 7 dias grátis.",
+        }
     except HTTPException:
         if db.in_transaction():
             db.rollback()
         raise
-    except IntegrityError:
-        if db.in_transaction():
-            db.rollback()
-        logger.exception(
-            "SUPERADMIN TENANT ONBOARD CONFLICT tenant=%s actor=%s",
-            tenant_id,
-            admin.get("user"),
-        )
-        raise _serialize_conflict(
-            "Não foi possível provisionar: um dos identificadores já está em uso."
-        )
     except Exception:
         if db.in_transaction():
             db.rollback()
         logger.exception(
-            "SUPERADMIN TENANT ONBOARD FAILED tenant=%s actor=%s",
-            tenant_id,
+            "SUPERADMIN TENANT ONBOARD FAILED actor=%s",
             admin.get("user"),
         )
         raise HTTPException(

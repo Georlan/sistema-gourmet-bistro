@@ -10,12 +10,21 @@ export interface DeliveryOrderView {
   total: number;
   subtotal?: number;
   deliveryFee?: number;
+  prepaidPlatformFee?: number;
   discountAmount?: number;
   amountPaid?: number;
   amountDue?: number;
   canal: 'ifood' | 'site' | 'whats' | 'smartpos';
   /** Only canonical partner metadata may drive an official logo. */
   partner?: 'ifood' | '99food' | 'keeta';
+  sourceChannel?: string;
+  deliveredBy?: 'marketplace' | 'merchant' | 'pickup';
+  pendingExternalConfirm?: boolean;
+  hasSyncDivergence?: boolean;
+  outboundStatus?: string | null;
+  paymentNeedsReview?: boolean;
+  firstPrintFailed?: boolean;
+  paymentReviewReason?: string | null;
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;
   quantidadeItens: number;
@@ -23,9 +32,13 @@ export interface DeliveryOrderView {
   pago: boolean;
   status: 'pendente' | 'analise' | 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';
   endereco?: string;
+  /** Optional authoritative operational address fields; full address stays in endereco. */
+  deliveryNeighborhood?: string | null;
   paymentMethod?: string | null;
+  confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   scheduledFor?: string | null;
+  ifoodPreparationStartsAt?: string | null;
   changeFor?: number | null;
   motoboyId?: number | null;
   criadoEm: string;
@@ -67,3 +80,9 @@ export interface PendingCashPaymentCard extends PendingCashPayment {
 }
 
 export type OrdersStage = 'salon' | 'digital' | 'delivery';
+
+export function canMarkTableReady({ order, smartPosState }: Pick<CashierTableCard, 'order' | 'smartPosState'>) {
+  return !String(order.comandaId || order.id || '').startsWith('temp-')
+    && !smartPosState?.blocksPayment
+    && order.itens.some(item => item.status === 'preparando');
+}

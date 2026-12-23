@@ -36,14 +36,50 @@ import {
   contractLegalBundle,
 } from './legalEvidence';
 import { LEGAL_PROVIDER_NAME, LEGAL_VERSION } from './legalContent';
+import { getOperatorSession } from '../utils/authSession';
 import { isValidCpf, taxIdKind } from './taxId';
 import './legal.css';
 import './planSubscriptionFlow.css';
 import './paymentOptionsCatalog.css';
 
-type BillingMethod = 'credit_card' | 'pix';
+type BillingMethod = 'pix' | 'credit_card' | 'debit_card' | 'boleto' | 'pix_automatic';
 type BillingCycle = 'mensal' | 'anual';
 type OperationProfile = 'generic' | 'pizzaria' | 'acai' | 'churrasco' | 'marmitaria';
+
+type BackendPaymentOption = {
+  id: string;
+  method: BillingMethod;
+  label: string;
+  availabilityStatus: 'available' | 'pending_homologation' | 'blocked_kyc';
+  availabilityReason?: string | null;
+} & (
+  | { available: false }
+  | {
+      available: true;
+      description: string;
+      totalAmount: string;
+      surchargeAmount: string;
+      differenceVsPix?: string | null;
+      installments?: number;
+      installmentAmount?: string | null;
+      isRecurring?: boolean;
+    }
+);
+
+type BackendPaymentCatalog = {
+  catalogVersion: string;
+  provider: string;
+  plan: string;
+  billingCycle: BillingCycle;
+  trialDays: number;
+  chargeToday: string;
+  baseMonthlyPrice: string;
+  annualDiscountRate: string;
+  annualDiscountAmount: string;
+  annualTotal: string;
+  renewalTerms: string;
+  options: BackendPaymentOption[];
+};
 
 const OPERATION_PROFILE_OPTIONS: Array<{ value: OperationProfile; label: string }> = [
   { value: 'pizzaria', label: 'Pizzaria' },
@@ -106,8 +142,11 @@ type ActivationResult = {
 type BillingCapabilities = {
   credit_card: boolean;
   pix: boolean;
+  boleto?: boolean;
+  pixAutomatic?: boolean;
   pixMode?: string;
-  publicKey: string;
+  checkoutVersion?: string;
+  publicKey?: string;
   environment?: string;
   isTestMode?: boolean;
 };
@@ -179,11 +218,28 @@ export default function PlanContractPageV2() {
     return value === 'saldo-mercadopago' || value === 'account-money'
       || value === 'mercado-pago' || value === 'pix-automatico';
   }, []);
+  const isLinkRequested = useMemo(
+    () => new URLSearchParams(window.location.search).get('vincular') === '1',
+    [],
+  );
+  const operatorSession = useMemo(
+    () => (isLinkRequested ? getOperatorSession('caixa') : null),
+    [isLinkRequested],
+  );
+  const [linkedTenant, setLinkedTenant] = useState<{
+    id: string;
+    name: string;
+    slug: string;
+    plan: SubscriptionPlanId;
+    operationProfile: OperationProfile;
+  } | null>(null);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedPlanId, setSelectedPlanId] = useState<SubscriptionPlanId>(initialPlanId);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(initialCycle);
-  const [billingMethod, setBillingMethod] = useState<BillingMethod>('credit_card');
+  const [billingMethod, setBillingMethod] = useState<BillingMethod>('pix');
+  const [paymentCatalog, setPaymentCatalog] = useState<BackendPaymentCatalog | null>(null);
+  const [paymentCatalogFailed, setPaymentCatalogFailed] = useState(false);
   const [form, setForm] = useState<ContractForm>(EMPTY_FORM);
   const [accepted, setAccepted] = useState(false);
   const [requestId, setRequestId] = useState(newRequestId);
@@ -200,6 +256,9 @@ export default function PlanContractPageV2() {
   const [capabilities, setCapabilities] = useState<BillingCapabilities>({
     credit_card: false,
     pix: false,
+    boleto: false,
+    pixAutomatic: false,
+    checkoutVersion: '',
     publicKey: '',
   });
 
@@ -250,9 +309,25 @@ export default function PlanContractPageV2() {
   const fixedBillingRequired = receipt
     ? Number.parseFloat(receipt.commercial.fixedMonthlyPrice) > 0
     : plan.price > 0;
-  const nextChargeAmount = fixedBillingRequired
-    ? (activeBillingCycle === 'anual' ? pricing.annualTotal : pricing.monthly)
-    : 0;
+  const checkoutV5 = capabilities.checkoutVersion === "v5";
+  const visiblePaymentCatalog = checkoutV5 && !receipt && paymentCatalog?.plan === activePlanId && paymentCatalog?.billingCycle === activeBillingCycle ? paymentCatalog : null;
+  // V5 has only the Pix-by-cycle flow. No old quote or local calculation authorizes
+  // a new V5 acceptance; a historical signed receipt remains independent.
+  const pixQuote = visiblePaymentCatalog?.options.find(
+    (option) => option.method === 'pix' && option.available
+      && option.surchargeAmount === '0.00'
+      && /^\d+\.\d{2}$/.test(option.totalAmount)
+      && Number(option.totalAmount) > 0,
+  );
+  const confirmedPixTotal = pixQuote?.available ? Number(pixQuote.totalAmount) : null;
+  const pixQuoteRequired = checkoutV5 && !receipt && fixedBillingRequired;
+  const pixQuoteMissing = pixQuoteRequired && confirmedPixTotal === null;
+  const pixQuotePending = pixQuoteMissing && capabilities.pix;
+  const acceptedAmount = Number.parseFloat(receipt?.commercial.billingAmount || '');
+  const baseCycleAmount = activeBillingCycle === 'anual' ? pricing.annualTotal : pricing.monthly;
+  const nextChargeAmount = !fixedBillingRequired ? 0 : receipt && Number.isFinite(acceptedAmount)
+    ? acceptedAmount
+    : confirmedPixTotal ?? baseCycleAmount;
   const contractLocked = Boolean(receipt);
   const contractingTaxKind = taxIdKind(form.taxId);
   const isCompany = contractingTaxKind === 'cnpj';
@@ -267,22 +342,31 @@ export default function PlanContractPageV2() {
     && Boolean(form.operationProfile)
     && form.email.includes('@')
     && form.phone.replace(/\D/g, '').length >= 8;
+  const methodAvailable = !fixedBillingRequired || (
+    billingMethod === 'pix' ? capabilities.pix && (!pixQuoteRequired || confirmedPixTotal !== null)
+    : billingMethod === 'credit_card' && !checkoutV5 && capabilities.credit_card
+  );
   const cardFieldsValid =
     cardNumber.replace(/\D/g, '').length >= 13
     && cardHolder.trim().length >= 2
     && /^\d{2}\/\d{2,4}$/.test(cardExp.trim())
     && /^\d{3,4}$/.test(cardCvv.trim());
   const paymentFieldsValid = !fixedBillingRequired || billingMethod !== 'credit_card' || cardFieldsValid;
-  const methodAvailable = !fixedBillingRequired || (billingMethod === 'credit_card'
-    ? capabilities.credit_card
-    : capabilities.pix);
   const canContinue = methodAvailable
     && ((baseFieldsValid && representativeValid && accepted) || Boolean(receipt))
     && paymentFieldsValid
     && !isSubmitting
     && !activationResult;
 
-  const billingMethodLabel = billingMethod === 'pix' ? 'Pix' : 'cartão de crédito';
+  const billingMethodLabel = billingMethod === 'pix'
+    ? 'Pix imediato'
+    : billingMethod === 'boleto'
+      ? 'Boleto'
+      : billingMethod === 'pix_automatic'
+        ? 'Pix Automático'
+        : billingMethod === 'debit_card'
+          ? 'Cartão de débito'
+          : 'Cartão de crédito';
   const pixManualMode = capabilities.pixMode === 'manual_post_trial';
 
   useEffect(() => {
@@ -291,18 +375,95 @@ export default function PlanContractPageV2() {
       .then(async response => {
         if (!response.ok) return;
         const payload = await response.json();
+        const isV5 = payload.checkoutVersion === 'v5';
+        const publicKey = typeof payload.publicKey === 'string' ? payload.publicKey : '';
+        const ccAvailable = !isV5 && Boolean(payload.credit_card) && /^(TEST-|APP_USR-)/.test(publicKey);
+        const pixAvailable = Boolean(payload.pix);
         setCapabilities({
-          credit_card: Boolean(payload.credit_card),
-          pix: Boolean(payload.pix),
+          credit_card: ccAvailable,
+          pix: pixAvailable,
+          boleto: false,
+          pixAutomatic: false,
           pixMode: String(payload.pixMode || ''),
-          publicKey: String(payload.publicKey || ''),
+          checkoutVersion: isV5 ? 'v5' : 'legacy',
+          publicKey,
           environment: payload.environment,
           isTestMode: Boolean(payload.isTestMode),
         });
+        setBillingMethod(ccAvailable ? 'credit_card' : 'pix');
       })
       .catch(() => { /* cadastro continua recuperável */ });
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!checkoutV5 || contractLocked) return;
+    setPaymentCatalog(null);
+    setPaymentCatalogFailed(false);
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      plan: activePlanId,
+      billing_cycle: activeBillingCycle,
+    });
+    fetch(`${API_BASE_URL}/api/contracts/payment-options?${params.toString()}`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Cotação indisponível');
+        const payload = await response.json() as BackendPaymentCatalog;
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(payload.options) || payload.plan !== activePlanId || payload.billingCycle !== activeBillingCycle) {
+          throw new Error('Cotação incompatível com o plano selecionado');
+        }
+        setPaymentCatalog(payload);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPaymentCatalogFailed(true);
+      });
+    return () => controller.abort();
+  }, [checkoutV5, contractLocked, activePlanId, activeBillingCycle]);
+
+  useEffect(() => {
+    if (!isLinkRequested || !operatorSession?.token) return;
+    const controller = new AbortController();
+    fetch(`${API_BASE_URL}/api/onboarding/status`, {
+      headers: { Authorization: `Bearer ${operatorSession.token}` },
+      signal: controller.signal,
+    })
+      .then(async response => {
+        if (!response.ok) return;
+        const payload = await response.json();
+        const rest = payload?.restaurant;
+        const onboarding = payload?.onboarding;
+        if (!rest?.id || onboarding?.contractLinked) return;
+        const rawPlan = String(rest.plan || '').toLowerCase();
+        const validPlan: SubscriptionPlanId =
+          rawPlan === 'pocket' || rawPlan === 'pro' || rawPlan === 'premium' ? rawPlan : initialPlanId;
+        const rawProfile = String(rest.operationProfile || 'generic') as OperationProfile;
+        setLinkedTenant({
+          id: String(rest.id),
+          name: String(rest.name || ''),
+          slug: String(rest.slug || ''),
+          plan: validPlan,
+          operationProfile: rawProfile,
+        });
+        setSelectedPlanId(validPlan);
+        setBillingMethod('pix');
+        setForm(previous => ({
+          ...previous,
+          restaurantName: String(rest.name || previous.restaurantName),
+          operationProfile: rawProfile || previous.operationProfile,
+          responsibleName: previous.responsibleName || String(payload?.operator?.name || operatorSession.user?.nome || ''),
+          contractingPartyName: previous.contractingPartyName || String(payload?.operator?.name || operatorSession.user?.nome || ''),
+          email: previous.email || String(payload?.operator?.email || ''),
+          phone: previous.phone || String(payload?.operator?.phone || ''),
+        }));
+        setSignupNotice(
+          `Vinculando contratação ao restaurante #${rest.id} (${rest.name}). Seu cardápio, categorias e horários serão preservados.`,
+        );
+        setStep(3);
+      })
+      .catch(() => { /* segue fluxo normal se indisponível */ });
+    return () => controller.abort();
+  }, [initialPlanId, isLinkRequested, operatorSession]);
 
   useEffect(() => {
     document.title = `Contratar ${plan.name} | KÔMA`;
@@ -564,6 +725,7 @@ export default function PlanContractPageV2() {
 
   const tokenizeCard = async (): Promise<string> => {
     const mpPublicKey = capabilities.publicKey;
+    if (checkoutV5) throw new Error('Cartão anterior indisponível no checkout atual.');
     if (!mpPublicKey || (!mpPublicKey.startsWith('TEST-') && !mpPublicKey.startsWith('APP_USR-'))) {
       throw new Error('Pagamento por cartão está temporariamente indisponível.');
     }
@@ -595,6 +757,48 @@ export default function PlanContractPageV2() {
     setIsSubmitting(true);
     setError(null);
     try {
+      if (linkedTenant && operatorSession?.token) {
+        const selfAcceptRes = await fetch(`${API_BASE_URL}/api/contracts/self-accept`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${operatorSession.token}`,
+            'X-Request-ID': requestId,
+          },
+          body: JSON.stringify({
+            request_id: requestId,
+            contracting_party_name: form.contractingPartyName.trim(),
+            contracting_party_tax_id: form.taxId.trim(),
+            restaurant_name: form.restaurantName.trim(),
+            representative_name: representativeName,
+            representative_tax_id: representativeTaxId,
+            representative_role: representativeRole,
+            email: form.email.trim(),
+            phone: form.phone.trim(),
+            plan: selectedPlanId,
+            billing_cycle: billingCycle,
+            payment_method_type: billingMethod,
+            powers_declared: true,
+            legal_version: LEGAL_VERSION,
+            legal_source_commit: LEGAL_SOURCE_COMMIT,
+            legal_source_blob_sha: LEGAL_SOURCE_BLOB_SHA,
+            documents: contractLegalBundle(),
+          }),
+        });
+        const selfPayload = await selfAcceptRes.json().catch(() => null);
+        if (!selfAcceptRes.ok) throw new Error(contractErrorMessage(selfPayload?.detail));
+        setReceipt(selfPayload.receipt as ContractReceipt);
+        trackOperationalAction('signup_checkout', billingMethod, 'succeeded');
+        setActivationResult({
+          restaurantId: String(selfPayload.restaurantId || linkedTenant.id),
+          status: selfPayload.status === 'ready' ? 'ready' : 'awaiting_release',
+          message: selfPayload.message,
+          slug: selfPayload.slug || linkedTenant.slug,
+          trialDays: selfPayload.trialStarted ? 7 : 0,
+        });
+        return;
+      }
+
       const activeReceipt = await createAcceptance();
       const freeFixedContract = Number.parseFloat(activeReceipt.commercial.fixedMonthlyPrice) === 0;
       let response: Response;
@@ -605,17 +809,18 @@ export default function PlanContractPageV2() {
         );
       } else if (billingMethod === 'pix') {
         response = await fetch(`${API_BASE_URL}/api/contracts/${activeReceipt.protocol}/billing/pix/select`, { method: 'POST' });
-      } else {
-        const body: Record<string, string> = {
-          payment_method_type: billingMethod,
-          payer_email: form.email.trim(),
-        };
-        if (billingMethod === 'credit_card') body.card_token_id = await tokenizeCard();
+      } else if (!checkoutV5 && billingMethod === 'credit_card' && capabilities.credit_card) {
         response = await fetch(`${API_BASE_URL}/api/contracts/${activeReceipt.protocol}/billing/setup`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            payment_method_type: 'credit_card',
+            payer_email: form.email.trim(),
+            card_token_id: await tokenizeCard(),
+          }),
         });
+      } else {
+        throw new Error(`${billingMethodLabel} está indisponível para esta contratação.`);
       }
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(contractErrorMessage(payload?.detail));
@@ -654,7 +859,9 @@ export default function PlanContractPageV2() {
                 ? (pixManualMode ? 'Nenhum Pix é cobrado hoje. Depois da implantação e dos 7 dias grátis, a cobrança Pix será informada pelo KÔMA para pagamento e conferência administrativa.' : 'Nenhum Pix é cobrado hoje. Depois da implantação essencial começam seus 7 dias grátis; o primeiro QR aparece no KÔMA somente no vencimento.')
                 : 'Cobrança de hoje concluída: R$ 0 (7 dias grátis iniciados após a implantação essencial).')}</p>
             {activationResult.slug && <div className="koma-sub-success-detail"><span>Endereço do estabelecimento</span><strong>https://{activationResult.slug}.komafood.com.br</strong></div>}
-            {activationResult.status === 'awaiting_release' ? (
+            {linkedTenant ? (
+              <a href="/?view=caixa" className="koma-sub-primary-action">Voltar ao meu painel operacional <ArrowRight size={18} /></a>
+            ) : activationResult.status === 'awaiting_release' ? (
               <div className="koma-sub-success-detail koma-sub-activation-pending"><span>Próximo passo</span><strong>Assim que a equipe KÔMA liberar seu acesso, enviaremos um convite ao e-mail cadastrado para você criar sua senha.</strong><p>Depois do primeiro login, você fará a implantação inicial. Seus 7 dias grátis começarão somente após os quatro itens essenciais e a liberação da operação.</p></div>
             ) : activationResult.activationToken ? (
               <a href={`/ativar#token=${encodeURIComponent(activationResult.activationToken)}`} className="koma-sub-primary-action">Concluir primeiro acesso <ArrowRight size={18} /></a>
@@ -700,7 +907,16 @@ export default function PlanContractPageV2() {
 
           {step === 1 ? (
             <>
-              <div className="koma-sub-heading"><span className="koma-sub-eyebrow">01 · PLANO E COBRANÇA</span><h1>Escolha o KÔMA certo para sua operação.</h1><p>Os três planos têm 7 dias de teste no componente fixo após a implantação essencial e a liberação pelo SuperAdmin KÔMA.</p></div>
+              <div className="koma-sub-heading"><span className="koma-sub-eyebrow">01 · PLANO E COBRANÇA</span><h1>Escolha o KÔMA certo para sua operação.</h1><p>Os três planos incluem 7 dias grátis completos após a preparação inicial do seu restaurante.</p></div>
+              <div className="koma-sub-fasttrack-banner">
+                <div>
+                  <strong>Quer montar seu cardápio grátis antes de assinar o contrato?</strong>
+                  <p>Entre direto em modo preparação no celular e contrate somente quando estiver pronto.</p>
+                </div>
+                <a href={`/comecar?plano=${selectedPlanId}`} className="koma-sub-primary-action">
+                  Começar sem burocracia <ArrowRight size={15} />
+                </a>
+              </div>
               <div className="koma-sub-plan-grid" role="radiogroup" aria-label="Escolha um plano KÔMA">
                 {SUBSCRIPTION_PLANS.map(candidate => {
                   const candidatePricing = getSubscriptionPricing(candidate.price);
@@ -724,7 +940,7 @@ export default function PlanContractPageV2() {
                 <button type="button" role="radio" aria-checked={billingCycle === 'mensal'} className={billingCycle === 'mensal' ? 'is-selected' : ''} onClick={() => setBillingCycle('mensal')}><span>Mensal</span><strong>{formatCurrency(pricing.monthly)}/mês</strong><small>Primeira cobrança depois do trial.</small></button>
                 <button type="button" role="radio" aria-checked={billingCycle === 'anual'} className={billingCycle === 'anual' ? 'is-selected' : ''} onClick={() => setBillingCycle('anual')}><span>Anual <em>Economize 10%</em></span><strong>{formatCurrency(pricing.annualMonthlyEquivalent)}/mês equivalente</strong><small>{formatCurrency(pricing.annualTotal)} por ano, cobrado depois do trial. O desconto anual não altera a taxa percentual.</small></button>
               </div>
-              <div className="koma-sub-trial-note"><Gift size={19} /><div><strong>7 dias grátis no componente fixo.</strong><p>Os 7 dias começam depois dos 4 itens essenciais e da liberação pelo SuperAdmin KÔMA.</p></div></div>
+              <div className="koma-sub-trial-note"><Gift size={19} /><div><strong>7 dias grátis completos.</strong><p>Você prepara o cardápio primeiro sem gastar o teste; os 7 dias começam depois dos 4 itens essenciais e da liberação da loja.</p></div></div>
             </>
           ) : step === 2 ? (
             <>
@@ -759,8 +975,8 @@ export default function PlanContractPageV2() {
             </>
           ) : (
             <>
-              <button type="button" className="koma-sub-back" onClick={() => void handleSwitchPlanOrCycle()} disabled={isCheckingBilling}><ArrowLeft size={16} /> {isCheckingBilling ? 'Verificando…' : receipt ? 'Trocar plano ou ciclo' : 'Voltar para plano e cobrança'}</button>
-              <div className="koma-sub-heading"><span className="koma-sub-eyebrow">03 · CONTRATAÇÃO{fixedBillingRequired ? ' E PAGAMENTO' : ''}</span><h1>Ative seu restaurante.</h1><p>{fixedBillingRequired ? 'Escolha cartão de crédito ou Pix. Cobrança hoje: R$ 0. Seus 7 dias grátis começam após a implantação e a liberação da operação.' : 'Condição contratual histórica: Seu contrato anterior mantém mensalidade fixa de R$ 0 e dispensa meio de pagamento.'}</p></div>
+              <button type="button" className="koma-sub-back" onClick={() => linkedTenant ? setStep(1) : void handleSwitchPlanOrCycle()} disabled={isCheckingBilling}><ArrowLeft size={16} /> {isCheckingBilling ? 'Verificando…' : receipt ? 'Trocar plano ou ciclo' : 'Voltar para plano e cobrança'}</button>
+              <div className="koma-sub-heading"><span className="koma-sub-eyebrow">03 · CONTRATAÇÃO{fixedBillingRequired ? ' E PAGAMENTO' : ''}</span><h1>{linkedTenant ? `Ative ${linkedTenant.name}.` : 'Ative seu restaurante.'}</h1><p>{fixedBillingRequired ? ((linkedTenant || (!capabilities.credit_card && capabilities.pix)) ? 'Confirme seus dados e a cobrança por Pix pós-teste. Cobrança hoje: R$ 0. Seus 7 dias grátis começam após a implantação e a liberação da operação.' : 'Escolha cartão de crédito ou Pix. Cobrança hoje: R$ 0. Seus 7 dias grátis começam após a implantação e a liberação da operação.') : 'Condição contratual histórica: Seu contrato anterior mantém mensalidade fixa de R$ 0 e dispensa meio de pagamento.'}</p></div>
               {error && <div className="koma-sub-error" role="alert"><Info size={18} /> {error}</div>}
               {contractLocked && <div className="koma-sub-locked-note"><Lock size={17} /> O aceite jurídico já foi registrado para esta tentativa.</div>}
 
@@ -787,14 +1003,80 @@ export default function PlanContractPageV2() {
                 </section>
 
                 {fixedBillingRequired ? (
-                <section className="koma-sub-section-card">
-                  <div className="koma-sub-section-title"><span><CreditCard size={18} /></span><div><h2>Forma de pagamento</h2><p>Escolha o meio para o componente fixo após o trial.</p></div></div>
+                <section className="koma-sub-section-card" data-testid="checkout-payment-options">
+                  <div className="koma-sub-section-title"><span><CreditCard size={18} /></span><div><h2>Escolha como pagar</h2><p>Valores finais calculados pelo servidor após os 7 dias grátis (cobrança hoje: R$ 0).</p></div></div>
                   <div className="koma-sub-methods" role="radiogroup" aria-label="Forma de pagamento disponível">
-                    <button type="button" role="radio" aria-checked={billingMethod === 'credit_card'} className={billingMethod === 'credit_card' ? 'is-selected' : ''} onClick={() => setBillingMethod('credit_card')}><span className="koma-sub-method-radio" /><CreditCard size={19} /><div><strong>Cartão de crédito{!capabilities.credit_card ? ' · indisponível no momento' : ''}</strong><small>Recorrente · R$ 0 hoje · cobrança automática depois do trial</small></div></button>
-                    <button type="button" role="radio" aria-checked={billingMethod === 'pix'} className={billingMethod === 'pix' ? 'is-selected' : ''} onClick={() => setBillingMethod('pix')}><span className="koma-sub-method-radio" /><QrCode size={19} /><div><strong>Pix{!capabilities.pix ? ' · indisponível no momento' : ''}</strong><small>{pixManualMode ? 'Pix pós-teste · pagamento orientado pelo KÔMA · R$ 0 hoje' : 'QR Code + Pix Copia e Cola · pague com qualquer banco · R$ 0 hoje'}</small></div></button>
+                    {visiblePaymentCatalog?.options?.length ? (
+                      visiblePaymentCatalog.options.map(option => {
+                        const isAvailable = option.available && /^\d+\.\d{2}$/.test(option.totalAmount) && Number(option.totalAmount) > 0;
+                        const isSelected = isAvailable && billingMethod === option.method;
+                        const optionTotal = isAvailable ? Number(option.totalAmount) : null;
+                        const diffValue = isAvailable ? Number(option.differenceVsPix ?? option.surchargeAmount ?? '0') : 0;
+                        const diffLabel = !isAvailable
+                          ? (option.availabilityStatus === 'blocked_kyc' ? 'Em breve' : 'Em homologação')
+                          : diffValue <= 0
+                            ? 'Sem acréscimo'
+                            : `+ ${formatCurrency(diffValue)}`;
+                        const OptionIcon = option.method === 'pix' || option.method === 'pix_automatic'
+                          ? QrCode
+                          : option.method === 'boleto'
+                            ? FileText
+                            : CreditCard;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            disabled={!isAvailable}
+                            className={isSelected ? 'is-selected' : isAvailable ? '' : 'is-disabled'}
+                            onClick={() => isAvailable && setBillingMethod(option.method)}
+                          >
+                            <span className="koma-sub-method-radio" />
+                            <OptionIcon size={19} />
+                            <div>
+                              <strong>
+                                {option.label}
+                                {optionTotal !== null
+                                  ? ` — ${formatCurrency(optionTotal)}${activeBillingCycle === 'anual' ? ' por ano' : ' por mês'}`
+                                  : option.availabilityStatus === 'blocked_kyc' ? ' · em breve' : ' · em homologação'}
+                              </strong>
+                              <small>
+                                {diffLabel}
+                                {isAvailable && option.method === 'pix' ? ' · o KÔMA absorve a tarifa do Pix da assinatura' : ''}
+                                {isAvailable && option.isRecurring ? ' · Recorrência automática' : ''}
+                                {isAvailable && option.installments && option.installments > 1 && option.installmentAmount
+                                  ? ` · ${option.installments}x de ${formatCurrency(Number(option.installmentAmount))}`
+                                  : ''}
+                                {!isAvailable && option.availabilityReason ? ` · ${option.availabilityReason}` : ''}
+                              </small>
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <>
+                        <button type="button" role="radio" aria-checked={billingMethod === 'pix'} disabled={!capabilities.pix || pixQuotePending} className={billingMethod === 'pix' ? 'is-selected' : ''} onClick={() => setBillingMethod('pix')}>
+                          <span className="koma-sub-method-radio" /><QrCode size={19} />
+                          <div>
+                            <strong>Pix — {pixQuoteMissing ? 'preço-base do plano: ' : ''}{formatCurrency(activeBillingCycle === 'anual' ? pricing.annualTotal : pricing.monthly)}{activeBillingCycle === 'anual' ? ' à vista por ano' : ' por mês'}</strong>
+                            <small>{pixQuoteMissing ? 'O total da assinatura será confirmado antes do aceite.' : pixManualMode ? 'Pix pós-teste · instruções oficiais no KÔMA · sem acréscimo ao cliente' : 'QR Code + Pix Copia e Cola · pague com qualquer banco · sem acréscimo ao cliente · R$ 0 hoje'}</small>
+                          </div>
+                        </button>
+                        {!linkedTenant && (
+                          <button type="button" role="radio" aria-checked={billingMethod === 'credit_card'} disabled={!capabilities.credit_card} className={billingMethod === 'credit_card' ? 'is-selected' : ''} onClick={() => setBillingMethod('credit_card')}>
+                            <span className="koma-sub-method-radio" /><CreditCard size={19} />
+                            <div>
+                              <strong>Cartão de crédito{!capabilities.credit_card ? (checkoutV5 ? ' · em homologação' : ' · indisponível no momento') : ''}</strong>
+                              <small>Recorrente sem captura antecipada · R$ 0 hoje</small>
+                            </div>
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
 
-                  {billingMethod === 'credit_card' && (
+                  {!checkoutV5 && billingMethod === 'credit_card' && capabilities.credit_card && (
                     <div className="koma-sub-card-fields">
                       <label className="koma-sub-field koma-sub-field-full"><span>Número do cartão</span><div><CreditCard size={16} /><input value={cardNumber} onChange={event => setCardNumber(event.target.value)} inputMode="numeric" required /></div></label>
                       <label className="koma-sub-field koma-sub-field-full"><span>Nome impresso no cartão</span><div><User size={16} /><input value={cardHolder} onChange={event => setCardHolder(event.target.value)} required /></div></label>
@@ -803,13 +1085,30 @@ export default function PlanContractPageV2() {
                       <label className="koma-sub-field koma-sub-field-full"><span>CPF/CNPJ do titular <small>(opcional se for o mesmo responsável)</small></span><div><FileText size={16} /><input value={cardDoc} onChange={event => setCardDoc(event.target.value)} /></div></label>
                     </div>
                   )}
-                  {billingMethod === 'pix' && capabilities.pix && <div className="koma-sub-locked-note"><QrCode size={17} /> Nenhum Pix é cobrado hoje. {pixManualMode ? 'Após a implantação e os 7 dias grátis, você receberá as instruções de pagamento Pix pelo KÔMA; a quitação será conferida administrativamente, sem confirmação automática do gateway.' : activeBillingCycle === 'anual' ? 'Depois da implantação e dos 7 dias grátis, o KÔMA gerará um único QR Code e Pix Copia e Cola do valor anual, quitando os próximos 12 meses.' : 'Quando a primeira mensalidade vencer, o KÔMA exibirá o QR Code e o Pix Copia e Cola; um novo QR será gerado a cada vencimento mensal.'} Você poderá pagar com qualquer banco ou PSP Pix.</div>}
-                  {!methodAvailable && <p role="status" className="koma-sub-locked-note">{billingMethodLabel} está indisponível nesta contratação. Escolha outro meio disponível para continuar; sua inscrição permanece salva.</p>}
+                  {billingMethod === 'pix' && capabilities.pix && !pixQuotePending && (
+                    <div className="koma-sub-locked-note">
+                      <QrCode size={17} /> Nenhum Pix é cobrado hoje.{' '}
+                      {pixManualMode
+                        ? 'Após a preparação e os 7 dias grátis, você receberá as instruções de pagamento Pix pelo KÔMA; a quitação será conferida administrativamente.'
+                        : activeBillingCycle === 'anual'
+                          ? 'Depois da preparação e dos 7 dias grátis, o KÔMA gerará automaticamente um único QR Code e Pix Copia e Cola do valor anual, quitando os próximos 12 meses.'
+                          : 'Quando a primeira mensalidade vencer após o teste, o KÔMA exibirá o QR Code e o Pix Copia e Cola; um novo QR será gerado a cada vencimento mensal.'}{' '}
+                      Você poderá pagar com qualquer banco ou PSP Pix.
+                    </div>
+                  )}
+                  {visiblePaymentCatalog?.renewalTerms && billingMethod !== 'pix' && (
+                    <p className="koma-sub-fineprint" style={{ marginTop: '0.6rem' }}>{visiblePaymentCatalog.renewalTerms}</p>
+                  )}
+                  {pixQuotePending && <p role="status" className="koma-sub-locked-note">{paymentCatalogFailed
+                    ? 'Não foi possível confirmar o total no Pix. Sua inscrição está salva; atualize a página para tentar de novo.'
+                    : visiblePaymentCatalog ? 'O total no Pix não está disponível para esta contratação no momento.'
+                    : 'Confirmando o total no Pix com o KÔMA…'}</p>}
+                  {!methodAvailable && !pixQuotePending && <p role="status" className="koma-sub-locked-note">{billingMethodLabel} está indisponível nesta contratação. Escolha outro meio disponível para continuar; sua inscrição permanece salva.</p>}
                   {!capabilities.credit_card && !capabilities.pix && <p role="status">Os pagamentos estão temporariamente indisponíveis. Sua inscrição fica salva para continuar depois.</p>}
                 </section>
                 ) : (
                   <section className="koma-sub-section-card">
-                    <div className="koma-sub-section-title"><span><CheckCircle2 size={18} /></span><div><h2>Condição Contratual Histórica</h2><p>Contrato anterior mantido: o Pocket deste contrato possui condição histórica de mensalidade fixa de R$ 0. Nenhuma assinatura recorrente de R$ 0 será criada no Mercado Pago.</p></div></div>
+                    <div className="koma-sub-section-title"><span><CheckCircle2 size={18} /></span><div><h2>Condição Contratual Histórica</h2><p>Contrato anterior mantido: o Pocket deste contrato possui condição histórica de mensalidade fixa de R$ 0. Nenhuma assinatura recorrente será criada.</p></div></div>
                     <div className="koma-sub-locked-note"><Info size={17} /> {ONLINE_ORDER_COMMISSION_ENABLED
                       ? <>Pagamentos online dos seus clientes continuam separados: aplica-se a taxa KÔMA contratada de {formatPercentage(marketplaceRate)} nos pagamentos elegíveis, além das tarifas do provedor.</>
                       : <>Comissão KÔMA efetiva: 0% nos próximos pagamentos online, sem split para o KÔMA. Comprovantes anteriores preservam a taxa registrada no aceite. Tarifas do provedor continuam separadas.</>}</div>
@@ -817,11 +1116,13 @@ export default function PlanContractPageV2() {
                 )}
 
                 <section className="koma-sub-legal-acceptance">
-                  <input id="legal-acceptance" type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} disabled={contractLocked} required />
+                  <input id="legal-acceptance" type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} disabled={contractLocked || pixQuoteMissing} required />
                   <label htmlFor="legal-acceptance">
                     Declaro que as informações estão corretas, que <strong>possuo poderes</strong> para contratar e aceito os <a href="/legal/termos" target="_blank" rel="noreferrer">Termos de Contratação</a>, as <a href="/legal/planos" target="_blank" rel="noreferrer">Condições Comerciais</a>, o <a href="/legal/dpa" target="_blank" rel="noreferrer">Anexo de Tratamento de Dados</a> e a <a href="/legal/privacidade" target="_blank" rel="noreferrer">Política de Privacidade</a>, versão {receipt?.documents.version || LEGAL_VERSION}.{' '}
                     {!fixedBillingRequired
                       ? <strong>Confirmo a condição histórica do Pocket com mensalidade fixa de R$ 0 e taxa KÔMA de {formatPercentage(marketplaceRate)} sobre pagamentos online elegíveis conforme contrato anterior. Não há recorrência fixa a autorizar.</strong>
+                      : pixQuoteMissing
+                        ? <strong>O total no Pix precisa ser confirmado antes do aceite.</strong>
                       : billingMethod === 'pix'
                         ? pixManualMode
                           ? <strong>Escolho Pix pós-teste: R$ 0 hoje; após a implantação e os 7 dias grátis, pagarei {formatCurrency(nextChargeAmount)} por ciclo conforme as instruções do KÔMA, com confirmação administrativa. Não há débito Pix automático.</strong>
@@ -841,8 +1142,8 @@ export default function PlanContractPageV2() {
             <span className="koma-sub-eyebrow">SUA CONTRATAÇÃO</span>
             <div className="koma-sub-summary-plan"><div><strong>{plan.name.replace('Kôma ', '')}</strong><span>{activeBillingCycle === 'anual' ? 'Plano anual' : 'Plano mensal'}</span></div><span className="koma-sub-summary-price">{activeBillingCycle === 'anual' ? `${formatCurrency(pricing.annualMonthlyEquivalent)}/mês equiv.` : `${formatCurrency(pricing.monthly)}/mês`}</span></div>
             <dl className="koma-sub-summary-list">
-              {fixedBillingRequired && activeBillingCycle === 'anual' && <div><dt>Total anual após o trial</dt><dd>{formatCurrency(pricing.annualTotal)}</dd></div>}
-              <div><dt>Taxa KÔMA online no aceite</dt><dd>{formatPercentage(marketplaceRate)}</dd></div><div><dt>Implantação</dt><dd>R$ 0</dd></div><div><dt>Prestador</dt><dd>{LEGAL_PROVIDER_NAME}</dd></div>
+              {fixedBillingRequired && activeBillingCycle === 'anual' && <div><dt>{pixQuoteRequired && confirmedPixTotal === null ? 'Preço-base anual da assinatura' : 'Total anual após o trial'}</dt><dd>{formatCurrency(pixQuoteRequired && confirmedPixTotal !== null ? confirmedPixTotal : pricing.annualTotal)}</dd></div>}
+              <div><dt>Comissão KÔMA nos pedidos online</dt><dd>{formatPercentage(marketplaceRate)}</dd></div><div><dt>Implantação</dt><dd>R$ 0</dd></div><div><dt>Prestador</dt><dd>{LEGAL_PROVIDER_NAME}</dd></div>
             </dl>
           </section>
           <section className="koma-sub-summary-card">
@@ -856,13 +1157,14 @@ export default function PlanContractPageV2() {
                 <>
                   <div><span className="is-active"><Gift size={16} /></span><div><strong>Hoje</strong><p>Cobrança de hoje: R$ 0. Seus 7 dias grátis começam depois da implantação e liberação.</p></div></div>
                   <div><span><Info size={16} /></span><div><strong>Após a implantação</strong><p>Começam 7 dias grátis completos.</p></div></div>
-                  <div><span>{billingMethod === 'pix' ? <QrCode size={16} /> : <CreditCard size={16} />}</span><div><strong>Depois do trial</strong><p>{billingMethod === 'pix' ? (pixManualMode ? `Pix pós-teste a pagar conforme instruções do KÔMA: ${formatCurrency(nextChargeAmount)}.` : `QR Pix disponível: ${formatCurrency(nextChargeAmount)}.`) : `Primeira cobrança automática: ${formatCurrency(nextChargeAmount)}.`}</p></div></div>
+                  <div><span>{billingMethod === 'pix' ? <QrCode size={16} /> : <CreditCard size={16} />}</span><div><strong>Depois do trial</strong><p>{pixQuoteMissing ? 'Total ainda não confirmado.' : billingMethod === 'pix' ? (pixManualMode ? `Pix pós-teste a pagar conforme instruções do KÔMA: ${formatCurrency(nextChargeAmount)}.` : `QR Pix disponível: ${formatCurrency(nextChargeAmount)}.`) : `Primeira cobrança automática: ${formatCurrency(nextChargeAmount)}.`}</p></div></div>
                 </>
               )}
             </div>
             <div className="koma-sub-due-row"><span>A pagar hoje</span><strong>{formatCurrency(0)}</strong></div>
             <p className="koma-sub-summary-note">{!fixedBillingRequired
               ? 'Condição histórica do contrato anterior: sem recorrência de mensalidade fixa. A conta Mercado Pago do restaurante para receber clientes é conectada separadamente.'
+              : pixQuoteMissing ? 'O valor da assinatura deve ser confirmado antes de continuar.'
               : billingMethod === 'pix'
               ? pixManualMode
                 ? 'Pix pós-teste não é débito automático: a cobrança será informada pelo KÔMA e o recebimento confirmado administrativamente.'
@@ -871,11 +1173,11 @@ export default function PlanContractPageV2() {
                 : 'Pix mensal não é débito automático: cada vencimento gera um novo QR/Copia e Cola universal.'
               : 'Cartão de crédito é recorrente: a primeira cobrança automática acontece somente depois da implantação e dos 7 dias grátis.'}</p>
             {step === 1 ? (
-              <button type="button" className="koma-sub-primary-action" onClick={() => setStep(2)}>Continuar <ArrowRight size={18} /></button>
+              <button key="signup-step-1-btn" type="button" className="koma-sub-primary-action" onClick={() => setStep(linkedTenant ? 3 : 2)}>Continuar <ArrowRight size={18} /></button>
             ) : step === 2 ? (
-              <button type="submit" form="koma-signup-form" className="koma-sub-primary-action" disabled={isSubmitting}>{isSubmitting ? 'Salvando…' : 'Salvar e continuar'} <ArrowRight size={18} /></button>
+              <button key="signup-step-2-btn" type="submit" form="koma-signup-form" className="koma-sub-primary-action" disabled={isSubmitting}>{isSubmitting ? 'Salvando…' : 'Salvar e continuar'} <ArrowRight size={18} /></button>
             ) : (
-              <button type="submit" form="koma-checkout-form" className="koma-sub-primary-action" disabled={!canContinue} aria-label="Aceitar e registrar contratação">
+              <button key="signup-step-3-btn" type="submit" form="koma-checkout-form" className="koma-sub-primary-action" disabled={!canContinue} aria-label="Aceitar e registrar contratação">
                 {isSubmitting ? 'Processando…' : !fixedBillingRequired ? 'Ativar Pocket' : billingMethod === 'pix' ? 'Escolher Pix' : 'Autorizar cartão'} <ArrowRight size={18} />
               </button>
             )}

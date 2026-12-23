@@ -17,7 +17,7 @@ from sqlalchemy import Boolean, Column, ForeignKey, ForeignKeyConstraint, Index,
 from sqlalchemy.orm import Session
 
 from .database import Base, current_restaurante_id
-from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador
+from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador, Restaurante
 
 
 class CategoriaRelacao(Base):
@@ -224,6 +224,15 @@ def _recommended_modifier_group_ids_by_product(
     return resolved
 
 
+def inherited_modifier_groups(db: Session, restaurante_id: int) -> dict[str, tuple[str, ...]]:
+    products = db.query(Produto).filter(Produto.restaurante_id == restaurante_id).all()
+    links = _modifier_links(db, restaurante_id, products)
+    return _recommended_modifier_group_ids_by_product(
+        db, restaurante_id, products,
+        links=_ModifierLinks((), links.families, links.categories, links.parents),
+    )
+
+
 def effective_modifier_group_ids_by_product(
     db: Session,
     restaurante_id: int,
@@ -289,6 +298,119 @@ def effective_modifier_rules_by_product(
     return (
         _recommended_modifier_group_ids_by_product(db, restaurante_id, products, links=links),
         modifier_limits_by_product(db, restaurante_id, products, links=links),
+    )
+
+
+def effective_modifier_rules_and_groups_for_validation(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, dict[str, tuple[int, int, str]]], dict[str, GrupoModificador]]:
+    """Load modifier links, limits, and GrupoModificador rows in 1-2 queries for order validation."""
+    from types import SimpleNamespace
+    from sqlalchemy import Boolean, Integer, String, cast, literal, select, union_all
+
+    products = list(products)
+    if not products:
+        return {}, {}, {}
+
+    product_ids = [str(p.id) for p in products]
+    family_ids = {str(p.familia_id) for p in products if p.familia_id and not p.marmitaria_tamanho}
+    has_non_marmitaria = any(not p.marmitaria_tamanho for p in products)
+
+    branches = [
+        select(
+            literal("p").label("src"),
+            cast(ProdutoGrupoModificador.produto_id, String).label("owner_id"),
+            cast(ProdutoGrupoModificador.grupo_id, String).label("grupo_id"),
+            ProdutoGrupoModificador.min_selecoes.label("min_selecoes"),
+            ProdutoGrupoModificador.max_selecoes.label("max_selecoes"),
+            cast(ProdutoGrupoModificador.modo_selecao, String).label("modo_selecao"),
+            cast(literal(False), Boolean).label("incluir_subcategorias"),
+        ).where(
+            ProdutoGrupoModificador.restaurante_id == restaurante_id,
+            ProdutoGrupoModificador.produto_id.in_(product_ids),
+        )
+    ]
+    if family_ids:
+        branches.append(
+            select(
+                literal("f").label("src"),
+                cast(ProdutoFamiliaGrupoModificador.familia_id, String).label("owner_id"),
+                cast(ProdutoFamiliaGrupoModificador.grupo_id, String).label("grupo_id"),
+                cast(literal(None), Integer).label("min_selecoes"),
+                cast(literal(None), Integer).label("max_selecoes"),
+                cast(literal(None), String).label("modo_selecao"),
+                cast(literal(False), Boolean).label("incluir_subcategorias"),
+            ).where(
+                ProdutoFamiliaGrupoModificador.restaurante_id == restaurante_id,
+                ProdutoFamiliaGrupoModificador.familia_id.in_(family_ids),
+            )
+        )
+    if has_non_marmitaria:
+        branches.append(
+            select(
+                literal("c").label("src"),
+                cast(CategoriaGrupoModificador.categoria_id, String).label("owner_id"),
+                cast(CategoriaGrupoModificador.grupo_id, String).label("grupo_id"),
+                CategoriaGrupoModificador.min_selecoes.label("min_selecoes"),
+                CategoriaGrupoModificador.max_selecoes.label("max_selecoes"),
+                cast(CategoriaGrupoModificador.modo_selecao, String).label("modo_selecao"),
+                CategoriaGrupoModificador.incluir_subcategorias.label("incluir_subcategorias"),
+            ).where(
+                CategoriaGrupoModificador.restaurante_id == restaurante_id,
+            )
+        )
+
+    links_sq = union_all(*branches).subquery("mod_links_sq")
+    rows = (
+        db.query(
+            links_sq.c.src,
+            links_sq.c.owner_id,
+            links_sq.c.grupo_id,
+            links_sq.c.min_selecoes,
+            links_sq.c.max_selecoes,
+            links_sq.c.modo_selecao,
+            links_sq.c.incluir_subcategorias,
+            GrupoModificador,
+        )
+        .join(
+            GrupoModificador,
+            (GrupoModificador.id == links_sq.c.grupo_id)
+            & (GrupoModificador.restaurante_id == restaurante_id),
+        )
+        .all()
+    )
+
+    direct_links: list[SimpleNamespace] = []
+    family_links: list[SimpleNamespace] = []
+    category_links: list[SimpleNamespace] = []
+    groups_by_id: dict[str, GrupoModificador] = {}
+    needs_parents = False
+
+    for src, owner_id, grupo_id, min_sel, max_sel, modo_sel, inc_sub, group_obj in rows:
+        gid = str(grupo_id)
+        groups_by_id[gid] = group_obj
+        if src == "p":
+            direct_links.append(SimpleNamespace(
+                produto_id=owner_id, grupo_id=gid, min_selecoes=min_sel, max_selecoes=max_sel, modo_selecao=modo_sel,
+            ))
+        elif src == "f":
+            family_links.append(SimpleNamespace(familia_id=owner_id, grupo_id=gid))
+        else:
+            if inc_sub:
+                needs_parents = True
+            category_links.append(SimpleNamespace(
+                categoria_id=owner_id, grupo_id=gid, min_selecoes=min_sel, max_selecoes=max_sel,
+                modo_selecao=modo_sel, incluir_subcategorias=bool(inc_sub),
+            ))
+
+    parents = category_parent_map(db, restaurante_id) if (needs_parents and has_non_marmitaria) else {}
+    links = _ModifierLinks(tuple(direct_links), tuple(family_links), tuple(category_links), parents)
+    return (
+        _recommended_modifier_group_ids_by_product(db, restaurante_id, products, links=links),
+        modifier_limits_by_product(db, restaurante_id, products, links=links),
+        groups_by_id,
     )
 
 
@@ -361,6 +483,8 @@ def effective_modifier_payloads_by_product(
                 if group.tipo == "meio_a_meio"
                 else ("obrigatorio" if int(group.min_selecoes or 0) > 0 else "opcional")
             ),
+            "regra_preco_meio_a_meio": getattr(group, "regra_preco_meio_a_meio", None) or "maior_preco",
+            **({"modo_selecao": "tipos"} if group.validar_limites_no_pedido else {}),
             "opcoes": options_by_group.get(str(group.id), []),
         }
         for group in groups
@@ -375,7 +499,11 @@ def effective_modifier_payloads_by_product(
                 **({"min_selecoes": limits_by_product[str(product.id)][group_id][0],
                     "max_selecoes": limits_by_product[str(product.id)][group_id][1],
                     "modo_selecao": limits_by_product[str(product.id)][group_id][2],
-                    "tipo": "obrigatorio" if limits_by_product[str(product.id)][group_id][0] else "opcional"}
+                    "tipo": (
+                        "meio_a_meio"
+                        if group_payload[group_id]["tipo"] == "meio_a_meio"
+                        else ("obrigatorio" if limits_by_product[str(product.id)][group_id][0] else "opcional")
+                    )}
                    if group_id in limits_by_product[str(product.id)] else {}),
                 "recomendado": group_id in recommended_ids,
             }
@@ -667,3 +795,222 @@ def ensure_hamburger_addon_suggestions(db: Session, restaurante_id: int) -> dict
         "grupo_ids": group_ids,
         "total_sugestoes": sum(len(group.options) for group in HAMBURGER_ADDON_SUGGESTIONS),
     }
+
+
+_ARCHIVED_MODIFIER_GROUP_TYPE = "__archived__"
+
+
+def normalized_modifier_selection_mode(raw_mode: object) -> str:
+    """Normaliza modo de seleção entre 'tipos' (padrão) e 'porcoes'."""
+    if str(raw_mode or "tipos").strip().lower() == "porcoes":
+        return "porcoes"
+    return "tipos"
+
+
+def count_active_unarchived_modifier_options(group: dict) -> int:
+    """Conta apenas opções ativas e não arquivadas do payload de grupo."""
+    return sum(
+        1
+        for option in (group.get("opcoes") or ())
+        if bool(option.get("ativo", True)) and not bool(option.get("arquivada", False))
+    )
+
+
+def modifier_group_infeasibility_reason(group: dict) -> str | None:
+    """Retorna motivo de inviabilidade de grupo obrigatório, ou None se válido/opcional."""
+    if str(group.get("tipo") or "").strip().lower() == _ARCHIVED_MODIFIER_GROUP_TYPE:
+        return None
+    min_sel = int(group.get("min_selecoes") or 0)
+    if min_sel <= 0:
+        return None
+    raw_max = group.get("max_selecoes")
+    max_sel = int(raw_max) if raw_max is not None else None
+    mode = normalized_modifier_selection_mode(group.get("modo_selecao"))
+    active_options = count_active_unarchived_modifier_options(group)
+    if active_options <= 0:
+        return "zero_active_options"
+    if max_sel is not None and max_sel < min_sel:
+        return "max_below_min"
+    if mode == "tipos" and active_options < min_sel:
+        return "insufficient_distinct_options"
+    return None
+
+
+def find_unfeasible_required_modifier_groups(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    max_products: int | None = None,
+) -> list[dict]:
+    """Localiza produtos vendáveis com grupo obrigatório sem seleção possível via resolvedor canônico."""
+    if products is None:
+        query = (
+            db.query(Produto)
+            .filter(
+                Produto.restaurante_id == restaurante_id,
+                Produto.ativo.is_(True),
+            )
+            .order_by(Produto.id.asc())
+        )
+        if max_products is not None:
+            query = query.limit(max(1, int(max_products)))
+        sellable = query.all()
+    else:
+        sellable = [p for p in products if bool(getattr(p, "ativo", False))]
+        if max_products is not None:
+            sellable = sellable[: max(1, int(max_products))]
+
+    if not sellable:
+        return []
+
+    effective_by_product = effective_modifier_payloads_by_product(db, restaurante_id, sellable)
+    findings: list[dict] = []
+    for product in sellable:
+        for group in effective_by_product.get(str(product.id), ()):
+            reason = modifier_group_infeasibility_reason(group)
+            if reason is None:
+                continue
+            raw_max = group.get("max_selecoes")
+            findings.append(
+                {
+                    "product_id": str(product.id),
+                    "product_name": str(getattr(product, "nome", "") or ""),
+                    "group_id": str(group.get("id") or ""),
+                    "group_name": str(group.get("nome") or ""),
+                    "modo_selecao": normalized_modifier_selection_mode(group.get("modo_selecao")),
+                    "min_selecoes": int(group.get("min_selecoes") or 0),
+                    "max_selecoes": int(raw_max) if raw_max is not None else None,
+                    "active_options_count": count_active_unarchived_modifier_options(group),
+                    "reason": reason,
+                }
+            )
+    return findings
+
+
+def _format_unfeasible_modifier_detail(finding: dict) -> str:
+    group_name = str(finding.get("group_name") or "Complementos").strip() or "Complementos"
+    product_name = str(finding.get("product_name") or "produto ativo").strip() or "produto ativo"
+    reason = finding.get("reason")
+    min_sel = int(finding.get("min_selecoes") or 0)
+    max_sel = finding.get("max_selecoes")
+    active_count = int(finding.get("active_options_count") or 0)
+
+    if reason == "zero_active_options":
+        return (
+            f"O grupo obrigatório '{group_name}' não possui opções ativas para '{product_name}'. "
+            "Ative ou adicione ao menos 1 opção neste grupo, ou altere a exigência mínima manualmente antes de salvar."
+        )
+    if reason == "max_below_min":
+        return (
+            f"O grupo obrigatório '{group_name}' tem mínimo ({min_sel}) maior que o máximo ({max_sel}) "
+            f"para '{product_name}'. Ajuste os limites do grupo antes de salvar."
+        )
+    return (
+        f"O grupo obrigatório '{group_name}' exige ao menos {min_sel} opções distintas para '{product_name}', "
+        f"mas possui apenas {active_count} ativa(s). Ative mais opções neste grupo ou ajuste o mínimo manualmente para até {active_count}."
+    )
+
+
+def lock_catalog(db: Session, restaurante_id: int) -> None:
+    """Serialize related catalog writes using the existing restaurant row lock."""
+    db.query(Restaurante.id).filter(Restaurante.id == restaurante_id).with_for_update().one()
+
+
+def _modifier_deficits(finding: dict) -> tuple[int, int]:
+    minimum = finding["min_selecoes"]
+    maximum = finding["max_selecoes"]
+    options_needed = minimum if finding["modo_selecao"] == "tipos" else 1
+    return (
+        max(0, options_needed - finding["active_options_count"]),
+        max(0, minimum - maximum) if maximum is not None else 0,
+    )
+
+
+ModifierFeasibilitySnapshot = dict[tuple[str, str], tuple[int, int]]
+
+
+def _required_modifier_findings(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None,
+    group_ids: Sequence[str] | set[str] | None,
+) -> list[dict]:
+    if group_ids is not None and not group_ids:
+        return []
+    candidate_products = (
+        db.query(Produto)
+        .filter(
+            Produto.restaurante_id == restaurante_id,
+            Produto.ativo.is_(True),
+            Produto.marmitaria_tamanho.is_(None),
+        )
+        .order_by(Produto.id.asc())
+        .all()
+        if products is None
+        else [
+            p
+            for p in products
+            if p.restaurante_id == restaurante_id and p.ativo and not p.marmitaria_tamanho
+        ]
+    )
+    findings = find_unfeasible_required_modifier_groups(db, restaurante_id, candidate_products)
+    if group_ids is not None:
+        return [finding for finding in findings if finding["group_id"] in group_ids]
+    return findings
+
+
+def snapshot_required_modifier_feasibility(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+) -> ModifierFeasibilitySnapshot:
+    """Take an immutable-by-value baseline before changing the effective catalog."""
+    return {
+        (finding["product_id"], finding["group_id"]): _modifier_deficits(finding)
+        for finding in _required_modifier_findings(db, restaurante_id, products, group_ids)
+    }
+
+
+def validate_feasible_required_modifier_groups(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+    before: ModifierFeasibilitySnapshot | None = None,
+) -> None:
+    """Reject new or worsened infeasibility; permit incremental legacy repair."""
+    from fastapi import HTTPException
+
+    for finding in _required_modifier_findings(db, restaurante_id, products, group_ids):
+        previous = (before or {}).get((finding["product_id"], finding["group_id"]), (0, 0))
+        current = _modifier_deficits(finding)
+        if all(after <= earlier for after, earlier in zip(current, previous)):
+            continue
+        db.rollback()
+        raise HTTPException(status_code=422, detail=_format_unfeasible_modifier_detail(finding))
+
+
+def affected_modifier_group_ids(
+    db: Session,
+    restaurante_id: int,
+    group_ids: Sequence[str] | set[str],
+) -> set[str]:
+    """Groups changed by the write, including current linked followers."""
+    base_ids = {str(gid) for gid in group_ids if str(gid).strip()}
+    if not base_ids:
+        return set()
+    follower_ids = {
+        str(gid)
+        for (gid,) in db.query(GrupoModificador.id)
+        .filter(
+            GrupoModificador.restaurante_id == restaurante_id,
+            GrupoModificador.grupo_origem_id.in_(base_ids),
+            GrupoModificador.tipo != _ARCHIVED_MODIFIER_GROUP_TYPE,
+        )
+        .all()
+    }
+    return base_ids | follower_ids

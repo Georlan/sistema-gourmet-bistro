@@ -1,13 +1,15 @@
 import { useState } from 'react';
+import type { CashierNotice } from '../cashierContracts';
 import type { useCashierInventoryData } from './useCashierInventoryData';
 
 type BoundaryProps = Pick<ReturnType<typeof useCashierInventoryData>, 'refreshInventory'> & {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
+  showToast: CashierNotice;
 };
 
 /** Owns ingredient drafts and save/adjust actions; retained across inventory navigation. */
-export function useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory }: BoundaryProps) {
+export function useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast }: BoundaryProps) {
   const [showNewInsumoModal, setShowNewInsumoModal] = useState(false);
 
   const [showEditInsumoModal, setShowEditInsumoModal] = useState(false);
@@ -56,17 +58,17 @@ export function useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInv
       });
 
       if (res.ok) {
-        alert(isNew ? 'Ingrediente cadastrado com sucesso!' : 'Ingrediente atualizado com sucesso!');
+        showToast(isNew ? 'Ingrediente cadastrado com sucesso!' : 'Ingrediente atualizado com sucesso!');
         setShowNewInsumoModal(false);
         setShowEditInsumoModal(false);
         void refreshInventory('insumos', 'fichas');
       } else {
         const err = await res.json();
-        alert(err.detail || 'Erro ao salvar ingrediente.');
+        showToast(typeof err.detail === 'string' ? err.detail : 'Não foi possível salvar. Revise os dados do ingrediente.', 'error');
       }
     } catch (e) {
       console.error(e);
-      alert('Erro de conexão ao salvar ingrediente.');
+      showToast('Erro de conexão ao salvar ingrediente.', 'error');
     }
   };
 
@@ -86,16 +88,16 @@ export function useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInv
       });
 
       if (res.ok) {
-        alert('Ajuste de estoque realizado com sucesso!');
+        showToast('Ajuste de estoque realizado com sucesso!');
         setShowAjusteInsumoModal(false);
         void refreshInventory('insumos', 'fichas', 'movimentacoes');
       } else {
         const err = await res.json();
-        alert(err.detail || 'Erro ao ajustar estoque.');
+        showToast(typeof err.detail === 'string' ? err.detail : 'Não foi possível ajustar. Revise os dados do estoque.', 'error');
       }
     } catch (e) {
       console.error(e);
-      alert('Erro de conexão ao ajustar estoque.');
+      showToast('Erro de conexão ao ajustar estoque.', 'error');
     }
   };
   return {

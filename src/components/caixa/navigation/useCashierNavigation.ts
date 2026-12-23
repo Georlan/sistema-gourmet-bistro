@@ -1,7 +1,7 @@
 import type { OrdersStage } from '../orders/cashierWorkspaceTypes';
 import { useEffect, useRef, useState } from 'react';
 import { initAnalytics, trackOperationalAction, trackOperationalScreen } from '../../../analytics';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import type { CashierTab } from '../cashierContracts';
 import {
   type SubscriptionEntitlements,
@@ -9,6 +9,16 @@ import {
 } from '../../../config/subscriptionPlans';
 import './cashierSetupMode.css';
 import { operationalEntitlementEnabled } from '../../../config/subscriptionPlans';
+import { CASHIER_LAST_SUBTAB_KEYS, getOperatorSession } from '../../../utils/authSession';
+import { hasRequestedDeepLink, readRequestedDeepLink } from '../../../utils/deepLinkStorage';
+import {
+  KOMA_NAVIGATE_GO_EVENT,
+  consumePendingDeepLink,
+  getDeepLinkCatalogEntry,
+  resolveDeepLinkTarget,
+  stripGoParamFromUrl,
+  type DeepLinkDeniedReason,
+} from './cashierDeepLink';
 import {
   getCashierNavigationAction,
   getCashierNavigationTarget,
@@ -17,6 +27,41 @@ import {
   normalizeCashierNavigationState,
   normalizeCashierTargetForEntitlements,
 } from './cashierNavigation';
+
+function deepLinkDeniedMessage(reason: DeepLinkDeniedReason): string {
+  switch (reason) {
+    case 'entitlement':
+      return 'Esta área não está disponível no plano atual do restaurante.';
+    case 'role':
+      return 'Seu cargo atual não possui acesso a este destino.';
+    case 'onboarding_blocked':
+      return 'Esta área será liberada após concluir a implantação inicial.';
+    default:
+      return 'Link de destino inválido ou indisponível.';
+  }
+}
+
+function readOperatorRoleForCashier(): string {
+  try {
+    const session = getOperatorSession('caixa');
+    return String(
+      session?.user?.role
+      || session?.user?.cargo
+      || sessionStorage.getItem('koma_caixa_role')
+      || '',
+    ).trim().toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isSupportModeActive(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem('koma_support_session'));
+  } catch {
+    return false;
+  }
+}
 
 type BoundaryProps = {
   hasOnlineMenu: boolean;
@@ -54,11 +99,53 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
   })());
   const normalizePlanTarget = (target: { tab: CashierTab; subTab: string }) =>
     normalizeCashierTargetForEntitlements(target, entitlements);
+  const pendingDeepLinkId = useRef<string | null>(null);
+  const pendingDeepLinkNotice = useRef<string | null>(null);
+  const operatorRole = readOperatorRoleForCashier();
   const [initialNavigation] = useState(() => {
     const callbackParams = new URLSearchParams(window.location.search);
     if (callbackParams.has("pagbank") || callbackParams.has("mercado_pago")) {
       return { tab: "impressao_salao" as CashierTab, subTab: "integracoes" };
     }
+
+    const supportActive = isSupportModeActive() || callbackParams.get('support') === '1';
+    if (!supportActive) {
+      const hasRawGo = hasRequestedDeepLink(window.location.search, window.location.pathname);
+      const requestedGo = readRequestedDeepLink(window.location.search, window.location.pathname);
+      if (requestedGo) {
+        const entry = getDeepLinkCatalogEntry(requestedGo);
+        if (entry) {
+          if (entry.requiresEntitlementCheck && !entitlements) {
+            // Checar barreiras de cargo e setup imediatamente; entitlements assíncronos decidem após carregar.
+            const preCheck = resolveDeepLinkTarget(requestedGo, {
+              role: operatorRole,
+              entitlements: undefined,
+              isSetupMode: setupMode,
+            });
+            if (!preCheck.allowed && (preCheck.reason === 'role' || preCheck.reason === 'onboarding_blocked')) {
+              pendingDeepLinkNotice.current = deepLinkDeniedMessage(preCheck.reason);
+            } else {
+              pendingDeepLinkId.current = requestedGo;
+            }
+          } else {
+            const resolution = resolveDeepLinkTarget(requestedGo, {
+              role: operatorRole,
+              entitlements,
+              isSetupMode: setupMode,
+            });
+            if (resolution.allowed && resolution.target) {
+              return resolution.target;
+            }
+            pendingDeepLinkNotice.current = deepLinkDeniedMessage(resolution.reason ?? 'invalid');
+          }
+        } else {
+          pendingDeepLinkNotice.current = deepLinkDeniedMessage('invalid');
+        }
+      } else if (hasRawGo) {
+        pendingDeepLinkNotice.current = deepLinkDeniedMessage('invalid');
+      }
+    }
+
     const restored = normalizePlanTarget(normalizeCashierNavigationState(
       sessionStorage.getItem('koma_active_tab'),
       sessionStorage.getItem('koma_active_subtab'),
@@ -70,6 +157,64 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
   });
   const [activeTab, setActiveTab] = useState<CashierTab>(initialNavigation.tab);
   const [activeSubTab, setActiveSubTab] = useState<string>(initialNavigation.subTab);
+
+  useEffect(() => {
+    if (isSupportModeActive()) return;
+    if (pendingDeepLinkId.current) return;
+    if (readRequestedDeepLink(window.location.search, window.location.pathname) || hasRequestedDeepLink(window.location.search, window.location.pathname)) {
+      consumePendingDeepLink();
+      stripGoParamFromUrl();
+    }
+    if (pendingDeepLinkNotice.current) {
+      const notice = pendingDeepLinkNotice.current;
+      pendingDeepLinkNotice.current = null;
+      showToast(notice, 'info');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!entitlements || !pendingDeepLinkId.current) return;
+    const goId = pendingDeepLinkId.current;
+    pendingDeepLinkId.current = null;
+    // If the operator switched stores/accounts or replaced the intent while
+    // the plan loaded, do not apply the old tab's deferred navigation.
+    if (readRequestedDeepLink(window.location.search, window.location.pathname) !== goId) return;
+    consumePendingDeepLink();
+    stripGoParamFromUrl();
+    pendingBenefitRestore.current = null;
+    const resolution = resolveDeepLinkTarget(goId, {
+      role: operatorRole,
+      entitlements,
+      isSetupMode: setupMode,
+    });
+    if (resolution.allowed && resolution.target) {
+      setActiveTab(resolution.target.tab);
+      setActiveSubTab(resolution.target.subTab);
+    } else {
+      showToast(deepLinkDeniedMessage(resolution.reason ?? 'invalid'), 'info');
+    }
+  }, [entitlements, operatorRole, setupMode, showToast]);
+
+  useEffect(() => {
+    const onNavigateGo = (event: Event) => {
+      const goId = (event as CustomEvent<{ goId?: string }>).detail?.goId;
+      if (!goId) return;
+      const resolution = resolveDeepLinkTarget(goId, {
+        role: operatorRole,
+        entitlements,
+        isSetupMode: setupMode,
+      });
+      if (resolution.allowed && resolution.target) {
+        pendingDeepLinkId.current = null;
+        setActiveTab(resolution.target.tab);
+        setActiveSubTab(resolution.target.subTab);
+      } else {
+        showToast(deepLinkDeniedMessage(resolution.reason ?? 'invalid'), 'info');
+      }
+    };
+    window.addEventListener(KOMA_NAVIGATE_GO_EVENT, onNavigateGo);
+    return () => window.removeEventListener(KOMA_NAVIGATE_GO_EVENT, onNavigateGo);
+  }, [entitlements, operatorRole, setupMode, showToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,6 +262,9 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     if (normalized.subTab !== activeSubTab) setActiveSubTab(normalized.subTab);
     sessionStorage.setItem('koma_active_tab', normalized.tab);
     sessionStorage.setItem('koma_active_subtab', normalized.subTab);
+    if (normalized.tab === 'estoque' || normalized.tab === 'cardapio_digital') {
+      sessionStorage.setItem(CASHIER_LAST_SUBTAB_KEYS[normalized.tab], normalized.subTab);
+    }
     if (normalized.tab === 'clientes') {
       sessionStorage.setItem(LAST_RELATIONSHIP_KEY, normalized.subTab);
       if (normalized.subTab === 'fidelidade' || normalized.subTab === 'cupons') {
@@ -142,8 +290,19 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
   const applyNavigationTarget = (navigationId: string) => {
     // Explicit navigation supersedes any pending on-load restoration.
     pendingBenefitRestore.current = null;
+    if (pendingDeepLinkId.current) {
+      pendingDeepLinkId.current = null;
+      consumePendingDeepLink();
+      stripGoParamFromUrl();
+    }
     let rawTarget = getCashierNavigationTarget(navigationId);
     // The parent is an entry point, not a reset button. Preserve the last workspace.
+    if ((navigationId === 'estoque' || navigationId === 'cardapio_digital') && activeTab !== navigationId) {
+      const last = sessionStorage.getItem(CASHIER_LAST_SUBTAB_KEYS[navigationId]);
+      if (last && setupAllowsTarget(navigationId, last)) {
+        rawTarget = normalizeCashierNavigationState(navigationId, last);
+      }
+    }
     if (navigationId === 'clientes' && activeTab !== 'clientes') {
       rawTarget = normalizeCashierNavigationState('clientes', sessionStorage.getItem(LAST_RELATIONSHIP_KEY) || 'oportunidades');
     }

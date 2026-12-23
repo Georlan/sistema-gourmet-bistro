@@ -1,16 +1,20 @@
-import React, { useEffect, useMemo, useRef } from "react";
-import { ArrowLeft, X } from "lucide-react";
-import { Product } from "../CardapioTypes";
+import "./menuSearch.css";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import { ArrowLeft, Tag, X } from "lucide-react";
+import { CatalogPromotion, Product } from "../CardapioTypes";
 import { smartSearchMatch } from "../../domain";
-import MenuProductCard from "./MenuProductCard";
+import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import { MenuSearchGlyph } from "./MenuSvgAssets";
 
 interface MenuSearchOverlayProps {
   open: boolean;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   query: string;
   onQueryChange: (value: string) => void;
   onClose: () => void;
   products: Product[];
+  promotions?: CatalogPromotion[];
+  onSelectPromotion?: (promo: CatalogPromotion) => void;
   getProductCartQuantity: (productId: string) => number;
   orderingEnabled?: boolean;
   closedReason?: string;
@@ -21,10 +25,13 @@ interface MenuSearchOverlayProps {
 
 export default function MenuSearchOverlay({
   open,
+  triggerRef,
   query,
   onQueryChange,
   onClose,
   products,
+  promotions = [],
+  onSelectPromotion,
   getProductCartQuantity,
   orderingEnabled = true,
   closedReason,
@@ -34,26 +41,59 @@ export default function MenuSearchOverlay({
 }: MenuSearchOverlayProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const dismissSearch = useCallback(() => {
+    onClose();
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [onClose, triggerRef]);
+
   useEffect(() => {
     if (!open) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      dismissSearch();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, dismissSearch]);
 
   const results = useMemo(() => {
+    if (!open) return [];
     const trimmed = query.trim();
     if (!trimmed) return products.slice(0, 12);
     return products.filter(
       (p) => smartSearchMatch(p.name, trimmed) || smartSearchMatch(p.description || "", trimmed),
     );
-  }, [products, query]);
+  }, [open, products, query]);
+
+  const matchingPromotions = useMemo(() => {
+    if (!open || !onSelectPromotion) return [];
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    return promotions.filter(
+      (promo) =>
+        smartSearchMatch(promo.nome, trimmed)
+        || smartSearchMatch(promo.descricao || "", trimmed)
+        || smartSearchMatch(promo.brinde_nome || "", trimmed),
+    );
+  }, [open, promotions, query, onSelectPromotion]);
+
+  const totalMatches = results.length + matchingPromotions.length;
+
+  const selectSearchResult = useCallback((product: Product) => {
+    // Details take focus themselves; this is a handoff, not a dismissal.
+    onClose();
+    onSelectProduct(product);
+  }, [onClose, onSelectProduct]);
+
+  const selectPromotionResult = useCallback((promo: CatalogPromotion) => {
+    onClose();
+    onSelectPromotion?.(promo);
+  }, [onClose, onSelectPromotion]);
 
   if (!open) return null;
 
@@ -63,7 +103,7 @@ export default function MenuSearchOverlay({
         <button
           type="button"
           className="km-icon-btn"
-          onClick={onClose}
+          onClick={dismissSearch}
           aria-label="Voltar ao cardápio"
         >
           <ArrowLeft size={20} aria-hidden="true" />
@@ -96,11 +136,11 @@ export default function MenuSearchOverlay({
       <div className="km-search-overlay__body">
         <p className="km-search-overlay__meta">
           {query.trim()
-            ? `${results.length} ${results.length === 1 ? "item encontrado" : "itens encontrados"}`
+            ? `${totalMatches} ${totalMatches === 1 ? "resultado encontrado" : "resultados encontrados"}`
             : "Sugestões do cardápio"}
         </p>
 
-        {results.length === 0 ? (
+        {totalMatches === 0 ? (
           <div className="km-search-empty">
             <p className="km-search-empty__title">Nenhum item encontrado</p>
             <p className="km-search-empty__desc">
@@ -108,22 +148,60 @@ export default function MenuSearchOverlay({
             </p>
           </div>
         ) : (
-          <div className="km-product-grid">
-            {results.map((product) => (
-              <MenuProductCard
-                key={product.id}
-                product={product}
-                cartQuantity={getProductCartQuantity(product.id)}
-                orderingEnabled={orderingEnabled}
-                closedReason={closedReason}
-                onSelectProduct={(p) => {
-                  onClose();
-                  onSelectProduct(p as Product);
-                }}
-                onFastAdd={onFastAdd as any}
-                onFastRemove={onFastRemove as any}
-              />
-            ))}
+          <div className="flex flex-col gap-3">
+            {matchingPromotions.length > 0 && (
+              <div className="flex flex-col gap-2" aria-label="Ofertas encontradas">
+                {matchingPromotions.map((promo) => (
+                  <button
+                    key={promo.id}
+                    type="button"
+                    disabled={!orderingEnabled}
+                    title={orderingEnabled ? undefined : closedReason}
+                    aria-label={
+                      orderingEnabled
+                        ? undefined
+                        : `${promo.nome} por ${formatMenuPrice(promo.preco)} — ${closedReason || "Estabelecimento fechado para pedidos no momento."}`
+                    }
+                    onClick={() => {
+                      if (!orderingEnabled) return;
+                      selectPromotionResult(promo);
+                    }}
+                    className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      orderingEnabled
+                        ? "border-[var(--km-accent-border)] bg-[var(--km-card)] hover:bg-[var(--km-raised)] cursor-pointer"
+                        : "border-[var(--km-line)] bg-[var(--km-raised)] opacity-75 cursor-not-allowed"
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[var(--km-accent-text)]">
+                        <Tag size={11} aria-hidden="true" />
+                        {promo.tipo === "compre_ganhe" ? "Compre e ganhe" : "Oferta"}
+                      </span>
+                      <strong className="block truncate text-sm font-bold text-[var(--km-ink)]">{promo.nome}</strong>
+                    </span>
+                    <span className="shrink-0 text-sm font-extrabold text-[var(--km-ink)] km-tabular">
+                      {formatMenuPrice(promo.preco)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {results.length > 0 && (
+              <div className="km-product-grid">
+                {results.map((product) => (
+                  <MenuProductCard
+                    key={product.id}
+                    product={product}
+                    cartQuantity={getProductCartQuantity(product.id)}
+                    orderingEnabled={orderingEnabled}
+                    closedReason={closedReason}
+                    onSelectProduct={selectSearchResult}
+                    onFastAdd={onFastAdd as any}
+                    onFastRemove={onFastRemove as any}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,0 +1,17 @@
+name = "koma-availability-worker"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+KOMA_FRONTEND_URL = "https://app.komafood.com.br"
+KOMA_CENTRAL_URL = "https://central.komafood.com.br"
+KOMA_API_URL = "https://sistema-gourmet-bistro-production.up.railway.app"
+ALERT_COOLDOWN_MS = "1800000"
+
+# Persistência durável de estado UP/DEGRADED/DOWN entre execuções no free tier:
+[[kv_namespaces]]
+binding = "MONITOR_STATE"
+id = "8a29e5c20d25476196d34239946d6f66"

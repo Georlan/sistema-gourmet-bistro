@@ -102,20 +102,14 @@ def schedule_order_in_session(
 
 def print_scheduled_order_in_session(db: Session, comanda: Comanda) -> None:
     """Imprime na chegada; aceite posterior reutiliza a mesma chave por setor."""
-    from ..application.printing import (
-        PrintAction, PrintIntent, PrintSourceType, PrintTrigger,
-        PrintingApplicationService,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
-    PrintingApplicationService.request_print(db, PrintIntent(
-        restaurant_id=comanda.restaurante_id,
-        source_type=PrintSourceType.ORDER,
-        source_id=comanda.id,
-        action=PrintAction.PRINT,
-        trigger=PrintTrigger.AUTOMATIC,
-        requested_by="Pedido agendado recebido",
-        idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-    ))
+    # Savepoint failures in the print Core must not discard the order/schedule.
+    # Acceptance and retries keep the same first-production key.
+    try_first_accept_print(
+        db, comanda.restaurante_id, comanda.id, "Pedido agendado recebido",
+        getattr(comanda, "garcom_id", None),
+    )
 
 
 def _order_total(comanda: Comanda) -> Decimal:

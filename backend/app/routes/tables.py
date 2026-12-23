@@ -28,6 +28,7 @@ from ..schemas import (
 )
 from ..security import get_current_user, require_permission
 from ..services.inventory import estornar_estoque_dos_itens
+from ..waiter_permissions import require_order_reader
 from ..websocket_manager import manager
 from ..services.table_bootstrap import bootstrap_standard_tables
 
@@ -87,12 +88,14 @@ def create_mesas_lote(
 @router.get("/", response_model=List[MesaResponse])
 def get_mesas(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Retorna todas as mesas do salão com suas respectivas capacidades e nomes."""
+    require_order_reader(current_user)
     rest_id = require_tenant_id()
     return db.query(Mesa).filter(Mesa.restaurante_id == rest_id).order_by(Mesa.id).all()
 
 @router.get("/{mesa_id}", response_model=MesaResponse)
 def get_mesa(mesa_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Busca os detalhes de uma mesa específica pelo ID."""
+    require_order_reader(current_user)
     rest_id = require_tenant_id()
     mesa = db.query(Mesa).filter(Mesa.restaurante_id == rest_id, Mesa.id == mesa_id).first()
     if not mesa:
@@ -547,6 +550,7 @@ def cancelar_itens_mesa(
 @router.get("/observacoes/todas", response_model=List[ObservacaoPredefinidaResponse])
 def get_todas_observacoes(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Retorna a lista completa de observações predefinidas do salão."""
+    require_order_reader(current_user)
     rest_id = require_tenant_id()
     return db.query(ObservacaoPredefinida).filter(
         ObservacaoPredefinida.restaurante_id == rest_id
@@ -558,6 +562,7 @@ def get_observacoes_por_categoria(categoria_id: str, db: Session = Depends(get_d
     Retorna as observações predefinidas filtradas por uma categoria de prato.
     Ex: Categoria 'Hambúrgueres Bovinos' retorna ['Sem Cheddar', 'Sem cebola'].
     """
+    require_order_reader(current_user)
     rest_id = require_tenant_id()
     return db.query(ObservacaoPredefinida).filter(
         ObservacaoPredefinida.restaurante_id == rest_id,

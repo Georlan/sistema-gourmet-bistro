@@ -560,7 +560,8 @@ def test_subscription_first_due_and_later_invoice_choose_correct_payment_path(db
     db.add(DirectPixFeeInvoice(restaurante_id=99420,period='2026-10',fees=Decimal('1'),subscription_amount=0,
         status='open',due_at=dt.datetime(2026,11,8,15,tzinfo=dt.timezone.utc)))
     db.commit()
-    now=due+dt.timedelta(days=3,seconds=1)
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=5))
+    now=due+dt.timedelta(days=5,seconds=1)
     summary=billing_summary(db,99420,now=now)
     assert summary['status']=='restricted' and summary['invoice_id'] is None
     assert not new_sales_allowed(db,99420,now=now)
@@ -1055,8 +1056,11 @@ def test_customer_report_direct_pix_endpoints_idempotency_and_pending_order(monk
         disposable.dispose()
 
 
-def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is_idempotent(db, monkeypatch):
+def test_confirm_receipt_records_pix_but_waits_for_explicit_acceptance(db, monkeypatch):
+    from app.application.orders.lifecycle import OrderLifecycleCoordinator
     from app.online_order_control_models import OnlineOrderOperationalAudit
+    from fastapi import BackgroundTasks
+    from app.routes.orders_core import _operational_online_payment_filter, _listar_delivery_operacional, fechar_comanda
 
     intent, _ = order(db, monkeypatch)
     comanda = db.query(Comanda).filter(Comanda.id == intent.comanda_id).one()
@@ -1081,9 +1085,11 @@ def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is
 
     db.refresh(comanda)
     assert comanda.online_payment_status == 'approved'
-    assert comanda.delivery_status == 'aceito'
-    assert comanda.delivery_status not in {'pendente', 'analise', 'pronto', 'finalizado'}
-    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 1
+    assert comanda.delivery_status == 'pendente'
+    assert comanda.valor_pago == 100
+    assert all(item.pago for item in comanda.itens)
+    assert db.query(Comanda).filter(_operational_online_payment_filter(), Comanda.id == comanda.id).count() == 1
+    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 0
     outbox_count = db.query(IntegrationOutbox).count()
     assert outbox_count > 0
 
@@ -1092,7 +1098,33 @@ def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is
     assert db.query(Pagamento).count() == 1
     assert db.query(DirectPixReceipt).count() == 1
     assert db.query(IntegrationOutbox).count() == outbox_count
-    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 1
+    assert comanda.delivery_status == 'pendente'
+    transition = OrderLifecycleCoordinator.transition_check_status(
+        db, restaurant_id=comanda.restaurante_id, comanda_id=comanda.id,
+        target_status='aceito', operator_user_id='direct-pix-user', commit=False,
+    )
+    assert transition.changed and transition.first_accept
+    assert comanda.delivery_status == 'aceito'
+    assert comanda.online_payment_status == 'approved'
+    assert db.query(Pagamento).count() == 1
+
+    def active_ids():
+        return {str(detail.id) for detail in _listar_delivery_operacional(db, pending_only=False)}
+
+    assert str(comanda.id) in active_ids()
+    operator = db.query(Usuario).filter_by(id='direct-pix-user').one()
+    with pytest.raises(HTTPException) as still_in_preparation:
+        fechar_comanda(comanda.id, BackgroundTasks(), db=db, current_garcom=operator)
+    assert still_in_preparation.value.status_code == 409
+    assert not comanda.fechada and str(comanda.id) in active_ids()
+    OrderLifecycleCoordinator.transition_check_status(
+        db, restaurant_id=comanda.restaurante_id, comanda_id=comanda.id,
+        target_status='pronto', operator_user_id=operator.id, commit=False,
+    )
+    assert str(comanda.id) in active_ids()
+    closed = fechar_comanda(comanda.id, BackgroundTasks(), db=db, current_garcom=operator)
+    assert closed.fechada and str(comanda.id) not in active_ids()
+    assert db.query(Pagamento).count() == 1
 
 
 def test_release_unpaid_advances_order_to_kanban_keeping_pix_pending(db, monkeypatch):
@@ -1129,3 +1161,65 @@ def test_release_unpaid_advances_order_to_kanban_keeping_pix_pending(db, monkeyp
     assert db.query(Pagamento).count() == 1
     assert db.query(IntegrationOutbox).count() == outbox_after_release
     assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 0
+
+def test_release_unpaid_rolls_back_partial_first_print_and_exposes_recovery(db, monkeypatch):
+    from app.application.printing import PrintingApplicationService, UniversalPrintingError
+    from app.models import PrintJob
+    from app.routes.orders_core import _listar_delivery_operacional
+    from app.smartpos_models import RestauranteCapability
+
+    intent, _ = order(db, monkeypatch)
+    db.add(RestauranteCapability(restaurante_id=99420, capability="printing", enabled=True))
+    db.commit()
+    real_print = PrintingApplicationService.request_print
+
+    def write_then_fail(db, print_intent):
+        assert real_print(db, print_intent)
+        raise UniversalPrintingError("QA: falha após enfileirar a via", status_code=500)
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(write_then_fail))
+    payload = UnpaidRelease(acknowledge_payment_pending=True)
+    operator = SimpleNamespace(id="direct-pix-user")
+    assert release_unpaid(intent.id, payload, db, operator)["released_unpaid"]
+    assert db.query(PrintJob).count() == 0
+    assert db.query(Pagamento).count() == db.query(DirectPixReceipt).count() == 0
+    assert intent.status == "pending"
+    [snapshot] = _listar_delivery_operacional(db, pending_only=False)
+    assert snapshot.id == intent.comanda_id
+    assert snapshot.delivery_status == "aceito"
+    assert snapshot.online_payment_status == "pending_released"
+    assert snapshot.impressao_primeira_via_falhou is True
+    assert release_unpaid(intent.id, payload, db, operator)["already_released"]
+    assert db.query(PrintJob).count() == 0
+
+
+def test_subscription_notice_and_mixed_obligations_respect_their_grace(db):
+    from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+    due = dt.datetime(2026,12,1,3,tzinfo=dt.timezone.utc)
+    sub = SaaSSubscription(restaurante_id=99420,billing_cycle='monthly',status='trialing',
+        payment_method_type='pix',trial_started_at=due-dt.timedelta(days=7),trial_ends_at=due,
+        current_period_end=due)
+    db.add(sub)
+    db.commit()
+    last_day = due-dt.timedelta(hours=3)
+    assert billing_summary(db,99420,now=last_day)['last_trial_day']
+    assert not billing_summary(db,99420,now=last_day)['due_today']
+    on_due = billing_summary(db,99420,now=due)
+    assert on_due['due_today'] and not on_due['last_trial_day']
+    assert on_due['grace_until'] == (due+dt.timedelta(days=5)).isoformat()
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=4))
+    fixed = DirectPixFeeInvoice(restaurante_id=99420,period='2026-12',fees=Decimal('0'),
+        subscription_amount=Decimal('79.90'),status='open',due_at=due)
+    db.add(fixed); db.commit()
+    assert billing_summary(db,99420,now=due)['invoice_id'] == fixed.id
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=5))
+    assert not new_sales_allowed(db,99420,now=due+dt.timedelta(days=5,seconds=1))
+    # A fee-only obligation can become restrictive before the subscription.
+    fee = DirectPixFeeInvoice(restaurante_id=99420,period='2026-11',fees=Decimal('1'),
+        subscription_amount=Decimal('0'),status='open',due_at=due+dt.timedelta(days=1))
+    db.add(fee); db.commit()
+    now=due+dt.timedelta(days=4,seconds=1)
+    summary=billing_summary(db,99420,now=now)
+    assert summary['invoice_id'] == fee.id and summary['status'] == 'restricted'
+    assert not new_sales_allowed(db,99420,now=now)
+    assert new_sales_allowed(db,99421,now=now)

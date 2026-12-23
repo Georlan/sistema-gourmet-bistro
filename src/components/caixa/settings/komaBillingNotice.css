@@ -1,0 +1,340 @@
+/* Dedicated styling for KomaBillingNotice (mobile slim bar, desktop topbar chip, and body-portaled details). */
+
+.cashier-shell .cashier-billing-notice :is(button, a):focus-visible,
+.cashier-billing-notice__details :is(button, a):focus-visible,
+.cashier-billing-notice__details:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 2px;
+}
+
+.cashier-shell .cashier-billing-notice__chip {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.cashier-shell .cashier-billing-notice__chip[aria-expanded="true"] .cashier-billing-notice__chevron {
+  transform: rotate(180deg);
+}
+
+.cashier-shell .cashier-billing-notice__chevron {
+  flex: none;
+  color: var(--koma-text-secondary);
+  transition: transform 160ms ease;
+}
+
+/* Mobile (< 1024px): slim persistent strip below the topbar, never floating over orders, cart, dock, or keyboard. */
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-main > .cashier-billing-notice {
+    position: relative;
+    inset: auto;
+    right: auto;
+    bottom: auto;
+    z-index: 2;
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 0.3rem 0.65rem;
+    background: var(--koma-surface-panel);
+    border-bottom: 1px solid var(--koma-border-subtle);
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    height: auto;
+    padding: 0.35rem 0.7rem;
+    border-radius: 0.75rem;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--koma-border-default);
+    background: var(--koma-surface-card);
+    color: var(--koma-text-primary);
+    font: 600 0.8125rem/1.25 var(--koma-font-body);
+    text-align: left;
+    box-shadow: inset 0 1px 0 #ffffff18, 0 1px 0 #082d2040;
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__chip[data-restricted="true"] {
+    background: var(--koma-danger-bg);
+    border-color: var(--koma-danger-border);
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__chip[data-restricted="true"] .cashier-billing-notice__icon {
+    color: var(--koma-danger-text);
+    background: var(--koma-surface-card);
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__chip[data-payment-due="true"]:not([data-restricted="true"]) {
+    border-color: var(--koma-warning-border);
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__mobile-cue {
+    flex: none;
+    color: var(--koma-accent-text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 379px) {
+    .cashier-shell .cashier-main > .cashier-billing-notice {
+      padding: 0.25rem 0.5rem;
+    }
+    .cashier-shell .cashier-main > .cashier-billing-notice .cashier-billing-notice__chip {
+      gap: 0.4rem;
+      padding: 0.3rem 0.55rem;
+      font-size: 0.76rem;
+    }
+  }
+
+  /* Avoid duplicating the restriction alert with a tall secondary banner on small screens. */
+  .cashier-shell .cashier-main:has([data-testid="koma-billing-notice"]) [data-testid="koma-sales-restriction"] {
+    display: none;
+  }
+}
+
+/* Desktop (>= 1024px): keep compact topbar chip alignment without trapping popovers inside topbar z-index. */
+@media (min-width: 1024px) {
+  .cashier-shell .cashier-topbar:has(.cashier-billing-notice__chip[aria-expanded="true"]) {
+    z-index: auto;
+  }
+
+  .cashier-shell .cashier-billing-notice {
+    z-index: auto;
+  }
+}
+
+@media (min-width: 1280px) {
+  .cashier-shell .cashier-billing-notice__chip {
+    max-width: min(23rem, 28vw);
+  }
+}
+
+/* Body-portaled popover: self-contained operation palette tokens and canonical z-index above sticky bars/subnav. */
+.cashier-billing-notice__details {
+  --kbn-surface: #233d2f;
+  --kbn-card: #284235;
+  --kbn-raised: #355242;
+  --kbn-text: #f3faf5;
+  --kbn-secondary: #d5e7db;
+  --kbn-muted: #c0d5c6;
+  --kbn-border: #577664;
+  --kbn-border-strong: #729681;
+
+  position: fixed;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem;
+  border: 1px solid var(--kbn-border-strong);
+  border-radius: 0.9rem;
+  background: var(--kbn-surface);
+  color: var(--kbn-text);
+  font-family: var(--koma-font-body);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  box-shadow: 0 12px 32px rgba(3, 18, 11, 0.36);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-margin-top: 0.75rem;
+  scroll-padding: 0.75rem;
+}
+
+[data-koma-theme="light"] .cashier-billing-notice__details {
+  --kbn-surface: #edf2eb;
+  --kbn-card: #f2f4ed;
+  --kbn-raised: #d7e1d7;
+  --kbn-text: #1b3024;
+  --kbn-secondary: #354c40;
+  --kbn-muted: #4b6254;
+  --kbn-border: #a1b5a5;
+  --kbn-border-strong: #849e8e;
+  box-shadow: 0 12px 28px rgba(15, 36, 26, 0.16);
+}
+
+.cashier-billing-notice__details[data-restricted="true"] {
+  border-color: var(--koma-danger-border);
+}
+
+.cashier-billing-notice__details-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding-right: 2.5rem;
+}
+
+.cashier-billing-notice__details-icon {
+  margin-top: 0.125rem;
+  flex: none;
+  color: var(--kbn-secondary);
+}
+
+.cashier-billing-notice__details[data-restricted="true"] .cashier-billing-notice__details-icon {
+  color: var(--koma-danger-text);
+}
+
+.cashier-billing-notice__close {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: var(--kbn-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .cashier-billing-notice__close:hover {
+    background: var(--kbn-raised);
+    color: var(--kbn-text);
+  }
+}
+
+.cashier-billing-notice__eyebrow {
+  display: block;
+  color: var(--kbn-secondary);
+  font: 600 0.6875rem/1.3 var(--koma-font-body);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 0.2rem;
+}
+
+.cashier-billing-notice__title {
+  display: block;
+  font: 600 1rem/1.35 var(--koma-font-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--kbn-text);
+}
+
+.cashier-billing-notice__amount {
+  display: block;
+  margin-top: 0.15rem;
+  font: 700 1.0625rem/1.3 var(--koma-font-display);
+  font-variant-numeric: tabular-nums;
+  color: var(--kbn-text);
+}
+
+.cashier-billing-notice__description {
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--kbn-muted);
+}
+
+.cashier-billing-notice__items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cashier-billing-notice__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--kbn-border);
+  border-radius: 0.65rem;
+  background: var(--kbn-card);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.cashier-billing-notice__item strong {
+  font-weight: 600;
+  color: var(--kbn-text);
+}
+
+.cashier-billing-notice__item span {
+  color: var(--kbn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cashier-billing-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--kbn-border);
+}
+
+.cashier-billing-notice__secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--kbn-border-strong);
+  border-radius: 0.65rem;
+  background: var(--kbn-raised);
+  color: var(--kbn-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.cashier-billing-notice__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 0.95rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background: var(--koma-action-bg);
+  color: var(--koma-action-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) {
+  .cashier-billing-notice__secondary-action:hover {
+    border-color: var(--kbn-text);
+  }
+  .cashier-billing-notice__action:hover {
+    background: var(--koma-action-hover, var(--koma-action-bg));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cashier-billing-notice__details {
+    animation: koma-billing-details-in 140ms ease-out both;
+  }
+}
+
+@keyframes koma-billing-details-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

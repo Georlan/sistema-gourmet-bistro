@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import NumberFlow from "@number-flow/react";
+import { storeTokens } from "../theme/storeTheme";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUpRight,
   Bike,
@@ -8,10 +8,8 @@ import {
   Clock3,
   Gift,
   Instagram,
-  Minus,
   Moon,
   Phone,
-  Plus,
   ReceiptText,
   Share2,
   Store,
@@ -28,19 +26,19 @@ import {
 } from "../CardapioTypes";
 import type { CustomerProfile } from "../customerSession";
 import { API_BASE_URL } from "../../config/api";
-import { smartSearchMatch } from "../../domain";
+
 import { useActivePromotions } from "../useActivePromotions";
 import { fetchPopularProducts } from "../popularProductsClient";
 import {
-  groupCategoryProductsForDisplay,
+  buildPublicCatalogSections,
   isGroupedProduct,
   type CatalogDisplayItem,
 } from "../catalogGrouping";
-import { resolveCatalogDisplayProduct } from "../resolvePairingDisplay";
+import { resolvePairingDisplay } from "../resolvePairingDisplay";
 import { getCatalogHighlights } from "../catalogHighlights";
 import { getFulfillmentAvailability } from "../fulfillment";
 import { buildWhatsAppContactUrl } from "../../config/whatsappUtils";
-import { buildKomaAttributionUrl } from "../komaAttribution";
+import { buildKomaAttributionUrl, buildKomaWhatsAppLeadUrl } from "../komaAttribution";
 import {
   customerOrderLabel,
   orderFulfillmentLabel,
@@ -48,7 +46,6 @@ import {
   type StoredOrder,
 } from "../orderTracking";
 import {
-  buildMenuThemeTokens,
   KOMA_DEFAULT_BRAND_HEX,
   type MenuThemeMode,
 } from "../theme/komaMenuTheme";
@@ -57,23 +54,23 @@ import { toSafeCategoryDomId } from "../categoryDomId";
 import { KOMA_WORDMARK_ON_DARK_SRC } from "../../brand/komaBrand";
 import { useKomaThemeTransition } from "../../components/shared/useKomaThemeTransition";
 import "../../components/shared/komaThemeTransition.css";
-import CatalogProductImage from "../components/CatalogProductImage";
 import {
   MenuBagGlyph,
   MenuCategoriesGlyph,
   MenuSearchGlyph,
-  MenuTopWaveBackdrop,
 } from "./MenuSvgAssets";
-import { KOMA_SPRING_BUBBLE, KOMA_SPRING_NAV } from "./motionTokens";
 import MenuActiveOrderCard from "./MenuActiveOrderCard";
 import MenuBottomDock from "./MenuBottomDock";
 import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
-import MenuSearchOverlay from "./MenuSearchOverlay";
-import MenuKomaPlatformModal from "./MenuKomaPlatformModal";
 import "./komaMenu.css";
 
+const CategorySheet = React.lazy(() => import("./CategorySheet"));
+
+const MenuSearchOverlay = React.lazy(() => import("./MenuSearchOverlay"));
+
 export interface MenuV2ExperienceProps {
+  previewMode?: MenuThemeMode;
   activeBrand: BrandConfig;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -103,7 +100,7 @@ export interface MenuV2ExperienceProps {
   onPayPixClick?: (order: StoredOrder) => void;
   onRefreshOrders?: () => void;
   isRefreshingOrders?: boolean;
-  onClearTrackedOrder?: (orderId: string) => void;
+  onDismissTrackedOrder?: (orderId: string) => void;
   orderingMessage?: string;
   orderingEnabled?: boolean;
   cartAssemblyEnabled?: boolean;
@@ -129,6 +126,7 @@ function readInitialThemeMode(): MenuThemeMode {
 }
 
 export default function MenuV2Experience({
+  previewMode,
   activeBrand,
   searchQuery,
   setSearchQuery,
@@ -157,7 +155,7 @@ export default function MenuV2Experience({
   onPayPixClick,
   onRefreshOrders,
   isRefreshingOrders = false,
-  onClearTrackedOrder,
+  onDismissTrackedOrder,
   orderingMessage,
   orderingEnabled: orderingEnabledProp,
   cartAssemblyEnabled: cartAssemblyEnabledProp,
@@ -165,13 +163,24 @@ export default function MenuV2Experience({
   activeDockTab = "home",
   onDockNavigate,
 }: MenuV2ExperienceProps) {
-  const [themeMode, setThemeMode] = useState<MenuThemeMode>(readInitialThemeMode);
+  const [selectedMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode());
+  const themeMode = previewMode || selectedMode;
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeSearch = useCallback(() => setIsSearchOpen(false), []);
   const [isCategorySheetOpen, setIsCategorySheetOpen] = useState(false);
-  const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
+  const [komaCtaDismissed, setKomaCtaDismissed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.sessionStorage.getItem(`koma-cta-dismissed:${activeBrand.slug || activeBrand.id}`) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [linkCopied, setLinkCopied] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const closeCategories = useCallback(() => setIsCategorySheetOpen(false), []);
   const linkCopiedTimerRef = useRef<number | null>(null);
   const manualScrollTimerRef = useRef<number | null>(null);
 
@@ -189,8 +198,8 @@ export default function MenuV2Experience({
   const brandColorHex =
     readDevBrandColorOverride() || activeBrand.colors?.primary || KOMA_DEFAULT_BRAND_HEX;
   const themeTokens = useMemo(
-    () => buildMenuThemeTokens(brandColorHex, themeMode),
-    [brandColorHex, themeMode],
+    () => storeTokens(brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme),
+    [brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme],
   );
 
   useEffect(() => {
@@ -216,43 +225,29 @@ export default function MenuV2Experience({
   }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (previewMode || typeof document === "undefined") return;
     const root = document.documentElement;
+    const vars = themeTokens.vars;
     root.setAttribute("data-koma-theme", themeMode);
-    for (const [key, value] of Object.entries(themeTokens.vars)) {
+    for (const [key, value] of Object.entries(vars)) {
       root.style.setProperty(key, value);
     }
-    root.style.setProperty("--koma-surface-page", themeTokens.vars["--km-page"]);
-    root.style.setProperty("--koma-surface-canvas", themeTokens.vars["--km-canvas"]);
-    root.style.setProperty("--koma-surface-shell", themeTokens.vars["--km-shell"]);
-    root.style.setProperty("--koma-surface-panel", themeTokens.vars["--km-panel"]);
-    root.style.setProperty("--koma-surface-card", themeTokens.vars["--km-card"]);
-    root.style.setProperty("--koma-surface-raised", themeTokens.vars["--km-raised"]);
-    root.style.setProperty("--koma-surface-input", themeTokens.vars["--km-input"]);
-    root.style.setProperty("--koma-surface-dialog", themeTokens.vars["--km-dialog"]);
-    root.style.setProperty("--koma-text-primary", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--koma-text-secondary", themeTokens.vars["--km-ink-2"]);
-    root.style.setProperty("--koma-text-muted", themeTokens.vars["--km-muted"]);
-    root.style.setProperty("--koma-text-subtle", themeTokens.vars["--km-subtle"]);
-    root.style.setProperty("--koma-border-default", themeTokens.vars["--km-line"]);
-    root.style.setProperty("--koma-border-subtle", themeTokens.vars["--km-line-subtle"]);
-    root.style.setProperty("--koma-border-strong", themeTokens.vars["--km-line-strong"]);
-    root.style.setProperty("--koma-action-bg", themeTokens.vars["--km-accent"]);
-    root.style.setProperty("--koma-action-hover", themeTokens.vars["--km-accent-hover"]);
-    root.style.setProperty("--koma-action-text", themeTokens.vars["--km-on-accent"]);
-    root.style.setProperty("--koma-accent", themeTokens.vars["--km-accent"]);
-    root.style.setProperty("--koma-accent-text", themeTokens.vars["--km-accent-text"]);
-    root.style.setProperty("--koma-accent-soft", themeTokens.vars["--km-accent-soft"]);
-    root.style.setProperty("--koma-accent-border", themeTokens.vars["--km-accent-border"]);
-    root.style.setProperty("--menu-surface", themeTokens.vars["--km-dialog"]);
-    root.style.setProperty("--menu-surface-soft", themeTokens.vars["--km-surface-soft"]);
-    root.style.setProperty("--menu-text", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--menu-muted", themeTokens.vars["--km-ink-2"]);
-    root.style.setProperty("--menu-border", themeTokens.vars["--km-line"]);
-    root.style.setProperty("--color-brand-text", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--color-brand-card", themeTokens.vars["--km-dialog"]);
-    document.body.style.backgroundColor = themeTokens.vars["--km-page"];
-    document.body.style.color = themeTokens.vars["--km-ink"];
+    for (const pair of (
+      "--koma-surface-page:page --koma-surface-canvas:canvas --koma-surface-shell:shell " +
+      "--koma-surface-panel:panel --koma-surface-card:card --koma-surface-raised:raised " +
+      "--koma-surface-input:input --koma-surface-dialog:dialog --koma-text-primary:ink " +
+      "--koma-text-secondary:ink-2 --koma-text-muted:muted --koma-text-subtle:subtle " +
+      "--koma-border-default:line --koma-border-subtle:line-subtle --koma-border-strong:line-strong " +
+      "--koma-action-bg:accent --koma-action-hover:accent-hover --koma-action-text:on-accent " +
+      "--koma-accent:accent --koma-accent-text:accent-text --koma-accent-soft:accent-soft " +
+      "--koma-accent-border:accent-border --menu-surface:dialog --menu-surface-soft:surface-soft " +
+      "--menu-text:ink --menu-muted:ink-2 --menu-border:line --color-brand-text:ink --color-brand-card:dialog"
+    ).split(" ")) {
+      const [target, source] = pair.split(":");
+      root.style.setProperty(target, vars[`--km-${source}` as keyof typeof vars]);
+    }
+    document.body.style.backgroundColor = vars["--km-page"];
+    document.body.style.color = vars["--km-ink"];
     try {
       if (typeof window.localStorage?.setItem === "function") {
         window.localStorage.setItem("koma_menu_theme_mode", themeMode);
@@ -260,7 +255,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore storage access errors
     }
-  }, [themeMode, themeTokens]);
+  }, [themeMode, themeTokens, previewMode]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {
@@ -300,41 +295,9 @@ export default function MenuV2Experience({
     [popularIds, activeBrand.popularProductIds],
   );
 
-  const heroProduct = useMemo<CatalogDisplayItem | null>(() => {
-    const catalog = activeBrand.products || [];
-    if (catalog.length === 0) return null;
-    const manual = activeBrand.manualHighlightProductId
-      ? catalog.find((p) => String(p.id) === activeBrand.manualHighlightProductId && p.isAvailable !== false)
-      : null;
-    const top = effectivePopularIds.length > 0
-      ? catalog.find((p) => String(p.id) === String(effectivePopularIds[0]) && p.isAvailable !== false)
-      : null;
-    const fallbackFirst = catalog.find((p) => p.isAvailable !== false) || null;
-    const source = manual || top || fallbackFirst;
-    return source ? resolveCatalogDisplayProduct(catalog, source, activeBrand.id) : null;
-  }, [activeBrand.products, activeBrand.id, activeBrand.manualHighlightProductId, effectivePopularIds]);
-
-  const isManualHero = Boolean(
-    heroProduct &&
-    activeBrand.manualHighlightProductId &&
-    activeBrand.products.some(
-      (p) => String(p.id) === activeBrand.manualHighlightProductId && p.isAvailable !== false,
-    ) &&
-    (isGroupedProduct(heroProduct)
-      ? heroProduct.variants.some((v) => String(v.id) === activeBrand.manualHighlightProductId)
-      : String(heroProduct.id) === activeBrand.manualHighlightProductId),
-  );
-
-  const isVerifiedTopRanked = Boolean(
-    !isManualHero &&
-    effectivePopularIds.length > 0 &&
-    heroProduct &&
-    (isGroupedProduct(heroProduct)
-      ? heroProduct.variants.some((v) => String(v.id) === String(effectivePopularIds[0]))
-      : String(effectivePopularIds[0]) === String(heroProduct.id)),
-  );
-
   const highlightProducts = useMemo(() => {
+    // A single product already has a complete card and an action in its category.
+    if (activeBrand.products.length < 2) return [];
     const available = (activeBrand.products || []).filter((p) => p.isAvailable !== false);
     const byId = new Map(available.map((p) => [String(p.id), p]));
     const ordered: Product[] = [];
@@ -357,8 +320,14 @@ export default function MenuV2Experience({
     for (const product of available) {
       if (product.destaque) pushUnique(product);
     }
-    return ordered;
-  }, [activeBrand.products, activeBrand.manualHighlightProductId, effectivePopularIds]);
+    // Nunca duplicar variantes de uma família. Sem ranking, identificar a curadoria como tal.
+    // Keep the beginning of the catalogue in place while the ranking loads.
+    if (!ordered.length) {
+      const first = available[0];
+      pushUnique(available.find(item => item !== first && item.category === first.category) ?? first);
+    }
+    return resolvePairingDisplay(activeBrand.products, ordered, activeBrand.id, 8);
+  }, [activeBrand.products, activeBrand.id, activeBrand.manualHighlightProductId, effectivePopularIds]);
 
   const promotionCatalogProducts = useMemo(
     () => [...(activeBrand.products || []), ...(activeBrand.promotionProducts || [])],
@@ -373,26 +342,49 @@ export default function MenuV2Experience({
     [getProductCartQuantity],
   );
 
-  const groupedCategories = useMemo(() => {
-    const query = searchQuery.trim();
-    return activeBrand.categories
-      .map((category) => {
-        const filtered = activeBrand.products
-          .filter(
-            (p) =>
-              p.category === category &&
-              (!query || smartSearchMatch(`${p.name} ${p.familia_nome || ""} ${p.description || ""}`, query)),
-          )
-          .sort((a, b) => {
-            const orderA = a.ordem_exibicao ?? Number.MAX_SAFE_INTEGER;
-            const orderB = b.ordem_exibicao ?? Number.MAX_SAFE_INTEGER;
-            return orderA - orderB;
-          });
-        const items = groupCategoryProductsForDisplay(category, filtered, activeBrand.id);
-        return { category, items };
-      })
-      .filter((entry) => entry.items.length > 0);
-  }, [activeBrand.categories, activeBrand.products, activeBrand.id, searchQuery]);
+  const sections = useMemo(
+    () => buildPublicCatalogSections(
+      activeBrand.categories, activeBrand.products, activeBrand.id, searchQuery,
+    ),
+    [activeBrand.categories, activeBrand.products, activeBrand.id, searchQuery],
+  );
+
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [slide, setSlide] = useState(0);
+  const [positions, setPositions] = useState(1);
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const update = () => {
+      const step = (track.children[0]?.getBoundingClientRect().width || 0) + 12;
+      setPositions(1 + Math.ceil((track.scrollWidth - track.clientWidth) / step));
+      setSlide(Math.round(track.scrollLeft / step));
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(track);
+    update();
+    return () => observer.disconnect();
+  }, [highlightProducts, searchQuery]);
+  const firstFeature = highlightProducts[0];
+  const represents = (id?: string | number) => id != null && firstFeature && (
+    isGroupedProduct(firstFeature)
+      ? firstFeature.variants.some(variant => String(variant.id) === String(id))
+      : String(firstFeature.id) === String(id)
+  );
+  const ranked = effectivePopularIds.some(id => activeBrand.products.some(item => String(item.id) === String(id) && item.isAvailable !== false));
+  const featuredIds = useMemo(() => new Set(highlightProducts.map(item => item.id)), [highlightProducts]);
+  const groupedCategories = useMemo(() => searchQuery.trim() ? sections : sections.map(section => {
+    // Move only the leading duplicates. Preserve the store's order everywhere else.
+    const firstFresh = section.items.findIndex(item => !featuredIds.has(item.id));
+    if (firstFresh <= 0) return section;
+    return { ...section, items: [...section.items.slice(firstFresh), ...section.items.slice(0, firstFresh)] };
+  }), [sections, featuredIds, searchQuery]);
+  const shiftSlide = (direction: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const width = track.children[0]?.getBoundingClientRect().width || 0;
+    track.scrollBy({ left: direction * (width + 12), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
 
   const [visibleCategory, setVisibleCategory] = useState<string>(selectedCategory || "");
   const catTrackRef = useRef<HTMLDivElement>(null);
@@ -400,7 +392,7 @@ export default function MenuV2Experience({
   const isManualScrollRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (previewMode || typeof window === "undefined") return;
     let rafId = 0;
 
     const updateActiveCategory = () => {
@@ -408,13 +400,16 @@ export default function MenuV2Experience({
       if (isManualScrollRef.current) return;
       if (groupedCategories.length === 0) return;
 
-      const triggerTop = 165;
+      const triggerTop = 145;
       let nextCategory = "";
-      for (const { category } of groupedCategories) {
+      // The last matching section is authoritative; stop as soon as it is found.
+      for (let index = groupedCategories.length - 1; index >= 0; index--) {
+        const { category } = groupedCategories[index];
         const el = document.getElementById(`km-cat-${toSafeCategoryDomId(category)}`);
         if (!el) continue;
-        if (el.getBoundingClientRect().top <= triggerTop) {
+        if (el.getBoundingClientRect().top <= triggerTop || (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2)) {
           nextCategory = category;
+          break;
         }
       }
       setVisibleCategory((prev) => (prev === nextCategory ? prev : nextCategory));
@@ -424,6 +419,16 @@ export default function MenuV2Experience({
       if (rafId) return;
       rafId = window.requestAnimationFrame(updateActiveCategory);
     };
+    const releaseManualScroll = () => {
+      isManualScrollRef.current = false;
+      if (manualScrollTimerRef.current !== null) {
+        window.clearTimeout(manualScrollTimerRef.current);
+        manualScrollTimerRef.current = null;
+      }
+    };
+    window.addEventListener("touchstart", releaseManualScroll, { passive: true });
+    window.addEventListener("wheel", releaseManualScroll, { passive: true });
+    window.addEventListener("scrollend", releaseManualScroll, { passive: true });
 
     updateActiveCategory();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -432,18 +437,53 @@ export default function MenuV2Experience({
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
+      window.removeEventListener("touchstart", releaseManualScroll);
+      window.removeEventListener("wheel", releaseManualScroll);
+      window.removeEventListener("scrollend", releaseManualScroll);
     };
-  }, [groupedCategories]);
+  }, [groupedCategories, previewMode]);
 
   useEffect(() => {
+    if (previewMode) return;
+    const feed = document.getElementById("catalog-feed");
+    if (!feed) return;
+    const updateFeedTail = () => {
+      const sections = feed.querySelectorAll<HTMLElement>("section.km-section");
+      const lastSection = sections[sections.length - 1];
+      const footer = document.querySelector<HTMLElement>("footer.km-footer");
+      if (!lastSection) {
+        feed.style.setProperty("--km-feed-tail", "24px");
+        return;
+      }
+      const lastHeight = lastSection.getBoundingClientRect().height;
+      const footerHeight = footer?.getBoundingClientRect().height ?? 0;
+      const availableTail = window.innerHeight - 144 - lastHeight - footerHeight;
+      const clampedTail = Math.max(24, Math.min(Math.round(window.innerHeight * 0.25), Math.round(availableTail)));
+      feed.style.setProperty("--km-feed-tail", `${clampedTail}px`);
+    };
+    const raf = window.requestAnimationFrame(updateFeedTail);
+    window.addEventListener("resize", updateFeedTail, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updateFeedTail);
+    };
+  }, [groupedCategories, previewMode]);
+
+  useLayoutEffect(() => {
     const track = catTrackRef.current;
     const btn = catBtnRefs.current.get(visibleCategory);
     if (!track || !btn) return;
-    track.scrollTo({
-      left: Math.max(0, btn.offsetLeft - track.clientWidth / 2 + btn.clientWidth / 2),
-      behavior: "auto",
-    });
-  }, [visibleCategory]);
+    const align = () => {
+      track.style.setProperty("--chip-x", btn.offsetLeft + "px");
+      track.style.setProperty("--chip-w", btn.offsetWidth + "px");
+      track.scrollLeft = Math.max(0, btn.offsetLeft - (track.clientWidth - btn.offsetWidth) / 2);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(track);
+    for (const chip of catBtnRefs.current.values()) observer.observe(chip);
+    return () => observer.disconnect();
+  }, [visibleCategory, groupedCategories]);
 
   const handleSelectCat = useCallback(
     (category: string) => {
@@ -453,13 +493,15 @@ export default function MenuV2Experience({
       window.requestAnimationFrame(() => {
         const targetId = category ? `km-cat-${toSafeCategoryDomId(category)}` : "km-highlights";
         const el = document.getElementById(targetId) || document.getElementById("km-top");
-        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+        el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       });
       if (manualScrollTimerRef.current !== null) window.clearTimeout(manualScrollTimerRef.current);
+      // Fallback caso scrollend não dispare (WebViews antigos); em navegadores modernos
+      // a trava é liberada na chegada do smooth scroll via evento scrollend.
       manualScrollTimerRef.current = window.setTimeout(() => {
         manualScrollTimerRef.current = null;
         isManualScrollRef.current = false;
-      }, 650);
+      }, 1500);
     },
     [onSelectCategory],
   );
@@ -509,16 +551,19 @@ export default function MenuV2Experience({
     () => buildKomaAttributionUrl("menu_footer", activeBrand.id),
     [activeBrand.id],
   );
+  const komaWhatsappLeadUrl = useMemo(
+    () => buildKomaWhatsAppLeadUrl(activeBrand.name, activeBrand.slug),
+    [activeBrand.name, activeBrand.slug],
+  );
 
   const showBanner = Boolean(
-    activeBrand.hasCustomBanner
+    activeBrand.menuTheme?.capa !== "cor" && activeBrand.hasCustomBanner
     && activeBrand.bannerImage
     && activeBrand.bannerImage !== LOCAL_BANNER_PLACEHOLDER
     && !bannerFailed,
   );
 
   return (
-    <MotionConfig reducedMotion="user">
     <div
       className={`km-root${cartCount > 0 && !hasOpenOverlay ? " km-root--with-bag" : ""}`}
       id="koma-artistic-canvas"
@@ -528,20 +573,21 @@ export default function MenuV2Experience({
       {/* Full-Bleed Integrated Organic Wave Hero */}
       <header className="km-hero-header" id="km-top">
         <div className="km-hero-wave-wrap" id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
-          {showBanner ? (
+          {showBanner && (
             <>
               <img
                 src={activeBrand.bannerImage}
                 alt={`${activeBrand.name} — capa`}
                 className="km-hero-banner-bg"
+                loading="eager"
+                fetchPriority="high"
                 decoding="async"
                 onError={() => {
                   setBannerFailed(true);
                 }}
               />
-              <div className="km-hero-banner-scrim" aria-hidden="true" />
               <svg
-                viewBox="0 0 440 44"
+                viewBox="0 0 440 24"
                 preserveAspectRatio="none"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
@@ -549,28 +595,19 @@ export default function MenuV2Experience({
                 aria-hidden="true"
               >
                 <path
-                  d="M0 18C72 44 148 36 220 20C292 4 368 -2 440 24V44H0V18Z"
+                  d="M0 10C110 24 330 0 440 12V24H0V10Z"
                   fill="var(--km-page)"
                 />
               </svg>
             </>
-          ) : (
-            <MenuTopWaveBackdrop className="km-hero-wave-svg" />
           )}
 
           <div className="km-hero-topbar">
-            <button
-              type="button"
-              className="km-hero-koma-link"
-              onClick={() => setIsPlatformModalOpen(true)}
-              aria-label="Cardápio por KÔMA — conheça a plataforma"
-              title="Conheça a plataforma KÔMA"
-            >
-              <span className="km-hero-koma-link__prefix">por</span>
-              <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
-              <ArrowUpRight size={13} className="km-hero-koma-link__arrow" aria-hidden="true" />
+            <button type="button" className="km-wave-btn km-desktop-only-btn" onClick={onStoreInfoClick}>
+              <Clock3 size={16} aria-hidden="true" />
+              <span className="sr-only">Taxas de entrega e horários</span>
+              <span aria-hidden="true" className="text-xs font-semibold">Taxas e horários</span>
             </button>
-
             <div className="km-hero-actions">
               <button
                 type="button"
@@ -614,7 +651,7 @@ export default function MenuV2Experience({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="km-wave-btn km-desktop-only-btn"
-                  aria-label="Instagram do restaurante"
+                  aria-label="Abrir Instagram do restaurante"
                   title="Instagram"
                 >
                   <Instagram size={16} aria-hidden="true" />
@@ -713,6 +750,10 @@ export default function MenuV2Experience({
                   <span className={`km-status-dot ${isOpen ? "" : "km-status-dot--closed"}`} aria-hidden="true" />
                   <span>{isOpen ? "Aberto" : "Fechado"}</span>
                 </span>
+                {fulfillment.delivery && activeBrand.deliveryEstimate && <span>· {activeBrand.deliveryEstimate}</span>}
+                {fulfillment.delivery && activeBrand.taxaEntregaPadrao != null && <span>· {activeBrand.tipoTaxaEntrega === "fixa"
+                  ? activeBrand.taxaEntregaPadrao ? `Entrega ${formatMenuPrice(activeBrand.taxaEntregaPadrao)}` : "Entrega grátis"
+                  : "Taxa por endereço"}</span>}
               </div>
             </div>
           </div>
@@ -748,11 +789,14 @@ export default function MenuV2Experience({
 
           <div className="km-store-actions-row">
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="km-fees-link" onClick={onStoreInfoClick}>
-                <span>Taxas de entrega e horários</span>
-                <ChevronRight size={14} aria-hidden="true" />
+              <button
+                type="button"
+                className="km-fees-link km-mobile-only-btn"
+                onClick={onStoreInfoClick}
+              >
+                <Clock3 size={13} aria-hidden="true" />
+                <span>Taxas e horários</span>
               </button>
-
               {(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty) && onBenefitsClick && (
                 <button
                   type="button"
@@ -780,7 +824,7 @@ export default function MenuV2Experience({
             </div>
 
             {(whatsappUrl || instagramUrl) && (
-              <nav className="km-store-socials km-mobile-only-flex" aria-label="Redes sociais do restaurante">
+              <nav className="km-store-socials km-mobile-only-flex" aria-label="Contatos do restaurante">
                 {whatsappUrl && (
                   <a
                     id="btn-whatsapp-mobile"
@@ -789,6 +833,7 @@ export default function MenuV2Experience({
                     rel="noopener noreferrer"
                     className="km-soft-icon-btn"
                     aria-label="Falar no WhatsApp"
+                    title="WhatsApp"
                   >
                     <Phone size={17} aria-hidden="true" />
                   </a>
@@ -800,7 +845,8 @@ export default function MenuV2Experience({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="km-soft-icon-btn"
-                    aria-label="Instagram do restaurante"
+                    aria-label="Abrir Instagram do restaurante"
+                    title="Instagram"
                   >
                     <Instagram size={17} aria-hidden="true" />
                   </a>
@@ -814,12 +860,15 @@ export default function MenuV2Experience({
       <main className="km-container">
         {/* Airy Inline Search Bar */}
         <div className="km-search-bar">
-          <MenuSearchGlyph className="w-[18px] h-[18px] shrink-0" />
+          <button type="button" className="km-search-bar__open" ref={searchTriggerRef}
+            onClick={() => setIsSearchOpen(true)} aria-label="Buscar no cardápio">
+            <MenuSearchGlyph className="w-[18px] h-[18px]" />
+          </button>
           <input
             type="search"
             role="searchbox"
             aria-label="Campo de busca de produtos"
-            placeholder="Buscar prato, bebida ou ingrediente..."
+            placeholder="Buscar no cardápio"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="km-search-bar__input"
@@ -854,9 +903,14 @@ export default function MenuV2Experience({
               </strong>
               <span>
                 {!["schedule", "cash_closed"].includes(activeBrand.availabilitySource || "") && orderingMessage
-                  ? ` ${orderingMessage} `
-                  : " "}
-                O cardápio continua disponível para consulta.
+                  ? ` ${orderingMessage}`
+                  : ""}
+                {activeBrand.availabilitySource !== "schedule" && activeBrand.nextOpeningLabel
+                  ? ` Próxima abertura: ${activeBrand.nextOpeningLabel}.`
+                  : ""}
+                {cartCount > 0
+                  ? " Sua sacola continua salva e você pode consultar os produtos."
+                  : " O cardápio continua disponível para consulta."}
               </span>
             </div>
           </div>
@@ -875,12 +929,12 @@ export default function MenuV2Experience({
             onSelectOrderId={onSelectOrderId}
             onPayPixClick={onPayPixClick}
             onRefreshOrders={onRefreshOrders}
-            onClearTrackedOrder={onClearTrackedOrder}
+            onDismissTrackedOrder={onDismissTrackedOrder}
             onOrdersClick={onOrdersClick}
           />
         )}
 
-        {/* Sticky Category Underline Tabs + Quick Sheet */}
+
         <nav className="km-sticky-nav" aria-label="Categorias do cardápio">
           <div className="km-cat-tabs" ref={catTrackRef}>
             <button
@@ -894,13 +948,6 @@ export default function MenuV2Experience({
               onClick={() => handleSelectCat("")}
             >
               Início
-              {visibleCategory === "" && (
-                <motion.span
-                  layoutId="km-cat-active-bar"
-                  className="km-cat-tab__bar"
-                  transition={KOMA_SPRING_NAV}
-                />
-              )}
             </button>
 
             {groupedCategories.map(({ category }) => {
@@ -918,13 +965,6 @@ export default function MenuV2Experience({
                   onClick={() => handleSelectCat(category)}
                 >
                   {category}
-                  {isActive && (
-                    <motion.span
-                      layoutId="km-cat-active-bar"
-                      className="km-cat-tab__bar"
-                      transition={KOMA_SPRING_NAV}
-                    />
-                  )}
                 </button>
               );
             })}
@@ -934,118 +974,17 @@ export default function MenuV2Experience({
             <button
               type="button"
               className="km-icon-btn"
-              onClick={() => setIsCategorySheetOpen(true)}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                setIsCategorySheetOpen(true);
+              }}
               aria-label="Ver todas as categorias"
               title="Todas as categorias"
             >
               <MenuCategoriesGlyph className="w-[18px] h-[18px]" />
             </button>
-
-            <button
-              type="button"
-              className="km-icon-btn"
-              onClick={() => setIsSearchOpen(true)}
-              aria-label="Buscar no cardápio"
-            >
-              <MenuSearchGlyph className="w-[18px] h-[18px]" />
-            </button>
           </div>
         </nav>
-
-        {/* Hero Showcase (#koma-art-hero-showcase) */}
-        {!searchQuery.trim() && heroProduct && (() => {
-          const heroIsConfigurable = isGroupedProduct(heroProduct) || Boolean(heroProduct.modifierGroups?.length || heroProduct.modifiers?.length);
-          const heroQty = getDisplayItemCartQty(heroProduct);
-          return (
-          <section
-            id="koma-art-hero-showcase"
-            className="km-hero-showcase"
-            aria-label={isVerifiedTopRanked ? "Mais pedido do cardápio" : "Destaque do cardápio"}
-          >
-            <div className="km-hero-showcase__copy">
-              <span className="km-hero-showcase__tag">
-                {isVerifiedTopRanked ? "Nº 1 mais pedido" : isManualHero ? "Destaque da casa" : "Em destaque"}
-              </span>
-              <h2 className="km-hero-showcase__title">{heroProduct.name}</h2>
-              {heroProduct.description && (
-                <p className="km-hero-showcase__desc">{heroProduct.description}</p>
-              )}
-              <div className="mt-2.5 flex items-center gap-3">
-                <span className="km-price">{formatMenuPrice(heroProduct.price)}</span>
-                {!heroIsConfigurable && heroQty > 0 ? (
-                  <div className="km-qty-control">
-                    <button
-                      type="button"
-                      className="km-qty-btn"
-                      onClick={(e) => onFastRemove(heroProduct as Product, e)}
-                      aria-label="Diminuir quantidade"
-                    >
-                      <Minus size={13} aria-hidden="true" />
-                    </button>
-                    <span className="km-qty-value" id={`hero-qty-${heroProduct.id}`}>{heroQty}</span>
-                    <button
-                      type="button"
-                      id={`btn-hero-fast-add-${heroProduct.id}`}
-                      disabled={!canAssembleCart}
-                      className="km-qty-btn km-qty-btn--add"
-                      onClick={(e) => {
-                        if (!canAssembleCart) return;
-                        onFastAdd(heroProduct as Product, e);
-                      }}
-                      title={canAssembleCart ? undefined : closedReason}
-                      aria-label={
-                        canAssembleCart
-                          ? "Aumentar quantidade"
-                          : `${heroProduct.name} — ${closedReason}`
-                      }
-                    >
-                      <Plus size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    id={`btn-hero-fast-add-${heroProduct.id}`}
-                    disabled={!canAssembleCart}
-                    onClick={(e) => {
-                      if (!canAssembleCart) return;
-                      if (heroIsConfigurable) {
-                        onSelectProduct(heroProduct);
-                      } else {
-                        onFastAdd(heroProduct as Product, e);
-                      }
-                    }}
-                    title={canAssembleCart ? undefined : closedReason}
-                    aria-label={
-                      canAssembleCart
-                        ? undefined
-                        : `${heroProduct.name} — ${closedReason}`
-                    }
-                    className={`km-add-pill${canAssembleCart ? " cursor-pointer" : ""}`}
-                  >
-                    <span>
-                      {canAssembleCart ? (heroIsConfigurable ? "Escolher" : "Adicionar") : "Fechado"}
-                    </span>
-                    {canAssembleCart && (
-                      <span className="km-add-pill__circle">
-                        <Plus size={14} aria-hidden="true" />
-                      </span>
-                    )}
-                  </button>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onSelectProduct(heroProduct)}
-              className="km-hero-showcase__media cursor-pointer border-0 p-0"
-              aria-label={`Ver ${heroProduct.name}`}
-            >
-              <CatalogProductImage image={heroProduct.image} alt={heroProduct.name} priority width={96} height={96} />
-            </button>
-          </section>
-          );
-        })()}
 
         {/* Curved Variable Promo Showcase (0 / 1 / 2 / 3+) */}
         <MenuPromotionsShowcase
@@ -1058,30 +997,38 @@ export default function MenuV2Experience({
           closedReason={closedReason}
         />
 
-        {/* Destaques 2-Column Editorial Grid */}
+
         {!searchQuery.trim() && highlightProducts.length > 0 && (
           <section
             className="km-section"
             id="popular-products-home"
           >
             <div className="km-section__head" id={activePromotions.length === 0 ? "km-highlights" : undefined}>
-              <h2 className="km-section__title">Destaques</h2>
-              <span className="km-section__count">{highlightProducts.length} itens</span>
+              <h2 className="km-section__title">{ranked ? "Populares" : "Destaques"}</h2>
+              {positions > 1 && <div className="km-slide-controls">
+                <button type="button" aria-label="Destaque anterior" disabled={slide === 0} onClick={() => shiftSlide(-1)}><ChevronRight className="rotate-180" size={18} /></button>
+                <span aria-live="polite">{Math.min(slide + 1, positions)} / {positions}</span>
+                <button type="button" aria-label="Próximo destaque" disabled={slide >= positions - 1} onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
+              </div>}
             </div>
-
-            <div className="km-highlight-grid" role="list">
-              {highlightProducts.slice(0, 4).map((product) => (
-                <div role="listitem" aria-label={`Abrir ${product.name}`} key={`hl-${product.id}`}>
+            <div className="km-highlight-grid" role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
+              const width = track.children[0]?.getBoundingClientRect().width || 0;
+              const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+              setSlide(atEnd ? positions - 1 : Math.round(track.scrollLeft / (width + 12)));
+            }}>
+              {highlightProducts.map((product, index) => (
+                <div role="listitem" key={product.id} aria-label={`Abrir ${product.name}`}>
                   <MenuProductCard
                     product={product}
-                    variant="highlight"
-                    priority
-                    cartQuantity={getProductCartQuantity(product.id)}
+                    variant={index ? "highlight" : "hero"}
+                    featureLabel={index ? undefined : represents(activeBrand.manualHighlightProductId) ? "Destaque da casa" : represents(effectivePopularIds[0]) ? "Nº 1 mais pedido" : "Em destaque"}
+                    priority={index === 0}
+                    cartQuantity={getDisplayItemCartQty(product)}
                     orderingEnabled={canAssembleCart}
                     closedReason={closedReason}
-                    onSelectProduct={onSelectProduct as any}
-                    onFastAdd={onFastAdd as any}
-                    onFastRemove={onFastRemove as any}
+                    onSelectProduct={onSelectProduct}
+                    onFastAdd={onFastAdd}
+                    onFastRemove={onFastRemove}
                   />
                 </div>
               ))}
@@ -1132,13 +1079,13 @@ export default function MenuV2Experience({
                   </span>
                 </div>
 
-                <div className="km-product-grid">
+                <div className={activeBrand.products.length === 1 ? "km-product-grid km-single-product" : "km-product-grid"}>
                   {items.map((item: CatalogDisplayItem, itemIndex) => (
                     <MenuProductCard
                       key={item.id}
                       product={item as any}
                       variant="row"
-                      priority={catIndex === 0 && itemIndex < 6}
+                      priority={highlightProducts.length === 0 && catIndex === 0 && itemIndex === 0}
                       cartQuantity={getDisplayItemCartQty(item)}
                       orderingEnabled={canAssembleCart}
                       closedReason={closedReason}
@@ -1153,80 +1100,90 @@ export default function MenuV2Experience({
           )}
         </div>
 
-        {/* Footer + Official KÔMA Attribution Card (opens Interactive Modal) */}
+        {/* Footer with direct WhatsApp lead CTA for restaurant owners (no modal interruption) */}
         <footer className="km-footer">
           <span className="km-footer-note">
             {activeBrand.name} · Preços e disponibilidade atualizados pelo restaurante.
           </span>
 
-          <button
-            type="button"
-            id="koma-powered-by-footer"
-            className="km-koma-cta-card"
-            onClick={() => setIsPlatformModalOpen(true)}
-          >
-            <span className="km-koma-cta-card__left">
-              <span className="km-koma-cta-card__brand-row">
-                <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
-                <span className="km-koma-cta-card__badge">Sem comissão</span>
-              </span>
-              <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
-              <span className="km-koma-cta-card__sub">
-                Cardápio digital, Caixa, Garçom e Impressão integrados em um só lugar.
-              </span>
-            </span>
-            <span className="km-koma-cta-card__pill">
-              <span>Conhecer</span>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </span>
-          </button>
+          {!komaCtaDismissed && (
+            <div className="km-koma-cta-wrap">
+              <a
+                id="koma-powered-by-footer"
+                href={komaWhatsappLeadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="km-koma-cta-card"
+                data-attribution-url={attributionUrl}
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("koma:attribution-click", {
+                    detail: {
+                      surface: "menu_footer",
+                      channel: "whatsapp",
+                      restaurantId: activeBrand.id,
+                      slug: activeBrand.slug,
+                      attributionUrl,
+                    },
+                  }));
+                }}
+              >
+                <span className="km-koma-cta-card__left">
+                  <span className="km-koma-cta-card__brand-row">
+                    <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="km-koma-cta-card__wordmark" />
+                    <span className="km-koma-cta-card__badge">Para restaurantes</span>
+                  </span>
+                  <span className="km-koma-cta-card__title">Quer um cardápio assim no seu restaurante?</span>
+                  <span className="km-koma-cta-card__sub">
+                    Cardápio digital, Caixa, Garçom e Impressão integrados. Chame no WhatsApp com mensagem pronta.
+                  </span>
+                </span>
+                <span className="km-koma-cta-card__pill">
+                  <span>WhatsApp</span>
+                  <ArrowUpRight size={14} aria-hidden="true" />
+                </span>
+              </a>
+              <button
+                type="button"
+                className="km-koma-cta-dismiss"
+                aria-label="Fechar aviso"
+                onClick={() => {
+                  setKomaCtaDismissed(true);
+                  try {
+                    window.sessionStorage.setItem(`koma-cta-dismissed:${activeBrand.slug || activeBrand.id}`, "1");
+                  } catch {
+                    // noop
+                  }
+                  window.dispatchEvent(new CustomEvent("koma:attribution-dismiss", {
+                    detail: { surface: "menu_footer", restaurantId: activeBrand.id, slug: activeBrand.slug },
+                  }));
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </footer>
       </main>
 
-      {/* Redundant Floating Bag Feedback Pill above Dock when browsing Home */}
-      <AnimatePresence>
-        {!hasOpenOverlay && activeDockTab === "home" && cartCount > 0 && (
-          <div className="km-bag-fab-wrap">
-            <motion.button
-              type="button"
-              className="km-bag-fab"
-              initial={{ opacity: 0, y: 14, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.94 }}
-              whileTap={{ scale: 0.96 }}
-              transition={KOMA_SPRING_BUBBLE}
-              onClick={() => {
-                if (onDockNavigate) {
-                  onDockNavigate("bag");
-                } else {
-                  onCartToggle();
-                }
-              }}
-              aria-label={`Ver sacola com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
-            >
-              <span className="km-bag-fab__icon" aria-hidden="true">
-                <MenuBagGlyph className="w-4 h-4" />
-                <span className="km-bag-fab__badge km-tabular">
-                  <NumberFlow value={cartCount} />
-                </span>
-              </span>
-              <span className="km-bag-fab__label">Ver sacola</span>
-              <span className="km-bag-fab__dot" aria-hidden="true">·</span>
-              <span className="km-bag-fab__total km-tabular">
-                {typeof window !== "undefined" && typeof document !== "undefined" ? (
-                  <NumberFlow
-                    value={cartTotal}
-                    format={{ style: "currency", currency: "BRL" }}
-                    locales="pt-BR"
-                  />
-                ) : (
-                  formatMenuPrice(cartTotal)
-                )}
-              </span>
-            </motion.button>
-          </div>
-        )}
-      </AnimatePresence>
+
+      {!hasOpenOverlay && activeDockTab === "home" && cartCount > 0 && (
+        <div className="km-bag-fab-wrap">
+          <button
+            type="button"
+            className="km-bag-fab"
+            onClick={onCartToggle}
+            aria-label={`Ver sacola com ${cartCount} ${cartCount === 1 ? "item" : "itens"}`}
+          >
+            <span className="km-bag-fab__icon" aria-hidden="true">
+              <MenuBagGlyph className="w-4 h-4" />
+              <span key={cartCount} className="km-bag-count">{cartCount}</span>
+            </span>
+            <span className="sr-only">{cartCount} {cartCount === 1 ? "item" : "itens"}</span>
+            <span key={cartTotal} className="km-bag-fab__total km-tabular">{formatMenuPrice(cartTotal)}</span>
+            <ChevronRight size={15} className="opacity-75" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* Physics-Driven Floating Mobile Dock */}
       <MenuBottomDock
@@ -1248,88 +1205,41 @@ export default function MenuV2Experience({
             onAuthClick?.();
           }
           if (tab === "home") {
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
           }
         }}
       />
 
       {/* Category Bottom Sheet */}
-      {isCategorySheetOpen && (
-        <div
-          className="km-sheet-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Selecionar categoria"
-          onClick={() => setIsCategorySheetOpen(false)}
-        >
-          <div className="km-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="km-sheet__head">
-              <h2 className="km-sheet__title">Categorias do cardápio</h2>
-              <button
-                type="button"
-                className="km-icon-btn"
-                onClick={() => setIsCategorySheetOpen(false)}
-                aria-label="Fechar categorias"
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="km-sheet__list">
-              <button
-                type="button"
-                className={`km-sheet__item ${visibleCategory === "" ? "is-active" : ""}`}
-                onClick={() => {
-                  setIsCategorySheetOpen(false);
-                  handleSelectCat("");
-                }}
-              >
-                <span>Destaques e Promoções</span>
-                <span className="km-sheet__count">Topo</span>
-              </button>
-              {groupedCategories.map(({ category, items }) => (
-                <button
-                  key={`sheet-${category}`}
-                  type="button"
-                  className={`km-sheet__item ${visibleCategory === category ? "is-active" : ""}`}
-                  onClick={() => {
-                    setIsCategorySheetOpen(false);
-                    handleSelectCat(category);
-                  }}
-                >
-                  <span>{category}</span>
-                  <span className="km-sheet__count">
-                    {items.length} {items.length === 1 ? "opção" : "opções"}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+      {isCategorySheetOpen && createPortal(
+        <React.Suspense fallback={<span className="sr-only" role="status">Carregando categorias…</span>}>
+          <CategorySheet onClose={closeCategories} groupedCategories={groupedCategories}
+            visibleCategory={visibleCategory} handleSelectCat={handleSelectCat} />
+        </React.Suspense>,
+        document.body,
       )}
 
       {/* Search Overlay */}
-      <MenuSearchOverlay
-        open={isSearchOpen}
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
-        onClose={() => setIsSearchOpen(false)}
-        products={activeBrand.products}
-        getProductCartQuantity={getProductCartQuantity}
-        orderingEnabled={canAssembleCart}
-        closedReason={closedReason}
-        onSelectProduct={onSelectProduct as any}
-        onFastAdd={onFastAdd as any}
-        onFastRemove={onFastRemove as any}
-      />
-
-      {/* Interactive KÔMA Platform Modal */}
-      <MenuKomaPlatformModal
-        open={isPlatformModalOpen}
-        onClose={() => setIsPlatformModalOpen(false)}
-        attributionUrl={attributionUrl}
-        themeMode={themeMode}
-      />
+      {isSearchOpen && (
+        <React.Suspense fallback={<span role="status" className="sr-only">Carregando…</span>}>
+          <MenuSearchOverlay
+            open={isSearchOpen}
+            triggerRef={searchTriggerRef}
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            onClose={closeSearch}
+            products={activeBrand.products}
+            promotions={activePromotions}
+            onSelectPromotion={onPromotionSelect}
+            getProductCartQuantity={getProductCartQuantity}
+            orderingEnabled={canAssembleCart}
+            closedReason={closedReason}
+            onSelectProduct={onSelectProduct as any}
+            onFastAdd={onFastAdd as any}
+            onFastRemove={onFastRemove as any}
+          />
+        </React.Suspense>
+      )}
     </div>
-    </MotionConfig>
   );
 }

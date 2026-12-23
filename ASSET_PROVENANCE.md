@@ -43,3 +43,13 @@ Arquivos com situação `PENDENTE` podem permanecer apenas para avaliação inte
 ## Controle de release
 
 Antes de cada release, gere novamente os hashes, compare este arquivo com os ativos versionados e bloqueie a publicação quando houver arquivo sem registro ou evidência. Comprovantes, contratos e documentos pessoais não devem ser armazenados neste repositório público.
+
+## Identificação dos provedores em Integrações
+
+Marcas dos respectivos titulares, sem alteração de cor ou geometria. O uso identifica cada serviço. A marca não atesta parceria, homologação nem disponibilidade. Arquivos mantidos localmente sem requisições de terceiros na tela.
+
+| Ativo | Fonte oficial | SHA-256 |
+|---|---|---|
+| `src/assets/brand/payments/pagbank.ico` | [PagBank](https://pagbank.com.br/), [ícone oficial 64×64](https://acq-static-pages.pagseguro.com.br/static-pages/website/website-home-pages/_next/static/media/favicon.8d97ac92.ico), 22/12/2026 | `c13673f3a1d92cb2b1280b7de271329249a6e067b42a1a5f666d4b32781a2070` |
+| `src/assets/brand/payments/mercado-pago.svg` | [SDK oficial Mercado Pago](https://github.com/mercadopago/sdk-nodejs/blob/master/assets/mercado-pago.svg), 22/12/2026 | `8c1dcb9e194f5bf9761660a57ffc12f02c7bb307ed93f22e4145561216c8f9eb` |
+| `src/assets/brand/delivery/ifood.png` | [iFood institucional](src/assets/brand/delivery/sources.json), 25/10/2026 | `f1354e24bb2cbac46d9ea85c810c724512a2058ea9061c562c8b6ac1256689e6` |

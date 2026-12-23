@@ -1,10 +1,18 @@
+import { checkoutTotal } from "../checkoutReview";
+import { clearCheckoutDraft, loadCheckoutDraft, saveCheckoutDraft } from "../checkoutDraft";
+import type { CheckoutBenefitReview } from '../checkoutReview';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
 import { getFulfillmentAvailability, resolveFulfillmentSelection, type CardapioFulfillment } from "../fulfillment";
-import { getEffectiveProductPrice } from "../../domain/productMerchandising";
+import {
+  getCardapioCartItemLineTotal,
+  getCardapioCartItemUnitPrice,
+  getCardapioCartSubtotal,
+  getCatalogDisplayEffectivePrice,
+} from "../cartPricing";
 import { OrderItemComposition } from "../../components/shared/OrderItemComposition";
 import { cardapioCompositionSource } from "../orderItems";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -23,16 +31,18 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock3,
   Coins,
+  CopyPlus,
   CreditCard,
   MapPin,
   Mail,
   Minus,
+  Pencil,
   Phone,
   Plus,
   Search,
   ShoppingBag,
-  Sparkles,
   Store,
   Ticket,
   Trash2,
@@ -41,7 +51,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  KomaAccountInviteAsset,
   KomaBagAsset,
   KomaDeliveryAsset,
   KomaDineInAsset,
@@ -49,11 +58,9 @@ import {
 } from "../v2/KomaVisualAssets";
 import { formatBrazilianPhone, normalizeBrazilianPhone } from "../customerSession";
 import { isValidCpf, isValidCnpj } from "../../legal/taxId";
-import { loadGuestCheckoutContact, saveGuestCheckoutContact } from "../guestCheckoutSession";
+import { clearGuestCheckoutContact, hasStoredDeliveryAddress, loadGuestCheckoutContact, saveGuestCheckoutContact } from "../guestCheckoutSession";
 import {
-  type CustomerRecognitionStatus,
   isCompleteBrazilianPhone,
-  recognizePublicCustomer,
 } from "../customerRecognition";
 import { API_BASE_URL } from "../../config/api";
 import {
@@ -66,22 +73,25 @@ import {
   parseDeliveryAddressLegacy,
   updateDeliveryAddressGeographicField,
 } from "../../domain/deliveryAddress";
+import { areaLabel, resolveDeliveryArea, searchKey, withDeliveryArea } from "../deliveryAreas";
 import DeliveryAddressFields from "../../components/shared/DeliveryAddressFields";
 import { getDeliveryMinimumRemaining, getDeliveryQuote } from "../deliveryPresentation";
 import CardapioPaymentOptions from "./CardapioPaymentOptions";
-import { getCheckoutPaymentMethods, getPaymentSelectionError, resolvePaymentSelection, type PaymentMethod } from "../paymentMethods";
+import {
+  getCheckoutPaymentMethods,
+  getPaymentResetReason,
+  getPaymentSelectionError,
+  getPaymentUnavailableReason,
+  resolvePaymentSelection,
+  type PaymentMethod,
+} from "../paymentMethods";
 import { getPairingRecommendations, classifyProduct } from "../pairingRecommendations";
 import { resolvePairingDisplay } from "../resolvePairingDisplay";
 import { isGroupedProduct } from "../catalogGrouping";
 import { inspectCartAgainstLiveCatalog } from "../cartCatalogConsistency";
-import { KomaPrimaryAction } from "./KomaActionPrimitives";
+import { isValidPixPayerEmail } from "../../components/caixa/payments/paymentPendingClient";
 
-/** PagBank Order requires a valid payer email of at least 6 characters; this checkout caps input at 254. */
-export function isValidPixPayerEmail(value: string): boolean {
-  const email = value.trim();
-  return email.length >= 6 && email.length <= 254
-    && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
-}
+export { isValidPixPayerEmail };
 
 export interface CartItem {
   id: string;
@@ -115,6 +125,7 @@ export interface CardapioCheckoutRequest {
 
 interface CardapioCartDrawerProps {
   cart: CartItem[];
+  isOpen?: boolean;
   restaurantId: string | number;
   restaurantAddress?: string;
   brandConfig?: BrandConfig;
@@ -122,14 +133,17 @@ interface CardapioCartDrawerProps {
   onFulfillmentChange?: (method: CardapioFulfillment) => void;
   allProducts?: Product[];
   onClose: () => void;
+  onAddMoreItems?: (lastCategory?: string) => void;
   onUpdateQty: (itemId: string, newQty: number) => void;
   onAdjustQty?: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
+  onRestoreItem?: (item: CartItem, index: number) => void;
   onEditItem?: (item: CartItem) => void;
   onComposeAnother?: (item: CartItem) => void;
   onAddToCart?: (product: Product, quantity: number, options?: Record<string, ProductOption[]>, notes?: string) => void;
   onSelectProduct?: (product: Product) => void;
   initialCouponCode?: string;
+  checkoutBenefitReview?: CheckoutBenefitReview;
   onPlaceOrder: (orderData: CardapioCheckoutRequest) => void;
   user: any;
   customerToken?: string | null;
@@ -137,6 +151,8 @@ interface CardapioCartDrawerProps {
   onAuthClick?: () => void;
   orderingEnabled?: boolean;
   orderingMessage?: string;
+  nextOpeningLabel?: string;
+  availabilitySource?: string;
   draftRestoreIssues?: string[];
   onDismissDraftRestoreIssues?: () => void;
 }
@@ -147,9 +163,18 @@ const formatPrice = (value: number) => new Intl.NumberFormat("pt-BR", {
 }).format(value);
 
 const emptyAddress = (): DeliveryAddressDraft => ({ ...EMPTY_DELIVERY_ADDRESS });
+const SECTION_HEADING_BTN = "min-h-11 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer";
+const ALERT_SURFACE = "border border-[var(--km-alert-border)] bg-[var(--km-alert-soft)] text-[var(--km-alert-text)]";
+const fulfillmentCardClass = (active: boolean) =>
+  `relative flex min-h-[82px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+    active
+      ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-ink)] ring-2 ring-[var(--km-accent-soft)]"
+      : "border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-line-strong)]"
+  }`;
 
 export default function CardapioCartDrawer({
   cart,
+  isOpen = true,
   restaurantId,
   restaurantAddress,
   brandConfig,
@@ -157,14 +182,17 @@ export default function CardapioCartDrawer({
   onFulfillmentChange,
   allProducts = [],
   onClose,
+  onAddMoreItems,
   onUpdateQty,
   onAdjustQty,
   onRemoveItem,
+  onRestoreItem,
   onEditItem,
   onComposeAnother,
   onAddToCart,
   onSelectProduct,
   initialCouponCode = "",
+  checkoutBenefitReview,
   onPlaceOrder,
   user,
   customerToken = null,
@@ -172,9 +200,12 @@ export default function CardapioCartDrawer({
   onAuthClick,
   orderingEnabled = true,
   orderingMessage = "Pedidos temporariamente pausados.",
+  nextOpeningLabel,
+  availabilitySource,
   draftRestoreIssues = [],
   onDismissDraftRestoreIssues,
 }: CardapioCartDrawerProps) {
+  const [draft] = useState(() => cart.length ? loadCheckoutDraft(restaurantId, user?.id) : null);
   const [selectedFulfillment, setSelectedFulfillment] = useState<CardapioFulfillment | null>(initialFulfillment ?? null);
   useEffect(() => {
     if (initialFulfillment && selectedFulfillment === null) {
@@ -190,7 +221,6 @@ export default function CardapioCartDrawer({
   const hasPromotion = cart.some(item => Boolean(item.promotionId));
   const couponsEnabled = !hasPromotion && brandConfig?.benefits?.coupons === true;
   const cashbackEnabled = !hasPromotion && brandConfig?.benefits?.cashback === true;
-  const showDiscounts = couponsEnabled || cashbackEnabled;
   const initialGuestContact = useMemo(() => {
     if (user) return null;
     try {
@@ -203,12 +233,12 @@ export default function CardapioCartDrawer({
   }, []);
   const [address, setAddress] = useState(user?.address || initialGuestContact?.address || "");
   const [deliveryAddressDraft, setDeliveryAddressDraft] = useState<DeliveryAddressDraft>(() => (
-    parseDeliveryAddressLegacy(user?.address || initialGuestContact?.address) || emptyAddress()
+    draft?.address || initialGuestContact?.deliveryAddress || parseDeliveryAddressLegacy(user?.address || initialGuestContact?.address) || emptyAddress()
   ));
   const [legacyAddressHint, setLegacyAddressHint] = useState<string | null>(() => (
     user?.address && !parseDeliveryAddressLegacy(user.address) ? user.address : null
   ));
-  const [selectedBairro, setSelectedBairro] = useState(() => deliveryAddressDraft.bairro);
+  const selectedBairro = deliveryAddressDraft.bairro;
   const [isBairroPickerOpen, setIsBairroPickerOpen] = useState(false);
   const [bairroSearch, setBairroSearch] = useState("");
   const trocoInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,10 +249,48 @@ export default function CardapioCartDrawer({
     user ? null : String(restaurantId)
   ));
   const [guestDocument, setGuestDocument] = useState("");
-  const [customerRecognition, setCustomerRecognition] = useState<CustomerRecognitionStatus>("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const [invalidField, setInvalidField] = useState("");
   const [activeSection, setActiveSection] = useState("cart-items");
+  const [removed, setRemoved] = useState<{ item: CartItem; index: number } | null>(null);
+  useEffect(() => {
+    if (!removed) return;
+    if (!isOpen || activeSection !== "cart-items") {
+      setRemoved(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRemoved(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [removed, isOpen, activeSection]);
+
+  const removeItem = (item: CartItem) => {
+    if (onRestoreItem) setRemoved({ item, index: cart.indexOf(item) });
+    onRemoveItem(item.id);
+  };
+  const [stepDirection, setStepDirection] = useState<"forward" | "back">("forward");
+  const [hasReachedReceive, setHasReachedReceive] = useState(() => Boolean(initialFulfillment));
+  useEffect(() => {
+    if (
+      activeSection === "cart-receive-methods" ||
+      activeSection === "cart-discounts" ||
+      activeSection === "cart-payment-methods" ||
+      selectedFulfillment !== null
+    ) {
+      setHasReachedReceive(true);
+    }
+  }, [activeSection, selectedFulfillment]);
+  const cartTitleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const title = cartTitleRef.current;
+      if (title && !title.closest('#cart-drawer-container')?.contains(document.activeElement)) {
+        title.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen]);
 
   const clearValidation = (fieldId?: string) => {
     if (!fieldId || invalidField === fieldId) setInvalidField("");
@@ -249,19 +317,28 @@ export default function CardapioCartDrawer({
       brandConfig?.onlinePaymentEnabled,
     );
   }, [brandConfig?.onlinePaymentEnabled, brandConfig?.paymentMethods]);
+  const paymentUnavailableReason = useMemo(
+    () => getPaymentUnavailableReason(brandConfig?.paymentMethods, brandConfig?.onlinePaymentEnabled),
+    [brandConfig?.onlinePaymentEnabled, brandConfig?.paymentMethods],
+  );
   const [paymentSelection, setPaymentSelection] = useState<{ restaurantId: string; method: PaymentMethod | null }>(() => ({
     restaurantId: String(restaurantId),
-    method: availablePayments[0] ?? null,
+    method: draft?.method ?? null,
   }));
+  const [paymentResetReason, setPaymentResetReason] = useState<string | null>(null);
   const paymentDetail = resolvePaymentSelection(paymentSelection, restaurantId, availablePayments);
-  const paymentError = getPaymentSelectionError(paymentDetail, availablePayments);
-  const [trocoPara, setTrocoPara] = useState<string>("");
-  const [precisaTroco, setPrecisaTroco] = useState(false);
+  const paymentError = availablePayments.length === 0
+    ? paymentUnavailableReason
+    : getPaymentSelectionError(paymentDetail, availablePayments);
+  const [trocoPara, setTrocoPara] = useState(draft?.changeFor || "");
+  const [precisaTroco, setPrecisaTroco] = useState(draft?.needsChange ?? false);
 
   const selectPayment = (method: PaymentMethod) => {
     if (!availablePayments.includes(method)) return;
     setPaymentSelection({ restaurantId: String(restaurantId), method });
+    setPaymentResetReason(null);
     clearValidation("cart-payment-methods");
+    clearValidation(`payment-option-${method}`);
     if (method !== 'dinheiro') {
       setPrecisaTroco(false);
       setTrocoPara("");
@@ -270,13 +347,27 @@ export default function CardapioCartDrawer({
 
   useEffect(() => {
     if (paymentDetail !== null) return;
-    setPaymentSelection({ restaurantId: String(restaurantId), method: null });
-    setPrecisaTroco(false);
-    setTrocoPara("");
-  }, [paymentDetail, restaurantId]);
+    if (paymentSelection.method !== null) {
+      const reason = getPaymentResetReason(
+        paymentSelection,
+        restaurantId,
+        availablePayments,
+        paymentUnavailableReason,
+      );
+      setPaymentResetReason(reason);
+      setPaymentSelection({ restaurantId: String(restaurantId), method: null });
+      setPrecisaTroco(false);
+      setTrocoPara("");
+    } else if (paymentSelection.restaurantId !== String(restaurantId)) {
+      setPaymentSelection({ restaurantId: String(restaurantId), method: null });
+      setPaymentResetReason(null);
+      setPrecisaTroco(false);
+      setTrocoPara("");
+    }
+  }, [availablePayments, paymentDetail, paymentSelection, paymentUnavailableReason, restaurantId]);
 
   // Coupon state
-  const [couponCode, setCouponCode] = useState(initialCouponCode);
+  const [couponCode, setCouponCode] = useState(initialCouponCode || draft?.coupon || "");
   const [appliedCoupon, setAppliedCoupon] = useState<{
     codigo: string;
     desconto: number;
@@ -299,6 +390,15 @@ export default function CardapioCartDrawer({
   const [useCashback, setUseCashback] = useState(false);
 
   useEffect(() => {
+    if (checkoutBenefitReview?.coupon) {
+      setAppliedCoupon(null);
+      appliedCouponFingerprintRef.current = null;
+      setCouponError("Confira o cupom e aplique novamente para revisar o pedido.");
+    }
+    if (checkoutBenefitReview?.cashback) setUseCashback(false);
+  }, [checkoutBenefitReview]);
+
+  useEffect(() => {
     setAppliedCoupon(null);
     appliedCouponFingerprintRef.current = null;
     setUseCashback(false);
@@ -308,15 +408,14 @@ export default function CardapioCartDrawer({
 
   useEffect(() => {
     const applyStoredAddress = (storedAddress: string) => {
+      if (draft) return;
       setAddress(storedAddress);
       const parsedAddress = parseDeliveryAddressLegacy(storedAddress);
       if (parsedAddress) {
         setDeliveryAddressDraft(parsedAddress);
-        setSelectedBairro(parsedAddress.bairro);
         setLegacyAddressHint(null);
       } else if (storedAddress.trim()) {
         setDeliveryAddressDraft(emptyAddress());
-        setSelectedBairro("");
         setLegacyAddressHint(storedAddress.trim());
       }
     };
@@ -340,44 +439,25 @@ export default function CardapioCartDrawer({
       setGuestName(parsed.name);
       setGuestPhone(formatBrazilianPhone(parsed.phone));
       setGuestEmail(parsed.email);
-      applyStoredAddress(parsed.address || "");
+      if (!draft && parsed.deliveryAddress) {
+        setDeliveryAddressDraft(parsed.deliveryAddress);
+        setAddress(parsed.address || "");
+        setLegacyAddressHint(null);
+      } else {
+        applyStoredAddress(parsed.address || "");
+      }
     } else {
       setGuestName("");
       setGuestPhone("");
       setGuestEmail("");
+      if (!draft) {
+        setAddress("");
+        setDeliveryAddressDraft(emptyAddress());
+        setLegacyAddressHint(null);
+      }
     }
     setHydratedGuestRestaurantId(String(restaurantId));
-  }, [restaurantId, user]);
-
-  useEffect(() => {
-    if (user) {
-      setCustomerRecognition("idle");
-      return;
-    }
-    if (!isCompleteBrazilianPhone(guestPhone)) {
-      setCustomerRecognition("idle");
-      return;
-    }
-
-    const controller = new AbortController();
-    setCustomerRecognition("checking");
-    const timer = window.setTimeout(() => {
-      recognizePublicCustomer(restaurantId, guestPhone, controller.signal)
-        .then((found) => {
-          setCustomerRecognition(found ? "found" : "new");
-        })
-        .catch((error: unknown) => {
-          if ((error as Error | undefined)?.name === "AbortError") return;
-          // Reconhecimento é uma conveniência: falha de rede não bloqueia checkout.
-          setCustomerRecognition("idle");
-        });
-    }, 220);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [guestPhone, restaurantId, user]);
+  }, [restaurantId, user, draft]);
 
   useEffect(() => {
     if (user || hydratedGuestRestaurantId !== String(restaurantId)) return;
@@ -387,23 +467,24 @@ export default function CardapioCartDrawer({
         phone: normalizeBrazilianPhone(guestPhone),
         email: guestEmail.trim().toLowerCase(),
         address: address.trim(),
+        deliveryAddress: deliveryAddressDraft,
       };
       saveGuestCheckoutContact(restaurantId, contact);
     } catch {
       // Storage can be unavailable in hardened/private browser contexts.
     }
-  }, [address, guestEmail, guestName, guestPhone, hydratedGuestRestaurantId, restaurantId, user]);
+  }, [address, deliveryAddressDraft, guestEmail, guestName, guestPhone, hydratedGuestRestaurantId, restaurantId, user]);
+
+  useEffect(() => {
+    if (cart.length === 0) return;
+    saveCheckoutDraft(restaurantId, user?.id, {
+      address: deliveryAddressDraft, method: paymentDetail, needsChange: precisaTroco,
+      changeFor: trocoPara, coupon: couponsEnabled ? couponCode : "",
+    });
+  }, [restaurantId, user?.id, cart.length, deliveryAddressDraft, paymentDetail, precisaTroco, trocoPara, couponCode, couponsEnabled]);
 
   // Subtotal calculation
-  const subtotal = useMemo(() => cart.reduce((acc, item) => {
-    let itemPrice = getEffectiveProductPrice(item.product.price, item.product.promotionalPrice).effectivePrice;
-    Object.values(item.selectedOptions).forEach((opts) => {
-      opts.forEach((option) => {
-        itemPrice += option.extraPrice;
-      });
-    });
-    return acc + itemPrice * item.quantity;
-  }, 0), [cart]);
+  const subtotal = useMemo(() => getCardapioCartSubtotal(cart), [cart]);
 
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartCatalogDrift = useMemo(
@@ -422,30 +503,46 @@ export default function CardapioCartDrawer({
     }
   }, [appliedCoupon, couponValidationFingerprint]);
 
-  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro);
+  const neighborhoodFees = useMemo(() => brandConfig?.tipoTaxaEntrega && brandConfig.tipoTaxaEntrega !== "bairro" ? [] : brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tipoTaxaEntrega, brandConfig?.tabelaTaxasBairros]);
+  const hasExplicitCityOnAllRows = neighborhoodFees.length > 0 && neighborhoodFees.every((item) => item.cidade && item.uf);
+  const distinctCityKeys = useMemo(
+    () => new Set(
+      hasExplicitCityOnAllRows
+        ? neighborhoodFees.map((item) => `${(item.cidade || "").trim().toLowerCase()}|${(item.uf || "").trim().toUpperCase()}`)
+        : [],
+    ),
+    [hasExplicitCityOnAllRows, neighborhoodFees],
+  );
+  const requireCity = hasExplicitCityOnAllRows && distinctCityKeys.size > 1;
+  const soleCity = useMemo(
+    () => (hasExplicitCityOnAllRows && distinctCityKeys.size === 1
+      ? { cidade: (neighborhoodFees[0].cidade || "").trim(), uf: (neighborhoodFees[0].uf || "").trim().toUpperCase() }
+      : null),
+    [hasExplicitCityOnAllRows, distinctCityKeys.size, neighborhoodFees],
+  );
+  const effectiveDeliveryAddressDraft = useMemo(
+    () => (
+      soleCity && !deliveryAddressDraft.cidade.trim() && !deliveryAddressDraft.uf.trim()
+        ? { ...deliveryAddressDraft, cidade: soleCity.cidade, uf: soleCity.uf }
+        : deliveryAddressDraft
+    ),
+    [deliveryAddressDraft, soleCity],
+  );
+  const deliveryQuote = getDeliveryQuote(brandConfig, subtotal, selectedBairro, effectiveDeliveryAddressDraft);
   const deliveryFee = deliveryMethod === "delivery" ? deliveryQuote.fee : 0;
   const minimumOrder = brandConfig?.pedidoMinimo || 0;
   const remainingMinimum = deliveryMethod ? getDeliveryMinimumRemaining(brandConfig, subtotal, deliveryMethod) : 0;
   const freeDeliveryThreshold = brandConfig?.freteGratisValor || 0;
-  const neighborhoodFees = useMemo(() => brandConfig?.tabelaTaxasBairros || [], [brandConfig?.tabelaTaxasBairros]);
   const filteredNeighborhoods = useMemo(() => {
-    const query = bairroSearch.trim().toLowerCase();
+    const query = searchKey(bairroSearch);
     if (!query) return neighborhoodFees;
-    return neighborhoodFees.filter((item) => item.bairro.toLowerCase().includes(query));
+    return neighborhoodFees.filter((item) => searchKey(areaLabel(item)).includes(query));
   }, [bairroSearch, neighborhoodFees]);
-  const selectedNeighborhoodItem = useMemo(
-    () => neighborhoodFees.find((item) => item.bairro.trim().toLowerCase() === selectedBairro.trim().toLowerCase()) || null,
-    [neighborhoodFees, selectedBairro],
-  );
-
-  useEffect(() => {
-    if (brandConfig && selectedFulfillment && selectedFulfillment !== deliveryMethod) {
-      setSelectedBairro("");
-    }
-  }, [brandConfig, selectedFulfillment, deliveryMethod]);
+  const selectedNeighborhoodItem = resolveDeliveryArea(neighborhoodFees, selectedBairro, effectiveDeliveryAddressDraft).selected;
 
   // Cashback deduction calculation
   const userCashbackBalance = cashbackEnabled ? Number(user?.cashback ?? user?.saldo_cashback ?? 0) : 0;
+  const showDiscounts = couponsEnabled || userCashbackBalance > 0;
   const cashbackDiscount = useMemo(() => {
     if (!useCashback || userCashbackBalance <= 0) return 0;
     // Cap at subtotal - coupon discount
@@ -455,7 +552,9 @@ export default function CardapioCartDrawer({
 
   // Total calculation
   const couponDiscount = couponsEnabled ? appliedCoupon?.desconto || 0 : 0;
-  const total = Math.max(0, subtotal + deliveryFee - couponDiscount - cashbackDiscount);
+  const total = checkoutTotal(subtotal, deliveryFee, couponDiscount, cashbackDiscount);
+  const showDeliveryFeeInSummary = deliveryMethod === "delivery" && hasReachedReceive;
+  const summaryTotal = checkoutTotal(subtotal, showDeliveryFeeInSummary ? deliveryFee : 0, couponDiscount, cashbackDiscount);
 
   // Troco calculation
   const trocoValorNum = parseFloat(trocoPara) || 0;
@@ -464,7 +563,10 @@ export default function CardapioCartDrawer({
   // Upselling suggestions usando motor determinístico de recomendações complementares
   const upsellSuggestions = useMemo(() => {
     if (!allProducts || allProducts.length === 0) return [];
-    const cartProductIds = cart.map((item) => item.product.id);
+    const cartProductIds = cart.flatMap(item => [
+      item.product.id, ...(item.promotionParts?.map(part => part.product.id) ?? []),
+    ]);
+    const inCart = new Set(cartProductIds.map(String));
     const manualIds = brandConfig?.cartRecommendationSkuIds;
     const candidates = manualIds?.length
       ? manualIds.map((skuId) => allProducts.find((product) => String(product.id) === skuId))
@@ -473,11 +575,13 @@ export default function CardapioCartDrawer({
           catalog: allProducts,
           cartProductIds,
           limit: 12,
-          excludeCartItems: false,
+          excludeCartItems: true,
         });
     // The cart and artistic showcase must use the same family card and real SKUs.
-    return resolvePairingDisplay(allProducts, candidates, restaurantId, 4)
-      .filter((item) => item.isAvailable !== false);
+    return resolvePairingDisplay(allProducts, candidates, restaurantId, candidates.length)
+      .filter(item => item.isAvailable !== false && !inCart.has(String(item.id))
+        && !(isGroupedProduct(item) && item.variants.some(v => inCart.has(String(v.id)))))
+      .slice(0, 4);
   }, [allProducts, cart, restaurantId, brandConfig?.cartRecommendationSkuIds]);
 
   const emptyCartSuggestions = useMemo(() => {
@@ -578,8 +682,7 @@ export default function CardapioCartDrawer({
     setPendingCouponAfterPhone(false);
   };
 
-  const recognizedExistingCustomer = !user && customerRecognition === "found";
-  const customerName = user?.name || (recognizedExistingCustomer ? "Cliente identificado" : guestName);
+  const customerName = user?.name || guestName;
   const customerPhone = user?.phone || normalizeBrazilianPhone(guestPhone);
 
   interface CartStepDefinition {
@@ -594,10 +697,10 @@ export default function CardapioCartDrawer({
   const visibleSteps = useMemo(() => {
     const rawSteps: CartStepDefinition[] = [
       { id: "items", label: "Itens", fullTitle: "Seu pedido", sectionId: "cart-items", icon: ShoppingBag },
+      { id: "contact", label: "Contato", accessibleName: "Contato", fullTitle: "Seu contato", sectionId: "cart-identification", icon: UserCheck },
       { id: "delivery", label: "Receber", fullTitle: "Como quer receber?", sectionId: "cart-receive-methods", icon: Bike },
       ...(showDiscounts ? [{ id: "discounts", label: "Descontos", accessibleName: "Descontos", fullTitle: "Descontos & Benefícios", sectionId: "cart-discounts", icon: Ticket }] : []),
       { id: "payment", label: "Pagamento", accessibleName: "Pagamento", fullTitle: "Como quer pagar?", sectionId: "cart-payment-methods", icon: CreditCard },
-      { id: "contact", label: "Contato", accessibleName: "Contato", fullTitle: "Seu contato", sectionId: "cart-identification", icon: UserCheck },
     ];
 
     return rawSteps.map((step, index) => ({
@@ -609,14 +712,17 @@ export default function CardapioCartDrawer({
   }, [showDiscounts]);
 
   const currentStepIndex = visibleSteps.findIndex((s) => s.sectionId === activeSection);
-  const nextStep = currentStepIndex >= 0 && currentStepIndex < visibleSteps.length - 1 ? visibleSteps[currentStepIndex + 1] : null;
+  const hasDiscountToReview = (couponsEnabled && Boolean(couponCode.trim())) || userCashbackBalance > 0;
+  const nextStep = currentStepIndex >= 0
+    ? visibleSteps.slice(currentStepIndex + 1).find(step => step.id !== "discounts" || hasDiscountToReview)
+    : null;
   const nextSection = nextStep ? nextStep.sectionId : null;
 
   const stepStatusMap = useMemo<Record<string, "done" | "pending" | "optional">>(() => {
     const itemsDone = cart.length > 0 && cartCatalogDrift.size === 0;
     const deliveryDone = Boolean(deliveryMethod)
       && remainingMinimum <= 0
-      && (deliveryMethod !== "delivery" || Boolean(deliveryAddressDraftToSnapshot(deliveryAddressDraft)));
+      && (deliveryMethod !== "delivery" || (!deliveryQuote.awaitingNeighborhood && Boolean(deliveryAddressDraftToSnapshot(deliveryAddressDraft))));
     const discountsDone = Boolean(appliedCoupon || (useCashback && cashbackDiscount > 0));
     const paymentDone = Boolean(paymentDetail)
       && !paymentError
@@ -626,21 +732,19 @@ export default function CardapioCartDrawer({
       && !(isValidCpf(guestDocument) || isValidCnpj(guestDocument));
     const pixEmailPending = paymentDetail === "pix"
       && brandConfig?.pixDirect !== true
-      && (brandConfig?.pixPayerDocumentRequired
-        ? !isValidPixPayerEmail(guestEmail)
-        : !/^\S+@\S+\.\S+$/.test(guestEmail.trim()));
-    const contactDone = Boolean(user)
+      && !isValidPixPayerEmail(guestEmail);
+    const contactDone = (
+      Boolean(user)
       || (!accountRequired
-        && (recognizedExistingCustomer || customerName.trim().length >= 2)
-        && normalizeBrazilianPhone(customerPhone).length >= 10
-        && !pixDocPending
-        && !pixEmailPending);
+        && customerName.trim().length >= 2
+        && normalizeBrazilianPhone(customerPhone).length >= 10)
+    );
 
     return {
       items: itemsDone ? "done" : "pending",
       delivery: deliveryDone ? "done" : "pending",
       discounts: discountsDone ? "done" : "optional",
-      payment: paymentDone ? "done" : "pending",
+      payment: paymentDone && !pixDocPending && !pixEmailPending ? "done" : "pending",
       contact: contactDone ? "done" : "pending",
     };
   }, [
@@ -654,13 +758,13 @@ export default function CardapioCartDrawer({
     customerName,
     customerPhone,
     deliveryAddressDraft,
+    deliveryQuote.awaitingNeighborhood,
     deliveryMethod,
     guestDocument,
     guestEmail,
     paymentDetail,
     paymentError,
     precisaTroco,
-    recognizedExistingCustomer,
     remainingMinimum,
     total,
     trocoPara,
@@ -675,6 +779,11 @@ export default function CardapioCartDrawer({
   }, []);
 
   const jumpToSection = (sectionId: string) => {
+    const currentIdx = visibleSteps.findIndex((step) => step.sectionId === activeSection);
+    const nextIdx = visibleSteps.findIndex((step) => step.sectionId === sectionId);
+    if (currentIdx !== -1 && nextIdx !== -1 && nextIdx !== currentIdx) {
+      setStepDirection(nextIdx > currentIdx ? "forward" : "back");
+    }
     setActiveSection(sectionId);
     if (sectionFocusFrame.current !== null) window.cancelAnimationFrame(sectionFocusFrame.current);
     sectionFocusFrame.current = window.requestAnimationFrame(() => {
@@ -692,6 +801,24 @@ export default function CardapioCartDrawer({
     });
   };
 
+  useEffect(() => {
+    if (!showDiscounts && activeSection === "cart-discounts") {
+      setActiveSection("cart-payment-methods");
+    }
+  }, [activeSection, showDiscounts]);
+
+  const handledCheckoutReview = useRef<CheckoutBenefitReview | undefined>(undefined);
+  useEffect(() => {
+    if (!isOpen || !checkoutBenefitReview || handledCheckoutReview.current === checkoutBenefitReview) return;
+    handledCheckoutReview.current = checkoutBenefitReview;
+    if (checkoutBenefitReview.target) jumpToSection(checkoutBenefitReview.target);
+    else if (checkoutBenefitReview.items) jumpToSection("cart-items");
+    else if ((checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) && showDiscounts) {
+      jumpToSection("cart-discounts");
+    } else if (checkoutBenefitReview.delivery) jumpToSection("cart-receive-methods");
+    else if (checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) jumpToSection("cart-payment-methods");
+  }, [checkoutBenefitReview, isOpen, showDiscounts]);
+
   const validateSection = (sectionId: string) => {
     if (sectionId === "cart-items" && cart.length === 0) {
       reportValidationError("Sua sacola está vazia.", "cart-items");
@@ -704,6 +831,23 @@ export default function CardapioCartDrawer({
         "cart-items",
       );
       return false;
+    }
+    if (sectionId === "cart-identification") {
+      if (accountRequired && (!user || !customerToken || user.emailVerified !== true)) {
+        reportValidationError("Entre ou crie sua conta e confirme o e-mail antes de revisar o pedido.", sectionId);
+        onAuthClick?.();
+        return false;
+      }
+      const phoneMissing = !isCompleteBrazilianPhone(customerPhone);
+      const nameMissing = customerName.trim().length < 2;
+      if (phoneMissing || nameMissing) {
+        reportValidationError(
+          phoneMissing && nameMissing ? "Informe um celular válido com DDD e seu nome."
+            : phoneMissing ? "Informe um celular válido com DDD." : "Informe seu nome para o restaurante identificar o pedido.",
+          user ? sectionId : phoneMissing ? "input-guest-phone" : "input-guest-name",
+        );
+        return false;
+      }
     }
     if (sectionId === "cart-receive-methods") {
       if (!deliveryMethod) {
@@ -726,12 +870,23 @@ export default function CardapioCartDrawer({
         return false;
       }
 
+      if (deliveryMethod === "delivery" && deliveryQuote.awaitingNeighborhood) {
+        const needsCity = requireCity && !neighborhoodFees.some(item =>
+          searchKey(item.cidade) === searchKey(effectiveDeliveryAddressDraft.cidade) && searchKey(item.uf) === searchKey(effectiveDeliveryAddressDraft.uf)
+        );
+        setIsBairroPickerOpen(!needsCity);
+        reportValidationError(
+          needsCity ? "Confira a cidade e a UF da entrega." : "Escolha seu bairro na lista.",
+          needsCity ? "delivery-address-cidade" : "input-search-bairro",
+        );
+        return false;
+      }
       const addressSnapshot = deliveryMethod === "delivery"
-        ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
+        ? deliveryAddressDraftToSnapshot(effectiveDeliveryAddressDraft)
         : null;
       if (deliveryMethod === "delivery" && !addressSnapshot) {
         reportValidationError(
-          getDeliveryAddressValidationError(deliveryAddressDraft) || "Informe o endereço completo de entrega.",
+          getDeliveryAddressValidationError(effectiveDeliveryAddressDraft) || "Informe o endereço completo de entrega.",
           !deliveryAddressDraft.logradouro.trim() ? "delivery-address-logradouro"
             : !deliveryAddressDraft.numero.trim() ? "delivery-address-numero"
               : deliveryAddressDraft.cep.replace(/\D/g, "").length !== 8 && deliveryAddressDraft.cep.trim() ? "delivery-address-cep"
@@ -743,8 +898,23 @@ export default function CardapioCartDrawer({
     }
     if (sectionId === "cart-payment-methods") {
       if (paymentError || !paymentDetail) {
-        reportValidationError(paymentError || "Escolha uma forma de pagamento.", "cart-payment-methods");
+        reportValidationError(
+          paymentError || "Escolha uma forma de pagamento.",
+          availablePayments.length > 0 ? `payment-option-${availablePayments[0]}` : "cart-payment-methods",
+        );
         return false;
+      }
+      if (paymentDetail === "pix") {
+        const docMissing = brandConfig?.pixPayerDocumentRequired && !(isValidCpf(guestDocument) || isValidCnpj(guestDocument));
+        const emailMissing = !brandConfig?.pixDirect && !isValidPixPayerEmail(guestEmail);
+        if (docMissing || emailMissing) {
+          reportValidationError(
+            docMissing && emailMissing ? "Informe CPF ou CNPJ e e-mail válidos para gerar o Pix."
+              : docMissing ? "Informe o CPF ou CNPJ do comprador para gerar o Pix PagBank." : "Informe um e-mail válido para gerar o Pix.",
+            docMissing ? "input-customer-document" : "input-customer-email",
+          );
+          return false;
+        }
       }
       if (paymentDetail === "dinheiro" && precisaTroco && (!trocoPara.trim() || !Number.isFinite(Number(trocoPara)) || trocoValorNum <= 0 || trocoValorNum < total)) {
         reportValidationError(`O valor para troco deve ser igual ou maior que o total do pedido (${formatPrice(total)}).`, "payment-change-for");
@@ -755,28 +925,13 @@ export default function CardapioCartDrawer({
     return true;
   };
 
-  const canAdvanceTo = (targetSectionId: string): boolean => {
-    const currentIndex = visibleSteps.findIndex((s) => s.sectionId === activeSection);
-    const targetIndex = visibleSteps.findIndex((s) => s.sectionId === targetSectionId);
-    if (targetIndex <= currentIndex) return true;
-
-    for (let i = currentIndex; i < targetIndex; i++) {
-      const step = visibleSteps[i];
-      if (!validateSection(step.sectionId)) {
-        return false;
-      }
-    }
-    return true;
-  };
-
   const navigateToStep = (targetSectionId: string) => {
     clearValidation();
+    const target = visibleSteps.findIndex(step => step.sectionId === targetSectionId);
+    // O cupom pode ser consultado a partir da sacola, antes de escolher entrega.
+    if (targetSectionId !== "cart-items" && !visibleSteps.slice(0, targetSectionId === "cart-discounts" ? 1 : target)
+      .every(step => validateSection(step.sectionId))) return;
     jumpToSection(targetSectionId);
-  };
-
-  const continueToSection = (sectionId: string) => {
-    clearValidation();
-    if (validateSection(activeSection)) jumpToSection(sectionId);
   };
 
   const handleSuggestedProductAction = (product: Product) => {
@@ -820,46 +975,11 @@ export default function CardapioCartDrawer({
       reportValidationError("Sua sacola está vazia.");
       return;
     }
-    if (accountRequired && (!user || !customerToken || user.emailVerified !== true)) {
-      reportValidationError(
-        "Entre ou crie sua conta e confirme o e-mail antes de revisar o pedido.",
-        "cart-identification",
-      );
-      onAuthClick?.();
-      return;
-    }
-    if (!validateSection("cart-items") || !validateSection("cart-receive-methods") || !validateSection("cart-payment-methods") || !deliveryMethod) return;
-
-    if (!recognizedExistingCustomer && customerName.trim().length < 2) {
-      reportValidationError("Informe seu nome para o restaurante identificar o pedido.", "input-guest-name");
-      return;
-    }
-    if (normalizeBrazilianPhone(customerPhone).length < 10) {
-      reportValidationError("Informe um celular válido com DDD.", "input-guest-phone");
-      return;
-    }
-
-    const addressSnapshot = deliveryMethod === "delivery"
-      ? deliveryAddressDraftToSnapshot(deliveryAddressDraft)
+    if (!visibleSteps.every(step => validateSection(step.sectionId)) || !deliveryMethod) return;
+    const draftSnapshot = deliveryMethod === "delivery"
+      ? deliveryAddressDraftToSnapshot(effectiveDeliveryAddressDraft)
       : null;
-
-    if (paymentDetail === "pix" && brandConfig?.pixPayerDocumentRequired && !(isValidCpf(guestDocument) || isValidCnpj(guestDocument))) {
-      reportValidationError("Informe o CPF ou CNPJ do comprador para gerar o Pix PagBank.", "input-customer-document");
-      return;
-    }
-    if (paymentDetail === "pix" && brandConfig?.pixDirect !== true && (
-      brandConfig?.pixPayerDocumentRequired
-        ? !isValidPixPayerEmail(guestEmail)
-        : !/^\S+@\S+\.\S+$/.test(guestEmail.trim())
-    )) {
-      reportValidationError(
-        brandConfig?.pixPayerDocumentRequired
-          ? "Informe um e-mail válido para gerar o Pix."
-          : "Informe um e-mail válido para gerar o pagamento Pix.",
-        "input-customer-email",
-      );
-      return;
-    }
+    const addressSnapshot = draftSnapshot ? withDeliveryArea(draftSnapshot, selectedNeighborhoodItem) : null;
 
     const canonicalAddress = addressSnapshot ? formatDeliveryAddressLegacy(addressSnapshot) : "";
     onPlaceOrder({
@@ -910,22 +1030,44 @@ export default function CardapioCartDrawer({
 
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--km-line-subtle)] px-5 pt-2 pb-4 sm:pt-5">
-          <div className="flex items-center gap-3 min-w-0">
-            <KomaBagAsset className="h-10 w-10 shrink-0" active={itemCount > 0} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
-                {itemCount > 0 && (
-                  <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
-                    {itemCount}
-                  </span>
-                )}
+          {removed && onRestoreItem && activeSection === "cart-items" ? (
+            <div id="cart-remove-undo-toast" role="status" className="mr-2 flex min-w-0 flex-1 items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="sr-only">Sua sacola</h2>
+                <p className="text-sm font-bold">Item removido</p>
+                <p className="truncate text-xs text-[var(--km-muted)]">{removed.item.product.name}</p>
               </div>
-              <p className="text-[11px] text-[var(--km-muted)] truncate">
-                {itemCount > 0 ? "Revise os passos para concluir" : "Adicione itens do cardápio"}
-              </p>
+              <button
+                type="button"
+                id="btn-undo-remove-item"
+                className="min-h-11 shrink-0 rounded-xl bg-[var(--km-accent)] px-3 text-xs font-bold text-[var(--km-on-accent)] cursor-pointer"
+                onClick={() => {
+                  onRestoreItem(removed.item, removed.index);
+                  setRemoved(null);
+                  window.requestAnimationFrame(() => cartTitleRef.current?.focus({ preventScroll: true }));
+                }}
+              >
+                Desfazer
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3 min-w-0">
+              <KomaBagAsset className="h-10 w-10 shrink-0" active={itemCount > 0} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 ref={cartTitleRef} tabIndex={-1} className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
+                  {itemCount > 0 && (
+                    <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
+                      {itemCount}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-[var(--km-muted)] truncate">
+                  {itemCount > 0 ? "Revise os passos para concluir" : "Adicione itens do cardápio"}
+                </p>
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -945,9 +1087,16 @@ export default function CardapioCartDrawer({
             <div className="flex items-start justify-between">
               {visibleSteps.map((step, index) => {
                 const isActive = activeSection === step.sectionId;
-                const status = stepStatusMap[step.id] ?? "optional";
-                const isDone = status === "done";
-                const isPending = status === "pending";
+                const isPast = currentStepIndex >= 0 && index < currentStepIndex;
+                const rawStatus = stepStatusMap[step.id] ?? "optional";
+                const displayStatus: "current" | "done" | "pending" | "optional" | "upcoming" = isActive
+                  ? "current"
+                  : isPast
+                    ? rawStatus
+                    : "upcoming";
+                const isDone = displayStatus === "done";
+                const isPending = displayStatus === "pending";
+                const hasActiveSectionError = isActive && Boolean(errorMessage);
                 const StepIcon = step.icon;
                 const isLast = index === visibleSteps.length - 1;
                 return (
@@ -955,19 +1104,20 @@ export default function CardapioCartDrawer({
                     <button
                       type="button"
                       aria-label={step.accessibleName || step.label}
+                      aria-current={isActive ? "step" : undefined}
                       aria-expanded={isActive}
                       aria-controls={`${step.sectionId}-content`}
+                      data-step-id={step.id}
+                      data-step-state={displayStatus}
                       onClick={() => navigateToStep(step.sectionId)}
-                      className="group relative flex flex-col items-center gap-1.5 min-w-[52px] cursor-pointer focus:outline-none"
+                      className="group relative flex min-h-11 min-w-[52px] cursor-pointer flex-col items-center gap-1.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--km-focus)]"
                     >
                       <span
                         className={`relative grid h-9 w-9 place-items-center rounded-full border transition-all ${
                           isActive
-                            ? isDone
-                              ? "border-[var(--km-accent)] bg-[var(--km-accent)] text-[var(--km-on-accent)] ring-4 ring-[var(--km-accent-soft)] shadow-sm"
-                              : isPending
-                                ? "border-[var(--km-alert-dot)] bg-[var(--km-alert-dot)] text-[var(--km-on-alert)] ring-4 ring-[var(--km-alert-soft)] shadow-sm"
-                                : "border-[var(--km-accent)] bg-[var(--km-accent)] text-[var(--km-on-accent)] ring-4 ring-[var(--km-accent-soft)] shadow-sm"
+                            ? hasActiveSectionError
+                              ? "border-[var(--km-alert-dot)] bg-[var(--km-alert-dot)] text-[var(--km-on-alert)] ring-4 ring-[var(--km-alert-soft)] shadow-sm"
+                              : "border-[var(--km-accent)] bg-[var(--km-accent)] text-[var(--km-on-accent)] ring-4 ring-[var(--km-accent-soft)] shadow-sm"
                             : isDone
                               ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"
                               : isPending
@@ -980,7 +1130,7 @@ export default function CardapioCartDrawer({
                         ) : (
                           <StepIcon className="h-4 w-4" aria-hidden="true" />
                         )}
-                        {isPending && !isActive && (
+                        {isPending && (
                           <span
                             className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--km-alert-dot)] ring-2 ring-[var(--km-panel)]"
                             aria-hidden="true"
@@ -990,11 +1140,9 @@ export default function CardapioCartDrawer({
                       <span
                         className={`text-[10px] leading-none transition-colors ${
                           isActive
-                            ? isDone
-                              ? "font-black text-[var(--km-accent-text)]"
-                              : isPending
-                                ? "font-black text-[var(--km-alert-text)]"
-                                : "font-black text-[var(--km-accent-text)]"
+                            ? hasActiveSectionError
+                              ? "font-black text-[var(--km-alert-text)]"
+                              : "font-black text-[var(--km-accent-text)]"
                             : isDone
                               ? "font-bold text-[var(--km-accent-text)]"
                               : isPending
@@ -1009,8 +1157,8 @@ export default function CardapioCartDrawer({
                       <div className="mt-[17px] flex-1 px-1" aria-hidden="true">
                         <div className="h-[2px] w-full rounded-full bg-[var(--km-line)] overflow-hidden">
                           <div
-                            className={`h-full rounded-full transition-all duration-300 ${isDone ? "bg-[var(--km-accent)]" : "bg-[var(--km-alert-border)]"}`}
-                            style={{ width: isDone ? "100%" : isActive ? "35%" : "0%" }}
+                            className={`h-full rounded-full transition-all duration-300 ${isDone ? "bg-[var(--km-accent)]" : "bg-transparent"}`}
+                            style={{ width: isDone ? "100%" : "0%" }}
                           />
                         </div>
                       </div>
@@ -1023,8 +1171,12 @@ export default function CardapioCartDrawer({
         )}
 
         {errorMessage && (
-          <div className="mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs font-semibold text-rose-500 dark:text-rose-300 sm:mx-5" role="alert" id="cart-checkout-error">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div
+            className={`mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-2xl p-3.5 text-xs font-semibold sm:mx-5 ${ALERT_SURFACE}`}
+            role="alert"
+            id="cart-checkout-error"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
         )}
@@ -1056,7 +1208,7 @@ export default function CardapioCartDrawer({
         )}
 
         {cart.length === 0 ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-start p-6 pb-[calc(94px+env(safe-area-inset-bottom,0px))] md:pb-6 text-center overflow-y-auto overscroll-contain no-scrollbar">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-start p-6 pb-6 text-center overflow-y-auto overscroll-contain no-scrollbar">
             <div className="mt-6 flex flex-col items-center">
               <KomaBagAsset className="h-20 w-20" />
               <h3 className="mt-4 font-display text-xl font-black text-[var(--km-ink)]">Sua sacola está vazia</h3>
@@ -1079,6 +1231,7 @@ export default function CardapioCartDrawer({
                         (prod.modifierGroups && prod.modifierGroups.length > 0) ||
                         (prod.modifiers && prod.modifiers.length > 0)
                       );
+                      const prodPrice = getCatalogDisplayEffectivePrice(prod);
                       return (
                         <div
                           key={prod.id}
@@ -1097,7 +1250,16 @@ export default function CardapioCartDrawer({
                             />
                             <div className="min-w-0">
                               <h4 className="text-xs font-bold text-[var(--km-ink)] truncate">{prod.name}</h4>
-                              <span className="font-display text-xs font-black text-[var(--km-accent-text)] tabular-nums">{isGroupedProduct(prod) && prod.hasVariablePrice ? 'A partir de ' : ''}{formatPrice(prod.price)}</span>
+                              <div className="flex flex-wrap items-baseline gap-1.5">
+                                <span className="font-display text-xs font-black text-[var(--km-accent-text)] tabular-nums">
+                                  {prodPrice.isFromPrice ? 'A partir de ' : ''}{formatPrice(prodPrice.effectivePrice)}
+                                </span>
+                                {prodPrice.hasDiscount && prodPrice.originalPrice != null && (
+                                  <span className="text-[11px] text-[var(--km-muted)] line-through tabular-nums">
+                                    {formatPrice(prodPrice.originalPrice)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           <button
@@ -1125,12 +1287,45 @@ export default function CardapioCartDrawer({
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-6 sm:p-5 no-scrollbar">
+            <div
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-12 sm:p-5 no-scrollbar"
+              onFocusCapture={(event) => {
+                const target = event.target;
+                if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+                  window.setTimeout(() => {
+                    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+                    target.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+                  }, 120);
+                }
+              }}
+            >
               {/* Status Alert */}
               {!orderingEnabled && (
-                <div className="flex items-start gap-2 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs font-semibold leading-relaxed text-rose-500 dark:text-rose-300">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{orderingMessage}</span>
+                <div
+                  id="cart-closed-notice"
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: "var(--km-alert-soft)",
+                    borderColor: "var(--km-alert-border)",
+                    color: "var(--km-ink)",
+                  }}
+                >
+                  <Clock3 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-extrabold" style={{ color: "var(--km-alert-text)" }}>
+                      {availabilitySource === "schedule" && nextOpeningLabel
+                        ? `Fechado no momento · Abre ${nextOpeningLabel}`
+                        : availabilitySource === "cash_closed"
+                          ? "Fechado no momento · Aguardando abertura do caixa"
+                          : nextOpeningLabel
+                            ? `Pedidos pausados · Próxima abertura: ${nextOpeningLabel}`
+                            : "Pedidos pausados no momento"}
+                    </p>
+                    <p className="text-[11px] text-[var(--km-muted)]">
+                      {orderingMessage} Seus itens montados continuam salvos na sacola.
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -1168,22 +1363,22 @@ export default function CardapioCartDrawer({
                       onClick={() => navigateToStep("cart-items")}
                       aria-expanded={activeSection === "cart-items"}
                       aria-controls="cart-items-content"
-                      className="min-h-10 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer"
+                      className={SECTION_HEADING_BTN}
                     >
                       {getStepHeading("cart-items", "Seu pedido")}
                     </button>
                   </h3>
                   <span className="text-xs font-bold text-[var(--km-subtle)] tabular-nums">{itemCount} {itemCount === 1 ? "item" : "itens"}</span>
                 </div>
-                <div id="cart-items-content" hidden={activeSection !== "cart-items"}>
+                <div
+                  id="cart-items-content"
+                  hidden={activeSection !== "cart-items"}
+                  className={activeSection === "cart-items" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 <div className="space-y-3">
                   {cart.map((item) => {
-                    let unitPrice = getEffectiveProductPrice(item.product.price, item.product.promotionalPrice).effectivePrice;
-                    Object.values(item.selectedOptions).forEach((opts) => {
-                      opts.forEach((option) => {
-                        unitPrice += option.extraPrice;
-                      });
-                    });
+                    const unitPrice = getCardapioCartItemUnitPrice(item);
+                    const lineTotal = getCardapioCartItemLineTotal(item);
 
                     const itemDrift = cartCatalogDrift.get(item.id);
                     const hasEditableComposition = Boolean(
@@ -1192,74 +1387,150 @@ export default function CardapioCartDrawer({
                       item.product.modifierGroups?.length
                     );
                     return (
-                      <div key={item.id} className="flex items-start gap-3 rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-3.5" id={`cart-item-${item.id}`}>
-                        <img
-                          src={getProductImageUrl(item.product.image)}
-                          alt={item.product.name}
-                          className="h-16 w-16 shrink-0 rounded-xl object-cover bg-[var(--km-raised)]"
-                          crossOrigin="anonymous"
-                          referrerPolicy="no-referrer"
-                          onError={(event) => {
-                            event.currentTarget.onerror = null;
-                            event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
-                          }}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-[var(--km-ink)] leading-snug">{item.quantity}× {item.product.name}</h4>
-                          {item.promotionParts ? (
-                            <div className="mt-2 space-y-2 text-xs text-[var(--km-muted)]">
-                              {item.promotionParts.map((part, index) => (
-                                <div key={index} className="rounded-xl border border-[var(--km-line-subtle)] p-2 bg-[var(--km-panel)]">
-                                  <strong className="text-[var(--km-ink)]">{part.product.name}</strong>
-                                  <p>{Object.values(part.selectedOptions).flat().map(option => option.name).join(', ') || 'Sem adicionais'}</p>
-                                  {part.notes && <p>Obs.: {part.notes}</p>}
-                                </div>
-                              ))}
-                            </div>
-                          ) : <OrderItemComposition item={cardapioCompositionSource(item)} className="mt-1 text-[var(--km-muted)] text-xs" />}
-                          {itemDrift && (
-                            <div
-                              id={`cart-item-drift-${item.id}`}
-                              role="status"
-                              className={`mt-2 flex items-start gap-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed ${
-                                itemDrift.canEdit
-                                  ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"
-                                  : "border-rose-500/30 bg-rose-500/10 text-rose-500 dark:text-rose-300"
-                              }`}
-                            >
+                      <div
+                        key={item.id}
+                        className={`rounded-2xl border bg-[var(--km-card)] p-3.5 space-y-2.5 ${
+                          itemDrift ? "border-[var(--km-alert-border)]" : "border-[var(--km-line)]"
+                        }`}
+                        id={`cart-item-${item.id}`}
+                      >
+                        {/* Topo fixo: foto quadrada + nome (máx 2 linhas) + lixeira 44px */}
+                        <div className="flex items-start gap-3">
+                          <img
+                            src={getProductImageUrl(item.product.image)}
+                            alt={item.product.name}
+                            className="h-14 w-14 shrink-0 rounded-xl object-cover bg-[var(--km-raised)]"
+                            crossOrigin="anonymous"
+                            referrerPolicy="no-referrer"
+                            onError={(event) => {
+                              event.currentTarget.onerror = null;
+                              event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <h4 className="line-clamp-2 text-sm font-bold text-[var(--km-ink)] leading-snug">{item.quantity}× {item.product.name}</h4>
+                            {item.promotionParts ? (
+                              <div className="mt-1.5 space-y-1.5 text-xs text-[var(--km-muted)]">
+                                {item.promotionParts.map((part, index) => (
+                                  <div key={index} className="rounded-xl border border-[var(--km-line-subtle)] px-2.5 py-1.5 bg-[var(--km-panel)]">
+                                    <strong className="text-[var(--km-ink)]">{part.product.name}</strong>
+                                    <p className="text-[11px]">{Object.values(part.selectedOptions).flat().map(option => option.name).join(' · ') || 'Sem adicionais'}</p>
+                                    {part.notes && <p className="italic text-[11px]">Obs.: {part.notes}</p>}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <OrderItemComposition item={cardapioCompositionSource(item)} className="mt-1 text-[var(--km-muted)] text-xs" />
+                            )}
+                            {item.notes && (
+                              <p className="mt-1.5 line-clamp-2 text-xs italic leading-relaxed text-[var(--km-muted)]">
+                                Obs.: {item.notes}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeItem(item)}
+                            className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer"
+                            aria-label={`Remover ${item.product.name}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        {itemDrift && (
+                          <div
+                            id={`cart-item-drift-${item.id}`}
+                            role="status"
+                            className="space-y-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed"
+                            style={itemDrift.canEdit
+                              ? {
+                                  borderColor: "var(--km-accent-border)",
+                                  backgroundColor: "var(--km-accent-soft)",
+                                  color: "var(--km-accent-text)",
+                                }
+                              : {
+                                  borderColor: "var(--km-alert-border)",
+                                  backgroundColor: "var(--km-alert-soft)",
+                                  color: "var(--km-alert-text)",
+                                }}
+                          >
+                            <div className="flex items-start gap-2">
                               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               <span>{itemDrift.message}</span>
                             </div>
-                          )}
-                          {onEditItem && hasEditableComposition && (!itemDrift || itemDrift.canEdit) && (
-                            <button type="button" onClick={() => onEditItem(item)} className="mt-1.5 inline-flex min-h-9 items-center text-xs font-bold text-[var(--km-accent-text)] hover:underline cursor-pointer" aria-label={`Editar montagem de ${item.product.name}`}>
-                              Editar montagem
+                            {!itemDrift.canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => removeItem(item)}
+                                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
+                                style={{
+                                  borderColor: "var(--km-alert-border)",
+                                  backgroundColor: "var(--km-dialog)",
+                                  color: "var(--km-alert-text)",
+                                }}
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Remover da sacola</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Linha de ações em largura total (mesma grade para montado e simples) */}
+                        {(onEditItem || onComposeAnother) && (hasEditableComposition || itemDrift?.canEdit || (!item.promotionId && onEditItem)) && (
+                          <div className={`grid gap-2 ${onComposeAnother && hasEditableComposition ? "grid-cols-2" : "grid-cols-1"}`}>
+                            {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
+                              <button
+                                type="button"
+                                onClick={() => onEditItem(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 text-xs font-bold text-[var(--km-accent-text)] whitespace-nowrap transition hover:opacity-90 active:scale-[0.98] cursor-pointer"
+                                aria-label={`Editar montagem de ${item.product.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Editar</span>
+                              </button>
+                            )}
+                            {onEditItem && !hasEditableComposition && !item.promotionId && (!itemDrift || itemDrift.canEdit) && (
+                              <button
+                                type="button"
+                                onClick={() => onEditItem(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] whitespace-nowrap transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.98] cursor-pointer"
+                                aria-label={`Editar ${item.product.name}`}
+                              >
+                                <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{item.notes ? "Editar observação" : "Adicionar observação"}</span>
+                              </button>
+                            )}
+                            {onComposeAnother && hasEditableComposition && (
+                              <button
+                                type="button"
+                                onClick={() => onComposeAnother(item)}
+                                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] whitespace-nowrap transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.98] cursor-pointer"
+                                aria-label={`Montar outra diferente de ${item.product.name}`}
+                              >
+                                <CopyPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Outra diferente</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Linha de base única: preço à esquerda + stepper à direita */}
+                        <div className="flex items-center justify-between gap-3 border-t border-[var(--km-line-subtle)] pt-2.5">
+                          <div className="min-w-0">
+                            {item.quantity > 1 && (
+                              <span className="block text-[11px] text-[var(--km-muted)] tabular-nums">{formatPrice(unitPrice)} cada</span>
+                            )}
+                            <strong className="block text-base font-bold text-[var(--km-ink)] tabular-nums">{formatPrice(lineTotal)}</strong>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] p-0.5">
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 active:scale-[0.95] cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
+                              <Minus className="h-3.5 w-3.5" />
                             </button>
-                          )}
-                          {onComposeAnother && hasEditableComposition && (
-                            <button type="button" onClick={() => onComposeAnother(item)} className="mt-1 block min-h-9 text-xs font-bold text-[var(--km-accent-text)] hover:underline cursor-pointer" aria-label={`Montar outra diferente de ${item.product.name}`}>
-                              Montar outra diferente
-                            </button>
-                          )}
-                          {item.notes && (
-                            <p className="mt-1.5 inline-block rounded-lg bg-[var(--km-raised)] px-2 py-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--km-ink-2)]">
-                              Obs.: {item.notes}
-                            </p>
-                          )}
-                          {item.quantity > 1 && <p className="mt-1 text-[11px] text-[var(--km-muted)] tabular-nums">{formatPrice(unitPrice)} cada</p>}
-                          <strong className="mt-1.5 block font-display text-sm font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(unitPrice * item.quantity)}</strong>
-                        </div>
-                        <div className="flex shrink-0 flex-col items-end gap-2.5">
-                          <button type="button" onClick={() => onRemoveItem(item.id)} className="grid h-8 w-8 place-items-center rounded-xl text-[var(--km-muted)] transition hover:bg-rose-500/10 hover:text-rose-400 cursor-pointer" aria-label={`Remover ${item.product.name}`}>
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                          <div className="flex items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] p-0.5">
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, -1) : onUpdateQty(item.id, item.quantity - 1))} className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-rose-400 cursor-pointer" aria-label={`Diminuir ${item.product.name}`}>
-                              <Minus className="h-3 w-3" />
-                            </button>
-                            <span className="min-w-[22px] text-center text-xs font-black text-[var(--km-ink)] tabular-nums">{item.quantity}</span>
-                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
-                              <Plus className="h-3 w-3" />
+                            <span className="min-w-[24px] text-center text-xs font-black text-[var(--km-ink)] tabular-nums">{item.quantity}</span>
+                            <button type="button" onClick={() => (onAdjustQty ? onAdjustQty(item.id, 1) : onUpdateQty(item.id, item.quantity + 1))} className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-ink-2)] transition hover:bg-[var(--km-card)] hover:text-[var(--km-accent-text)] active:scale-[0.95] cursor-pointer" aria-label={`Aumentar ${item.product.name}`}>
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         </div>
@@ -1267,6 +1538,19 @@ export default function CardapioCartDrawer({
                     );
                   })}
                 </div>
+                <button
+                  type="button"
+                  id="btn-cart-add-more"
+                  onClick={() => {
+                    const lastCategory = cart[cart.length - 1]?.product?.category;
+                    if (onAddMoreItems) onAddMoreItems(lastCategory);
+                    else onClose();
+                  }}
+                  className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--km-line-strong)] bg-[var(--km-panel)] px-4 py-2.5 text-xs font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:bg-[var(--km-accent-soft)] hover:text-[var(--km-accent-text)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Adicionar mais itens</span>
+                </button>
               </div>
             </section>
 
@@ -1279,7 +1563,7 @@ export default function CardapioCartDrawer({
                     </span>
                     <h3 className="text-[11px] font-black uppercase tracking-wider text-[var(--km-ink-2)]">{upsellHeading}</h3>
                   </div>
-                  <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar">
+                  <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-2 pr-4 no-scrollbar">
                     {upsellSuggestions.map((prod) => {
                       const grouped = isGroupedProduct(prod);
                       const cartItem = grouped ? undefined : cart.find((item) => String(item.product.id) === String(prod.id));
@@ -1293,6 +1577,7 @@ export default function CardapioCartDrawer({
                         (prod.modifiers && prod.modifiers.length > 0)
                       );
                       const isAvailable = prod.isAvailable !== false;
+                      const prodPrice = getCatalogDisplayEffectivePrice(prod);
 
                       return (
                         <div
@@ -1311,7 +1596,16 @@ export default function CardapioCartDrawer({
                           />
                           <div>
                             <h4 className="text-xs font-bold text-[var(--km-ink)] line-clamp-1">{prod.name}</h4>
-                            <span className="font-display text-xs font-black text-[var(--km-accent-text)] block mt-0.5 tabular-nums">{grouped && prod.hasVariablePrice ? 'A partir de ' : ''}{formatPrice(prod.price)}</span>
+                            <div className="mt-0.5 flex flex-wrap items-baseline gap-1">
+                              <span className="font-display text-xs font-black text-[var(--km-accent-text)] tabular-nums">
+                                {prodPrice.isFromPrice ? 'A partir de ' : ''}{formatPrice(prodPrice.effectivePrice)}
+                              </span>
+                              {prodPrice.hasDiscount && prodPrice.originalPrice != null && (
+                                <span className="text-[10px] text-[var(--km-muted)] line-through tabular-nums">
+                                  {formatPrice(prodPrice.originalPrice)}
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           {!isAvailable ? (
@@ -1371,7 +1665,129 @@ export default function CardapioCartDrawer({
                 </section>
               )}
 
-              {/* Section 2: Delivery Method & Address */}
+              {/* Contato */}
+              <section className="border-t border-[var(--km-line-subtle)] pt-4" id="cart-identification" tabIndex={-1}>
+                <h3>
+                  <button
+                    type="button"
+                    onClick={() => navigateToStep("cart-identification")}
+                    aria-expanded={activeSection === "cart-identification"}
+                    aria-controls="cart-identification-content"
+                    className={SECTION_HEADING_BTN}
+                  >
+                    {getStepHeading("cart-identification", "Seus dados")}
+                  </button>
+                </h3>
+                <div
+                  id="cart-identification-content"
+                  hidden={activeSection !== "cart-identification"}
+                  className={activeSection === "cart-identification" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
+                {user ? (
+                  <div className="mt-3 flex items-start gap-3 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
+                    <div>
+                      <p className="text-xs font-black text-[var(--km-ink)]">{user.name}</p>
+                      <p className="mt-0.5 text-[11px] text-[var(--km-muted)]">{formatBrazilianPhone(user.phone || "")} · identificado</p>
+                    </div>
+                  </div>
+                ) : accountRequired ? (
+                  <div className="mt-3 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5">
+                    <p className="text-xs font-black text-[var(--km-ink)]">Conta necessária para pedir</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--km-muted)]">
+                      Entre ou crie sua conta para continuar.
+                    </p>
+                    {onAuthClick && (
+                      <button
+                        type="button"
+                        onClick={onAuthClick}
+                        className="mt-3 min-h-11 w-full rounded-full bg-[var(--km-accent)] px-4 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] cursor-pointer"
+                      >
+                        Entrar ou criar conta
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-bold text-[var(--km-muted)]">Celular com DDD</span>
+                      <span className="relative block"><Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--km-muted)]" /><input type="tel" inputMode="numeric" autoComplete="tel" placeholder="(00) 00000-0000" value={guestPhone} onChange={(event) => { setGuestPhone(formatBrazilianPhone(event.target.value)); clearValidation("input-guest-phone"); }} aria-invalid={invalidField === "input-guest-phone"} aria-describedby={invalidField === "input-guest-phone" ? "cart-checkout-error" : undefined} className={`h-12 w-full rounded-2xl border bg-[var(--km-input)] pl-11 pr-4 text-sm text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)] ${invalidField === "input-guest-phone" ? "border-rose-500" : "border-[var(--km-line)]"}`} id="input-guest-phone" /></span>
+                    </label>
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-[var(--km-muted)]">Seu nome</span>
+                        <span className="relative block"><UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--km-muted)]" /><input type="text" autoComplete="name" maxLength={100} placeholder="Como devemos chamar você?" value={guestName} onChange={(event) => { setGuestName(event.target.value); clearValidation("input-guest-name"); }} aria-invalid={invalidField === "input-guest-name"} aria-describedby={invalidField === "input-guest-name" ? "cart-checkout-error" : undefined} className={`h-12 w-full rounded-2xl border bg-[var(--km-input)] pl-11 pr-4 text-sm text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)] ${invalidField === "input-guest-name" ? "border-rose-500" : "border-[var(--km-line)]"}`} id="input-guest-name" /></span>
+                      </label>
+                    {(guestPhone.trim() || guestName.trim() || hasStoredDeliveryAddress(deliveryAddressDraft)) && (
+                      <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--km-muted)]">
+                        <span>Salvo só neste aparelho para agilizar o próximo pedido.</span>
+                        <button
+                          type="button"
+                          id="btn-clear-guest-data"
+                          onClick={() => {
+                            clearGuestCheckoutContact(restaurantId);
+                            clearCheckoutDraft(restaurantId);
+                            setGuestPhone("");
+                            setGuestName("");
+                            setGuestEmail("");
+                            setGuestDocument("");
+                            setAddress("");
+                            setDeliveryAddressDraft(emptyAddress());
+                            setLegacyAddressHint(null);
+                            clearValidation();
+                            window.requestAnimationFrame(() => {
+                              document.getElementById("input-guest-phone")?.focus();
+                            });
+                          }}
+                          className="min-h-11 shrink-0 rounded-xl px-2.5 text-xs font-bold text-[var(--km-muted)] underline decoration-[var(--km-line)] underline-offset-4 transition hover:text-[var(--km-ink)] cursor-pointer"
+                        >
+                          Trocar dados
+                        </button>
+                      </div>
+                    )}
+                    {couponsEnabled && pendingCouponAfterPhone && couponCode.trim() && !appliedCoupon && (
+                      <div className="rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5 text-xs" role="status" id="pending-coupon-phone-banner">
+                        <div className="flex items-start gap-2.5">
+                          <Ticket className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-[var(--km-ink)]">Cupom {couponCode.trim().toUpperCase()} aguardando aplicação</p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--km-muted)]">
+                              {isCompleteBrazilianPhone(guestPhone)
+                                ? "Celular informado. Aplique o cupom antes de revisar."
+                                : "Preencha seu celular acima para aplicar o cupom."}
+                            </p>
+                            {couponError && (
+                              <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-rose-500 dark:text-rose-300">
+                                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {couponError}
+                              </p>
+                            )}
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={validatingCoupon || !isCompleteBrazilianPhone(guestPhone)}
+                                onClick={() => void handleApplyCoupon()}
+                                id="btn-apply-pending-coupon"
+                                className="min-h-10 rounded-xl bg-[var(--km-accent)] px-3.5 py-2 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                              >
+                                {validatingCoupon ? "Validando..." : `Aplicar ${couponCode.trim().toUpperCase()}`}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingCouponAfterPhone(false)}
+                                className="min-h-10 rounded-xl border border-[var(--km-line)] px-3 py-2 text-xs font-semibold text-[var(--km-muted)] transition hover:text-[var(--km-ink)] cursor-pointer"
+                              >
+                                Continuar sem cupom
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                </div>
+              </section>
+
+              {/* Recebimento */}
               <section className="border-t border-[var(--km-line-subtle)] pt-4" id="cart-receive-methods" tabIndex={-1} aria-describedby={invalidField === "cart-receive-methods" ? "cart-checkout-error" : undefined}>
                 <h3>
                   <button
@@ -1379,23 +1795,23 @@ export default function CardapioCartDrawer({
                     onClick={() => navigateToStep("cart-receive-methods")}
                     aria-expanded={activeSection === "cart-receive-methods"}
                     aria-controls="cart-receive-methods-content"
-                    className="min-h-10 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer"
+                    className={SECTION_HEADING_BTN}
                   >
                     {getStepHeading("cart-receive-methods", "Como receber")}
                   </button>
                 </h3>
-                <div id="cart-receive-methods-content" hidden={activeSection !== "cart-receive-methods"}>
+                <div
+                  id="cart-receive-methods-content"
+                  hidden={activeSection !== "cart-receive-methods"}
+                  className={activeSection === "cart-receive-methods" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
                 <div className="mt-2.5 grid grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     disabled={!pickupEnabled}
                     aria-pressed={deliveryMethod === "pickup"}
                     onClick={() => { if (pickupEnabled) setDeliveryMethod("pickup"); clearValidation("cart-receive-methods"); }}
-                    className={`relative flex min-h-[82px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
-                      deliveryMethod === "pickup"
-                        ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-ink)] ring-2 ring-[var(--km-accent-soft)]"
-                        : "border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-line-strong)]"
-                    }`}
+                    className={fulfillmentCardClass(deliveryMethod === "pickup")}
                   >
                     {deliveryMethod === "pickup" && (
                       <CheckCircle2 className="absolute right-2 top-2 h-4 w-4 text-[var(--km-accent-text)]" aria-hidden="true" />
@@ -1410,11 +1826,7 @@ export default function CardapioCartDrawer({
                     disabled={!dineInEnabled}
                     aria-pressed={deliveryMethod === "dine_in"}
                     onClick={() => { if (dineInEnabled) setDeliveryMethod("dine_in"); clearValidation("cart-receive-methods"); }}
-                    className={`relative flex min-h-[82px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
-                      deliveryMethod === "dine_in"
-                        ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-ink)] ring-2 ring-[var(--km-accent-soft)]"
-                        : "border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-line-strong)]"
-                    }`}
+                    className={fulfillmentCardClass(deliveryMethod === "dine_in")}
                   >
                     {deliveryMethod === "dine_in" && (
                       <CheckCircle2 className="absolute right-2 top-2 h-4 w-4 text-[var(--km-accent-text)]" aria-hidden="true" />
@@ -1431,11 +1843,7 @@ export default function CardapioCartDrawer({
                         type="button"
                         disabled={!deliveryEnabled} aria-pressed={deliveryMethod === "delivery"}
                         onClick={() => { if (deliveryEnabled) setDeliveryMethod("delivery"); clearValidation("cart-receive-methods"); }}
-                        className={`relative flex min-h-[82px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-3 text-center transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
-                          deliveryMethod === "delivery"
-                            ? "border-[var(--km-accent)] bg-[var(--km-accent-soft)] text-[var(--km-ink)] ring-2 ring-[var(--km-accent-soft)]"
-                            : "border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-line-strong)]"
-                        }`}
+                        className={fulfillmentCardClass(deliveryMethod === "delivery")}
                       >
                         {deliveryMethod === "delivery" && (
                           <CheckCircle2 className="absolute right-2 top-2 h-4 w-4 text-[var(--km-accent-text)]" aria-hidden="true" />
@@ -1461,10 +1869,17 @@ export default function CardapioCartDrawer({
                   </div>
                 )}
 
-                {deliveryMethod === "pickup" && restaurantAddress && (
+                {deliveryMethod === "pickup" && (
                   <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-3.5">
-                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
-                    <div className="min-w-0 text-xs leading-relaxed"><strong className="text-[var(--km-ink)] font-bold">Local de retirada</strong><p className="mt-0.5 break-words text-[var(--km-muted)] text-[11px]">{restaurantAddress}</p></div>
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" aria-hidden="true" />
+                    <div className="min-w-0 text-xs leading-relaxed">
+                      <strong className="text-[var(--km-ink)] font-bold">Retirada no balcão</strong>
+                      {restaurantAddress ? (
+                        <p className="mt-0.5 break-words text-[var(--km-muted)] text-[11px]">{restaurantAddress}</p>
+                      ) : (
+                        <p className="mt-0.5 text-[var(--km-muted)] text-[11px]">Avise seu nome no balcão assim que o pedido ficar pronto.</p>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1478,7 +1893,7 @@ export default function CardapioCartDrawer({
                           </span>
                           {selectedNeighborhoodItem && (
                             <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2.5 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
-                              {selectedNeighborhoodItem.taxa === 0 ? "Entrega grátis" : `Taxa ${formatPrice(selectedNeighborhoodItem.taxa)}`}
+                              {deliveryQuote.fee === 0 ? "Entrega grátis" : `Taxa ${formatPrice(deliveryQuote.fee)}`}
                             </span>
                           )}
                         </div>
@@ -1495,7 +1910,6 @@ export default function CardapioCartDrawer({
                               const nextVal = event.target.value;
                               const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", nextVal);
                               setDeliveryAddressDraft(nextAddress);
-                              setSelectedBairro(nextVal);
                               setBairroSearch(nextVal);
                               const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                               setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
@@ -1506,7 +1920,7 @@ export default function CardapioCartDrawer({
                             placeholder="Digite seu bairro para ver a taxa..."
                             aria-label="Bairro para entrega"
                             aria-expanded={isBairroPickerOpen}
-                            className="h-12 w-full rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] pl-10 pr-20 text-sm font-semibold text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)]"
+                            className="h-12 w-full rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] pl-10 pr-24 text-base font-semibold text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)]"
                           />
                           <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                             {selectedBairro && (
@@ -1515,14 +1929,13 @@ export default function CardapioCartDrawer({
                                 onClick={() => {
                                   const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", "");
                                   setDeliveryAddressDraft(nextAddress);
-                                  setSelectedBairro("");
                                   setBairroSearch("");
                                   const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                                   setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
                                   setIsBairroPickerOpen(true);
                                 }}
                                 aria-label="Limpar bairro"
-                                className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
+                                className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
                               >
                                 <X className="h-3.5 w-3.5" />
                               </button>
@@ -1532,7 +1945,7 @@ export default function CardapioCartDrawer({
                               id="btn-select-bairro"
                               onClick={() => setIsBairroPickerOpen((open) => !open)}
                               aria-label={isBairroPickerOpen ? "Fechar lista de bairros" : "Ver bairros atendidos"}
-                              className="grid h-7 w-7 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
+                              className="grid h-11 w-11 place-items-center rounded-full text-[var(--km-muted)] hover:bg-[var(--km-raised)] hover:text-[var(--km-ink)] cursor-pointer"
                             >
                               <ChevronDown className={`h-4 w-4 transition-transform ${isBairroPickerOpen ? "rotate-180 text-[var(--km-accent-text)]" : ""}`} />
                             </button>
@@ -1551,15 +1964,18 @@ export default function CardapioCartDrawer({
                                 </p>
                               ) : (
                                 filteredNeighborhoods.map((item) => {
-                                  const isSelected = selectedBairro.trim().toLowerCase() === item.bairro.trim().toLowerCase();
+                                  const isSelected = selectedNeighborhoodItem === item;
                                   return (
                                     <button
-                                      key={item.bairro}
+                                      key={item.areaId || areaLabel(item)}
                                       type="button"
                                       onClick={() => {
-                                        const nextAddress = updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", item.bairro);
+                                        const nextAddress = {
+                                          ...updateDeliveryAddressGeographicField(deliveryAddressDraft, "bairro", item.bairro),
+                                          ...(item.cidade && item.uf ? { cidade: item.cidade, uf: item.uf } : {}),
+                                          area_id: item.areaId,
+                                        };
                                         setDeliveryAddressDraft(nextAddress);
-                                        setSelectedBairro(item.bairro);
                                         setBairroSearch("");
                                         const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                                         setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
@@ -1567,14 +1983,14 @@ export default function CardapioCartDrawer({
                                         setIsBairroPickerOpen(false);
                                         clearValidation("cart-receive-methods");
                                       }}
-                                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition cursor-pointer ${
+                                      className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition cursor-pointer ${
                                         isSelected
                                           ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] font-bold text-[var(--km-accent-text)]"
                                           : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-ink-2)] hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)]"
                                       }`}
                                     >
                                       {isSelected && <Check className="h-3 w-3 shrink-0 stroke-[2.75]" aria-hidden="true" />}
-                                      <span>{item.bairro}</span>
+                                      <span>{areaLabel(item)}</span>
                                       <span className="font-extrabold tabular-nums opacity-85">
                                         {item.taxa === 0 ? "Grátis" : formatPrice(item.taxa)}
                                       </span>
@@ -1589,10 +2005,13 @@ export default function CardapioCartDrawer({
                     )}
 
                     <DeliveryAddressFields
+                      publicCheckout
+                      requireCity={requireCity}
                       value={deliveryAddressDraft}
                       onChange={(nextAddress) => {
                         setDeliveryAddressDraft(nextAddress);
-                        setSelectedBairro(nextAddress.bairro);
+                        setBairroSearch("");
+                        setIsBairroPickerOpen(false);
                         const snapshot = deliveryAddressDraftToSnapshot(nextAddress);
                         setAddress(snapshot ? formatDeliveryAddressLegacy(snapshot) : "");
                         setLegacyAddressHint(null);
@@ -1604,15 +2023,27 @@ export default function CardapioCartDrawer({
                       hideBairroField={neighborhoodFees.length > 0}
                     />
                     <p className="break-words text-xs leading-relaxed text-[var(--km-muted)]" aria-live="polite">
-                      {selectedBairro
-                        ? (brandConfig?.tabelaTaxasBairros || []).some((item) => item.bairro.toLowerCase() === selectedBairro.trim().toLowerCase())
+                      {deliveryQuote.awaitingNeighborhood
+                        ? "Confira sua cidade, UF e bairro para consultar a taxa."
+                        : selectedBairro && neighborhoodFees.length > 0
+                        ? selectedNeighborhoodItem
                           ? `${selectedBairro}: taxa de ${formatPrice(deliveryQuote.fee)} incluída.`
-                          : `${selectedBairro}: taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída.`
-                        : deliveryQuote.fee === 0
-                          ? "Sem taxa de entrega neste pedido."
-                          : `Taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída no resumo.`}
+                          : `${selectedBairro} não está na lista de bairros — aplicada taxa padrão de ${formatPrice(deliveryQuote.fee)}, sujeita à conferência da loja.`
+                        : neighborhoodFees.length > 0
+                          ? `Selecione seu bairro acima para confirmar a taxa (estimativa atual: ${deliveryQuote.fee === 0 ? "Grátis" : formatPrice(deliveryQuote.fee)}).`
+                          : deliveryQuote.fee === 0
+                            ? "Sem taxa de entrega neste pedido."
+                            : `Taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída no resumo.`}
                     </p>
                   </div>
+                )}
+                {!deliveryEnabled && (pickupEnabled || dineInEnabled) && (
+                  <p className="mt-2.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-panel)] px-3 py-2 text-xs text-[var(--km-muted)]">
+                    Entrega indisponível neste restaurante. Escolha{" "}
+                    <strong className="text-[var(--km-ink)]">
+                      {pickupEnabled && dineInEnabled ? "Retirada ou Consumo local" : pickupEnabled ? "Retirada" : "Consumo local"}
+                    </strong>.
+                  </p>
                 )}
                 </div>
               </section>
@@ -1623,14 +2054,14 @@ export default function CardapioCartDrawer({
                   <button
                     type="button"
                     onClick={() => navigateToStep("cart-discounts")}
-                    aria-expanded={activeSection === "cart-discounts"}
+                    aria-expanded={activeSection === "cart-discounts" || (couponsEnabled && activeSection === "cart-items")}
                     aria-controls="cart-discounts-content"
-                    className="min-h-10 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer"
+                    className={SECTION_HEADING_BTN}
                   >
                     {getStepHeading("cart-discounts", "Descontos")}
                   </button>
                 </h3>
-                <div id="cart-discounts-content" hidden={activeSection !== "cart-discounts"}>
+                <div id="cart-discounts-content" hidden={activeSection !== "cart-discounts" && !(couponsEnabled && activeSection === "cart-items")}>
 
                 {/* Coupon Box */}
                 {couponsEnabled && (appliedCoupon ? (
@@ -1716,15 +2147,45 @@ export default function CardapioCartDrawer({
                     onClick={() => navigateToStep("cart-payment-methods")}
                     aria-expanded={activeSection === "cart-payment-methods"}
                     aria-controls="cart-payment-methods-content"
-                    className="min-h-10 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer"
+                    className={SECTION_HEADING_BTN}
                   >
                     {getStepHeading("cart-payment-methods", "Como pagar")}
                   </button>
                 </h3>
-                <div id="cart-payment-methods-content" hidden={activeSection !== "cart-payment-methods"}>
-                <p className="mt-1.5 mb-3 text-xs leading-relaxed text-[var(--km-muted)]">{availablePayments.includes("pix") && "Pix libera o pedido após confirmação. "}{availablePayments.some(method => method !== "pix") && <>Presencial: pague {deliveryMethod === "delivery" ? "na entrega" : deliveryMethod === "dine_in" ? "no restaurante" : "na retirada"}.</>}</p>
-
-                <CardapioPaymentOptions available={availablePayments} selected={paymentDetail} onSelect={selectPayment} />
+                <div
+                  id="cart-payment-methods-content"
+                  hidden={activeSection !== "cart-payment-methods"}
+                  className={activeSection === "cart-payment-methods" ? (stepDirection === "back" ? "km-step-back" : "km-step-forward") : undefined}
+                >
+                {paymentResetReason && availablePayments.length > 0 && (
+                  <div
+                    id="cart-payment-reset-notice"
+                    role="status"
+                    className={`mb-3 flex items-start gap-2 rounded-2xl p-3 text-xs font-semibold ${ALERT_SURFACE}`}
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{paymentResetReason}</span>
+                  </div>
+                )}
+                {!paymentDetail && availablePayments.length > 0 && !paymentResetReason && (
+                  <p className="mb-2.5 text-xs text-[var(--km-muted)]">
+                    Escolha como deseja pagar para continuar.
+                  </p>
+                )}
+                <CardapioPaymentOptions
+                  available={availablePayments}
+                  selected={paymentDetail}
+                  onSelect={selectPayment}
+                  fulfillment={deliveryMethod}
+                  unavailableReason={paymentUnavailableReason}
+                />
+                {paymentDetail === "pix" && (
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--km-muted)]">
+                    {brandConfig?.pixDirect
+                      ? "Depois de enviar o pedido, copie o código Pix e pague no app do banco. O restaurante confere o Pix recebido."
+                      : "Após enviar o pedido, pague pelo QR Code ou Pix Copia e Cola no app do banco. A confirmação é automática."}
+                  </p>
+                )}
 
                 {/* Troco Calculator for Dinheiro */}
                 {paymentDetail === "dinheiro" && (
@@ -1736,7 +2197,7 @@ export default function CardapioCartDrawer({
                           type="button"
                           aria-pressed={!precisaTroco}
                           onClick={() => setPrecisaTroco(false)}
-                          className={`min-h-10 min-w-12 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${!precisaTroco ? 'bg-[var(--km-accent)] text-[var(--km-on-accent)]' : 'bg-[var(--km-raised)] border border-[var(--km-line)] text-[var(--km-muted)]'}`}
+                          className={`min-h-11 min-w-12 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${!precisaTroco ? 'bg-[var(--km-accent)] text-[var(--km-on-accent)]' : 'bg-[var(--km-raised)] border border-[var(--km-line)] text-[var(--km-muted)]'}`}
                         >
                           Não
                         </button>
@@ -1744,7 +2205,7 @@ export default function CardapioCartDrawer({
                           type="button"
                           aria-pressed={precisaTroco}
                           onClick={() => setPrecisaTroco(true)}
-                          className={`min-h-10 min-w-12 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${precisaTroco ? 'bg-[var(--km-accent)] text-[var(--km-on-accent)]' : 'bg-[var(--km-raised)] border border-[var(--km-line)] text-[var(--km-muted)]'}`}
+                          className={`min-h-11 min-w-12 px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${precisaTroco ? 'bg-[var(--km-accent)] text-[var(--km-on-accent)]' : 'bg-[var(--km-raised)] border border-[var(--km-line)] text-[var(--km-muted)]'}`}
                         >
                           Sim
                         </button>
@@ -1817,134 +2278,14 @@ export default function CardapioCartDrawer({
                             <span className="tabular-nums">{formatPrice(trocoCalculado)}</span>
                           </div>
                         )}
-                      </div>
-                    )}
-                  </div>
-                )}
-                </div>
-              </section>
-
-              {/* Section 5: Identification */}
-              <section className="border-t border-[var(--km-line-subtle)] pt-4" id="cart-identification" tabIndex={-1}>
-                <h3>
-                  <button
-                    type="button"
-                    onClick={() => navigateToStep("cart-identification")}
-                    aria-expanded={activeSection === "cart-identification"}
-                    aria-controls="cart-identification-content"
-                    className="min-h-10 w-full text-left text-xs font-black uppercase tracking-wider text-[var(--km-muted)] cursor-pointer"
-                  >
-                    {getStepHeading("cart-identification", "Seus dados")}
-                  </button>
-                </h3>
-                <div id="cart-identification-content" hidden={activeSection !== "cart-identification"}>
-                {user ? (
-                  <div className="mt-3 flex items-start gap-3 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
-                    <div>
-                      <p className="text-xs font-black text-[var(--km-ink)]">{user.name}</p>
-                      <p className="mt-0.5 text-[11px] text-[var(--km-muted)]">{formatBrazilianPhone(user.phone || "")} · identificado</p>
-                    </div>
-                  </div>
-                ) : accountRequired ? (
-                  <div className="mt-3 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5">
-                    <p className="text-xs font-black text-[var(--km-ink)]">Conta necessária para pedir</p>
-                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--km-muted)]">
-                      Entre ou crie sua conta para continuar.
-                    </p>
-                    {onAuthClick && (
-                      <button
-                        type="button"
-                        onClick={onAuthClick}
-                        className="mt-3 min-h-11 w-full rounded-full bg-[var(--km-accent)] px-4 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] cursor-pointer"
-                      >
-                        Entrar ou criar conta
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="mt-3 space-y-3">
-                    <label className="block">
-                      <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[var(--km-muted)]">Celular com DDD</span>
-                      <span className="relative block"><Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--km-muted)]" /><input type="tel" inputMode="numeric" autoComplete="tel" placeholder="(00) 00000-0000" value={guestPhone} onChange={(event) => { setGuestPhone(formatBrazilianPhone(event.target.value)); clearValidation("input-guest-phone"); }} aria-invalid={invalidField === "input-guest-phone"} aria-describedby={invalidField === "input-guest-phone" ? "cart-checkout-error" : undefined} className={`h-12 w-full rounded-2xl border bg-[var(--km-input)] pl-11 pr-4 text-sm text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)] ${invalidField === "input-guest-phone" ? "border-rose-500" : "border-[var(--km-line)]"}`} id="input-guest-phone" /></span>
-                    </label>
-                    {customerRecognition === "checking" && (
-                      <p className="text-[11px] font-semibold text-[var(--km-muted)]" role="status">Conferindo seu celular...</p>
-                    )}
-                    {customerRecognition === "found" && (
-                      <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3.5 py-2.5" role="status">
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" />
-                        <p className="text-[11px] font-semibold leading-relaxed text-[var(--km-accent-text)]">Reconhecemos seu celular! Pode continuar direto.</p>
-                      </div>
-                    )}
-                    {customerRecognition === "new" && (
-                      <p className="text-[11px] font-semibold leading-relaxed text-[var(--km-muted)]" role="status">Primeiro pedido com este número? Informe seu nome.</p>
-                    )}
-                    {customerRecognition !== "found" && (
-                      <label className="block">
-                        <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[var(--km-muted)]">Seu nome</span>
-                        <span className="relative block"><UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--km-muted)]" /><input type="text" autoComplete="name" maxLength={100} placeholder="Como devemos chamar você?" value={guestName} onChange={(event) => { setGuestName(event.target.value); clearValidation("input-guest-name"); }} aria-invalid={invalidField === "input-guest-name"} aria-describedby={invalidField === "input-guest-name" ? "cart-checkout-error" : undefined} className={`h-12 w-full rounded-2xl border bg-[var(--km-input)] pl-11 pr-4 text-sm text-[var(--km-ink)] outline-none transition placeholder:text-[var(--km-subtle)] focus:border-[var(--km-focus)] ${invalidField === "input-guest-name" ? "border-rose-500" : "border-[var(--km-line)]"}`} id="input-guest-name" /></span>
-                      </label>
-                    )}
-                    {onAuthClick && (
-                      <div className="rounded-3xl border border-[var(--km-line)] bg-[var(--km-card)] p-4 shadow-sm">
-                        <div className="flex items-center gap-3.5">
-                          <KomaAccountInviteAsset className="h-14 w-14 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-extrabold leading-snug text-[var(--km-ink)]">
-                              Peça em 1 toque da próxima vez
-                            </p>
-                            <p className="mt-0.5 text-[11px] leading-snug text-[var(--km-muted)]">
-                              Salve seu endereço e repita pedidos sem digitar tudo de novo.
-                            </p>
-                            <button
-                              type="button"
-                              onClick={onAuthClick}
-                              className="mt-2.5 inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--km-accent)] px-4 py-1.5 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] cursor-pointer"
-                            >
-                              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Entrar ou criar conta</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    {couponsEnabled && pendingCouponAfterPhone && couponCode.trim() && !appliedCoupon && (
-                      <div className="rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5 text-xs" role="status" id="pending-coupon-phone-banner">
-                        <div className="flex items-start gap-2.5">
-                          <Ticket className="mt-0.5 h-4 w-4 shrink-0 text-[var(--km-accent-text)]" aria-hidden="true" />
-                          <div className="min-w-0 flex-1">
-                            <p className="font-bold text-[var(--km-ink)]">Cupom {couponCode.trim().toUpperCase()} aguardando aplicação</p>
-                            <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--km-muted)]">
-                              {isCompleteBrazilianPhone(guestPhone)
-                                ? "Celular informado. Aplique o cupom antes de revisar."
-                                : "Preencha seu celular acima para aplicar o cupom."}
-                            </p>
-                            {couponError && (
-                              <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-rose-500 dark:text-rose-300">
-                                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {couponError}
-                              </p>
-                            )}
-                            <div className="mt-2.5 flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                disabled={validatingCoupon || !isCompleteBrazilianPhone(guestPhone)}
-                                onClick={() => void handleApplyCoupon()}
-                                id="btn-apply-pending-coupon"
-                                className="min-h-10 rounded-xl bg-[var(--km-accent)] px-3.5 py-2 text-xs font-black text-[var(--km-on-accent)] transition hover:bg-[var(--km-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-                              >
-                                {validatingCoupon ? "Validando..." : `Aplicar ${couponCode.trim().toUpperCase()}`}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPendingCouponAfterPhone(false)}
-                                className="min-h-10 rounded-xl border border-[var(--km-line)] px-3 py-2 text-xs font-semibold text-[var(--km-muted)] transition hover:text-[var(--km-ink)] cursor-pointer"
-                              >
-                                Continuar sem cupom
-                              </button>
-                            </div>
-                          </div>
-                        </div>
+                        {trocoPara.trim() !== "" && (!Number.isFinite(Number(trocoPara)) || trocoValorNum < total) && (
+                          <p
+                            className={`rounded-xl px-3 py-2 text-xs font-semibold ${ALERT_SURFACE}`}
+                            role="status"
+                          >
+                            Informe um valor igual ou maior que {formatPrice(total)} para calcular o troco.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1970,17 +2311,25 @@ export default function CardapioCartDrawer({
             </div>
 
             {/* Footer Summary & Action */}
-            <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-[calc(86px+env(safe-area-inset-bottom,0px))] sm:px-5 sm:pt-5 md:pb-5">
-              <div className="space-y-1 text-xs">
+            <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-3 sm:px-5 sm:pt-5 md:pb-5">
+              <details className="space-y-1 text-xs" open>
+                <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--km-ink)]">
+                  Resumo · <span>Total estimado</span> <strong className="float-right tabular-nums">{formatPrice(summaryTotal)}</strong>
+                </summary>
                 <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
-                {deliveryMethod === "delivery" && (
-                  <div className="flex justify-between text-[var(--km-muted)]">
+                {showDeliveryFeeInSummary ? (
+                  <div className="flex justify-between text-[var(--km-muted)] transition-opacity duration-200">
                     <span>Taxa de entrega</span>
                     <span className={`tabular-nums ${deliveryFee === 0 ? "text-[var(--km-accent-text)] font-bold" : ""}`}>
                       {deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}
                     </span>
                   </div>
-                )}
+                ) : deliveryEnabled && !hasReachedReceive ? (
+                  <div className="flex justify-between text-[var(--km-muted)]">
+                    <span>Entrega</span>
+                    <span className="font-medium">A calcular</span>
+                  </div>
+                ) : null}
                 {couponDiscount > 0 && (
                   <div className="flex justify-between text-[var(--km-accent-text)] font-bold">
                     <span>Cupom ({appliedCoupon?.codigo})</span>
@@ -1993,27 +2342,87 @@ export default function CardapioCartDrawer({
                     <span className="tabular-nums">- {formatPrice(cashbackDiscount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between border-t border-[var(--km-line-subtle)] pt-2 text-sm font-black text-[var(--km-ink)]">
-                  <span>Total estimado</span>
-                  <span className="font-display text-lg font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(total)}</span>
+              </details>
+              {cartCatalogDrift.size > 0 && (
+                <div
+                  className={`mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold ${ALERT_SURFACE}`}
+                  role="status"
+                >
+                  <span>
+                    Revise {cartCatalogDrift.size} {cartCatalogDrift.size === 1 ? "item alterado" : "itens alterados"} na sacola para continuar.
+                  </span>
+                  {activeSection !== "cart-items" && (
+                    <button
+                      type="button"
+                      onClick={() => navigateToStep("cart-items")}
+                      className="shrink-0 underline underline-offset-2 font-bold cursor-pointer"
+                    >
+                      Ver itens
+                    </button>
+                  )}
                 </div>
-              </div>
-              {remainingMinimum > 0 && (
-                <p className="mt-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-semibold leading-relaxed text-rose-500 dark:text-rose-300" role="status">
-                  Faltam <strong className="tabular-nums">{formatPrice(remainingMinimum)}</strong> para o pedido mínimo ({formatPrice(minimumOrder)}).
-                </p>
               )}
-              <button
-                type="button"
-                onClick={() => nextSection ? continueToSection(nextSection) : handleCheckout()}
-                disabled={!orderingEnabled || availablePayments.length === 0}
-                aria-label={!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}
-                className="mt-2.5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-6 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
-                id="btn-confirm-order"
-              >
-                <span>{!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}</span>
-                {orderingEnabled && <ArrowRight className="h-4 w-4" />}
-              </button>
+              {remainingMinimum > 0 && orderingEnabled && availablePayments.length > 0 && (
+                <div
+                  className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs ${ALERT_SURFACE}`}
+                  role="status"
+                  id="cart-minimum-order-notice"
+                >
+                  <span className="font-semibold">
+                    Pedido mínimo: <strong className="tabular-nums">{formatPrice(minimumOrder)}</strong>
+                  </span>
+                  {deliveryMethod === "delivery" && pickupEnabled && !brandConfig?.pedidoMinimoRetirada && (
+                    <button
+                      type="button"
+                      id="btn-cart-switch-pickup"
+                      onClick={() => {
+                        setDeliveryMethod("pickup");
+                        clearValidation("cart-receive-methods");
+                      }}
+                      className="inline-flex min-h-9 items-center rounded-full border border-[var(--km-line-strong)] bg-[var(--km-dialog)] px-3 py-1 text-[11px] font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-accent-text)] cursor-pointer"
+                    >
+                      Retirar no balcão
+                    </button>
+                  )}
+                </div>
+              )}
+              {(() => {
+                const minimumModeLabel = deliveryMethod === "pickup" ? "para retirada" : "para entrega";
+                const blockedByMinimum = orderingEnabled && availablePayments.length > 0 && remainingMinimum > 0;
+                const buttonLabel = !orderingEnabled
+                  ? "Pedidos pausados"
+                  : availablePayments.length === 0
+                    ? "Pagamento indisponível"
+                    : blockedByMinimum
+                      ? `Faltam ${formatPrice(remainingMinimum)} ${minimumModeLabel} · Adicionar itens`
+                      : nextStep
+                        ? `Continuar para ${nextStep.label.toLowerCase()}`
+                        : "Revisar pedido";
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (blockedByMinimum) {
+                        onClose();
+                        return;
+                      }
+                      if (nextSection) navigateToStep(nextSection);
+                      else handleCheckout();
+                    }}
+                    disabled={!orderingEnabled || availablePayments.length === 0}
+                    aria-label={buttonLabel}
+                    className="mt-2.5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-4 py-2.5 text-center text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
+                    id="btn-confirm-order"
+                  >
+                    <span>{buttonLabel}</span>
+                    {orderingEnabled && availablePayments.length > 0 && (
+                      blockedByMinimum
+                        ? <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        : <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </>
         )}

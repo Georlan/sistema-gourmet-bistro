@@ -6,6 +6,10 @@ const panel = readFileSync(
   new URL('../src/super-admin/SuperAdminPanel.tsx', import.meta.url),
   'utf8',
 );
+const moreHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminMoreHub.tsx', import.meta.url),
+  'utf8',
+);
 const audit = readFileSync(
   new URL('../src/super-admin/SuperAdminAuditTab.tsx', import.meta.url),
   'utf8',
@@ -30,15 +34,15 @@ const backend = readFileSync(
 test('Super Admin identifica ambiente e builds sem inventar estado operacional', () => {
   assert.match(panel, /\/api\/super-admin\/integrations\/health/);
   assert.match(panel, /data\.runtime\?\.environment/);
-  assert.match(panel, /ambiente: \{runtimeEnvironment \|\| "não verificado"\}/);
-  assert.match(panel, /BE \{runtimeHealth\?\.commit \|\| "não informado"\}/);
+  assert.match(moreHub, /runtimeEnvironment \|\| "não verificado"/);
+  assert.match(moreHub, /runtimeHealth\?\.commit \|\| "não informado"/);
 });
 
 test('Auditoria usa apenas trilha persistente e oferece filtros a partir das ações reais', () => {
   assert.match(audit, /Array\.from\(new Set\(auditLogs\.map\(log => log\.action\)\)\)/);
   assert.match(audit, /actionOptions\.map/);
   assert.match(audit, /Auditoria indisponível/);
-  assert.match(panel, /<SuperAdminPlatformHub/);
+  assert.match(moreHub, /<SuperAdminPlatformHub/);
   assert.match(platformHub, /<SuperAdminAuditTab \/>/);
   assert.doesNotMatch(platformHub, /<SuperAdminAuditTab logs=/);
 });

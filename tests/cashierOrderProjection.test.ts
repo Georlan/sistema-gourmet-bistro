@@ -3,7 +3,6 @@ import test from 'node:test';
 import type { Order, OrderItem, Table } from '../src/types';
 import { deriveFinancialState, deriveProductionState } from '../src/domain/operationalState';
 import {
-  formatCashierOldestAge,
   getLatestCashierCardKey,
   getCashierHumanOrderNumber,
   getCashierOrderSlaData,
@@ -211,9 +210,6 @@ test('SLA usa relógio explícito e preserva limiares, formatos e precedência d
   assert.equal(tableFirst.label, '1h 5m');
   assert.equal(tableFirst.minutes, 65);
   assert.equal(getCashierOrderSlaData({ timestamp: NOW - 3000 * 60_000 }, NOW).label, '2d 2h');
-  assert.equal(formatCashierOldestAge(['invalid', NOW - 61 * 60_000, NOW - 60_000], NOW), '1h 1min');
-  assert.equal(formatCashierOldestAge([Date.UTC(2019, 0, 1)], NOW), '—');
-  assert.equal(formatCashierOldestAge([NOW], NOW), 'Agora');
 });
 
 test('projections não mutam entrada e relógio supre timestamp ausente de forma determinística', () => {
@@ -238,7 +234,6 @@ test('relógio global não é consultado por projections; fallback capturado con
     const card = slices([order]).tableOrdersInProduction[0];
     assert.equal(getCashierOrderSlaData(card, NOW + 60_000).label, '1 MIN');
     assert.equal(projectCashierSalonTables([TABLE], [order], [], NOW)[0].isOccupied, true);
-    assert.equal(formatCashierOldestAge([NOW - 60_000], NOW), '1 min');
   } finally {
     Date.now = originalNow;
   }
@@ -285,15 +280,15 @@ test('getDigitalOrderActionCapability define capacidade canônica por status e m
   assert.equal(readyDeliveryWithCourier.isAllowed, true);
   assert.equal(readyDeliveryWithCourier.label, 'Despachar pedido');
 
-  // 5. Pronto: retirada tem ação finalize ("Finalizar pedido" se pago, "Receber e finalizar" se a receber)
+  // 5. Pronto: retirada tem ação finalize ("Confirmar retirada" se pago, "Receber pagamento" se a receber)
   const readyPickupPaid = getDigitalOrderActionCapability({ id: 'p-5', status: 'pronto', modalidade: 'retirada', pago: true });
   assert.equal(readyPickupPaid.action, 'finalize');
-  assert.equal(readyPickupPaid.label, 'Finalizar pedido');
+  assert.equal(readyPickupPaid.label, 'Confirmar retirada');
   assert.equal(readyPickupPaid.isAllowed, true);
 
   const readyPickupUnpaid = getDigitalOrderActionCapability({ id: 'p-6', status: 'pronto', modalidade: 'retirada', pago: false });
   assert.equal(readyPickupUnpaid.action, 'finalize');
-  assert.equal(readyPickupUnpaid.label, 'Receber e finalizar');
+  assert.equal(readyPickupUnpaid.label, 'Receber pagamento');
   assert.equal(readyPickupUnpaid.isAllowed, true);
 
   // 6. Mutação pendente bloqueia ação e exibe label progressivo
@@ -364,4 +359,37 @@ test('entrega concluída pelo entregador permanece em fechamento para recebiment
   assert.equal(action.action, 'finalize');
   assert.equal(action.label, 'Receber pagamento');
   assert.equal(action.isAllowed, true);
+});
+
+test('aceite do iFood agendado não habilita preparo antes do horário', () => {
+  const prep = '2026-12-07T22:15:00Z';
+  const order = { id: 'scheduled-ifood', status: 'aceito', modalidade: 'retirada', ifoodPreparationStartsAt: prep };
+  const due = Date.parse(prep);
+  const early = getDigitalOrderActionCapability(order, { nowTimestamp: due - 1 });
+  assert.equal(early.action, 'start_preparation');
+  assert.equal(early.isAllowed, false);
+  assert.equal(getDigitalOrderActionCapability(order, { nowTimestamp: due }).targetStatus, 'producao');
+  assert.equal(getDigitalOrderActionCapability(order, { nowTimestamp: due }).isAllowed, true);
+  assert.equal(getDigitalOrderActionCapability({ ...order, status: 'pendente' }).targetStatus, 'aceito');
+  assert.equal(getDigitalOrderActionCapability({ ...order, ifoodPreparationStartsAt: null }).targetStatus, 'pronto');
+});
+
+test('retirada convertida preserva nome e telefone no preparo e fechamento', () => {
+  const order = check([item('a', 'preparando', 24), item('b', 'pronto', 12)], {
+    identificador: 'Aline QA', clientePhone: '85999990000',
+  });
+  const { tableOrdersInProduction, tableOrdersReady } = slices([order]);
+  for (const lane of [tableOrdersInProduction, tableOrdersReady]) {
+    assert.equal(lane[0].clientePhone, '85999990000');
+    assert.match(getCashierTableOrderPresentation(lane[0], [TABLE]).supportingLabel, /Aline QA/);
+  }
+});
+
+test('mesa com clientes diferentes não atribui um telefone ao grupo', () => {
+  const { tableOrdersReady } = slices([
+    check([item('a', 'pronto', 24)], { identificador: 'Aline QA', clientePhone: '85999990000' }),
+    check([item('b', 'pronto', 12)], { id: 'check-25', numeroPedido: 25, identificador: 'Bruno QA' }),
+  ]);
+  assert.deepEqual(tableOrdersReady[0].customerNames, ['Aline QA', 'Bruno QA']);
+  assert.equal(tableOrdersReady[0].clientePhone, null);
 });

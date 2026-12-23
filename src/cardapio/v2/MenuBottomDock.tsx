@@ -1,5 +1,4 @@
 import React from "react";
-import { MotionConfig, motion } from "motion/react";
 import NumberFlow from "@number-flow/react";
 import {
   MenuAccountGlyph,
@@ -7,7 +6,6 @@ import {
   MenuHomeGlyph,
   MenuOrdersGlyph,
 } from "./MenuSvgAssets";
-import { KOMA_SPRING_BUBBLE } from "./motionTokens";
 
 export type MenuDockTab = "home" | "orders" | "bag" | "account";
 
@@ -59,7 +57,6 @@ function MenuBottomDock({
   };
 
   return (
-    <MotionConfig reducedMotion="user">
       <div className="km-dock-wrap">
         <nav className="km-dock" id="koma-art-dock" aria-label="Navegação rápida">
           {TABS.map((tab) => {
@@ -70,42 +67,43 @@ function MenuBottomDock({
                 : tab.id === "orders"
                   ? activeOrdersCount
                   : 0;
+            let accessibleLabel: string | undefined;
+            if (tab.id === "account") {
+              accessibleLabel = userFullName || "Minha conta";
+            } else if (tab.id === "bag" && cartCount > 0) {
+              const itemLabel = cartCount === 1 ? "item" : "itens";
+              accessibleLabel = `${tab.label}, ${cartCount} ${itemLabel}, ${brlFormatter.format(cartTotal)}`;
+            }
 
             return (
-              <motion.button
+              <button
                 key={tab.id}
                 type="button"
                 id={tab.domId}
                 className={`km-dock__btn ${isActive ? "is-active" : ""}`}
                 aria-current={isActive ? "page" : undefined}
-                aria-label={tab.id === "account" ? (userFullName || "Minha conta") : undefined}
-                whileTap={{ scale: 0.94 }}
-                transition={KOMA_SPRING_BUBBLE}
+                aria-label={accessibleLabel}
                 onClick={() => onNavigate(tab.id)}
               >
                 {isActive && (
-                  <motion.span
-                    layoutId="km-dock-ink"
-                    className="km-dock__ink"
-                    transition={KOMA_SPRING_BUBBLE}
-                    aria-hidden="true"
-                  >
+                  <span className="km-dock__ink" aria-hidden="true">
                     <span key={activeTab} className="km-dock__ink-drop" />
-                  </motion.span>
+                  </span>
                 )}
 
-                <motion.span
-                  className="km-dock__icon-wrap"
-                  animate={isActive ? { scale: 1.06, y: -1 } : { scale: 1, y: 0 }}
-                  transition={KOMA_SPRING_BUBBLE}
-                >
+                <span className="km-dock__icon-wrap">
                   {renderGlyph(tab.id)}
                   {badge > 0 && (
-                    <span className="km-dock__badge" aria-label={`${badge} itens`}>
+                    <span
+                      className="km-dock__badge"
+                      aria-label={tab.id === "orders"
+                        ? `${badge} ${badge === 1 ? "pedido em andamento" : "pedidos em andamento"}`
+                        : `${badge} ${badge === 1 ? "item" : "itens"}`}
+                    >
                       {canUseNumberFlow ? <NumberFlow value={badge} /> : badge}
                     </span>
                   )}
-                </motion.span>
+                </span>
 
                 <span className="km-dock__label km-tabular">
                   {tab.id === "bag" && cartCount > 0 ? (
@@ -124,12 +122,11 @@ function MenuBottomDock({
                     tab.label
                   )}
                 </span>
-              </motion.button>
+              </button>
             );
           })}
         </nav>
       </div>
-    </MotionConfig>
   );
 }
 

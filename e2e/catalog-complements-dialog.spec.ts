@@ -14,7 +14,7 @@ for (const profile of ['generic', 'marmitaria', 'pizzaria', 'acai', 'churrasco']
     let releaseSave: (() => void) | undefined;
     let payload: Record<string, unknown> | undefined;
     const groups: Record<string, unknown>[] = [];
-    await page.route('**/cardapio/modificadores/grupos', async route => {
+    await page.route(/\/cardapio\/modificadores\/grupos(?:\/criacao-confirmada)?$/, async route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: groups });
       payload = route.request().postDataJSON();
       await new Promise<void>(resolve => { releaseSave = resolve; });
@@ -23,7 +23,6 @@ for (const profile of ['generic', 'marmitaria', 'pizzaria', 'acai', 'churrasco']
       await route.fulfill({ status: 201, json: group });
     });
     await page.goto('/?view=caixa');
-    if (profile === 'marmitaria') await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
     const opener = page.getByRole('button', { name: 'Novo Grupo', exact: true });
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Novo Grupo de Complementos', exact: true });

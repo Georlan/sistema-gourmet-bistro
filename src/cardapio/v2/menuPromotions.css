@@ -2,17 +2,7 @@
 
 .km-promo-showcase {
   position: relative;
-  margin: 0 -16px;
-  padding: 30px 16px 20px;
-  overflow: hidden;
-}
-
-.km-promo-arc-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+  padding: 16px 0 8px;
 }
 
 .km-promo-showcase__inner {
@@ -20,7 +10,7 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .km-promo-showcase__head {
@@ -31,24 +21,24 @@
 }
 
 .km-promo-showcase__title {
-  font-family: var(--koma-font-display, "Space Grotesk", sans-serif);
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-family: var(--km-title-font, var(--koma-font-display, "Space Grotesk", sans-serif));
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   margin: 0;
-  color: var(--km-header-ink);
+  color: var(--km-ink);
 }
 
 .km-promo-showcase__count {
   font-size: 0.75rem;
   font-weight: 600;
-  color: color-mix(in srgb, var(--km-header-ink) 86%, transparent);
+  color: var(--km-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .km-promo-track {
-  padding: 16px 2px 6px;
+  padding: 2px 0 4px;
   min-width: 0;
 }
 
@@ -79,19 +69,19 @@
   position: relative;
   background: var(--km-card);
   border: 1px solid var(--km-line);
-  border-radius: 22px;
-  overflow: visible;
+  border-radius: 14px;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   cursor: pointer;
   text-align: left;
-  padding: 14px 12px 12px;
-  gap: 10px;
+  padding: 10px;
+  gap: 8px;
   color: var(--km-ink);
-  box-shadow: var(--km-shadow-tactile);
+  box-shadow: none;
   transition:
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.18s ease;
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s ease;
 }
 
 .km-promo-card:hover {
@@ -126,6 +116,9 @@
 .km-promo-card--single {
   width: 100%;
   min-width: 0;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 12px;
 }
 
 .km-promo-card--pair {
@@ -141,32 +134,36 @@
 }
 
 .km-promo-tag {
-  position: absolute;
-  top: -11px;
-  left: 14px;
-  z-index: 2;
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--km-badge-pastel-bg, var(--km-accent-soft));
-  border: 1px solid var(--km-page);
-  color: var(--km-badge-pastel-ink, var(--km-accent-text));
-  box-shadow: var(--km-shadow-card);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--km-accent-soft);
+  border: 1px solid var(--km-accent-border);
+  color: var(--km-accent-text);
   font-family: var(--koma-font-display, "Space Grotesk", sans-serif);
   font-size: 0.625rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  line-height: 1;
+  line-height: 1.1;
   white-space: nowrap;
+}
+
+.km-promo-card__gift {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--km-accent-text);
+  margin: 0;
+  line-height: 1.3;
 }
 
 .km-promo-card__media {
   width: 100%;
   aspect-ratio: 16 / 10;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--km-raised);
   border: 1px solid var(--km-line-subtle);
   overflow: hidden;
@@ -174,7 +171,9 @@
 }
 
 .km-promo-card--single .km-promo-card__media {
-  max-height: 210px;
+  width: 112px;
+  min-height: 112px;
+  aspect-ratio: 1 / 1;
 }
 
 .km-promo-card__media img {

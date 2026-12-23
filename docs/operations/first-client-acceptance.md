@@ -106,8 +106,10 @@ obrigatória.
 
 ## 5. Pagamento online e cobrança do plano
 
-Confirme no contrato o ciclo e o valor fixo do Pocket: R$ 79,90 mensais ou
-R$ 862,92 pelo ciclo anual com 10% de desconto no componente fixo. A comissão KÔMA
+Compare o plano, o ciclo e o valor final na oferta formalizada, no contrato aceito
+e na revisão do provedor. Para novas ofertas, consulte o [contrato canônico de produto](../../product-contract.json).
+Founders é uma condição distinta do preço padrão do Pocket. Preserve condições
+já aceitas; se houver divergência, pare antes de autorizar a cobrança. A comissão KÔMA
 sobre pedidos online é de 0% (zero comissão nos três planos); tarifas do provedor
 de pagamento permanecem separadas e são pagas pelo estabelecimento diretamente ao
 provedor conectado (Mercado Pago / PagBank).

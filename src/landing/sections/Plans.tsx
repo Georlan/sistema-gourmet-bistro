@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Check, Minus } from 'lucide-react';
+import { Check, Clock, Minus } from 'lucide-react';
 import {
   ANNUAL_DISCOUNT_RATE,
+  COMMERCIAL_MODULES,
+  commercialModuleStatus,
+  ONBOARDING_OFFER,
   PLAN_COMPARISON_MATRIX,
   SUBSCRIPTION_PLANS,
   formatCurrency,
-  formatPercentage,
   getSubscriptionPricing,
   type FeatureComparisonRow,
   type SubscriptionPlanId,
@@ -15,25 +17,21 @@ const PLAN_PRESENTATION: Record<SubscriptionPlanId, {
   stage: string;
   action: string;
   fit: string;
-  note: string;
 }> = {
   pocket: {
     stage: 'ENTRADA SIMPLES',
     action: 'COMEÇAR',
-    fit: 'Para restaurantes pequenos e operações enxutas que atendem salão, balcão e delivery próprio.',
-    note: 'Tudo o que é essencial para começar: cardápio digital, App do Garçom, equipe, pedidos, caixa, clientes e fila de preparo na tela.',
+    fit: 'Para lanchonetes, cafés e restaurantes enxutos com salão, balcão e delivery próprio.',
   },
   pro: {
     stage: 'MAIS RECOMENDADO',
     action: 'ORGANIZAR',
-    fit: 'Para quem quer adicionar cozinha dedicada, estoque, financeiro e relatórios a uma operação mais profissional.',
-    note: 'Gestão de cozinha, estoque e financeiro com 0% de comissão KÔMA nos pedidos online.',
+    fit: 'Para restaurantes com cozinha ativa, controle de estoque e entregas próprias.',
   },
   premium: {
-    stage: 'GESTÃO COMPLETA',
+    stage: 'GESTÃO E CRESCIMENTO',
     action: 'ESCALAR',
-    fit: 'Para quem quer gestão completa, entregadores e fidelização com 0% de comissão KÔMA.',
-    note: 'App do entregador, pontos, cashback e cupons já fazem parte do plano. Não existem módulos pagos à parte.',
+    fit: 'Para operações que querem fidelizar clientes com pontos, cashback e cupons.',
   },
 };
 
@@ -57,11 +55,13 @@ export function Plans() {
       <div className="koma-plans-simple-heading">
         <div>
           <span>05 / PLANOS</span>
-          <h2 id="plans-title">COMECE LEVE.<br />CRESÇA PAGANDO MENOS.</h2>
+          <h2 id="plans-title">COMECE ENXUTO.<br />CRESÇA NO SEU RITMO.</h2>
         </div>
         <div>
-          <p><strong>SEM TAXA DE IMPLANTAÇÃO.</strong> Sem add-ons. Você escolhe o plano e já sabe o que está incluído.</p>
-          <small>0% de comissão KÔMA por pedido online nos três planos. Cardápio digital, mesas, equipe, App do Garçom e delivery já começam no Pocket.</small>
+          <p><strong>0% DE COMISSÃO KÔMA NOS PEDIDOS PRÓPRIOS.</strong> Válido para todos os planos, sem cobrança por volume de pedidos.</p>
+          <small>
+            Implantação padrão gratuita. Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)} ({ONBOARDING_OFFER?.vip_scope}). Esses valores são da assinatura KÔMA. Confira o total e as formas de pagar antes do aceite. As tarifas do provedor dos pedidos do restaurante são separadas.
+          </small>
         </div>
       </div>
 
@@ -86,14 +86,14 @@ export function Plans() {
         </div>
         <p>
           {isYearly
-            ? `Pocket, Pro e Premium: valor mensal equivalente com ${ANNUAL_DISCOUNT_RATE * 100}% de desconto somente no componente fixo. A taxa KÔMA por pedido online não muda.`
-            : 'Pague mês a mês, sem taxa de implantação.'}
+            ? `Pocket, Pro e Premium: valor mensal equivalente com ${ANNUAL_DISCOUNT_RATE * 100}% de desconto na assinatura fixa.`
+            : 'Pague mês a mês, sem fidelidade e com implantação padrão gratuita.'}
         </p>
       </div>
 
       <div className="koma-plan-trial-note" role="note" aria-label="Condição do período de teste">
-        <strong>7 DIAS GRÁTIS NO COMPONENTE FIXO</strong>
-        <span>Nos planos Pocket, Pro e Premium elegíveis, o teste começa após a implantação essencial e isenta somente o componente fixo; a comissão KÔMA é 0% nos três planos e as tarifas de terceiros permanecem separadas.</span>
+        <strong>7 DIAS GRÁTIS APÓS A CONFIGURAÇÃO INICIAL · R$ 0 HOJE</strong>
+        <span>O período de teste começa somente depois que você prepara o essencial para operar; você não perde dias enquanto monta o cardápio.</span>
       </div>
 
       <div className="koma-plans-grid koma-plans-grid--simple">
@@ -128,8 +128,8 @@ export function Plans() {
               </div>
               <p className="koma-plan-billing-note">
                 {isYearly
-                  ? `${formatCurrency(pricing.annualTotal)} por ano · condições de pagamento exibidas na contratação`
-                  : 'Sem taxa de implantação'}
+                  ? `${formatCurrency(pricing.annualTotal)} por ano · Preço no Pix · Outros meios podem ter acréscimos.`
+                  : 'Preço no Pix · Outros meios podem ter acréscimos.'}
               </p>
               {isYearly && (
                 <p className="koma-plan-savings is-active">
@@ -143,6 +143,17 @@ export function Plans() {
                 ))}
               </ul>
 
+              {plan.upcomingFeatures.length > 0 && (
+                <div className="koma-plan-limitations">
+                  <strong>EM PREPARAÇÃO — NÃO DISPONÍVEL NA OFERTA ATUAL</strong>
+                  <ul>
+                    {plan.upcomingFeatures.map(feature => (
+                      <li key={feature}><Clock size={15} aria-hidden="true" />{feature}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {plan.limitations.length > 0 && (
                 <div className="koma-plan-limitations">
                   <strong>NÃO INCLUI NESTE PLANO</strong>
@@ -153,21 +164,6 @@ export function Plans() {
                   </ul>
                 </div>
               )}
-
-              <p className="koma-plan-extra">{presentation.note}</p>
-
-              <div className="koma-plan-addons" aria-label={`Taxa de pagamentos online do ${plan.name}`}>
-                <h4>PAGAMENTOS ONLINE</h4>
-                <dl>
-                  <div className="is-included">
-                    <dt>Taxa KÔMA por pedido online pago</dt>
-                    <dd>{plan.splitFeeRate === 0 ? '0%' : formatPercentage(plan.splitFeeRate)}</dd>
-                  </div>
-                </dl>
-                <p>
-                  0% de comissão KÔMA. Tarifas de gateways, adquirentes e Mercado Pago são pagas diretamente ao provedor conectado.
-                </p>
-              </div>
 
               <a
                 href={`/contratar/${plan.id}?cobranca=${billing}`}
@@ -225,7 +221,36 @@ export function Plans() {
         </div>
       </details>
 
-      <p className="koma-plans-note">Sem taxa de implantação e sem add-ons. A comissão KÔMA é 0% por pedido online nos três planos; custos do provedor de pagamento são separados e pagos diretamente ao provedor conectado. No anual, o desconto de 10% vale apenas para a assinatura fixa e a taxa por pedido permanece igual. As formas e condições de pagamento são apresentadas na etapa de contratação. App do entregador sem GPS ao vivo; suporte prioritário não significa plantão 24 horas. Emissão fiscal e integração com marketplaces não fazem parte desta oferta.</p>
+      {COMMERCIAL_MODULES.length > 0 && (
+        <details className="koma-plan-comparison">
+          <summary>
+            <span className="koma-plan-comparison-copy">
+              <strong>ADICIONAIS ESPECIALIZADOS</strong>
+              <small>Catálogo em preparação; nenhum adicional avulso está à venda nesta etapa.</small>
+            </span>
+            <span className="koma-plan-comparison-toggle" aria-hidden="true">+</span>
+          </summary>
+          <div className="koma-plan-comparison-scroll" tabIndex={0} aria-label="Adicionais planejados">
+            <table>
+              <caption>Preços de referência para ofertas futuras, sujeitos à homologação e ao aceite.</caption>
+              <thead><tr><th scope="col">Adicional</th><th scope="col">Referência mensal</th><th scope="col">Situação</th></tr></thead>
+              <tbody>
+                {COMMERCIAL_MODULES.map(module => (
+                  <tr key={module.id}>
+                    <th scope="row">{module.name}<br /><small>{module.summary}</small></th>
+                    <td>{module.standalone_price === null ? 'A definir' : formatCurrency(module.standalone_price) + ' / ' + module.billing_unit}</td>
+                    <td>{commercialModuleStatus(module)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
+
+      <p className="koma-plans-note">
+        Implantação padrão gratuita; Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)}. A comissão KÔMA é 0% por pedido online próprio nos três planos; custos de gateways e adquirentes são cobrados à parte pelo provedor conectado. No anual, o desconto de 10% vale apenas para a assinatura fixa. App do entregador sem GPS ao vivo; atendimento prioritário não significa plantão 24 horas. Adicionais avulsos e recursos futuros dependem de homologação e não estão disponíveis para contratação nesta fase. Acessos legítimos existentes são preservados.
+      </p>
     </section>
   );
 }

@@ -1,7 +1,7 @@
-import { LEGAL_DOCUMENTS, LEGAL_VERSION, type LegalDocument } from './legalContentV35';
+import { LEGAL_DOCUMENTS, LEGAL_VERSION, type LegalDocument } from './legalContentV38';
 
-export const LEGAL_SOURCE_COMMIT = '59f1024523c66c814c403425aac993e0fab9cd15';
-export const LEGAL_SOURCE_BLOB_SHA = '5abbaf4325c2c4531c31b9e6f910dc6c97b045bb';
+export const LEGAL_SOURCE_COMMIT = 'be7f6014f4cdcf41516bc76a1cb774bfb71c9665';
+export const LEGAL_SOURCE_BLOB_SHA = 'db431d6aa89a8d9173c066d5b5161105006f29e7';
 
 const bySlug = new Map(LEGAL_DOCUMENTS.map(document => [document.slug, document]));
 

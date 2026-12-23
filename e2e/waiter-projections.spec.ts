@@ -29,6 +29,7 @@ type WaiterScenario = {
   emptySession?: boolean;
   singleItem?: boolean;
   occupancyTargets?: boolean;
+  deferSnapshotAfterWrite?: boolean;
   withoutCheck?: boolean;
   withoutLaunchIdentity?: boolean;
   canCloseTable?: boolean;
@@ -40,6 +41,8 @@ type WaiterScenario = {
   printFails?: boolean;
   deferCancel?: boolean;
   cancelFails?: boolean;
+  cancelEvent?: 'before-ack' | 'after-ack';
+  concurrentCancelEvent?: boolean;
   deferBatchTransfer?: boolean;
   batchTransferFails?: boolean | number | 'network';
   deferEdit?: boolean;
@@ -105,13 +108,21 @@ async function openWaiterScenario(
       { id: 10, nome: 'Mesa 10', capacidade: 4, status: 'livre' },
       { id: 11, nome: 'Mesa 11', capacidade: 4, status: 'aguardando_pagamento' },
     );
-    checks.push({ ...check, id: 'empty-target-check', mesa_id: 10, itens: [], lancamentos: [] });
+    checks.push(
+      { ...check, id: 'empty-target-check', mesa_id: 10, itens: [], lancamentos: [] },
+      { ...check, id: 'occupied-target-check', mesa_id: 9, itens: [{ ...items[1], id: 'target-item' }] },
+      { ...check, id: 'pickup-target-check', mesa_id: 9, tipo: 'Retirada', itens: [{ ...items[0], id: 'pickup-item' }] },
+    );
   }
   const writes: Write[] = [];
   const unexpectedApiRequests: string[] = [];
   let releasePrint: () => void = () => {};
   const printResponse = scenario.deferPrinting
     ? new Promise<void>(resolve => { releasePrint = resolve; })
+    : Promise.resolve();
+  let releaseSnapshot: () => void = () => {};
+  const snapshotResponse = scenario.deferSnapshotAfterWrite
+    ? new Promise<void>(resolve => { releaseSnapshot = resolve; })
     : Promise.resolve();
   let releaseCancel: () => void = () => {};
   const cancelResponse = scenario.deferCancel
@@ -126,6 +137,9 @@ async function openWaiterScenario(
     ? new Promise<void>(resolve => { releaseEdit = resolve; })
     : Promise.resolve();
   const mutableScenario = { ...scenario };
+  const reads: string[] = [];
+  let socketRoute: WebSocketRoute;
+  let cancellationRequestId: string | undefined;
 
   await page.clock.setFixedTime(NOW);
   await page.addInitScript((identity) => {
@@ -139,6 +153,7 @@ async function openWaiterScenario(
   // The operational socket is fully mocked, never connected to a backend.
   // Keeping it open also avoids timing-dependent fallback polling in this UI fixture.
   await page.routeWebSocket(/\/ws\//, socket => {
+    socketRoute = socket;
     if (scenario.socketHandler) scenario.socketHandler(socket);
     else socket.onMessage(() => {});
   });
@@ -158,12 +173,14 @@ async function openWaiterScenario(
 
     const path = url.pathname;
     const method = request.method();
+    if (method === 'GET') reads.push(path);
     let responseStatus = 200;
     let body: unknown;
 
     if (method === 'GET' && path === '/mesas/') {
       body = tables;
     } else if (method === 'GET' && path === '/comandas/detalhes/todos') {
+      if (writes.length > 0) await snapshotResponse;
       body = checks;
     } else if (method === 'GET' && path === `/comandas/${CHECK_ID}`) {
       body = check;
@@ -177,6 +194,7 @@ async function openWaiterScenario(
               : [
                   { lancamento_id: LAUNCH_A, pedido_id: displayNumbers[0], sequencia: sequences[0] },
                   { lancamento_id: LAUNCH_B, pedido_id: displayNumbers[1], sequencia: sequences[1] },
+                  ...(check.itens.some(item => item.lancamento_id === 'new-launch') ? [{ lancamento_id: 'new-launch', pedido_id: '24-C', sequencia: 3 }] : []),
                 ]
           ),
         }],
@@ -275,6 +293,7 @@ async function openWaiterScenario(
       body = { ok: true };
     } else if (method === 'PUT' && [ITEM_A, ITEM_B].some(id => path === `/comandas/itens/${id}/cancelar`)) {
       const targetId = path.includes(ITEM_A) ? ITEM_A : ITEM_B;
+      cancellationRequestId = request.postData() ? request.postDataJSON().client_request_id : undefined;
       writes.push({ method, path, status: 'cancelado', tableId: null });
       await cancelResponse;
       if (scenario.cancelFails) {
@@ -283,6 +302,8 @@ async function openWaiterScenario(
       } else {
         check.itens = check.itens.filter(item => item.id !== targetId);
         body = { id: targetId, status: 'cancelado' };
+        if (scenario.concurrentCancelEvent) socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: 'concurrent-operator' } }));
+        if (scenario.cancelEvent === 'before-ack') socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: cancellationRequestId } }));
       }
     } else {
       unexpectedApiRequests.push(`${method} ${path}${url.search}`);
@@ -295,6 +316,7 @@ async function openWaiterScenario(
     }
 
     await route.fulfill({ status: responseStatus, contentType: 'application/json', body: JSON.stringify(body) });
+    if (scenario.cancelEvent === 'after-ack' && method === 'PUT' && path.endsWith('/cancelar') && responseStatus === 200) socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: cancellationRequestId } }));
   });
 
   await page.goto('/?view=garcom');
@@ -302,7 +324,7 @@ async function openWaiterScenario(
   if (!scenario.emptySession) {
     await expect(page.locator('#mesa-card-7')).toContainText(scenario.singleItem ? /R\$\s*112/ : /R\$\s*160/);
   }
-  return {
+  return { reads, sendEvent: (event: unknown) => socketRoute.send(JSON.stringify(event)), releaseSnapshot,
     check,
     writes,
     unexpectedApiRequests,
@@ -384,8 +406,8 @@ test('consumo sem identidade humana não mostra sufixo técnico e valores usam r
   await page.locator('#mesa-card-7').click();
   const lots = page.locator('[id^="placed-order-"]');
   await expect(lots).toHaveCount(2);
-  await expect(lots.first()).toContainText('Pedido sem número');
-  await expect(lots.last()).toContainText('Pedido sem número');
+  await expect(lots.first()).toContainText('Lançamento');
+  await expect(lots.last()).toContainText('Lançamento');
   await expect(lots.first()).toContainText('R$ 112,00');
   await expect(page.locator('.kw-consumption-total')).toContainText('R$ 160,00');
   await expect(lots.first()).not.toContainText(LAUNCH_A.slice(-4));
@@ -611,11 +633,6 @@ test('extrato completo imprime direto sem abrir modal intermediário', async ({ 
 for (const printKind of ['direta', 'extrato', 'cozinha'] as const) {
   test(`falha de impressão ${printKind} não gera sucesso nem fecha o diálogo ou a conta`, async ({ page }) => {
     const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferPrinting: true, printFails: true });
-    const alerts: string[] = [];
-    page.on('dialog', async dialog => {
-      alerts.push(dialog.message());
-      await dialog.accept();
-    });
     await page.locator('#mesa-card-7').click();
     if (printKind === 'cozinha') {
       await page.locator('[id^="placed-order-"]').filter({ hasText: 'Prato da segunda rodada' })
@@ -635,9 +652,10 @@ for (const printKind of ['direta', 'extrato', 'cozinha'] as const) {
       : { method: 'POST', path: '/mesas/7/imprimir-recibo', status: null, tableId: '7', valuesOnly: String(printKind === 'direta') });
     await expect(page.getByText(/enviada com sucesso/)).toHaveCount(0);
     state.releasePrint();
-    await expect.poll(() => alerts).toEqual([printKind === 'direta' ? 'Erro ao enviar impressão de fechamento'
-      : printKind === 'extrato' ? 'Erro ao enviar reimpressão da mesa'
-        : 'Erro ao enviar reimpressão para a cozinha']);
+    const notice = page.getByRole('alertdialog', {name:'Aviso do KÔMA'});
+    await expect(notice).toContainText(printKind === 'direta' ? 'Erro ao enviar impressão de fechamento'
+      : printKind === 'extrato' ? 'Erro ao enviar reimpressão da mesa' : 'Erro ao enviar reimpressão para a cozinha');
+    await notice.getByRole('button', {name:'Entendi', exact:true}).click();
     await expect(printButton).toBeVisible();
     await expect(printButton).toBeEnabled();
     await expect(page.getByText(/enviada com sucesso/)).toHaveCount(0);
@@ -750,6 +768,10 @@ for (const movement of ['total', 'parcial', 'mesclar'] as const) {
       await expect(target).toBeEnabled();
     }
     const occupied = page.locator(movement === 'mesclar' ? '#merge-target-mesa-9' : '#transfer-target-mesa-9');
+    await expect(occupied).toContainText('Varanda');
+    await expect(occupied).toContainText('1 item');
+    await expect(occupied).toContainText(/R\$\s*48,00/);
+    await expect(occupied).not.toContainText(/112,00|160,00/);
     await occupied.click();
     await expect(occupied).toContainText('Confirmar?');
     await expect(occupied).toContainText('Ocupada');
@@ -821,7 +843,6 @@ test('incidente D8 Burger: único item ativo da comanda exibe lixeira desabilita
 
 test('cancelamento de 1 entre vários itens aguarda confirmação do backend antes de remover o item e protege o último item restante', async ({ page }) => {
   const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferCancel: true });
-  page.on('dialog', dialog => dialog.accept());
   await page.locator('#mesa-card-7').click();
 
   const cancelBtnA = page.locator(`#cancel-item-btn-${ITEM_A}`);
@@ -831,6 +852,7 @@ test('cancelamento de 1 entre vários itens aguarda confirmação do backend ant
   await expect(page.locator(`#cancel-restriction-note-${ITEM_B}`)).toHaveCount(0);
 
   await cancelBtnA.click();
+  await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
   await expect.poll(() => state.writes).toEqual([
     { method: 'PUT', path: `/comandas/itens/${ITEM_A}/cancelar`, status: 'cancelado', tableId: null },
   ]);
@@ -853,10 +875,10 @@ test('cancelamento de 1 entre vários itens aguarda confirmação do backend ant
 
 test('erro do backend no cancelamento preserva o item visível e exibe toast de erro no App do Garçom', async ({ page }) => {
   const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelFails: true });
-  page.on('dialog', dialog => dialog.accept());
   await page.locator('#mesa-card-7').click();
 
   await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+  await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
   await expect.poll(() => state.writes).toEqual([
     { method: 'PUT', path: `/comandas/itens/${ITEM_A}/cancelar`, status: 'cancelado', tableId: null },
   ]);
@@ -1004,3 +1026,121 @@ test('transferência parcial executa comando único em lote, preserva seleção 
 });
 
 
+
+
+for (const operation of ['cancelamento', 'transferência'] as const) {
+  test(`${operation} confirma o resultado sem aguardar a leitura de reconciliação`, async ({ page }) => {
+    const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferSnapshotAfterWrite: true });
+    await page.locator('#mesa-card-7').click();
+    try {
+      if (operation === 'cancelamento') {
+        await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+        await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
+      } else {
+        await page.locator('#tab-transferir-btn').click();
+        const target = page.locator('#transfer-target-mesa-8');
+        await target.click();
+        await target.click();
+      }
+      await expect(page.getByTestId('operational-toast-success')).toContainText(
+        operation === 'cancelamento' ? 'Item cancelado.' : 'transferida para a Mesa 8.',
+      );
+    } finally {
+      state.releaseSnapshot();
+    }
+    expect(state.writes).toHaveLength(1);
+  });
+}
+
+test('mudar de transferência para mesclagem exige nova confirmação para o mesmo destino', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  await page.locator('#mesa-card-7').click();
+  await page.locator('#tab-transferir-btn').click();
+  await page.locator('#transfer-target-mesa-8').click();
+  await expect(page.locator('#transfer-target-mesa-8')).toContainText('Confirmar?');
+  await page.locator('#tab-mesclar-btn').click();
+  const merge = page.locator('#merge-target-mesa-free-8');
+  await expect(merge).not.toContainText('Confirmar?');
+  await merge.click();
+  await expect(merge).toContainText('Confirmar?');
+  expect(state.writes).toEqual([]);
+});
+
+
+test('cancelamento usa confirmação do KÔMA, mantém o item ao desistir e restaura foco sem janela nativa', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  let nativeDialogs = 0;
+  page.on('dialog', async dialog => { nativeDialogs += 1; await dialog.dismiss(); });
+  await page.locator('#mesa-card-7').click();
+  const opener = page.locator(`#cancel-item-btn-${ITEM_A}`);
+  await opener.click();
+  const dialog = page.getByRole('alertdialog', { name: 'Cancelar item?' });
+  await expect(dialog).toContainText('Prato da primeira rodada');
+  const keep = dialog.getByRole('button', { name: 'Manter item', exact: true });
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Cancelar item', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await keep.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(state.writes).toEqual([]);
+  expect(nativeDialogs).toBe(0);
+});
+
+
+for (const timing of ['before-ack', 'after-ack'] as const) {
+  test(`cancelamento reconcilia uma vez com evento próprio ${timing} e mantém eventos de outro operador`, async ({ page }) => {
+    const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelEvent: timing });
+    await page.locator('#mesa-card-7').click();
+    await expect(page.getByText('Prato da primeira rodada', { exact: true })).toBeVisible();
+    const before = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar item', exact: true }).click();
+    await expect(page.getByText('Prato da primeira rodada', { exact: true })).toHaveCount(0);
+    await page.waitForTimeout(350);
+    expect(state.reads.filter(path => path === '/comandas/detalhes/todos').length - before).toBe(1);
+    const after = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    state.sendEvent({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: 'another-operator' } });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(after + 1);
+    state.sendEvent({ event: 'tables_updated' });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(after + 2);
+  });
+}
+
+
+test('evento próprio não apaga a reconciliação já pendente de outro operador', async ({ page }) => {
+  const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelEvent: 'before-ack', concurrentCancelEvent: true });
+  await page.locator('#mesa-card-7').click();
+  await expect(page.getByText('Prato da primeira rodada', { exact: true })).toBeVisible();
+  const before = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+  await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar item', exact: true }).click();
+  await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length - before).toBe(2);
+});
+
+
+test('identidade da mesa não relê famílias por status, mas inclui lançamento novo na mesma comanda', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  await page.locator('#mesa-card-7').click();
+  await expect(page.getByText('Pedido 24-A', { exact: true })).toBeVisible();
+  const familyReads = () => state.reads.filter(path => path === '/atendimentos/mesas/7').length;
+  const initial = familyReads();
+  for (const status of ['pronto', 'entregue', 'preparando'] as const) {
+    state.check.itens[0].status = status;
+    const reads = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    state.sendEvent({ event: 'tables_updated' });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(reads + 1);
+    await page.waitForTimeout(150);
+    expect(familyReads()).toBe(initial);
+  }
+  state.check.itens.push({ ...state.check.itens[0], id: 'new-item', lancamento_id: 'new-launch' });
+  state.sendEvent({ event: 'tables_updated' });
+  await expect.poll(familyReads).toBe(initial + 1);
+  await expect(page.getByText('Pedido 24-C', { exact: true })).toBeVisible();
+});

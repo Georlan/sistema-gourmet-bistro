@@ -7,6 +7,8 @@ import java.net.URL
 interface TerminalBackendApi {
     fun prepare(intentId: String, provider: String, operationKey: String, terminalId: String): TerminalCommand
     fun submitResult(command: TerminalCommand, result: TerminalPaymentResult): TerminalResultAck
+    fun sendDeviceHeartbeat(payload: DeviceHeartbeatPayload): DeviceHeartbeatResponse =
+        DeviceHeartbeatResponse(status = "ok")
 }
 
 data class TerminalResultAck(
@@ -114,6 +116,48 @@ class KomaTerminalBackendApi(private val transport: HttpTransport) : TerminalBac
         )
     }
 
+    override fun sendDeviceHeartbeat(payload: DeviceHeartbeatPayload): DeviceHeartbeatResponse {
+        val resolvedType = payload.deviceType?.takeIf { it.isNotBlank() }
+            ?: if (payload.hasPlugPag) "smartpos_terminal" else "waiter_mobile"
+        val resolvedCaps = if (payload.capabilities.isNotEmpty()) {
+            payload.capabilities
+        } else if (payload.hasPlugPag) {
+            listOf("smartpos_plugpag", "request_diagnostics", "sync_config")
+        } else {
+            listOf("waiter_orders", "request_diagnostics", "sync_config")
+        }
+        val capsJson = resolvedCaps.joinToString(",") { json(it) }
+        val body = buildString {
+            append('{')
+            append("\"device_uid\":").append(json(payload.deviceUid))
+            append(",\"device_type\":").append(json(resolvedType))
+            append(",\"app_name\":").append(json(if (payload.hasPlugPag) "koma-smartpos-android" else "koma-garcom-android"))
+            append(",\"app_version\":").append(json(payload.appVersion))
+            append(",\"os_family\":\"android\"")
+            payload.osVersion?.takeIf { it.isNotBlank() }?.let {
+                append(",\"os_version\":").append(json(it))
+            }
+            append(",\"manufacturer\":").append(json(payload.manufacturer))
+            append(",\"model\":").append(json(payload.model))
+            append(",\"sdk_version\":").append(payload.sdkVersion)
+            append(",\"has_plugpag\":").append(payload.hasPlugPag)
+            append(",\"applied_config_rev\":").append(payload.appliedConfigRev.coerceAtLeast(0))
+            append(",\"capabilities\":[").append(capsJson).append(']')
+            append('}')
+        }
+        val response = transport.post("/auth/smartpos/device/heartbeat", body)
+        requireSuccess(response)
+        return DeviceHeartbeatResponse(
+            status = JsonField.nullableString(response.body, "status") ?: "ok",
+            deviceId = JsonField.nullableString(response.body, "device_id"),
+            linkState = JsonField.nullableString(response.body, "link_state") ?: "active",
+            observedState = JsonField.nullableString(response.body, "observed_state") ?: "working",
+            desiredConfigRev = JsonField.nullableInt(response.body, "desired_config_rev") ?: 0,
+            desiredConfigJson = JsonField.nullableObject(response.body, "desired_config"),
+            configSyncNeeded = JsonField.nullableBoolean(response.body, "config_sync_needed") ?: false,
+        )
+    }
+
     private fun requireSuccess(response: HttpResponsePayload) {
         if (response.statusCode !in 200..299) {
             error("Backend Kôma respondeu HTTP ${response.statusCode}: ${response.body.take(240)}")
@@ -156,6 +200,18 @@ internal object JsonField {
         val nullPattern = Regex("\\\"${Regex.escape(name)}\\\"\\s*:\\s*null")
         if (nullPattern.containsMatchIn(json)) return null
         return runCatching { string(json, name) }.getOrNull()
+    }
+
+    fun nullableInt(json: String, name: String): Int? =
+        runCatching { int(json, name) }.getOrNull()
+
+    fun nullableBoolean(json: String, name: String): Boolean? =
+        runCatching { boolean(json, name) }.getOrNull()
+
+    fun nullableObject(json: String, name: String): String? {
+        val nullPattern = Regex("\\\"${Regex.escape(name)}\\\"\\s*:\\s*null")
+        if (nullPattern.containsMatchIn(json)) return null
+        return runCatching { objectBody(json, name) }.getOrNull()
     }
 
     fun objectBody(json: String, name: String): String {

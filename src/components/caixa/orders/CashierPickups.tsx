@@ -1,14 +1,16 @@
+import { CalendarClock } from 'lucide-react';
 import { BoardLane, BoardSearch, BoardSync, FulfillmentTicket, matchesSearch } from './FulfillmentBoard';
 import { useIdleReconciliation } from '../realtime/useIdleReconciliation';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { getCashierOrderSlaData } from '../../../domain/cashierOrderProjection';
-import { localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
+import { getCashierOrderSlaData, getDigitalOrderActionCapability } from '../../../domain/cashierOrderProjection';
+import { formatBackendDateTime, localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
 import { bucketPickupOrders } from './deliveryOrderProjection';
 import type { DeliveryOrderView } from './cashierWorkspaceTypes';
 import {
   getDigitalOrderAssociation,
   getDigitalOrderCustomerLabel,
+  getDigitalOrderFulfillmentLabel,
   getDigitalOrderPaymentSummary,
   getDigitalOrderSourceLabel,
 } from './digitalOrderPresentation';
@@ -95,6 +97,7 @@ export function CashierPickups({
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [scheduledOnly, setScheduledOnly] = useState(false);
   const pendingIdsRef = useRef<Set<string>>(new Set());
 
   const refreshCompleted = useCallback(async () => {
@@ -133,13 +136,27 @@ export function CashierPickups({
     });
   }, [completedRecent, now]);
 
+  const scheduledCount = useMemo(
+    () => [...buckets.awaitingAcceptance, ...buckets.preparing, ...buckets.ready].filter(
+      (order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt),
+    ).length,
+    [buckets.awaitingAcceptance, buckets.preparing, buckets.ready],
+  );
+  const effectiveScheduledOnly = scheduledOnly && scheduledCount > 0;
+
   const awaiting = useMemo(
-    () => [...buckets.awaitingAcceptance, ...buckets.preparing].filter((order) => matchesSearch(query, [order.cliente, order.telefone, order.itens, order.numeroPedido, order.id, getDigitalOrderAssociation(order)])),
-    [buckets.awaitingAcceptance, buckets.preparing, query],
+    () => [...buckets.awaitingAcceptance, ...buckets.preparing].filter((order) => (
+      (!effectiveScheduledOnly || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt))
+      && matchesSearch(query, [order.cliente, order.telefone, order.itens, order.numeroPedido, order.id, getDigitalOrderAssociation(order)])
+    )),
+    [buckets.awaitingAcceptance, buckets.preparing, effectiveScheduledOnly, query],
   );
   const ready = useMemo(
-    () => buckets.ready.filter((order) => matchesSearch(query, [order.cliente, order.telefone, order.itens, order.numeroPedido, order.id, getDigitalOrderAssociation(order)])),
-    [buckets.ready, query],
+    () => buckets.ready.filter((order) => (
+      (!effectiveScheduledOnly || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt))
+      && matchesSearch(query, [order.cliente, order.telefone, order.itens, order.numeroPedido, order.id, getDigitalOrderAssociation(order)])
+    )),
+    [buckets.ready, effectiveScheduledOnly, query],
   );
   const completedVisible = useMemo(() => {
     if (!query.trim()) return completedToday;
@@ -198,14 +215,38 @@ export function CashierPickups({
     const late = sla.minutes > 25;
     const pending = pendingIds.has(order.id);
     const awaitingAcceptance = order.status === 'pendente' || order.status === 'analise';
+    const capability = getDigitalOrderActionCapability(order, { isPendingMutation: pending, nowTimestamp: now });
+    const waitingPrepWindow = capability.action === 'start_preparation' && !capability.isAllowed;
+    const serviceModeLabel = order.isQuickSale ? 'Balcão rápido' : getDigitalOrderFulfillmentLabel(order);
 
     return <FulfillmentTicket key={order.id} order={order} customer={getDigitalOrderCustomerLabel(order)}
       payment={getDigitalOrderPaymentSummary(order)} status={readyForPickup ? 'Pronto para retirada' : awaitingAcceptance ? 'Aguardando aceite' : order.status === 'aceito' ? 'Aceito · aguardando preparo' : 'Em preparo'}
-      meta={<p className="fulfillment-meta">{[getDigitalOrderSourceLabel(order), getDigitalOrderAssociation(order), sla.label, late && 'Atrasada'].filter(Boolean).join(' · ')}</p>}>
+      meta={(
+        <div className="space-y-1.5">
+          <p className="fulfillment-meta">{[serviceModeLabel, getDigitalOrderSourceLabel(order), getDigitalOrderAssociation(order), sla.label, late && 'Atrasada'].filter(Boolean).join(' · ')}</p>
+          {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
+            <div className="flex items-start gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-2 text-xs text-koma-warning-text">
+              <CalendarClock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                {order.scheduledFor && (
+                  <p className="font-bold leading-snug">
+                    Agendado para {formatBackendDateTime(order.scheduledFor)}
+                  </p>
+                )}
+                {order.ifoodPreparationStartsAt && (
+                  <p className="font-semibold leading-snug">
+                    Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}>
       <button
         type="button"
         onClick={() => openDeliveryOrderDetails(order)}
-        className="rounded-xl border border-koma-border px-3 py-2 text-[9px] font-bold text-koma-secondary hover:bg-koma-card"
+        className="min-h-11 rounded-xl border border-koma-border px-3 py-2 text-xs font-semibold text-koma-secondary hover:bg-koma-card"
       >
         Ver pedido
       </button>
@@ -224,7 +265,7 @@ export function CashierPickups({
             type="button"
             disabled={pending}
             onClick={() => handleRejectPendingDeliveryOrder(order)}
-            className="rounded-xl border border-rose-500/35 px-3 py-2 text-[9px] font-extrabold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+            className="min-h-11 rounded-xl border border-koma-danger-border px-3 py-2 text-xs font-bold text-koma-danger-text hover:bg-koma-danger-bg disabled:opacity-50"
           >
             Recusar
           </button>
@@ -234,11 +275,14 @@ export function CashierPickups({
       {!readyForPickup && (order.status === 'aceito' || order.status === 'producao') && (
         <button
           type="button"
-          disabled={pending}
+          disabled={pending || waitingPrepWindow}
+          title={waitingPrepWindow ? capability.disabledReason : undefined}
           onClick={() => void markReady(order)}
           className="primary"
         >
-          {pending ? 'Atualizando…' : 'Marcar pronto para retirada'}
+          {waitingPrepWindow
+            ? (capability.disabledReason || 'Aguarde o horário de preparo')
+            : capability.label}
         </button>
       )}
 
@@ -251,7 +295,7 @@ export function CashierPickups({
         >
           {pending
             ? order.pago ? 'Concluindo…' : 'Abrindo recebimento…'
-            : order.pago ? 'Confirmar retirada' : 'Receber e concluir retirada'}
+            : capability.label}
         </button>
       )}
     </FulfillmentTicket>;
@@ -260,6 +304,33 @@ export function CashierPickups({
 
   return <div className="fulfillment-board" id="cashier-pickups-workspace">
     <BoardSearch title="Retiradas do balcão" query={query} onChange={setQuery} placeholder="Buscar cliente, telefone, pedido ou item" />
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-3.5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-koma-secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {ready.length > 0 || awaiting.length > 0 ? (
+          <span>
+            <strong className="text-koma-foreground">{ready.length}</strong> pronta(s) para retirada · <strong className="text-koma-foreground">{awaiting.length}</strong> em preparo/aceite
+          </span>
+        ) : (
+          <span>Nenhuma retirada ativa no turno.</span>
+        )}
+        {scheduledCount > 0 && (
+          <span className="inline-flex items-center gap-1.5 font-semibold text-koma-warning-text">
+            <CalendarClock size={14} aria-hidden="true" />
+            <span>{scheduledCount} agendada(s)</span>
+          </span>
+        )}
+      </div>
+      {scheduledCount > 0 && (
+        <button
+          type="button"
+          aria-pressed={effectiveScheduledOnly}
+          onClick={() => setScheduledOnly((current) => !current)}
+          className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+        >
+          {effectiveScheduledOnly ? 'Ver todas' : 'Filtrar agendadas'}
+        </button>
+      )}
+    </div>
     <BoardSync snapshot={snapshot} state={deliveryOrdersLoadState} label="retiradas" retry={onRetry} />
     {snapshot && <div className="fulfillment-lanes">
       <BoardLane title="Aguardando e em preparo" kind="digital" count={awaiting.length} empty={query ? 'Nenhum resultado nesta etapa.' : 'Nenhuma retirada aguardando preparo.'}>{awaiting.map(order => renderActiveCard(order, false))}</BoardLane>
@@ -269,7 +340,7 @@ export function CashierPickups({
       <summary>Concluídas hoje {historyOpen && historyLoaded && ` · ${completedVisible.length}`}</summary>
       {!historyLoaded && !historyError && <p role="status">Buscando histórico…</p>}
         {historyError && (
-          <div className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          <div className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 py-2 text-sm text-koma-warning-text">
             Não foi possível atualizar o histórico concluído agora. As retiradas ativas continuam disponíveis normalmente.
           </div>
         )}
@@ -292,8 +363,8 @@ export function CashierPickups({
                     </p>
                     <p className="mt-1 truncate text-sm text-koma-muted">{summaryItems(order.itens)}</p>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <span className="block text-sm font-extrabold uppercase text-emerald-400">Entregue</span>
+                  <div className="shrink-0 text-right" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    <span className="block text-sm font-extrabold uppercase text-koma-success-text">Entregue</span>
                     <span className="mt-1 block font-mono text-sm text-koma-muted">{clock(order.fechado_em)}</span>
                     <span className="mt-1 block text-sm font-bold text-koma-foreground">{money(completedTotal(order))}</span>
                   </div>

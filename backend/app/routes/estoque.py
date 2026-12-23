@@ -342,7 +342,8 @@ def get_insumos(
     current_user: Usuario = Depends(get_current_garcom_optional)
 ):
     check_caixa_permission(current_user, db)
-    return db.query(Insumo).all()
+    rest_id = require_tenant_id()
+    return db.query(Insumo).filter(Insumo.restaurante_id == rest_id).all()
 
 @router.get("/distribuidores", response_model=List[DistribuidorResponse])
 def get_distribuidores(
@@ -350,7 +351,8 @@ def get_distribuidores(
     current_user: Usuario = Depends(get_current_garcom_optional)
 ):
     check_caixa_permission(current_user, db)
-    return db.query(Distribuidor).all()
+    rest_id = require_tenant_id()
+    return db.query(Distribuidor).filter(Distribuidor.restaurante_id == rest_id).all()
 
 @router.get("/notas", response_model=List[NotaEntradaResponse])
 def get_notas(
@@ -358,7 +360,10 @@ def get_notas(
     current_user: Usuario = Depends(get_current_garcom_optional)
 ):
     check_caixa_permission(current_user, db)
-    return db.query(NotaEntrada).options(
+    rest_id = require_tenant_id()
+    return db.query(NotaEntrada).filter(
+        NotaEntrada.restaurante_id == rest_id
+    ).options(
         joinedload(NotaEntrada.distribuidor),
         joinedload(NotaEntrada.itens).joinedload(ItemNotaEntrada.insumo)
     ).all()
@@ -836,7 +841,7 @@ def create_entrada_manual(
         return db.query(EntradaEstoque).options(
             joinedload(EntradaEstoque.distribuidor),
             joinedload(EntradaEstoque.itens).joinedload(ItemEntradaEstoque.insumo)
-        ).filter_by(id=entrada.id).first()
+        ).filter_by(id=entrada.id, restaurante_id=rest_id).first()
 
     except Exception as e:
         db.rollback()
@@ -955,7 +960,7 @@ def create_movimentacao(
     db.refresh(mov)
     return db.query(MovimentacaoEstoque).options(
         joinedload(MovimentacaoEstoque.insumo)
-    ).filter_by(id=mov.id).first()
+    ).filter_by(id=mov.id, restaurante_id=rest_id).first()
 
 
 @router.delete("/distribuidores/{dist_id}", status_code=status.HTTP_204_NO_CONTENT)

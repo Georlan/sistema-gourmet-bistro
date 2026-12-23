@@ -19,7 +19,8 @@ test('landing management qualifies advanced features by plan', () => {
   const management = source('src/landing/sections/Management.tsx');
 
   assert.match(management, /KDS e impressão automática no Pro e Premium/);
-  assert.match(management, /Estoque, relatórios e financeiro no Pro e Premium/);
+  assert.match(management, /Estoque, compras e relatórios no Pro e Premium/);
+  assert.match(management, /Financeiro completo em homologação para o Premium/);
   assert.match(management, /Fidelidade e cupons no Premium/);
 });
 
@@ -49,12 +50,14 @@ test('plan cards expose limitations and a canonical feature comparison without d
   assert.match(plans, /PLAN_COMPARISON_MATRIX/);
   assert.match(plans, /NÃO INCLUI NESTE PLANO/);
   assert.match(plans, /COMPARE TODOS OS RECURSOS/);
-  assert.match(plans, /7 DIAS GRÁTIS NO COMPONENTE FIXO/);
-  assert.match(plans, /Nos planos Pocket, Pro e Premium elegíveis/);
-  assert.match(plans, /isenta somente o componente fixo/);
-  assert.match(plans, /comissão KÔMA é 0% nos três planos e as tarifas de terceiros permanecem separadas/);
-  assert.ok(pocket?.limitations.includes('Sem KDS e impressão automática'));
-  assert.ok(pocket?.limitations.includes('Sem app do entregador e fidelidade'));
+  assert.match(plans, /7 DIAS GRÁTIS APÓS A CONFIGURAÇÃO INICIAL/);
+  assert.match(plans, /0% DE COMISSÃO KÔMA NOS PEDIDOS PRÓPRIOS/);
+  assert.match(plans, /Implantação padrão gratuita/);
+  assert.match(plans, /Esses valores são da assinatura KÔMA\./);
+  assert.match(plans, /Confira o total e as formas de pagar antes do aceite\./);
+  assert.match(plans, /tarifas do provedor dos pedidos do restaurante são separadas/i);
+  assert.ok(pocket?.limitations.includes('Sem KDS dedicado e impressão automática (adicional em preparação)'));
+  assert.ok(pocket?.limitations.includes('Sem aplicativo do entregador'));
 });
 
 test('plan comparison stays collapsed and exposes a keyboard-friendly horizontal viewport', () => {

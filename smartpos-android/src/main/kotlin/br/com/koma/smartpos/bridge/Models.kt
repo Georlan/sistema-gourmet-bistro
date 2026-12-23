@@ -29,3 +29,26 @@ data class LocalOperation(
     val started: Boolean = true,
     val lastResult: TerminalPaymentResult? = null,
 )
+
+data class DeviceHeartbeatPayload(
+    val deviceUid: String,
+    val appVersion: String,
+    val manufacturer: String,
+    val model: String,
+    val sdkVersion: Int,
+    val hasPlugPag: Boolean,
+    val osVersion: String? = null,
+    val deviceType: String? = null,
+    val appliedConfigRev: Int = 0,
+    val capabilities: List<String> = emptyList(),
+)
+
+data class DeviceHeartbeatResponse(
+    val status: String,
+    val deviceId: String? = null,
+    val linkState: String = "active",
+    val observedState: String = "working",
+    val desiredConfigRev: Int = 0,
+    val desiredConfigJson: String? = null,
+    val configSyncNeeded: Boolean = false,
+)

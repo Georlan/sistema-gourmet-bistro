@@ -115,3 +115,27 @@ test('an immediate valid identity does not wait for unrelated hanging ports', { 
   assert.equal(result.status, 'ready');
   assert.ok(hanging.every(signal => signal.aborted));
 });
+
+test('canonical or previously verified port needs exactly one identity request', async () => {
+  for (const preferredPort of [17654, 17661]) {
+    const urls: string[] = [];
+    const result = await probeLocalAgent({ permission: 'granted', preferredPort,
+      fetcher: async url => { urls.push(String(url)); return response(); } });
+    assert.equal(result.status, 'ready');
+    assert.equal(result.port, preferredPort);
+    assert.deepEqual(urls, [`http://127.0.0.1:${preferredPort}/agent/identity`]);
+  }
+});
+
+test('slow preferred port does not block discovery of a compatible alternate port', { timeout: 1500 }, async () => {
+  const result = await probeLocalAgent({ permission: 'granted', interactive: true,
+    fetcher: async (url, options) => {
+      if (String(url).includes(':17654/')) return new Promise<Response>((_resolve, reject) => {
+        options!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      if (String(url).includes(':17660/')) return response();
+      throw new TypeError('closed port');
+    } });
+  assert.equal(result.status, 'ready');
+  assert.equal(result.port, 17660);
+});

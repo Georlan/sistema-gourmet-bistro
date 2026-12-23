@@ -12,11 +12,18 @@ function useTab(tab:ReturnType<typeof storage>) { (globalThis as any).sessionSto
 beforeEach(()=>{localStorage.clear();useTab(storage());});
 const user=(id:string,restaurante_id:number,role='caixa')=>({id,nome:id,restaurante_id,role});
 
-test('sessão mínima completa e aliases ficam exclusivamente na aba',()=>{
+test('sessão mínima completa e aliases ficam exclusivamente na aba',({mock})=>{
+  // The expiry can contain the same digits as the private phone number.
+  const expiresAt = 1_798_999_999_768;
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  mock.method(Date, 'now', () => expiresAt - thirtyDaysMs);
   saveOperatorSession('token-a',{...user('caixa-a',1),email:'private@example.test',telefone:'999999',password_hash:'secret'});
   const raw=sessionStorage.getItem('koma_operator_session_caixa')!;
-  assert.deepEqual(JSON.parse(raw).user,user('caixa-a',1));
-  assert.doesNotMatch(raw,/private|999999|secret/);
+  assert.deepEqual(JSON.parse(raw), {
+    token: 'token-a',
+    user: user('caixa-a', 1),
+    expiresAt,
+  });
   assert.equal(localStorage.getItem('koma_operator_session_caixa'),null);
   assert.equal(localStorage.getItem('koma_caixa_token'),null);
   assert.equal(getPersistedOperationalPortal(),'caixa');
@@ -62,6 +69,17 @@ test('logout preserva preferências compartilhadas e não adota token de outra a
 test('troca de identidade limpa caches de restaurante somente nesta aba',()=>{
   saveOperatorSession('own',user('own',5));sessionStorage.setItem('koma_restaurant_name_v3','Restaurante 5');
   saveOperatorSession('other',user('other',2));assert.equal(sessionStorage.getItem('koma_restaurant_name_v3'),null);
+});
+
+test('trocar de loja ou sair descarta as últimas abas de Estoque e Cardápio online', () => {
+  saveOperatorSession('token-a', user('a', 1));
+  for (const endSession of [() => saveOperatorSession('token-b', user('a', 2)), () => clearOperatorSession()]) {
+    sessionStorage.setItem('koma_estoque_last_subtab', 'inventario');
+    sessionStorage.setItem('koma_cardapio_digital_last_subtab', 'cardapio_qr_links');
+    endSession();
+    assert.equal(sessionStorage.getItem('koma_estoque_last_subtab'), null);
+    assert.equal(sessionStorage.getItem('koma_cardapio_digital_last_subtab'), null);
+  }
 });
 
 test('expiração restaurada respeita vencimento real do JWT',()=>{

@@ -204,3 +204,19 @@ def test_invalid_refund_method_is_rejected_before_financial_mutation(db):
             metodo_devolucao="bitcoin",
         )
     assert db.query(PagamentoEstorno).count() == 0
+
+
+def test_cash_activity_excludes_onboarding_payments_and_refunds_before_limit(db):
+    shift = db.get(CaixaTurno, 1)
+    sale = add_payment(db, "a-sale", 22, method="dinheiro")
+    simulation = add_payment(db, "z-test", 22)
+    db.get(Comanda, simulation.comanda_id).onboarding_test = True
+    db.commit()
+    make_refund(db, simulation.id, 5, "refund-onboarding-test")
+
+    totals = cash_shift_totals(db, 1, shift)
+    assert totals.vendas_brutas == totals.vendas_liquidas == Decimal("22.00")
+    assert totals.total_pedidos_pagos == 1
+    for limit in (10, 1):
+        activities, _ = recent_cash_activities(db, 1, shift, limite=limit)
+        assert [activity["id"] for activity in activities] == [f"pagamento:{sale.id}"]

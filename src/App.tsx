@@ -1,16 +1,27 @@
+import { useActionDialog } from './components/shared/useActionDialog';
+import { isLocalKdsReadyEvent } from './components/caixa/kitchen/confirmKdsBatch';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
 
+import './components/shared/operationalHeader.css';
+import './components/shared/operationalWorkspace.css';
+import './components/mesas/waiterOperational.css';
+import { useDesktopPrintPairing } from './components/printing/useDesktopPrintPairing';
 import { snapshotFetch } from './utils/snapshotFetch';
+import { createPrintActionRequests, postOrderReprint } from './utils/printActionRequest';
 import { fetchCaixaConfiguracoes } from './utils/caixaConfigClient';
+import { invalidateCardapioDigitalConfigCache } from './components/caixa/online-menu/cardapioDigitalConfigClient';
+import { invalidateOnlineOrdersControlCache } from './components/caixa/online-menu/onlineOrdersControlClient';
 import { SlidersHorizontal } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { capturePendingDeepLink, readRequestedDeepLink } from './utils/deepLinkStorage';
 import { useOperationalCatalog } from './components/app/data/useOperationalCatalog';
 import {
   cancelOperationalItem,
+  isLocalItemCancellationEvent,
   closeOperationalComandas,
   transferOperationalItems,
   updateOperationalItemDetails,
@@ -18,20 +29,17 @@ import {
 import { useCashierBootstrap } from './components/app/data/useCashierBootstrap';
 import { useOperationalOrders } from './components/app/data/useOperationalOrders';
 import { useOperationalTables } from './components/app/data/useOperationalTables';
-import { WaiterHistoryHost } from './components/app/WaiterHistoryHost';
 import { openWaiterHistory } from './components/app/waiterHistoryEvents';
 import { useOperationalDrafts } from './components/app/drafts/useOperationalDrafts';
 import { OperationalSnapshotLoading } from './components/app/OperationalSnapshotLoading';
-import { KitchenPanel } from './components/KitchenPanel';
 import { confirmKdsBatch } from './components/caixa/kitchen/confirmKdsBatch';
 import { KomaLogo } from './components/KomaLogo';
-import { MesaDetailsModal } from './components/MesaDetailsModal';
 import { AppRouteBoundary } from './components/app/AppRouteBoundary';
-import { OperationalDrawer } from './components/app/OperationalDrawer';
+import type { OperationalDrawerProps } from './components/app/OperationalDrawer';
+import { FeatureErrorBoundary } from './components/shared/FeatureErrorBoundary';
 import { SupportSessionBanner } from './components/app/SupportSessionBanner';
 import { OperationalLogin } from './components/auth/OperationalLogin';
 import { WaiterServiceArtwork } from './components/mesas/WaiterServiceArtwork';
-import { MesasView } from './components/mesas/MesasView';
 import { API_BASE_URL, WS_BASE_URL } from './config/api';
 import { KOMA_THEME_CHANGED_EVENT, nextKomaTheme, persistKomaTheme, readKomaTheme, type KomaTheme } from './config/theme';
 import {
@@ -71,6 +79,21 @@ const loadMemoizedCaixaPanel = () =>
     default: module.MemoizedCaixaPanel
   }));
 const MemoizedCaixaPanel = React.lazy(loadMemoizedCaixaPanel);
+const loadKitchenPanel = () =>
+  import('./components/KitchenPanel').then(module => ({ default: module.KitchenPanel }));
+const KitchenPanel = React.lazy(loadKitchenPanel);
+const loadMesasView = () =>
+  import('./components/mesas/MesasView').then(module => ({ default: module.MesasView }));
+const MesasView = React.lazy(loadMesasView);
+const loadMesaDetailsModal = () =>
+  import('./components/MesaDetailsModal').then(module => ({ default: module.MesaDetailsModal }));
+const MesaDetailsModal = React.lazy(loadMesaDetailsModal);
+const loadOperationalDrawer = () =>
+  import('./components/app/OperationalDrawer').then(module => ({ default: module.OperationalDrawer as React.ComponentType<OperationalDrawerProps> }));
+const OperationalDrawer = React.lazy(loadOperationalDrawer);
+const loadWaiterHistoryHost = () =>
+  import('./components/app/WaiterHistoryHost').then(module => ({ default: module.WaiterHistoryHost }));
+const WaiterHistoryHost = React.lazy(loadWaiterHistoryHost);
 
 const CashierLoading = () => (
   <div className="w-full h-full bg-koma-page text-koma-accent flex items-center justify-center font-mono text-[10px] uppercase tracking-[0.18em]">
@@ -218,16 +241,30 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const [isConfigLoaded, setIsConfigLoaded] = useState(false);
   const configRequestRef = useRef<AbortController | null>(null);
   const configDirtyRef = useRef(false);
+  const [pagamentosPendentes, setPagamentosPendentes] = useState<any[]>([]);
+  const [pendingPaymentsLoadedScopeKey, setPendingPaymentsLoadedScopeKey] = useState('');
+  const pendingPaymentsControllerRef = useRef<AbortController | null>(null);
+  const pendingPaymentsDirtyRef = useRef(false);
+  const turnoResumoControllerRef = useRef<AbortController | null>(null);
+  const turnoResumoDirtyRef = useRef(false);
   useEffect(() => {
     configRequestRef.current?.abort();
     configRequestRef.current = null;
     configDirtyRef.current = false;
+    pendingPaymentsControllerRef.current?.abort();
+    pendingPaymentsControllerRef.current = null;
+    pendingPaymentsDirtyRef.current = false;
+    turnoResumoControllerRef.current?.abort();
+    turnoResumoControllerRef.current = null;
+    turnoResumoDirtyRef.current = false;
     setRestauranteConfig(null);
     setIsConfigLoaded(false);
-    return () => { configRequestRef.current?.abort(); };
+    return () => {
+      configRequestRef.current?.abort();
+      pendingPaymentsControllerRef.current?.abort();
+      turnoResumoControllerRef.current?.abort();
+    };
   }, [operationalScopeKey]);
-  const [pagamentosPendentes, setPagamentosPendentes] = useState<any[]>([]);
-  const [pendingPaymentsLoadedScopeKey, setPendingPaymentsLoadedScopeKey] = useState('');
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [waiterAvailable, setWaiterAvailable] = useState<boolean>(true);
 
@@ -242,8 +279,17 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       });
       if (activeRole === 'atendente') {
         void loadAttendantQuickOrderPanel().catch(() => null);
+      } else if (activeRole === 'cozinha') {
+        void loadKitchenPanel().catch(() => null);
       } else if (isManagementRole(activeRole)) {
         void loadMemoizedCaixaPanel().catch(() => null);
+      } else {
+        void loadMesasView().catch(() => null);
+        void loadMesaDetailsModal().catch(() => null);
+        void loadOperationalDrawer().catch(() => null);
+        if (activeRole === 'garcom') {
+          void loadWaiterHistoryHost().catch(() => null);
+        }
       }
     } else {
       resetAnalytics();
@@ -271,91 +317,34 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     [getAuthHeaders, isAuthenticated, activeWaiterId],
   );
 
-  const printPairingStartedRef = useRef(false);
+  const pairingDialog = useActionDialog(operationalScopeKey);
+  const pairingInProgress = useDesktopPrintPairing(isAuthenticated && portal === 'caixa', operationalScopeKey,
+    activeRestaurantId, hasInternalSupportSessionContext, pairingDialog);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const nonce = params.get('pair_print_agent');
-    const portText = params.get('agent_port');
-    if (!nonce || !portText || !isAuthenticated || printPairingStartedRef.current) return;
-
-    const port = Number(portText);
-    if (!Number.isInteger(port) || port < 17654 || port > 17664) return;
-
-    printPairingStartedRef.current = true;
-
-    const authorizePrintAgent = async () => {
-      const jwt = sessionStorage.getItem('koma_caixa_token');
-      if (!jwt) {
-        printPairingStartedRef.current = false;
-        return;
-      }
-
-      try {
-        const registerResponse = await fetch(`${API_BASE_URL}/api/print-agents/register`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${jwt}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            agent_id: `desktop-${nonce.slice(0, 12)}`
-          })
-        });
-        const registration = await registerResponse.json().catch(() => null);
-        if (!registerResponse.ok || !registration?.agent_token) {
-          throw new Error('Não foi possível configurar a impressão neste computador.');
-        }
-
-        const localResponse = await fetch(`http://127.0.0.1:${port}/pair`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nonce,
-            token: registration.agent_token,
-            agent_id: registration.agent_id
-          })
-        });
-        if (!localResponse.ok) {
-          throw new Error('Não foi possível concluir a configuração da impressão.');
-        }
-
-        params.delete('pair_print_agent');
-        params.delete('agent_port');
-        const query = params.toString();
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
-        );
-        window.alert('Impressão configurada. O teste já pode ser enviado.');
-      } catch (error) {
-        printPairingStartedRef.current = false;
-        const message = error instanceof Error
-          ? error.message
-          : 'Não foi possível configurar a impressão.';
-        window.alert(message);
-      }
-    };
-
-    void authorizePrintAgent();
-  }, [isAuthenticated]);
+  const entryDeepLink = useRef(readRequestedDeepLink(window.location.search, window.location.pathname));
 
   const fetchPagamentosPendentes = async () => {
     const requestScopeKey = operationalScopeKey;
     if (!requestScopeKey) return;
+    if (pendingPaymentsControllerRef.current) {
+      pendingPaymentsDirtyRef.current = true;
+      return;
+    }
+    const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
+    const token = sessionStorage.getItem(tokenKey);
+    if (!token) return;
+    const controller = new AbortController();
+    pendingPaymentsControllerRef.current = controller;
+    const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
     try {
-      const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
-      const token = sessionStorage.getItem(tokenKey);
-      if (!token) return;
-
       const res = await fetch(`${API_BASE_URL}/caixa/pagamentos/pendentes`, {
-        headers: getAuthHeaders()
+        headers: getAuthHeaders(),
+        signal: controller.signal,
       });
       if (requestScopeKey !== operationalScopeKeyRef.current
         || token !== sessionStorage.getItem(tokenKey)) return;
       if (res.status === 401) {
-        handleLogout();
+        handleRejectedSession();
         return;
       }
       if (res.ok) {
@@ -365,8 +354,20 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         setPagamentosPendentes(data);
         setPendingPaymentsLoadedScopeKey(requestScopeKey);
       }
-    } catch (err) {
-      console.error("Error fetching pending payments:", err);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error("Error fetching pending payments:", err);
+      }
+    } finally {
+      globalThis.clearTimeout(timeout);
+      if (pendingPaymentsControllerRef.current === controller) {
+        pendingPaymentsControllerRef.current = null;
+        const dirty = pendingPaymentsDirtyRef.current;
+        pendingPaymentsDirtyRef.current = false;
+        if (dirty && requestScopeKey === operationalScopeKeyRef.current && sessionStorage.getItem(tokenKey) === token) {
+          queueMicrotask(() => { void fetchPagamentosPendentes(); });
+        }
+      }
     }
   };
 
@@ -382,12 +383,12 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     if (!token) return;
     const controller = new AbortController();
     configRequestRef.current = controller;
-    const timeout = setTimeout(() => controller.abort(), 6000);
+    const timeout = setTimeout(() => controller.abort(), 10000);
     try {
       const requestRestaurantId = activeRestaurantId;
       const res = await fetchCaixaConfiguracoes(API_BASE_URL, getAuthHeaders(), { force });
       if (requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return;
-      if (res.status === 401) { handleLogout(); return; }
+      if (res.status === 401) { handleRejectedSession(); return; }
       if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
       const data = res.data;
       const responseRestaurantId = Number(data?.restaurante_id || 0);
@@ -395,6 +396,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       if (requestRestaurantId > 0 && responseRestaurantId > 0 && responseRestaurantId !== requestRestaurantId) {
         throw new Error('Restaurante divergente');
       }
+      entryDeepLink.current = null;
       setRestauranteConfig(data);
       setIsConfigLoaded(true);
       setFetchError(current => current?.startsWith('Erro de configuração:') ? null : current);
@@ -422,7 +424,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   const fetchTurnoResumo = useCallback(async () => {
     const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
-    if (!isAuthenticated || !sessionStorage.getItem(tokenKey)) {
+    const token = sessionStorage.getItem(tokenKey);
+    if (!isAuthenticated || !token) {
       setTurnoResumo(null);
       setIsTurnoResumoLoading(false);
       return;
@@ -436,19 +439,40 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       return;
     }
 
+    if (turnoResumoControllerRef.current) {
+      turnoResumoDirtyRef.current = true;
+      return;
+    }
+
     const requestId = ++turnoResumoRequestRef.current;
+    const requestScopeKey = operationalScopeKeyRef.current;
+    const controller = new AbortController();
+    turnoResumoControllerRef.current = controller;
+    const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
     setIsTurnoResumoLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/caixa/turno-atual/resumo`, { headers: getAuthHeaders() }).catch(() => null);
+      const res = await fetch(`${API_BASE_URL}/caixa/turno-atual/resumo`, {
+        headers: getAuthHeaders(),
+        signal: controller.signal,
+      }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
-        if (data && requestId === turnoResumoRequestRef.current) {
+        if (data && requestId === turnoResumoRequestRef.current && requestScopeKey === operationalScopeKeyRef.current) {
           setTurnoResumo(data);
         }
       }
     } catch (e) {
       // Ignora silenciosamente erros 403 ou de permissão no modo garçom
     } finally {
+      globalThis.clearTimeout(timeout);
+      if (turnoResumoControllerRef.current === controller) {
+        turnoResumoControllerRef.current = null;
+        const dirty = turnoResumoDirtyRef.current;
+        turnoResumoDirtyRef.current = false;
+        if (dirty && requestScopeKey === operationalScopeKeyRef.current && sessionStorage.getItem(tokenKey) === token) {
+          queueMicrotask(() => { void fetchTurnoResumo(); });
+        }
+      }
       if (requestId === turnoResumoRequestRef.current) {
         setIsTurnoResumoLoading(false);
       }
@@ -458,8 +482,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   useEffect(() => {
     if (!isAuthenticated) return;
     fetchConfig();
-    fetchTurnoResumo();
-  }, [operationalScopeKey, fetchTurnoResumo]);
+  }, [operationalScopeKey]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -527,13 +550,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   }, [portal, initialPortal]);
 
   // Toast notification system
-  interface Toast { id: number; message: string; type: 'success' | 'error' | 'info'; }
+  interface Toast { id: number; message: string; type: 'success' | 'error' | 'info'; group?: string; }
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastIdRef = useRef(0);
 
-  const showToast = useCallback((message: string, type: Toast['type'] = 'success', duration = 3000) => {
+  const showToast = useCallback((message: string, type: Toast['type'] = 'success', duration = 3000, group?: string) => {
     const id = ++toastIdRef.current;
-    setToasts(prev => [...prev, { id, message, type }]);
+    setToasts(prev => [...(group ? prev.filter(toast => toast.group !== group) : prev), { id, message, type, group }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), duration);
   }, []);
 
@@ -547,6 +570,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   // Logout handler
   const handleLogout = useCallback(() => {
+    entryDeepLink.current = null;
     clearOperatorSession(portal);
     resetAnalytics();
 
@@ -556,6 +580,15 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     setActiveRole(portal === 'caixa' ? "caixa" : "garcom");
     setIsSidebarOpen(false);
   }, [portal]);
+
+  const handleRejectedSession = useCallback(() => {
+    // Reapply the explicit destination only if the initial credential was rejected.
+    const destination = portal === 'caixa' ? entryDeepLink.current : null;
+    handleLogout();
+    if (destination) {
+      capturePendingDeepLink('?' + new URLSearchParams({ go: destination }));
+    }
+  }, [handleLogout, portal]);
 
   // Sidebar Open State
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
@@ -607,7 +640,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   } = useOperationalTables({
     setFetchError,
     getAuthHeaders,
-    handleLogout,
+    handleLogout: handleRejectedSession,
     showToast,
     scopeKey: operationalScopeKey,
   });
@@ -645,7 +678,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     cardapio_ativo_nome,
     cardapios,
     fetchLiveCatalog,
-  } = useOperationalCatalog({ portal, handleLogout, isAuthenticated, isWsConnected });
+  } = useOperationalCatalog({
+    portal,
+    handleLogout: handleRejectedSession,
+    isAuthenticated,
+    isWsConnected,
+    deferInitialMs: portal === 'caixa' ? 400 : 0,
+  });
 
 
 
@@ -667,7 +706,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   } = useOperationalOrders({
     liveProdutos,
     getAuthHeaders,
-    handleLogout,
+    handleLogout: handleRejectedSession,
     setFetchError,
     scopeKey: operationalScopeKey,
   });
@@ -678,6 +717,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     && isOrdersLoaded
     && isConfigLoaded
     && (!isManagementRole(activeRole) || pendingPaymentsLoadedScopeKey === operationalScopeKey);
+
+  // Load shift financial summary after the critical operational snapshot is ready so
+  // it does not compete with tables/orders/config during multi-store open bursts.
+  useEffect(() => {
+    if (!isAuthenticated || !isOperationalSnapshotReady) return;
+    void fetchTurnoResumo();
+  }, [isAuthenticated, isOperationalSnapshotReady, operationalScopeKey, fetchTurnoResumo]);
 
    // Synchronous guard against double-click race condition
 
@@ -787,6 +833,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     let stopped = false;
     let currentDelay = 2000;
     let hasOpenedOnce = false;
+    let resumeFallback: ReturnType<typeof setTimeout> | undefined;
 
     type RealtimeRefreshFlags = {
       orders?: boolean;
@@ -796,6 +843,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       summary?: boolean;
       payments?: boolean;
       salonOnly?: boolean;
+      reconcileViews?: boolean;
     };
 
     let pendingRefresh: RealtimeRefreshFlags = {};
@@ -806,6 +854,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       const salonOnly = (!pendingRefresh.orders && !pendingRefresh.tables || pendingRefresh.salonOnly === true) && flags.salonOnly === true;
       pendingRefresh = { ...pendingRefresh, ...flags, salonOnly };
       // Bound the wait from the first hint even under a continuous event stream.
+      // Never hold an incoming order hint behind the recovery window.
+      if (pendingRefresh.reconcileViews && (flags.orders || flags.tables)) delayMs = 0;
       if (wsUpdateTimeout && delayMs !== 0) return;
       if (wsUpdateTimeout) clearTimeout(wsUpdateTimeout);
       wsUpdateTimeout = setTimeout(() => {
@@ -820,6 +870,14 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         if (refresh.summary) fetchTurnoResumo();
         if (refresh.payments && isManagementRole(activeRole)) {
           fetchPagamentosPendentes();
+        }
+        if (refresh.reconcileViews) {
+          window.dispatchEvent(new Event('koma_catalog_updated'));
+          window.dispatchEvent(new Event('koma_online_order_control_updated'));
+          // Reconcilia visões gerenciais após quedas silenciosas de conexão.
+          // Os listeners só consultam dados quando a respectiva tela está aberta.
+          window.dispatchEvent(new Event('koma_team_updated'));
+          window.dispatchEvent(new Event('koma_reports_updated'));
         }
         if (refresh.orders || refresh.tables) {
           window.dispatchEvent(new CustomEvent('koma_orders_updated', {
@@ -865,20 +923,25 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         setIsWsConnected(true);
         currentDelay = 2000;
         if (isReconnect) {
-          // Catalog updates can be missed while this socket is disconnected.
-          // Reuse the existing shared catalog owner; never create a second cache.
-          scheduleRealtimeRefresh({ catalog: true });
-          fetchConfig(true);
-          fetchTables();
-          fetchOrdersFromAPI();
-          if (isManagementRole(activeRole)) fetchPagamentosPendentes();
-          fetchTurnoResumo();
+          clearTimeout(resumeFallback);
+          resumeFallback = undefined;
+          // Prioritize the live queues over secondary views on a weak link.
           window.dispatchEvent(new Event('koma_orders_updated'));
+          const tablesRefresh = fetchTables();
+          const ordersRefresh = fetchOrdersFromAPI();
+          invalidateCardapioDigitalConfigCache();
+          invalidateOnlineOrdersControlCache();
+          scheduleRealtimeRefresh({
+            catalog: true, config: true, summary: true, payments: true, reconcileViews: true,
+          }, 3000);
+          // Release the secondary requests as soon as the critical snapshots settle.
+          void Promise.allSettled([tablesRefresh, ordersRefresh]).then(() => {
+            if (!stopped && wsRef.current === socket && pendingRefresh.reconcileViews) {
+              scheduleRealtimeRefresh({}, 0);
+            }
+          });
+          window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: { source: 'ws_reconnect' } }));
         }
-        // Reconcilia visões gerenciais após quedas silenciosas de conexão.
-        // Os listeners só consultam dados quando a respectiva tela está aberta.
-        window.dispatchEvent(new Event('koma_team_updated'));
-        window.dispatchEvent(new Event('koma_reports_updated'));
       };
 
       socket.onmessage = (event) => {
@@ -889,6 +952,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
           if (eventName === 'payment_intent_updated' || eventName === 'payment_updated') {
             window.dispatchEvent(new Event('koma_smartpos_updated'));
+          }
+          if (eventName === 'billing_updated' || eventName === 'saas_billing_updated') {
+            window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: data }));
           }
 
           if (
@@ -916,11 +982,14 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           }
           if (eventName === "catalog_updated") {
             scheduleRealtimeRefresh({ catalog: true });
+            window.dispatchEvent(new Event('koma_catalog_updated'));
             window.dispatchEvent(new Event('koma_reports_updated'));
           }
           if (eventName === "config_updated" || eventName === "CONFIG_UPDATE") {
             scheduleRealtimeRefresh({ config: true });
+            invalidateCardapioDigitalConfigCache();
             if (data.source === "online_order_control") {
+              invalidateOnlineOrdersControlCache();
               window.dispatchEvent(new Event('koma_online_order_control_updated'));
             }
           }
@@ -930,6 +999,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             window.dispatchEvent(new Event('koma_reports_updated'));
           }
           if (eventName === "tables_updated" || eventName === "TABLE_UPDATED") {
+            if (data.source === "online_order_control") {
+              invalidateOnlineOrdersControlCache();
+              window.dispatchEvent(new Event('koma_online_order_control_updated'));
+            }
             const detailType = String(data.detail?.type || '');
             const isLayoutChange = detailType === 'layout_mesa_atualizado';
             const isComandaOpened = detailType === 'comanda_aberta';
@@ -951,6 +1024,22 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
                 // Compatibilidade defensiva com produtores antigos sem comanda_id.
                 scheduleRealtimeRefresh({ orders: true, tables: true, summary: true, salonOnly: isSalonLaunch }, 0);
               }
+            } else if (detailType === 'kds_items_ready' && isSalonLaunch) {
+              // Confirmar preparo no salão muda o pedido, sem movimentar o Caixa,
+              // ocupar a mesa ou alterar as filas digitais.
+              if (!isLocalKdsReadyEvent(data.detail?.client_request_id)) {
+                scheduleRealtimeRefresh({ orders: true, salonOnly: true });
+              }
+            } else if (detailType === 'item_cancelled' && data.detail?.comanda_id) {
+              // The command owns its authoritative reconciliation, even when WS beats ACK.
+              // Other operators and legacy events still refresh normally. Do not overwrite
+              // an already pending orders flag from a concurrent external mutation.
+              scheduleRealtimeRefresh({
+                ...(!isLocalItemCancellationEvent(data.detail?.client_request_id) ? { orders: true } : {}),
+                tables: true,
+                summary: true,
+                payments: true,
+              });
             } else {
               // Compatibilidade com eventos legados e demais mutações de mesa.
               scheduleRealtimeRefresh({
@@ -1037,10 +1126,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (stopped || wsRef.current !== socket) return;
         setIsWsConnected(false);
         wsRef.current = null;
+        if (event.code === 1008) {
+          return;
+        }
         if (!document.hidden) {
           console.log(`WebSocket disconnected, reconnecting in ${currentDelay}ms`);
           if (reconnectTimeout) clearTimeout(reconnectTimeout);
@@ -1049,8 +1141,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         }
       };
 
-      socket.onerror = (err) => {
-        console.error("WebSocket connection error:", err);
+      socket.onerror = () => {
+        if (!stopped) {
+          console.warn("WebSocket connection interrupted; scheduling reconnect.");
+        }
       };
     };
 
@@ -1067,11 +1161,32 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       }
     };
 
+    const handleOnline = () => {
+      // A quick handshake already reconciles all resources. If it stalls,
+      // refresh orders over HTTP once, then reconcile the gap on actual open.
+      clearTimeout(resumeFallback);
+      resumeFallback = undefined;
+      const resumeHttp = () => {
+        resumeFallback = undefined;
+        if (stopped || !navigator.onLine) return;
+        window.dispatchEvent(new Event('koma_orders_updated'));
+        fetchLiveCatalog({ coalesce: true });
+      };
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        resumeHttp();
+        return;
+      }
+      resumeFallback = setTimeout(resumeHttp, 250);
+      handleVisibilityChange();
+    };
+    window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     connectWS();
 
     return () => {
       stopped = true;
+      clearTimeout(resumeFallback);
+      window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       if (wsUpdateTimeout) clearTimeout(wsUpdateTimeout);
@@ -1302,18 +1417,22 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const handleTransferTable = async (sourceTableId: number, targetTableId: number) => {
     const opKey = `transfer-${sourceTableId}`;
     if (inflightTableOpsRef.current.has(opKey)) return;
+    const primaryComanda = orders.find(o => o.mesaId === sourceTableId && o.tipo === 'Consumo no Local');
+    if (!primaryComanda) {
+      showToast('Nenhum atendimento de mesa para transferir.', 'error');
+      return;
+    }
+    const requestScopeKey = operationalScopeKey;
     inflightTableOpsRef.current.add(opKey);
-    const sourceComandas = orders.filter(o => o.mesaId === sourceTableId);
-    if (sourceComandas.length === 0) { inflightTableOpsRef.current.delete(opKey); return; }
 
     try {
       // O endpoint atual transfere toda a família da mesa. Uma única chamada
       // evita repetir a mesma mutação quando existem comandas irmãs.
-      const primaryComanda = sourceComandas[0];
       const res = await operationalFetch(`${API_BASE_URL}/comandas/${primaryComanda.id}/transferir/${targetTableId}`, {
         method: "POST",
         headers: getAuthHeaders()
       });
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
         showToast(errData?.detail || 'Não foi possível transferir a mesa.', 'error');
@@ -1323,8 +1442,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
       handleTransferTableOptimistic(sourceTableId, targetTableId);
       setSelectedTableId(null);
-      await fetchOrdersFromAPI();
       showToast(`Mesa ${sourceTableId} transferida para a Mesa ${targetTableId}.`, 'success');
+      void fetchOrdersFromAPI();
     } catch (err) {
       console.error(err);
       showToast("Erro de conexão ao transferir mesas.", 'error');
@@ -1347,8 +1466,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       if (res.ok) {
         handleTransferTableOptimistic(sourceMesaId, targetMesaId);
         setSelectedTableId(null);
-        await fetchOrdersFromAPI();
         showToast(`Mesa ${sourceMesaId} mesclada na Mesa ${targetMesaId} com sucesso!`);
+        void fetchOrdersFromAPI();
       } else {
         const errData = await res.json().catch(() => null);
         showToast(`Erro ao mesclar mesas: ${errData?.detail || 'Operação não permitida.'}`, 'error');
@@ -1524,6 +1643,35 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     }
   };
 
+  const handleServeLaunch = async (launchId: string, checkId: string, tableId: number, itemIds: string[]) => {
+    if (itemIds.some(id => inflightItemIdsRef.current.has(id))) return;
+    const requestScopeKey = operationalScopeKey;
+    itemIds.forEach(id => inflightItemIdsRef.current.add(id));
+    try {
+      const response = await operationalFetch(`${API_BASE_URL}/comandas/lancamentos/${encodeURIComponent(launchId)}/servir`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ comanda_id: checkId, mesa_id: tableId, item_ids: itemIds }),
+      });
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        showToast(error?.detail || 'Não foi possível servir os itens. Confira o pedido.', 'error');
+      } else {
+        handleOptimisticUpdateItemStatus(itemIds, 'entregue');
+      }
+      void fetchOrdersFromAPI();
+    } catch {
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
+      showToast('Falha de conexão ao servir os itens. Confira o pedido.', 'error');
+      void fetchOrdersFromAPI();
+    } finally {
+      if (requestScopeKey === operationalScopeKeyRef.current) {
+        itemIds.forEach(id => inflightItemIdsRef.current.delete(id));
+      }
+    }
+  };
+
   const handlePrintReceipt = async (mesaId: number, apenasValores: boolean = false) => {
     const url = `${API_BASE_URL}/mesas/${mesaId}/imprimir-recibo?apenas_valores=${apenasValores}`;
     const response = await fetch(url, {
@@ -1536,12 +1684,16 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     }
   };
 
+  const orderReprintRequests = useRef<ReturnType<typeof createPrintActionRequests> | null>(null);
+  orderReprintRequests.current ??= createPrintActionRequests();
   const handlePrintKitchenLaunch = async (lancamentoId: string) => {
-    const response = await fetch(`${API_BASE_URL}/comandas/lancamentos/${lancamentoId}/reimprimir`, {
-      method: 'POST',
-      headers: getAuthHeaders()
-    });
-    if (!response.ok) {
+    const response = await postOrderReprint(
+      orderReprintRequests.current!,
+      operationalScopeKey,
+      `${API_BASE_URL}/comandas/lancamentos/${lancamentoId}/reimprimir`,
+      getAuthHeaders(),
+    );
+    if (response && !response.ok) {
       const err = await response.json();
       throw new Error(err.detail || "Erro ao reimprimir lote");
     }
@@ -1607,8 +1759,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return false;
       }
-      await fetchOrdersFromAPI();
       showToast(`Item transferido para a Mesa ${targetTableId}.`, 'success');
+      void fetchOrdersFromAPI();
       return true;
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return false;
@@ -1634,8 +1786,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return false;
       }
-      await fetchOrdersFromAPI();
       showToast(`${cleanIds.length} ${cleanIds.length === 1 ? 'item transferido' : 'itens transferidos'} para a Mesa ${targetTableId}.`, 'success');
+      await fetchOrdersFromAPI();
       return true;
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return false;
@@ -1663,8 +1815,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return;
       }
-      await fetchOrdersFromAPI();
       showToast('Item cancelado.', 'success');
+      await fetchOrdersFromAPI();
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return;
       console.error(err);
@@ -1769,6 +1921,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`min-h-screen w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingDialog.dialog}
         <OperationalSnapshotLoading error={fetchError} />
       </div>
     );
@@ -1778,6 +1931,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`w-full min-h-dvh bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingDialog.dialog}
         <React.Suspense fallback={<CashierLoading />}>
         <AttendantQuickOrderPanel
           apiBaseUrl={API_BASE_URL}
@@ -1801,12 +1955,20 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`management-shell w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
-        <React.Suspense fallback={<CashierLoading />}>
+        {pairingDialog.dialog}
+        {pairingInProgress && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm font-semibold">
+            Computador pareado. Mantenha esta aba aberta enquanto o KÔMA verifica a impressora e o principal.
+          </p>
+        )}
+        <React.Suspense fallback={<OperationalSnapshotLoading error={fetchError} />}>
           <MemoizedCaixaPanel
+            catalogOperatorId={activeWaiterId}
             initialDigitalSnapshot={digitalBootstrap.data}
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
             orders={orders}
             onRefreshOrders={fetchOrdersFromAPI}
+            onRefreshTables={fetchTables}
             apiBaseUrl={API_BASE_URL}
             authHeaders={managementAuthHeaders}
             activeWaiterNome={activeWaiterNome}
@@ -1909,47 +2071,57 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
       {/* LATERAL DRAWER MENU */}
       {isSidebarOpen && (
-        <OperationalDrawer
-          portal={portal}
-          showOperationalStatus={restauranteConfig?.perm_garcom_status !== false}
-          restaurantName={restaurantName}
-          activeWaiterName={activeWaiter.nome}
-          waiterAvailable={waiterAvailable}
-          orders={orders}
-          tableCounts={tableCounts}
-          turnoResumo={turnoResumo}
-          settings={settings}
-          theme={theme}
-          onWaiterAvailabilityChange={setWaiterAvailable}
-          onSettingsChange={setSettings}
-          onToggleTheme={toggleTheme}
-          onClose={() => setIsSidebarOpen(false)}
-          onLogout={handleLogout}
-          onOpenHistory={openWaiterHistory}
-          onOpenTable={handleTableClick}
-          onSyncSalon={() => {
-            fetchOrdersFromAPI();
-            fetchTables();
-          }}
-        />
+        <FeatureErrorBoundary label="Menu operacional">
+          <React.Suspense fallback={null}>
+            <OperationalDrawer
+              portal={portal}
+              showOperationalStatus={restauranteConfig?.perm_garcom_status !== false}
+              restaurantName={restaurantName}
+              activeWaiterName={activeWaiter.nome}
+              waiterAvailable={waiterAvailable}
+              orders={orders}
+              tableCounts={tableCounts}
+              turnoResumo={turnoResumo}
+              settings={settings}
+              theme={theme}
+              onWaiterAvailabilityChange={setWaiterAvailable}
+              onSettingsChange={setSettings}
+              onToggleTheme={toggleTheme}
+              onClose={() => setIsSidebarOpen(false)}
+              onLogout={handleLogout}
+              onOpenHistory={openWaiterHistory}
+              onOpenTable={handleTableClick}
+              onSyncSalon={() => {
+                fetchOrdersFromAPI();
+                fetchTables();
+              }}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {/* MAIN CONTAINER */}
       <main className="flex-1 max-w-[1680px] w-full mx-auto px-3 sm:px-6 lg:px-10 py-4 sm:py-7 space-y-4 sm:space-y-7">
         {activeRole === 'cozinha' ? (
-          <KitchenPanel
-            orders={orders}
-            onFinishPreparation={handleFinishPreparation}
-            onFinishPreparationBatch={handleFinishPreparationBatch}
-            onRefreshOrders={fetchOrdersFromAPI}
-          />
+          <FeatureErrorBoundary label="Cozinha">
+            <React.Suspense fallback={<CashierLoading />}>
+              <KitchenPanel
+                orders={orders}
+                onFinishPreparation={handleFinishPreparation}
+                onFinishPreparationBatch={handleFinishPreparationBatch}
+                onRefreshOrders={fetchOrdersFromAPI}
+              />
+            </React.Suspense>
+          </FeatureErrorBoundary>
         ) : isManagementRole(activeRole) ? (
           <React.Suspense fallback={<CashierLoading />}>
             <MemoizedCaixaPanel
+              catalogOperatorId={activeWaiterId}
               initialDigitalSnapshot={digitalBootstrap.data}
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
               orders={orders}
               onRefreshOrders={fetchOrdersFromAPI}
+              onRefreshTables={fetchTables}
               apiBaseUrl={API_BASE_URL}
               authHeaders={managementAuthHeaders}
               activeWaiterNome={activeWaiterNome}
@@ -1981,27 +2153,35 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           </React.Suspense>
         ) : (
           /* VIEW 2: SALÃO (WAITERS OR CASHIER DASHBOARD) */
-          <MesasView
-            rows={waiterTableRows}
-            salonTables={salonTables}
-            orders={orders}
-            draftItemsMap={drafts}
-            activeDrafts={activeDrafts}
-            pagamentosPendentes={pagamentosPendentes}
-            activeWaiterId={activeWaiterId}
-            currentTime={currentTime}
-            onTableClick={handleTableClick}
-            onOpenOrderEntry={handleOpenOrderEntry}
-            onOpenConsumption={handleOpenConsumption}
-            tableFilter={tableFilter}
-            onFilterChange={setTableFilter}
-            showOperationalStatus={isConfigLoaded && restauranteConfig?.perm_garcom_status !== false}
-          />
+          <FeatureErrorBoundary label="Salão">
+            <React.Suspense fallback={<CashierLoading />}>
+              <MesasView
+                rows={waiterTableRows}
+                salonTables={salonTables}
+                orders={orders}
+                draftItemsMap={drafts}
+                activeDrafts={activeDrafts}
+                pagamentosPendentes={pagamentosPendentes}
+                activeWaiterId={activeWaiterId}
+                currentTime={currentTime}
+                onTableClick={handleTableClick}
+                onOpenOrderEntry={handleOpenOrderEntry}
+                onOpenConsumption={handleOpenConsumption}
+                tableFilter={tableFilter}
+                onFilterChange={setTableFilter}
+                showOperationalStatus={isConfigLoaded && restauranteConfig?.perm_garcom_status !== false}
+              />
+            </React.Suspense>
+          </FeatureErrorBoundary>
         )}
 
       </main>
 
-      {activeRole === 'garcom' && <WaiterHistoryHost key={draftScopeKey} getAuthHeaders={getAuthHeaders} />}
+      {activeRole === 'garcom' && (
+        <React.Suspense fallback={null}>
+          <WaiterHistoryHost key={draftScopeKey} getAuthHeaders={getAuthHeaders} />
+        </React.Suspense>
+      )}
       {/* FOOTER */}
       <footer className={"kw-footer bg-koma-page text-koma-muted border-t border-white/[0.06] py-4 text-center text-xs shrink-0 font-sans"}>
         <div className={"max-w-[1680px] mx-auto px-4 flex items-center justify-center gap-2"}>
@@ -2030,8 +2210,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           .map(gId => activeDrafts[selectedTable.id][gId].garcomNome);
 
         return (
-          <MesaDetailsModal
-            key={`${selectedTable.id}-${targetModalTabRef.current || 'default'}`}
+          <FeatureErrorBoundary label="Detalhes da mesa">
+            <React.Suspense fallback={null}>
+              <MesaDetailsModal
+                key={`${selectedTable.id}-${targetModalTabRef.current || 'default'}`}
             initialTab={targetModalTabRef.current}
             initialReadyOnly={tableFilter === 'prontas' && restauranteConfig?.perm_garcom_status !== false}
             table={selectedTable}
@@ -2065,6 +2247,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onCloseTable={() => handleCloseTable(selectedTable.id)}
             onSettleCustomer={(customerName) => handleSettleCustomer(selectedTable.id, customerName)}
             onDeliverItem={handleDeliverItem}
+            onServeLaunch={handleServeLaunch}
             historicClients={selectedTableActiveClients}
             restaurantName={restaurantName}
             onClearTableOrders={() => handleClearTableOrders(selectedTable.id)}
@@ -2080,6 +2263,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onMergeTables={handleMergeTables}
             onUnmergeTable={handleUnmergeTable}
           />
+            </React.Suspense>
+          </FeatureErrorBoundary>
         );
       })()}
 

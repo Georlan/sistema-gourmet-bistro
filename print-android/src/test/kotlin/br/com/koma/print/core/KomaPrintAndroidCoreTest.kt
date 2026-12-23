@@ -5,13 +5,121 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KomaPrintAndroidCoreTest {
+    @Test
+    fun `SPP retries connection failures but never retries a partial write`() {
+        val policy = BluetoothReconnectPolicy(baseBackoffMs = 0, interChunkPauseMs = 0)
+        var opens = 0
+        var writes = 0
+        var closes = 0
+        var boundaries = 0
+        val disconnected = policy.transmit(byteArrayOf(1), { opens++; throw java.io.IOException("off") }, { closes++ }, { boundaries++ }, {})
+        assertTrue(disconnected.definitelyNotSent)
+        assertEquals(3, opens)
+        assertEquals(3, closes)
+        assertEquals(0, boundaries)
+        opens = 0
+        val partial = policy.transmit(byteArrayOf(1, 2), {
+            opens++
+            object : java.io.OutputStream() {
+                override fun write(value: Int) { writes++; throw java.io.IOException("after first byte") }
+            }
+        }, {}, { boundaries++ }, {})
+        assertFalse(partial.definitelyNotSent)
+        assertEquals("transport_uncertain", partial.errorCode)
+        assertEquals(1, opens)
+        assertEquals(1, writes)
+        assertEquals(1, boundaries)
+        assertEquals(listOf(15000L, 30000L, 60000L, 60000L), (1..4).map(::bluetoothReconnectDelayMs))
+    }
+
+    @Test
+    fun `uncertain journal survives restart without retransmission or false ACK`() {
+        val file = Files.createTempDirectory("koma-uncertain").resolve("journal.properties")
+        FilePrintJournal(file).recordTransportUncertain("job-u", "key-u", "QA")
+        val journal = FilePrintJournal(file)
+        val http = FakePrintAgentHttpTransport(claimedJobsJson = """[{"id":"job-u","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-u"}]""")
+        val bt = FakeBluetoothSppTransport()
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, { "fixture" }), bt, journal)
+        repeat(2) { worker.runCycle() }
+        assertTrue(bt.sentPayloads.isEmpty())
+        assertTrue(http.completedJobIds.isEmpty())
+        assertEquals(listOf("job-u", "job-u"), http.failedJobIds)
+        assertTrue(journal.unconfirmedPrintedJobs().isEmpty())
+        assertEquals(PrintReceiptStage.ENVIO_INCERTO, journal.get("job-u")?.stage)
+    }
+
+    @Test
+    fun `prolonged printer outage releases original job without consuming failures and recovers`() {
+        var available = false
+        val http = FakePrintAgentHttpTransport(claimedJobsJson = """[{"id":"job-outage","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-outage"}]""")
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-outage").resolve("journal.properties"))
+        var sent = 0
+        val bt = object : BluetoothSppTransport {
+            override fun listPairedSppPrinters() = FakeBluetoothSppTransport().listPairedSppPrinters()
+            override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray, onWriteStarting: () -> Unit): SppTransmissionResult {
+                if (!available) return SppTransmissionResult(false, definitelyNotSent = true)
+                onWriteStarting(); sent++
+                return SppTransmissionResult(true, payload.size)
+            }
+        }
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, { "fixture" }), bt, journal)
+        repeat(5) { assertTrue(worker.runCycle().waitingForBluetooth) }
+        assertEquals(5, http.releasedJobIds.size)
+        assertTrue(http.failedJobIds.isEmpty())
+        available = true
+        assertEquals(1, worker.runCycle().printedAndSentCount)
+        worker.runCycle()
+        assertEquals(1, sent)
+        assertTrue(journal.isBackendConfirmed("job-outage"))
+    }
+
+    @Test
+    fun `temporary Android pairing inspects separately and rejects tenant mismatch`() {
+        val calls = mutableListOf<String>()
+        val client = KomaPrintAgentClient(object : PrintAgentHttpTransport {
+            override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
+                calls.add(path)
+                assertTrue(headers.isEmpty())
+                return if (path.endsWith("/inspect")) {
+                    assertFalse(body.contains("device_proof"))
+                    HttpResponsePayload(200, """{"restaurante_id":42,"restaurant_name":"Loja de teste"}""")
+                } else {
+                    assertTrue(body.contains("device_proof"))
+                    HttpResponsePayload(200, """{"restaurante_id":42,"restaurant_name":"Loja de teste","agent_id":"android-bt-fixture","agent_token":"koma_ag_test"}""")
+                }
+            }
+            override fun get(path: String, headers: Map<String, String>) = error("GET not expected")
+        }, agentTokenProvider = { "" })
+        assertEquals("Loja de teste", client.inspectAndroidPairing(42, "fixture-code"))
+        assertEquals(listOf("/api/print-agents/android-pairing/inspect"), calls)
+        assertEquals("android-bt-fixture", client.redeemAndroidPairing(42, "fixture-code", "device").agentId)
+        assertFailsWith<IllegalStateException> { client.redeemAndroidPairing(11, "fixture-code", "device") }
+    }
+
+    @Test
+    fun `heartbeat distinguishes rejected credential and forbidden access`() {
+        for (code in listOf(401, 403)) {
+            val transport = object : PrintAgentHttpTransport {
+                override fun post(path: String, body: String, headers: Map<String, String>) =
+                    HttpResponsePayload(code, "{}")
+                override fun get(path: String, headers: Map<String, String>) =
+                    HttpResponsePayload(code, "{}")
+            }
+            val client = KomaPrintAgentClient(transport, agentTokenProvider = { "test-token" })
+            val error = assertFailsWith<AgentRevokedException> { client.heartbeat(emptyList()) }
+            assertEquals(code, error.statusCode)
+        }
+    }
+
     @Test
     fun `infer profile detects Kapbom KA-1445 and 58mm printers with 32 columns and no cut`() {
         val kapbom = PrinterPaperProfile.infer("Kapbom KA-1445")
@@ -27,10 +135,35 @@ class KomaPrintAndroidCoreTest {
         assertEquals(58, mpt2.paperWidthMm)
         assertEquals(32, mpt2.columns)
 
+        val goojprt = PrinterPaperProfile.infer("GOOJPRT PT-210")
+        assertEquals(58, goojprt.paperWidthMm)
+        assertEquals(32, goojprt.columns)
+
+        val lelong = PrinterPaperProfile.infer("Lelong POS58")
+        assertEquals(58, lelong.paperWidthMm)
+        assertEquals(32, lelong.columns)
+
         val generic80 = PrinterPaperProfile.infer("Epson TM-T20X")
         assertEquals(80, generic80.paperWidthMm)
         assertEquals(48, generic80.columns)
         assertTrue(generic80.supportsCut)
+    }
+
+    @Test
+    fun `self-test sends exactly two visible lines without cut or extra feed on 58mm`() {
+        val profile = PrinterPaperProfile.KAPBOM_KA1445_58MM
+        val expected = EscPos58Renderer.INITIALIZE + EscPos58Renderer.PORTUGUESE_CODE_PAGE +
+            "KOMA Print - Teste\nABC 0123456789\n\n".toByteArray(Charsets.US_ASCII)
+        assertContentEquals(expected, EscPos58Renderer.buildSelfTestPayload(profile))
+    }
+
+    @Test
+    fun `self-test uses PC860 and the 80mm feed without commanding its cutter`() {
+        val profile = PrinterPaperProfile.STANDARD_80MM
+        val expected = EscPos58Renderer.INITIALIZE + EscPos58Renderer.PORTUGUESE_CODE_PAGE +
+            "KÔMA Print - Teste\nABC 0123456789\n\n\n".toByteArray(java.nio.charset.Charset.forName("IBM860"))
+        assertTrue(profile.supportsCut, "O perfil normal permite corte; o teste não deve acioná-lo")
+        assertContentEquals(expected, EscPos58Renderer.buildSelfTestPayload(profile))
     }
 
     @Test
@@ -187,6 +320,22 @@ class KomaPrintAndroidCoreTest {
     }
 
     @Test
+    fun `heartbeat-only maintenance reconciles ACKs without polling the idle queue`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-ack-only").resolve("journal.properties"))
+        journal.recordSentToTransport("before-upgrade", "fixture-idempotency", "Térmica QA")
+        val http = FakePrintAgentHttpTransport()
+        val printer = FakeBluetoothSppTransport()
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, agentTokenProvider = { "fixture" }), printer, journal)
+        worker.runCycle(includeHeartbeat = true, claimJobs = false)
+        assertTrue(http.requests.contains("/api/print-agents/heartbeat"))
+        assertTrue(http.completedJobIds.contains("before-upgrade"))
+        assertFalse(http.requests.any { it.startsWith("/api/print-agents/jobs/claim-batch") })
+        assertTrue(printer.sentPayloads.isEmpty())
+        worker.runCycle(includeHeartbeat = false, claimJobs = true)
+        assertEquals(1, http.requests.count { it.startsWith("/api/print-agents/jobs/claim-batch") })
+    }
+
+    @Test
     fun `AndroidPrintWorker reconciles unconfirmed jobs and prevents duplicate Bluetooth print`() {
         val tempDir = Files.createTempDirectory("koma-worker-dedup-test")
         val journal = FilePrintJournal(tempDir.resolve("journal.properties"))
@@ -294,6 +443,7 @@ class KomaPrintAndroidCoreTest {
         assertEquals(listOf("job-c"), fakeHttp.releasedJobIds)
         assertTrue(journal.isBackendConfirmed("job-a"))
         assertFalse(journal.hasReachedTransport("job-b"))
+        assertEquals(PrintReceiptStage.ENVIO_INCERTO, journal.get("job-b")?.stage)
         assertNull(journal.get("job-c"))
     }
 
@@ -339,6 +489,56 @@ class KomaPrintAndroidCoreTest {
         assertFalse(outcome.printerDispatchable)
         assertEquals(0, outcome.claimedCount)
         assertEquals(0, bluetooth.sentPayloads.size)
+    }
+
+    @Test
+    fun `bonded idle printer stays dispatchable without broadcasting a live connection`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-bonded-idle").resolve("journal.properties"))
+        val physical = FakeBluetoothSppTransport()
+        val idle = physical.listPairedSppPrinters().single().copy(connected = false)
+        val bluetooth = object : BluetoothSppTransport by physical {
+            override fun listPairedSppPrinters() = listOf(idle)
+        }
+        val http = FakePrintAgentHttpTransport(
+            claimedJobsJson = """[{"id":"job-bonded","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-bonded"}]""",
+        )
+        val client = KomaPrintAgentClient(http, agentTokenProvider = { "token" }, agentVersion = "1.4.5-android")
+        val worker = AndroidPrintWorker(client, bluetooth, journal)
+        val outcome = worker.runCycle()
+        val diagnostics = http.heartbeatBodies.single()
+        assertTrue(diagnostics.contains("\"paired\":true"))
+        assertTrue(diagnostics.contains("\"connected\":false"))
+        assertTrue(diagnostics.contains("\"available\":false"))
+        assertTrue(diagnostics.contains("\"present\":false"))
+        assertTrue(diagnostics.contains("\"dispatchable\":true"))
+        assertEquals(1, outcome.printedAndSentCount)
+        assertEquals(1, physical.sentPayloads.size)
+    }
+
+    @Test
+    fun `unknown bonded device does not claim jobs until deliberately selected`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-unknown-printer").resolve("journal.properties"))
+        val physical = FakeBluetoothSppTransport()
+        val unknown = physical.listPairedSppPrinters().single().copy(eligibleForAutomaticSelection = false)
+        val bluetooth = object : BluetoothSppTransport by physical {
+            override fun listPairedSppPrinters() = listOf(unknown)
+        }
+        val client = KomaPrintAgentClient(
+            FakePrintAgentHttpTransport(
+                claimedJobsJson = """[{"id":"job-known-choice","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-known-choice"}]""",
+            ),
+            agentTokenProvider = { "token" },
+        )
+        val worker = AndroidPrintWorker(client, bluetooth, journal)
+
+        val automatic = worker.runCycle(includeHeartbeat = false)
+        assertFalse(automatic.printerDispatchable)
+        assertEquals(0, automatic.claimedCount)
+        assertTrue(physical.sentPayloads.isEmpty())
+
+        val explicit = worker.runCycle(preferredPrinterAddress = unknown.normalizedAddress, includeHeartbeat = false)
+        assertEquals(1, explicit.printedAndSentCount)
+        assertEquals(1, physical.sentPayloads.size)
     }
 
     @Test
@@ -413,6 +613,39 @@ class KomaPrintAndroidCoreTest {
         assertEquals(12_000L, nextIdlePollIntervalMs(4))
         assertEquals(12_000L, nextIdlePollIntervalMs(10))
     }
+
+    @Test
+    fun `AndroidPrintWorker executes protocol v2 diagnostics, config sync, recover, and flags app update as requires_local_confirmation`() {
+        val tempDir = Files.createTempDirectory("koma-worker-v2-test")
+        val journal = FilePrintJournal(tempDir.resolve("journal.properties"))
+        val fakeHttp = FakePrintAgentHttpTransport(
+            remoteCommandsJson = """
+                [
+                  {"id":"rc-diag","command_type":"request_diagnostics","params":{},"nonce":"nonce-diag-1","min_protocol_version":2},
+                  {"id":"rc-cfg","command_type":"sync_config","params":{"desired_config":{"polling_profile":"fast","paper_width":80},"desired_config_rev":4},"nonce":"nonce-cfg-1","min_protocol_version":2},
+                  {"id":"rc-rec","command_type":"recover_communication","params":{},"nonce":"nonce-rec-1","min_protocol_version":2},
+                  {"id":"rc-upd","command_type":"request_app_update","params":{"version":"1.5.0"},"nonce":"nonce-upd-1","min_protocol_version":2}
+                ]
+            """.trimIndent(),
+        )
+        val fakeBt = FakeBluetoothSppTransport()
+        val client = KomaPrintAgentClient(fakeHttp, agentTokenProvider = { "tok-123" })
+        val worker = AndroidPrintWorker(client, fakeBt, journal)
+
+        val outcome = worker.runCycle()
+        assertEquals("rc-diag", outcome.executedCommandId)
+        assertEquals(4, worker.remoteConfigState.appliedConfigRev)
+        assertEquals("fast", worker.remoteConfigState.pollingProfile)
+        assertEquals(80, worker.remoteConfigState.paperWidthMm)
+        assertEquals(listOf("rc-diag", "rc-cfg", "rc-rec", "rc-upd"), fakeHttp.ackedRemoteCommandIds)
+        assertEquals(listOf("rc-diag", "rc-cfg", "rc-rec", "rc-upd"), fakeHttp.completedRemoteCommandIds)
+        val updPayload = fakeHttp.completedRemoteCommandBodies["rc-upd"].orEmpty()
+        assertTrue(updPayload.contains("\"result_code\":\"requires_local_confirmation\""))
+        assertTrue(updPayload.contains("\"requires_local_confirmation\":true"))
+        val hbBody = fakeHttp.heartbeatBodies.first()
+        assertTrue(hbBody.contains("\"protocol_version\":2"))
+        assertTrue(hbBody.contains("\"request_diagnostics\""))
+    }
 }
 
 private class FakeBluetoothSppTransport(
@@ -430,7 +663,7 @@ private class FakeBluetoothSppTransport(
         ),
     )
 
-    override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray): SppTransmissionResult {
+    override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray, onWriteStarting: () -> Unit): SppTransmissionResult {
         val currentIdx = sendCounter++
         if (currentIdx == failOnSendIndex) {
             return SppTransmissionResult(
@@ -440,6 +673,7 @@ private class FakeBluetoothSppTransport(
                 errorMessage = "Impressora Kapbom KA-1445 desligada ou fora de alcance",
             )
         }
+        onWriteStarting()
         sentPayloads.add(payload)
         return SppTransmissionResult(
             success = true,
@@ -453,18 +687,39 @@ private class FakeBluetoothSppTransport(
 private class FakePrintAgentHttpTransport(
     private val claimedJobsJson: String = "[]",
     private val heartbeatCommandJson: String = "null",
+    private val remoteCommandsJson: String = "[]",
 ) : PrintAgentHttpTransport {
+    val requests = mutableListOf<String>()
+    val heartbeatBodies = mutableListOf<String>()
     val completedJobIds = mutableListOf<String>()
     val failedJobIds = mutableListOf<String>()
     val releasedJobIds = mutableListOf<String>()
     val completedCommandIds = mutableListOf<String>()
+    val ackedRemoteCommandIds = mutableListOf<String>()
+    val completedRemoteCommandIds = mutableListOf<String>()
+    val completedRemoteCommandBodies = mutableMapOf<String, String>()
 
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
+        requests.add(path)
         return when {
-            path == "/api/print-agents/heartbeat" -> HttpResponsePayload(
-                statusCode = 200,
-                body = """{"status":"ok","agent_id":"android-je-lanches","restaurante_id":1,"command":$heartbeatCommandJson}""",
-            )
+            path == "/api/print-agents/heartbeat" -> {
+                heartbeatBodies.add(body)
+                HttpResponsePayload(
+                    statusCode = 200,
+                    body = """{"status":"ok","agent_id":"android-je-lanches","restaurante_id":1,"command":$heartbeatCommandJson,"remote_commands":$remoteCommandsJson}""",
+                )
+            }
+            path.startsWith("/api/print-agents/v2/commands/") && path.endsWith("/ack") -> {
+                val cmdId = path.removePrefix("/api/print-agents/v2/commands/").removeSuffix("/ack")
+                ackedRemoteCommandIds.add(cmdId)
+                HttpResponsePayload(200, """{"status":"acked","command_id":"$cmdId"}""")
+            }
+            path.startsWith("/api/print-agents/v2/commands/") && path.endsWith("/complete") -> {
+                val cmdId = path.removePrefix("/api/print-agents/v2/commands/").removeSuffix("/complete")
+                completedRemoteCommandIds.add(cmdId)
+                completedRemoteCommandBodies[cmdId] = body
+                HttpResponsePayload(200, """{"status":"completed","command_id":"$cmdId"}""")
+            }
             path.startsWith("/api/print-agents/actions/") && path.endsWith("/complete") -> {
                 val cmdId = path.removePrefix("/api/print-agents/actions/").removeSuffix("/complete")
                 completedCommandIds.add(cmdId)

@@ -82,6 +82,19 @@ Uma alteração de item usa a mesma entrada sem enviar texto nem impressora:
 O cliente não envia texto, preço, destino de impressora ou nome de formatter.
 Esses dados são reconstruídos do banco e da configuração do restaurante.
 
+Para reimpressões confirmadas pelo operador no Caixa/Garçom e no histórico,
+o cliente envia `Idempotency-Key: print-<UUID v4>`. Cada ação intencional
+tem uma chave nova; uma resposta incerta pode ser consultada novamente com a
+mesma chave pela mesma tela. O servidor reaproveita os trabalhos já criados
+para essa chave, restaurante, pedido/fatia ou documento original, não pelo
+intervalo entre cliques. Clientes antigos sem chave preservam a proteção por
+conteúdo. A deduplicação automática e o diário local continuam independentes.
+
+Uma falha pode ser tentada novamente na fila usando seu trabalho original.
+O operador deve conferir o papel antes de reenviar: o transporte não confirma
+que a via saiu fisicamente. A fila recebe um sinal interno após o commit de
+entrada, reserva e devolução do lote, sem aumentar o polling do agente.
+
 ## Estado atual — 04/09/2026
 
 Os produtores migrados declaram `PrintIntent` e delegam ao
@@ -122,9 +135,52 @@ administrativa `POST /api/print-agents/jobs/inject` pode criar um `PrintJob` com
 payload fornecido pelo painel **Imprimir teste** para validar agente, spooler e
 impressora sem depender da existência de um pedido.
 
+No Caixa, **Imprimir teste** usa `POST /impressao/teste?agent_id=...`:
+duas linhas curtas, sem produto, valor, pedido ou dados de cliente, no agente
+conectado deste computador. As duas URLs antigas de teste extremo aceitam
+abas ainda em cache, mas geram somente a mesma amostra curta. A etiqueta
+não substitui validação física, e a aba confirma apenas o envio à fila.
+
 Essa exceção não é API de negócio. Pedido, mesa, caixa, delivery, item, totem,
 marketplace ou qualquer canal futuro não podem usar `/jobs/inject` como atalho;
 esses fluxos devem criar `PrintIntent` e passar pelo `PrintingApplicationService`.
+
+## Pareamento, isolamento e migração sem trocar a rota ativa
+
+- A fila PostgreSQL, o destino lógico e a política de quem pode reservar são
+  do backend. O agente executa o transporte local, sem escolher regra de
+  pedido. Instalações antigas continuam usando os contratos de claim/ACK
+  existentes; aparelho secundário só recebe trabalhos destinados a ele,
+  mesmo quando o principal está sem sinal. Não há failover automático para o
+  computador do suporte. Uma instalação antiga única continua funcionando.
+- Modo Suporte auditado consulta o monitor e o simulador do restaurante
+  selecionado. Não pareia aparelho operacional nem troca o principal. Essas
+  ações ficam com o operador autorizado do próprio restaurante. Um token
+  operacional antigo não identifica a finalidade "suporte"; não reutilizar
+  esse token para a bancada, nem assumir que um aparelho previamente pareado
+  permanece secundário se for a única instalação ativa após desativação.
+- A proposta #1018 evolui o endpoint e a política pelo backend, em piloto
+  separado, sem ativação global nem migração automática do restaurante 6.
+  O caso simples mantém a impressora padrão já configurada; múltiplos
+  aparelhos ou destinos são configuração explícita, nunca requisito para
+  continuar imprimindo em modo simples.
+- Uma troca de consumidor exige duas fases: primeiro, pausar **novos claims**
+  do aparelho de origem e confirmar que trabalhos em curso e ACKs locais
+  foram conciliados; só depois executar a troca explícita e retomar a fila.
+  Se o estado do papel estiver incerto, não devolver o trabalho
+  automaticamente à fila: conferir a saída com o operador antes de pedir
+  nova via. Aceite pelo spooler não confirma papel; preservar journal,
+  credenciais e a rota anterior para reversão.
+
+- **Troca integral de computador (manutenção autorizada em Impressão → Impressoras):** a primeira fase
+  é operacional, com parada segura e conferência das filas KÔMA/Windows;
+  não há parada remota. A segunda usa `POST /api/print-agents/transfer-primary`
+  com o principal esperado e o novo destino pronto no mesmo restaurante.
+  A transação desativa a credencial antiga e promove o novo principal, sem
+  transferir trabalhos atribuídos ou repetir o que já foi enviado.
+  Locks coordenam a transferência com pareamento, troca de papel, heartbeat
+  e reserva concorrente. Uma confirmação repetida não altera o resultado.
+  O novo pareamento é obrigatório para voltar. Ver [procedimento Windows](../operations/onboarding/windows-printing.md#troca-integral-de-computador-procedimento-de-manutenção).
 
 ## Histórico da migração
 
@@ -272,3 +328,58 @@ O contrato é deliberadamente não autoritativo:
 
 O modo sombra é opt-in e local. Reiniciar o agente o deixa desligado novamente.
 A fila PostgreSQL continua sendo a única autoridade da impressão física.
+
+## Android 1.4.3: indisponibilidade e envio incerto (HF09 / #1720)
+
+O limite legado do servidor permanece em três falhas. O Android distingue duas
+situações sem inferir papel impresso de um ACK:
+
+- Falha de conexão antes de qualquer escrita: devolve o mesmo job por
+  `release-batch`, sem consumir tentativa. O serviço aguarda 15, 30 e até 60 s
+  entre ciclos Bluetooth; sinais de fila não antecipam esse prazo. Os três
+  métodos de abertura do socket continuam limitados ao mesmo ciclo.
+- A partir da primeira escrita: persiste `ENVIO_INCERTO` antes de tocar no
+  `OutputStream`. Uma exceção não abre outro socket nem repete o payload.
+  `/fail` com `failure_kind=transport_uncertain` retém o job como `failed` já
+  na primeira falha. O campo é opcional; agentes instalados preservam o contrato
+  legado. Reinício ou retry administrativo do mesmo job não apaga a incerteza,
+  não reenvia bytes e não gera ACK de impressão. O operador confere o papel e,
+  se necessário, solicita uma reimpressão explícita identificada, com nova chave.
+
+Sucesso de transporte continua sendo gravado como `ENVIADO_TRANSPORTE`, seguido
+pela reconciliação do ACK sem reenvio. A verificação física continua separada.
+Os testes de regressão incluem escrita parcial, reinício do diário, cinco ciclos
+sem conexão, retomada e replay sem segunda transmissão. A campanha física é
+registrada na matriz da Etapa 5; build verde não substitui confirmação em papel.
+
+Rollback: o backend pode voltar ao contrato anterior sem apagar fila ou diário.
+Não instalar APK anterior sobre um diário com `ENVIO_INCERTO`: versões antigas
+não conhecem esse estágio. Pausar o agente, preservar os arquivos e conferir os
+trabalhos incertos antes de qualquer recuperação assistida. Não alterar o app
+operacional do fundador como parte da bancada QA.
+
+## Validação de entrega no Android
+
+A jornada tem quatro marcos independentes: APK baixado, instalado pelo
+Android, aplicativo vinculado à loja e impressora apta ao envio. A confirmação
+do primeiro não prova os demais. Em caso de atualização, conferir pacote,
+assinatura e `versionCode` antes de instruir qualquer reinstalação; nunca
+desinstalar o aplicativo operacional para contornar uma recusa do Android.
+No Chrome, o fim do download não abre o instalador automaticamente: o operador
+precisa abrir o arquivo e seguir a confirmação do sistema. Gestos explícitos
+para abrir o app instalado preservam o fallback quando o navegador não entrega
+o vínculo.
+
+Para validar a experiência, conferir em ambiente isolado uma instalação limpa,
+a tentativa de abrir um APK anterior a uma versão já instalada, vínculo da loja
+no aplicativo, Bluetooth sem pareamento, impressora pareada disponível para
+tentativa e entrega confirmada pelo transporte. A evidência do papel é separada.
+Imprimir no máximo uma via curta de teste físico se autorizada. Checar a fila
+de falhas e o caminho do suporte em modo de leitura, sem reinviar via incerta
+nem alterar o roteamento dos setores.
+
+A falha fica acionável por até seis horas desde a criação do trabalho,
+padrão do limite operacional da fila. Depois, aparece como arquivada no
+histórico disponível e não pode ser reenviada pela fila. Os metadados seguem
+a retenção técnica já existente. Resultado de transporte incerto nunca gera
+um novo envio automático.

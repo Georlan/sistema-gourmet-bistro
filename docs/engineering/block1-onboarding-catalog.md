@@ -61,3 +61,30 @@ Um teste E2E interceptado de catálogo misto por perfil só estabelece visibilid
 **Decisões fora do escopo:** preço de pizza meio a meio, adicionais grátis e excedentes de açaí, venda por peso, nova política de estoque e limite ilimitado formal (`max_selecoes=null`). Nenhuma deve ser criada implicitamente. Não transformar sugestões genéricas das skills em regras novas.
 
 Reversão: reverter o PR; sem migrações, flags ou alterações de infraestrutura.
+
+## Primeiro turno de retirada em QA — 11/12/2026, Fortaleza
+
+Responsável pela bancada e pela branch `qa/astra-primeiro-turno-1112` — Astra 6.3. Base [87a28e59](https://github.com/Georlan/sistema-gourmet-bistro/commit/87a28e595ca443c26ebc5c01eabddcd339b65433), [correções e testes](https://github.com/Georlan/sistema-gourmet-bistro/commit/c8388d2e1279dab2226dd144d67db72e88e9a14d). Recorte Pocket, perfil genérico, somente retirada, dinheiro, sem papel. O [aceite integral do piloto](../operations/first-client-acceptance.md) continua aberto.
+
+### Observado no navegador
+
+- [x] Chromium com Playwright, duas sessões independentes por execução, frontend da aplicação e FastAPI com SQLite local descartável. A API de provisionamento expresso criou uma loja sintética por banco, sem produtos e sem categorias, com retirada habilitada. O convite local de proprietário abriu `/ativar`. Senha e entrada pelo formulário. As ações do dono e do cliente foram feitas pela interface, sem inserir pedidos ou recebimentos por API auxiliar ou SQL.
+- [x] O dono abriu o turno com R$ 0,00 e cadastrou Lanches → Bauru da casa por R$ 18,50 e Extras → Queijo extra opcional por R$ 3,50. No outro perfil, cliente escolheu o adicional, conferiu a sacola e enviou a retirada. Aceite manual → pronto para retirada ainda a cobrar → receber em dinheiro e finalizar → retirada concluída no histórico do cliente → conferência cega.
+- [x] Com venda contabilizável, a bancada iniciou com trial local sintético já ativo (`defer_trial=false`, sem contrato ou provedor externo). Um POST de pedido (201), um de pagamento (201) e um de fechamento (200) por execução. Depois de abrir detalhes e recarregar dono e cliente, a leitura do banco confirmou um lançamento finalizado, uma comanda fechada, um pagamento aprovado, turno fechado e zero jobs de impressão em cada base.
+
+| Execução final | Pedido / turno | Comanda / pagamento | Sistema / contado / diferença |
+|---|---|---|---|
+| 390 × 844, 19h20 | #1 / #1 | `c-2f40dd48` / `p-19d92136` | R$ 22,00 / R$ 22,00 / R$ 0,00 |
+| 1366 × 768, 19h21 | #1 / #1 | `c-e45e9498` / `p-72066fda` | R$ 22,00 / R$ 22,00 / R$ 0,00 |
+
+### Correções verificadas
+
+- [x] **Movimentações recentes.** Em outra base com `qa_lab=true`, link de teste do dono e `onboarding_test=true`, o resumo excluía a simulação, mas a lista oferecia “Devolver” sobre “Venda recebida” de R$ 22,00. A consulta agora filtra recebimentos e devoluções de treino antes do limite. Ao recarregar a mesma comanda `c-583afba2`, a venda aparente e a ação sumiram. Pagamento simulado preservado, fechamento de treino correto em R$ 0,00.
+- [x] **Conferência no celular.** A coluna Diferença aparecia cortada. A regressão mediu 76 px excedentes em 360 e 46 px em 390. Ajuste restrito à tabela e seu espaçamento, sem alterar filas ou cálculos. Na repetição integrada o excesso caiu a zero em celular e desktop.
+- [x] **Somente automação.** O teste de venda misturada com simulação e estorno falhou antes do filtro. O teste da tabela falhou antes do ajuste. Passaram 29 testes de backend, o caso de tabela em 360/390/412/430/1366 e 16 cenários do spec de Caixa em 390/1366. A fixture carrega o mesmo CSS do painel. Tipos e build passaram. O executor bloqueou o pipe do CLI `tsx` no `focus:check`. Os mesmos 1.603 testes passaram via `node --import tsx --test --test-concurrency=8 tests/*.test.ts src/domain/*.test.ts`.
+
+### Bloqueios e responsáveis
+
+- [ ] **Implantação e proprietário.** A [prova de convite anterior](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/48453392778) e a ativação do [#1812](https://github.com/Georlan/sistema-gourmet-bistro/pull/1812) permanecem separadas do aceite D8. Sem reenvio. Falta demonstrar no mesmo cadastro a passagem de preparação para venda autorizada com aceite do responsável, liberação canônica e primeiro turno pelo próprio lojista. A transferência do acesso provisório encerra o QA anterior. O link local e o trial pré-configurado não testaram essa passagem.
+- [ ] **Engenharia.** Conferir checks e revisão no SHA final antes da integração. Após publicação autorizada, repetir o recorte na versão servida. Sem merge ou publicação nesta missão.
+- [ ] **QA de campo.** [Matriz HF](homologacao-fisica-etapa-5/MATRIZ-HF01-HF28.md) preservada, incluindo HF05, HF07 e HF15. Sem sessão ADB ativa verificável. Repetir no Galaxy com controle exclusivo e PWA de QA confirmada. Nenhuma aprovação física nova.

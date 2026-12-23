@@ -20,7 +20,7 @@ test('retomar a aba reconcilia o cardapio sem reativar o loading bloqueante', ()
     'const loadRestaurantData = useCallback',
     '}, [checkActiveOrders]);',
   );
-  assert.match(loader, /async \(background = false\)/);
+  assert.match(loader, /async \(background = false, force = background\)/);
   assert.match(loader, /if \(!background\) \{\s*setIsLoading\(true\);\s*setErrorMsg\(""\);\s*\}/);
   assert.match(loader, /finally \{\s*if \(!background\) setIsLoading\(false\);\s*\}/);
 
@@ -32,7 +32,7 @@ test('retomar a aba reconcilia o cardapio sem reativar o loading bloqueante', ()
   assert.match(socketMessage, /setTimeout\(\(\) => void loadRestaurantData\(true\), 100\)/);
 
   const visibility = section('const handleVisibility = () => {', 'document.addEventListener("visibilitychange"');
-  assert.match(visibility, /void loadRestaurantData\(true\);/);
+  assert.match(visibility, /void loadRestaurantData\(true, ws\?\.readyState !== WebSocket\.OPEN\);/);
   assert.doesNotMatch(visibility, /void loadRestaurantData\(\);/);
 });
 

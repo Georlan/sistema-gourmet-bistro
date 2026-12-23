@@ -14,4 +14,5 @@ export type OperationalNotice = (
   message: string,
   type?: 'success' | 'error' | 'info',
   duration?: number,
+  group?: string,
 ) => void;

@@ -585,23 +585,34 @@ export function CustomerCampaignsWorkspace({
 
   return (
     <div className="space-y-4 text-left animate-fade-in">
-      <p className="rounded-xl border border-koma-border p-3 text-xs text-koma-muted">
-        Campanhas saem pelo número do KÔMA: interação recebida e verificada nos últimos 21 dias,
-        intervalo de 7 dias por cliente e até 5 mensagens promocionais por dia no total, das 10h às 21h (Fortaleza).
-        Sem essa comprovação, o envio fica bloqueado. Os avisos de pedidos têm fila própria.
-      </p>
-      <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-        <div>
-          <h3 className="text-lg font-bold text-koma-foreground">Prepare uma campanha</h3>
-
-        </div>
+      <div className="rounded-2xl border border-koma-border bg-koma-panel p-4 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`koma-status-badge ${centralCampaignsEnabled ? 'koma-badge-success' : 'koma-badge-warning'}`}>
+              {centralCampaignsEnabled ? 'Envio KÔMA autorizado neste ambiente' : 'Envio KÔMA pausado · apenas ambiente autorizado'}
+            </span>
+            <span className="koma-status-badge koma-badge-neutral">
+              {activeCampaignId ? 'Campanha salva para revisão' : 'Modo rascunho · sem disparo automático'}
+            </span>
+          </div>
           <button
             type="button"
             onClick={onOpenResults}
-            className="koma-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold"
+            className="koma-btn-secondary inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold"
           >
-            Resultados <ArrowRight size={13} />
+            Resultados <ArrowRight size={13} aria-hidden="true" />
           </button>
+        </div>
+        <p className="text-xs text-koma-muted leading-relaxed">
+          Campanhas pelo número do KÔMA exigem interação recebida e verificada nos últimos 21 dias,
+          intervalo de 7 dias por cliente e até 5 mensagens promocionais por dia (10h–21h, Fortaleza).
+          Sem essa autorização, você pode preparar a campanha, revisar e copiar a mensagem manualmente sem disparo real.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+        <div>
+          <h3 className="text-lg font-bold text-koma-foreground">Prepare uma campanha</h3>
+        </div>
       </div>
 
       <nav aria-label="Etapas da campanha" className="grid grid-cols-3 gap-2">
@@ -609,7 +620,7 @@ export function CustomerCampaignsWorkspace({
           <button key={item.id} type="button" aria-current={step === item.id ? 'step' : undefined}
             disabled={item.id > 1 && selectedCustomers.length === 0 || item.id === 3 && !activeCampaignId}
             onClick={() => setStep(item.id)}
-            className={`min-h-11 rounded-xl border px-2 py-3 text-sm font-bold disabled:opacity-40 ${step === item.id ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400' : 'border-koma-border text-koma-muted'}`}>
+            className={`min-h-11 rounded-xl border px-2 py-3 text-sm font-bold disabled:opacity-40 ${step === item.id ? 'border-emerald-600 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-koma-border text-koma-muted'}`}>
             <span className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-koma-raised"><item.icon size={17} aria-hidden="true"/></span>
             <span className="block">{item.id}. {item.label}</span>
           </button>
@@ -673,11 +684,29 @@ export function CustomerCampaignsWorkspace({
                 </div>
               </div>
             )}
-            {audienceError && <p role="alert" className="text-sm text-amber-300">{audienceError}</p>}
+            {audienceError && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">{audienceError}</p>}
             {selectedCustomers.length === 0 ? (
-              <div className="rounded-xl border border-koma-border bg-koma-card p-3 text-sm text-koma-muted">
-                Nenhum cliente elegível automaticamente para este objetivo no momento. Você pode selecionar clientes na aba{' '}
-                <strong>Clientes</strong> ou escolher outro objetivo acima.
+              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-sm text-koma-muted space-y-2">
+                <p>
+                  Nenhum cliente elegível automaticamente para este objetivo no momento. Você pode selecionar clientes na aba{' '}
+                  <strong className="text-koma-foreground">Clientes</strong> ou escolher outro objetivo acima.
+                </p>
+                {opportunities.some((opp) => opp.id && opp.id !== objetivo && Number(opp.elegiveis_count || 0) > 0) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {opportunities
+                      .filter((opp) => opp.id && opp.id !== objetivo && Number(opp.elegiveis_count || 0) > 0)
+                      .map((opp) => (
+                        <button
+                          key={opp.id}
+                          type="button"
+                          onClick={() => handleObjectiveChange(String(opp.id))}
+                          className="koma-btn-secondary inline-flex min-h-9 items-center rounded-xl px-3 text-xs font-bold"
+                        >
+                          Usar {OBJECTIVES.find((o) => o.id === opp.id)?.label || opp.id} ({opp.elegiveis_count})
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1">
@@ -818,7 +847,7 @@ export function CustomerCampaignsWorkspace({
                     onSubmit={handleCreateQuickCoupon}
                     className="rounded-xl border border-koma-border bg-koma-panel p-3 space-y-2.5"
                   >
-                    <span className="block text-sm font-semibold text-emerald-400">
+                    <span className="block text-sm font-semibold text-emerald-700 dark:text-emerald-300">
                       Rascunho de cupom com prévia de condições
                     </span>
                     <div className="grid grid-cols-2 gap-2">
@@ -893,7 +922,7 @@ export function CustomerCampaignsWorkspace({
                     key={token}
                     type="button"
                     onClick={() => { invalidateSavedCampaign(); setTemplateMensagem((prev) => `${prev} ${token}`); }}
-                    className="rounded-md border border-koma-border bg-koma-card px-2 py-0.5 font-mono text-xs text-emerald-400 hover:bg-koma-raised"
+                    className="rounded-md border border-koma-border bg-koma-card px-2 py-0.5 font-mono text-xs text-emerald-700 dark:text-emerald-300 hover:bg-koma-raised"
                   >
                     + {token}
                   </button>
@@ -941,7 +970,7 @@ export function CustomerCampaignsWorkspace({
                 </p>
                 {previewLoading && <p role="status" className="text-xs text-koma-muted">Consultando favorito deste cliente…</p>}
                 {templateMensagem.includes('{produto_favorito}') && previewCustomer.produtos_favoritos === undefined && (
-                  <p className="text-xs text-amber-300">Favorito não consultado · mensagem sem preferência presumida.</p>
+                  <p className="text-xs text-amber-700 dark:text-amber-300">Favorito não consultado · mensagem sem preferência presumida.</p>
                 )}
               </div>
             )}
@@ -975,12 +1004,12 @@ export function CustomerCampaignsWorkspace({
                   Revise e contate cada cliente
                 </h4>
                 {activeCampaignId && (
-                  <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
+                  <span className="koma-status-badge koma-badge-success">
                     Campanha salva
                   </span>
                 )}
               </div>
-              <p className="mt-1 text-xs text-amber-300/90">
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                 Revise a mensagem antes de preparar o envio central. Entrar na fila <strong>não comprova entrega</strong>.
               </p>
             </div>
@@ -1024,7 +1053,7 @@ export function CustomerCampaignsWorkspace({
                               <span>· há {customer.dias_sem_comprar} dias sem comprar</span>
                             )}
                             {customer.status_beneficio === 'SALDO_EM_FORMACAO' && (
-                              <span className="text-amber-300">
+                              <span className="text-amber-700 dark:text-amber-300">
                                 · Saldo em formação ({customer.pontos} pts — ainda não resgatável)
                               </span>
                             )}
@@ -1032,11 +1061,11 @@ export function CustomerCampaignsWorkspace({
                         </div>
 
                         {isRecorded ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-1 text-xs font-bold text-emerald-300">
+                          <span className="koma-status-badge koma-badge-success">
                             <CheckCircle2 size={12} /> Preparado na fila central
                           </span>
                         ) : customer.contato_recente ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-300">
+                          <span className="koma-status-badge koma-badge-warning">
                             Contato recente ({customer.dias_desde_ultimo_contato ?? 0}d)
                           </span>
                         ) : copiedMessageIds[customer.id] ? (

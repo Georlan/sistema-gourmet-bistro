@@ -284,7 +284,7 @@ test('sem rede mantém endereço e sequência; reconecta antes do throttle e nã
   await expect(page.getByRole('status').filter({ hasText: 'Sem conexão · entregas mantidas' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Atualizar Pedidos' })).toBeDisabled();
-  await expect(page.getByText(delivery.delivery_endereco)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(delivery.delivery_endereco)).toBeVisible();
   await expect(page.getByRole('link', { name: /Google Maps/ })).toBeVisible();
   expect(posts).toBe(0);
   if (process.env.KOMA_COURIER_CAPTURE_DIR) {

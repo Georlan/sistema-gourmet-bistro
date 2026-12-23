@@ -207,3 +207,52 @@ test('focus mode hides non-kitchen navigation and always provides an exit', asyn
   await workspace.getByRole('button',{name:'Sair do modo foco'}).click();
   await expect(page.locator('.cashier-topbar')).toBeVisible();
 });
+
+test('badge Cozinha conta pedidos em preparo e zera quando todos ficam prontos', async ({page}, info) => {
+  test.skip(info.project.name !== 'mobile-390', 'Badge pertence à navegação móvel');
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  const statuses = { 'kds-burger-1': 'preparando', 'kds-burger-2': 'preparando' };
+  await page.route('**/comandas/detalhes/todos?*', route => route.fulfill({json:[ticketData(statuses)]}));
+  await page.route('**/comandas/delivery/ativos', route => route.fulfill({json:[ticketData(statuses)]}));
+  await page.goto('/?view=caixa');
+  const kitchen = page.locator('.cashier-mobile-bottom-bar').getByRole('button', {name:'Cozinha',exact:true});
+  await expect(kitchen.locator('.cashier-mobile-bottom-bar__count')).toHaveText('1');
+  await kitchen.click();
+  await expect(page.locator('.kds-workspace').getByRole('button', {name:'Em preparo 1'})).toHaveAttribute('aria-pressed','true');
+  statuses['kds-burger-1'] = statuses['kds-burger-2'] = 'pronto';
+  await page.reload();
+  await expect(kitchen.locator('.cashier-mobile-bottom-bar__count')).toHaveCount(0);
+  await kitchen.click();
+  await expect(page.locator('.kds-workspace').getByRole('button', {name:'Prontos 1'})).toBeVisible();
+});
+
+for (const theme of ['light','dark']) test(`cozinha mantém rótulos, teclado e largura útil em ${theme}`, async ({page}) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(theme => {
+    localStorage.setItem('koma_theme',theme);
+    localStorage.setItem('koma_font_size','gigante');
+  }, theme);
+  const statuses = { 'kds-burger-1': 'preparando', 'kds-burger-2': 'preparando' };
+  await page.route('**/comandas/detalhes/todos?*', route => route.fulfill({json:[ticketData(statuses)]}));
+  await page.route('**/comandas/delivery/ativos', route => route.fulfill({json:[ticketData(statuses)]}));
+  await page.goto('/?view=caixa');
+  await page.getByRole('button',{name:'Cozinha',exact:true}).first().click();
+  const workspace = page.locator('.kds-workspace');
+  await expect(workspace.getByText('Pedido #333')).toBeVisible();
+  await page.evaluate(value => { document.documentElement.dataset.komaTheme = value; }, theme);
+  await expect(page.locator('html')).toHaveAttribute('data-koma-theme',theme);
+  for (const label of ['Em preparo 1','Prontos 0','Todos 1']) {
+    const button = workspace.getByRole('button',{name:label});
+    await expect(button).toBeEnabled();
+    expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  const tools = workspace.getByRole('button',{name:'Mais ferramentas da cozinha'});
+  await tools.focus();
+  await expect(tools).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(workspace.getByRole('button',{name:'Atualizar fila'})).toBeVisible();
+  expect(await workspace.evaluate(el => el.clientWidth / el.parentElement!.clientWidth)).toBeGreaterThan(.9);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

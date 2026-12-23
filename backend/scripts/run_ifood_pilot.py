@@ -1,0 +1,117 @@
+"""Bounded single-store iFood pilot. Nothing runs when imported or on API startup."""
+
+import argparse
+from collections import Counter
+from contextlib import closing
+import fcntl
+import json
+from pathlib import Path
+from time import monotonic, sleep
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.adapters.orders.ifood_api import IfoodAPIError
+from app.adapters.orders.ifood_catalog_mapping import IfoodCatalogLink, IfoodCatalogMapping
+from app.database import SessionLocal, engine, validate_postgres_runtime_role
+from app.models import IfoodInboxEvent
+from app.services.ifood_cancellation import application_api
+from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
+from app.services.ifood_pilot_lock import exclusive_ifood_poller
+from app.services.ifood_readiness import verify_preflight
+
+
+def load_mapping(path: Path, config: IfoodPilotConfig) -> IfoodCatalogMapping:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["restaurant_id"] != config.restaurant_id or UUID(data["merchant_id"]) != config.merchant_id:
+            raise ValueError()
+        links = tuple(IfoodCatalogLink(tuple(UUID(p) for p in item["path"]), item["local_id"])
+                      for item in data["links"])
+        paths = {link.path for link in links}
+        if not links or len(paths) != len(links) or any(
+            len(link.path) not in {1, 2, 3} or not isinstance(link.local_id, str) or not link.local_id.strip()
+            for link in links
+        ):
+            raise ValueError()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise IfoodPilotBlocked("invalid_catalog_mapping_file") from None
+    return IfoodCatalogMapping(config.restaurant_id, config.merchant_id, links)
+
+
+def queue_snapshot(config: IfoodPilotConfig) -> dict:
+    """Unresolved events only, including old reviews that fall outside the metrics window."""
+    event = IfoodInboxEvent
+    with SessionLocal(restaurante_id=config.restaurant_id) as db:
+        rows = db.execute(
+            select(event.processing_status, func.count(), func.now() - func.min(event.received_at))
+            .where(
+                event.restaurante_id == config.restaurant_id,
+                event.merchant_id == str(config.merchant_id),
+                event.processing_status != "completed",
+            )
+            .group_by(event.processing_status)
+        )
+        return {
+            state: {"count": count, "oldest_seconds": max(0, int(age.total_seconds()))}
+            for state, count, age in rows
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    catalog = parser.add_mutually_exclusive_group(required=True)
+    catalog.add_argument("--catalog", type=Path, help="Arquivo local, exclusivo da bancada de teste.")
+    catalog.add_argument("--catalogo-da-bancada", action="store_true",
+                         help="Usa somente vínculos do banco de uma loja de teste previamente verificada.")
+    catalog.add_argument("--catalogo-do-piloto", action="store_true",
+                         help="Usa vínculos do banco de uma única loja de produção com Events/Order autorizados.")
+    parser.add_argument("--lock-file", type=Path, required=True,
+                        help="Lock local adicional. Todos os hosts precisam compartilhar o mesmo PostgreSQL.")
+    parser.add_argument("--cycles", type=int, default=1, choices=range(1, 61), metavar="1..60")
+    args = parser.parse_args()
+    try:
+        cfg = IfoodPilotConfig.from_environment()
+        if cfg is None:
+            raise IfoodPilotBlocked("pilot_not_enabled")
+        if cfg.environment == "production" and not args.catalogo_do_piloto:
+            raise IfoodPilotBlocked("production_database_catalog_required")
+        mapping = load_mapping(args.catalog, cfg) if args.catalog else None
+        validate_postgres_runtime_role()
+        with args.lock_file.open("a") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.catalogo_do_piloto:
+                with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
+                    verify_preflight(db, cfg)
+            worker_id = f"ifood-pilot-{uuid4().hex}"
+            with (
+                exclusive_ifood_poller(engine, cfg.merchant_id) as check_lock,
+                closing(application_api(before_request=check_lock)) as api,
+            ):
+                for idx in range(args.cycles):
+                    started = monotonic()
+                    poll, outcomes = run_ifood_pilot_cycle(
+                        SessionLocal, config=cfg, mapping=mapping, api=api, worker_id=worker_id,
+                        production_database_catalog=args.catalogo_do_piloto, check_lock=check_lock,
+                    )
+                    print(json.dumps({
+                        "poll": vars(poll), "outcomes": Counter(r.status for r in outcomes),
+                        "created": sum(r.created for r in outcomes),
+                        "deduplicated_orders": sum(r.deduplicated for r in outcomes),
+                        "elapsed_ms": round((monotonic() - started) * 1000, 2),
+                        "queue": queue_snapshot(cfg),
+                    }), flush=True)
+                    if idx + 1 < args.cycles:
+                        sleep(max(0, 30 - (monotonic() - started)))
+    except (IfoodPilotBlocked, IfoodAPIError, OSError, SQLAlchemyError) as exc:
+        # Never emit database parameters, client configuration or response bodies.
+        print(json.dumps({"stopped": type(exc).__name__, "status": getattr(exc, "status", None),
+                          "reason": str(exc) if isinstance(exc, IfoodPilotBlocked) else None,
+                          "retry_after": getattr(exc, "retry_after", None)}), flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

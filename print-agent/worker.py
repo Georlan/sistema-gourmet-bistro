@@ -4,16 +4,33 @@ Gerencia a execução em loop (polling + heartbeat) com resiliência e idempotê
 """
 
 import time
+import hashlib
+import re
+from collections import Counter
 import logging
+import os
+import platform
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 from pathlib import Path
 from config import AgentConfig, is_automatic_printer_name
 from endpoints import PrinterEndpoint
-from api_client import AgentAuthenticationError, KomaApiClient
+from api_client import AGENT_VERSION, AgentAuthenticationError, KomaApiClient
 from journal import PrintJournal
+from agent_runtime import read_agent_status
 from adapters import get_adapter
+from adapters.transports import BluetoothRfcommTransport
 from dispatcher import dispatch_claimed_jobs
+from remote_commands import (
+    PROTOCOL_VERSION,
+    REMOTE_CAPABILITIES,
+    RESTART_REQUESTED_EXIT,
+    NonceReplayGuard,
+    RemoteCommandExecutor,
+    RemoteCommandJournal,
+    detect_os_family,
+    resolve_device_uid,
+)
 from wake_listener import PrintWakeupListener
 from simulator import simulate_payload, start_simulator_server
 
@@ -24,6 +41,7 @@ DIAGNOSTIC_REFRESH_INTERVAL_SECONDS = 25.0
 NOT_READY_LOG_INTERVAL_SECONDS = 300.0
 MAX_DIAGNOSTIC_AGE_SECONDS = 75.0
 IDLE_POLL_MAX_SECONDS = 5.0
+EXPLICIT_ENDPOINT_CAPABILITY = "explicit_print_endpoint"
 
 
 def compute_idle_poll_seconds(
@@ -49,16 +67,79 @@ class AgentMaintenance:
     the spooler accept tickets while Windows runs its slow PnP discovery.
     """
 
-    def __init__(self, config, adapter, hardware_lock):
+    def __init__(self, config, adapter, hardware_lock, status_reporter=None):
         self.config = config
         self.adapter = adapter
         self.hardware_lock = hardware_lock
+        self.status_reporter = status_reporter
+        self.restart_requested = Event()
+        self.wakeup_listener = None
+        self._device_uid = resolve_device_uid(
+            getattr(config, "agent_id", "agent-local"),
+            getattr(config, "config_path", None),
+        )
+        raw_cfg_path = getattr(config, "config_path", None)
+        has_cfg_file = bool(raw_cfg_path and raw_cfg_path != "config.json")
+        from pairing import credentials_path
+        state_dir = Path(raw_cfg_path).resolve().parent if has_cfg_file else credentials_path().parent
+        nonce_path = state_dir / ".remote_nonces.json"
+        cmd_journal_path = state_dir / ".remote_cmd_journal.json"
+        self.remote_executor = RemoteCommandExecutor(
+            config=config,
+            adapter=adapter,
+            agent_token=getattr(config, "agent_token", ""),
+            nonce_guard=NonceReplayGuard(store_path=nonce_path),
+            command_journal=RemoteCommandJournal(store_path=cmd_journal_path),
+            on_recover_communication=self._recover_communication,
+            on_restart_requested=self._on_restart_requested,
+            # No integrated installer consumes the staging marker yet. An env flag
+            # must not turn staging into an installation or a restart loop.
+            on_update_staged=None,
+            allow_autonomous_update=False,
+        )
         self.client = KomaApiClient(config.api_url, config.agent_token)
+        self.client._device_metadata_provider = self._build_device_metadata
         self.snapshot = ({}, 0.0)
         self.last_heartbeat = None
         self.last_command_id = ""
         self.last_command_result = None
         self.refresh()
+
+    def _build_device_metadata(self):
+        return {
+            "protocol_version": PROTOCOL_VERSION,
+            "app_name": "koma-print-agent",
+            "app_version": AGENT_VERSION,
+            "os_family": detect_os_family(),
+            "os_version": platform.release()[:64],
+            "device_uid": self._device_uid,
+            "capabilities": ["connect_usb", "test_bluetooth", EXPLICIT_ENDPOINT_CAPABILITY,
+                             *(cap for cap in REMOTE_CAPABILITIES if cap != "request_app_update")],
+            "applied_config_rev": self.remote_executor.applied_config_rev,
+            "applied_config_hash": self.remote_executor.applied_config_hash,
+        }
+
+    def _recover_communication(self):
+        self.client._claim_retry.recover()
+        self.client._heartbeat_retry.recover()
+        if self.wakeup_listener is not None:
+            try:
+                self.wakeup_listener.stop()
+                self.wakeup_listener.start()
+            except Exception:
+                pass
+        return {"retry_budgets_reset": True}
+
+    def _on_restart_requested(self, component: str):
+        if component == "agent":
+            self.restart_requested.set()
+        elif component == "diagnostics":
+            self.refresh()
+        elif component == "wakeup_listener":
+            if self.wakeup_listener is None:
+                raise ValueError("Listener de comunicação não está ativo neste runtime.")
+            self.wakeup_listener.stop()
+            self.wakeup_listener.start()
 
     def refresh(self):
         started = time.monotonic()
@@ -71,13 +152,29 @@ class AgentMaintenance:
             bind_single_ready_printer(self.config, diagnostics)
         except (OSError, ValueError):
             log.exception("[IMPRESSORA] Não foi possível atualizar a impressora principal.")
-        diagnostics = {
-            **diagnostics,
-            "endpoints": [endpoint.to_dict() for endpoint in self.config.endpoints],
-            "destinations": dict(self.config.destinations),
-        }
+        diagnostics = self.with_endpoint_routing(diagnostics)
         self.snapshot = (diagnostics, time.monotonic())
         log.info("[LATÊNCIA] diagnostico_hardware_ms=%s", round((time.monotonic() - started) * 1000))
+
+    def with_endpoint_routing(self, diagnostics):
+        physical = bool(getattr(self.adapter, "requires_physical_printer", True))
+        registry = _endpoint_routing_registry(self.config, diagnostics) if physical else []
+        capabilities = diagnostics.get("capabilities")
+        capabilities = [value for value in capabilities if isinstance(value, str)] if isinstance(capabilities, list) else []
+        if physical and EXPLICIT_ENDPOINT_CAPABILITY not in capabilities:
+            capabilities.append(EXPLICIT_ENDPOINT_CAPABILITY)
+        return {
+            **diagnostics,
+            "capabilities": capabilities,
+            "endpoints": [
+                {**endpoint.to_dict(), "dispatchable": available}
+                for endpoint, available in registry
+            ] if physical else [
+                {**endpoint.to_dict(), "dispatchable": False}
+                for endpoint in self.config.endpoints
+            ],
+            "destinations": dict(self.config.destinations),
+        }
 
     def tick(self):
         now = time.monotonic()
@@ -90,6 +187,22 @@ class AgentMaintenance:
             return
         self.last_heartbeat = now
         response = self.client.heartbeat(diagnostics=self.snapshot[0])
+        if self.status_reporter is not None:
+            diagnostics = self.snapshot[0]
+            printer = (
+                "simulation" if not getattr(self.adapter, "requires_physical_printer", True)
+                else "unknown" if diagnostics.get("error")
+                else "ready" if _diagnostics_have_ready_printer(diagnostics)
+                else "on_demand" if _diagnostics_have_dispatchable_printer(diagnostics)
+                else "unavailable"
+            )
+            # A response body can be empty or unexpected even with HTTP 200.
+            # Only the canonical heartbeat acknowledgement confirms contact.
+            heartbeat_confirmed = isinstance(response, dict) and response.get("status") == "ok"
+            self.status_reporter.publish(
+                "connected" if heartbeat_confirmed else "unreachable",
+                printer=printer if heartbeat_confirmed else "unknown",
+            )
         if isinstance(response, dict):
             resolved_agent_id = str(response.get("agent_id") or "").strip()
             if resolved_agent_id and resolved_agent_id != self.config.agent_id:
@@ -99,6 +212,7 @@ class AgentMaintenance:
                     save_stored_token(self.config.agent_token, resolved_agent_id)
                 except (ImportError, OSError, ValueError):
                     log.debug("[AGENTE] Não foi possível persistir o agent_id resolvido.")
+            self._process_remote_commands_v2(response)
         command = response.get("command") if isinstance(response, dict) else None
         if not isinstance(command, dict) or not command.get("id"):
             return
@@ -114,15 +228,82 @@ class AgentMaintenance:
                     and result.get("printer_name")
                 ):
                     try:
-                        self.config.remember_printer(result["printer_name"])
+                        diagnostics = result.get("diagnostics")
+                        diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+                        name = result["printer_name"]
+                        matching = [
+                            printer for printer in diagnostics.get("printers") or []
+                            if isinstance(printer, dict)
+                            and printer.get("connection") == "usb"
+                            and _is_ready_printer_entry(printer)
+                            and str(name).casefold() in _printer_identifiers(printer)
+                        ]
+                        endpoint = (
+                            _endpoint_from_detected_printer(matching[0], str(diagnostics.get("platform") or ""))
+                            if len(matching) == 1 else None
+                        )
+                        self.config.remember_printer(name, endpoint=endpoint)
                     except (OSError, ValueError):
                         result = {**result, "success": False, "code": "printer_config_save_failed",
                                   "message": "Não foi possível salvar a impressora neste computador."}
                 self.last_command_id, self.last_command_result = command_id, result
                 if isinstance(result.get("diagnostics"), dict):
-                    self.snapshot = (result["diagnostics"], time.monotonic())
+                    self.snapshot = (self.with_endpoint_routing(result["diagnostics"]), time.monotonic())
         if self.client.complete_command(command_id, self.last_command_result):
             self.last_command_id, self.last_command_result = "", None
+
+    def _reconcile_unconfirmed_remote_commands(self) -> None:
+        for entry in self.remote_executor.command_journal.unconfirmed():
+            rc_id = str(entry.get("command_id") or "").strip()
+            res = entry.get("result")
+            if not rc_id or not isinstance(res, dict):
+                continue
+            try:
+                if self.client.complete_remote_command(rc_id, res):
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
+            except AgentAuthenticationError:
+                raise
+            except Exception:
+                log.debug("[REMOTE CMD] Falha ao reconciliar resultado pendente '%s'.", rc_id)
+
+    def _process_remote_commands_v2(self, response: dict) -> None:
+        self._reconcile_unconfirmed_remote_commands()
+        remote_commands = response.get("remote_commands")
+        saw_sync_command = False
+        if isinstance(remote_commands, list):
+            for remote_cmd in remote_commands:
+                if not isinstance(remote_cmd, dict):
+                    continue
+                rc_id = str(remote_cmd.get("command_id") or remote_cmd.get("id") or "").strip()
+                if not rc_id:
+                    continue
+                if str(remote_cmd.get("command_type") or "") in ("sync_config", "update_print_config"):
+                    saw_sync_command = True
+                # Recheck server state immediately before local execution. A lost
+                # ACK is retried on a later heartbeat; cancellation never executes.
+                if not self.client.ack_remote_command(rc_id):
+                    continue
+                result = self.remote_executor.execute(remote_cmd)
+                confirmed = self.client.complete_remote_command(rc_id, result)
+                if confirmed:
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
+                if isinstance(result.get("diagnostics"), dict):
+                    self.snapshot = (
+                        self.with_endpoint_routing(result["diagnostics"]),
+                        time.monotonic(),
+                    )
+        if (
+            not saw_sync_command
+            and response.get("config_sync_needed") is True
+            and isinstance(response.get("desired_config"), dict)
+            and response.get("desired_config")
+        ):
+            self.remote_executor._handle_sync_config(
+                {
+                    "desired_config": response["desired_config"],
+                    "desired_config_rev": response.get("desired_config_rev"),
+                }
+            )
 
 
 def _is_ready_printer_entry(printer: dict) -> bool:
@@ -156,6 +337,84 @@ def _is_dispatchable_printer_entry(printer: dict) -> bool:
     return _is_ready_printer_entry(printer)
 
 
+def _windows_queue_identity(printer):
+    if printer.get("connection") not in {"usb", "network", "unknown"}:
+        return None
+    name = str(printer.get("name") or "").strip()
+    port = str(printer.get("uri") or "").strip()
+    if not name or not port or "," in port or is_automatic_printer_name(name):
+        return None
+    if port.upper().startswith(("FILE:", "PORTPROMPT:", "SHRFAX:", "NUL:")):
+        return None
+    return name.casefold(), port.casefold()
+
+
+def _endpoint_routing_registry(config, diagnostics):
+    """Do not let a missing/ambiguous route borrow another printer's readiness."""
+    installed = list(config.endpoints)
+    printers = [p for p in diagnostics.get("printers") or [] if isinstance(p, dict)]
+    windows = str(diagnostics.get("platform") or "").casefold() == "windows"
+    if windows:
+        identities = [(p, _windows_queue_identity(p)) for p in printers if p.get("configured") is True]
+        names = Counter(identity[0] for _, identity in identities if identity)
+        ports = Counter(identity[1] for _, identity in identities if identity)
+        # Multiple logical names on one USB/Spooler port cannot be identified
+        # as different physical printers. Keep legacy untouched; do not offer
+        # either alias as an explicitly verified destination.
+        ready_queues = {
+            identity[0]: (p, identity) for p, identity in identities
+            if identity and names[identity[0]] == 1 and ports[identity[1]] == 1
+            and _is_ready_printer_entry(p) and p.get("routing_ambiguous") is not True
+            and not diagnostics.get("error")
+        }
+        configured_queues = {
+            endpoint.address.casefold() for endpoint in installed if endpoint.transport == "windows_spooler"
+        }
+        for name, (printer, identity) in ready_queues.items():
+            if name in configured_queues:
+                continue
+            fingerprint = hashlib.sha256("\0".join(identity).encode("utf-8")).hexdigest()[:24]
+            installed.append(PrinterEndpoint(
+                id=f"win-queue-{fingerprint}", name=str(printer["name"]).strip(),
+                transport="windows_spooler", address=str(printer["name"]).strip(),
+            ))
+    else:
+        ready_queues = {}
+
+    def ready(endpoint):
+        if diagnostics.get("error"):
+            return False
+        if endpoint.transport == "windows_spooler":
+            return endpoint.address.casefold() in ready_queues
+        if endpoint.transport == "bluetooth_rfcomm":
+            address = BluetoothRfcommTransport.normalize_address(endpoint.address)
+            if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address):
+                return False
+            return any(
+                p.get("connection") == "bluetooth" and _is_dispatchable_printer_entry(p)
+                and address in {
+                    BluetoothRfcommTransport.normalize_address(str(p.get("address") or "")),
+                    BluetoothRfcommTransport.normalize_address(str(p.get("uri") or "")),
+                }
+                for p in printers
+            )
+        if endpoint.transport == "usb_direct":
+            return any(
+                p.get("connection") == "usb" and _is_ready_printer_entry(p) and p.get("uri") == endpoint.address
+                for p in printers
+            )
+        if endpoint.transport == "cups":
+            return any(
+                _is_ready_printer_entry(p) and (p.get("cups_queue") or p.get("name")) == endpoint.address
+                for p in printers
+            )
+        # No exact evidence for other transports is currently available.
+        return False
+
+    counts = Counter(endpoint.id for endpoint in installed)
+    return [(endpoint, counts[endpoint.id] == 1 and ready(endpoint)) for endpoint in installed]
+
+
 def _printer_identifiers(printer: dict) -> set[str]:
     return {
         str(printer.get(key) or "").strip().casefold()
@@ -182,6 +441,12 @@ def _endpoint_from_detected_printer(
     uri = str(printer.get("uri") or "").strip()
     address = str(printer.get("address") or "").strip()
     cups_queue = str(printer.get("cups_queue") or "").strip()
+    options = {}
+    width_hint = printer.get("detected_paper_width_mm")
+    if printer.get("paper_detection_source") == "model_hint" and width_hint in (58, 80):
+        options["detected_paper_width_mm"] = width_hint
+    elif printer.get("paper_detection_source") == "unknown":
+        options["detected_paper_width_mm"] = None
 
     if connection == "bluetooth":
         return PrinterEndpoint(
@@ -189,7 +454,7 @@ def _endpoint_from_detected_printer(
             display_name=name,
             transport="bluetooth_rfcomm",
             address=address or uri,
-            options={"channel": 1},
+            options={**options, "channel": 1},
         )
     if connection == "usb":
         if uri.startswith("/dev/"):
@@ -198,6 +463,7 @@ def _endpoint_from_detected_printer(
                 display_name=name,
                 transport="usb_direct",
                 address=uri,
+                options=options,
             )
         return PrinterEndpoint(
             name=name,
@@ -208,6 +474,7 @@ def _endpoint_from_detected_printer(
                 else "cups"
             ),
             address=name if platform.casefold() == "windows" else (cups_queue or name),
+            options=options,
         )
     if connection == "network" and (
         uri.startswith("socket://") or uri.startswith("tcp://")
@@ -217,6 +484,7 @@ def _endpoint_from_detected_printer(
             display_name=name,
             transport="tcp",
             address=uri.split("://", 1)[1],
+            options=options,
         )
     return PrinterEndpoint(
         name=name,
@@ -227,6 +495,7 @@ def _endpoint_from_detected_printer(
             else "cups"
         ),
         address=cups_queue or name,
+        options=options,
     )
 
 
@@ -489,7 +758,7 @@ def process_shadow_simulation(
     return processed
 
 
-def run_agent_loop(config: AgentConfig, max_loops: int = None):
+def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_reporter=None):
     """Drain tickets independently of slow diagnostics and cloud acknowledgments.
 
     The journal is committed before queuing acknowledgments. On restart its
@@ -500,10 +769,14 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
     journal = PrintJournal(db_path=str(Path(config.config_path).resolve().with_name("journal.db")))
     adapter = get_adapter(config.adapter, output_dir=config.output_dir)
     hardware_lock = Lock()
-    maintenance = AgentMaintenance(config, adapter, hardware_lock)
+    maintenance = AgentMaintenance(config, adapter, hardware_lock, status_reporter)
     wakeup_event = Event()
     wakeup_listener = None
     simulator_server = None
+    # Linux staged installation can prove heartbeat before it is safe to let
+    # the candidate claim work. The activation file belongs to its runtime.
+    activation_file = os.getenv("KOMA_PRINT_ACTIVATION_FILE")
+    activation_pending = bool(activation_file)
     # Focused unit tests run a bounded loop and must never open external
     # sockets. Production is unbounded, so only the real daemon starts SSE.
     if max_loops is None and config.agent_token:
@@ -513,9 +786,11 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
             wakeup_event,
         )
         wakeup_listener.start()
+        maintenance.wakeup_listener = wakeup_listener
         simulator_server = start_simulator_server(
             type(adapter).__name__,
             agent_id_provider=lambda: config.agent_id,
+            status_provider=(lambda: read_agent_status(status_reporter.path)) if status_reporter is not None else None,
         )
     pending = {}
     ack_future = maintenance_future = None
@@ -571,13 +846,18 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
                                 pending[item["job_id"]] = {"job_id": item["job_id"], "printer_name": item["printer_name"] or "Padrão"}
                             last_reconciliation = now
 
-                        if simulator_server is not None and simulator_server.auto_state.is_enabled():
+                        if activation_pending:
+                            activation_pending = not Path(activation_file).is_file()
+                        if (not activation_pending and simulator_server is not None
+                                and simulator_server.auto_state.is_enabled()):
                             process_shadow_simulation(client, simulator_server)
 
                         diagnostics, checked_at = maintenance.snapshot
-                        ready = not bool(getattr(adapter, "requires_physical_printer", True)) or (
-                            now - checked_at <= MAX_DIAGNOSTIC_AGE_SECONDS
-                            and _diagnostics_have_dispatchable_printer(diagnostics)
+                        ready = not activation_pending and (
+                            not bool(getattr(adapter, "requires_physical_printer", True)) or (
+                                now - checked_at <= MAX_DIAGNOSTIC_AGE_SECONDS
+                                and _diagnostics_have_dispatchable_printer(diagnostics)
+                            )
                         )
                         if ready:
                             started = time.perf_counter()
@@ -586,7 +866,16 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
                             if jobs:
                                 consecutive_empty_polls = 0
                                 with hardware_lock:
-                                    outcomes = dispatch_claimed_jobs(adapter, journal, jobs, config, config.max_parallel_printers)
+                                    explicit_targets = None
+                                    if any("printer_endpoint_id" in job for job in jobs):
+                                        explicit_targets = [
+                                            endpoint for endpoint, available in _endpoint_routing_registry(config, diagnostics)
+                                            if available
+                                        ] if getattr(adapter, "requires_physical_printer", True) else []
+                                    outcomes = dispatch_claimed_jobs(
+                                        adapter, journal, jobs, config, config.max_parallel_printers,
+                                        explicit_targets=explicit_targets,
+                                    )
                                 failures = [item for item in outcomes if item["state"] == "failed"]
                                 releases = [item["job"]["id"] for item in outcomes if item["state"] == "release"]
                                 for item in outcomes:
@@ -601,7 +890,10 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
                                     client.release_jobs(releases)
                                 if failures:
                                     maintenance.snapshot = ({}, 0.0)
-                                should_wait = bool(failures)
+                                # The backend may still hold the preceding
+                                # readiness heartbeat. Do not busy-loop when
+                                # an explicitly bound claim has to be released.
+                                should_wait = bool(failures or any(item.get("routing_unavailable") for item in outcomes))
                             else:
                                 consecutive_empty_polls += 1
                         if ack_future is None and pending and now >= next_ack_at:
@@ -612,6 +904,9 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
                     except Exception:
                         consecutive_empty_polls += 1
                         log.exception("[AGENTE] Falha transitória; a fila local será reconciliada.")
+                    if maintenance.restart_requested.is_set():
+                        log.info("[AGENTE] Reinício controlado solicitado via comando remoto.")
+                        break
                     if max_loops is not None and loop_count >= max_loops:
                         break
                     if should_wait:
@@ -640,3 +935,6 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
         client.session.close()
         ack_client.session.close()
         maintenance.client.session.close()
+    if maintenance.restart_requested.is_set():
+        return RESTART_REQUESTED_EXIT
+    return None

@@ -62,9 +62,9 @@ test('catalog listeners and polling keep their cleanup next to their owner', () 
   })!.getText();
   assert.doesNotMatch(initialLoad, /isWsConnected/);
   const polling = effects.find(effect => effect.getText().includes('setInterval'))!.getText();
-  assert.match(polling, /if \(!isAuthenticated\) return/);
-  assert.match(polling, /if \(isWsConnected\) return/);
-  assert.match(polling, /if \(document\.hidden\) return/);
+  assert.match(polling, /if \(!isAuthenticated \|\| \(isWsConnected && isProductsLoaded\)\) return/);
+  assert.match(polling, /if \(document\.hidden \|\| !navigator\.onLine\) return/);
+  assert.match(polling, /isProductsLoaded \? DISCONNECTED_CATALOG_REFRESH_MS : INITIAL_CATALOG_RETRY_MS/);
   assert.match(polling, /addEventListener\('visibilitychange', handleVisibilityChange\)/);
   assert.match(polling, /removeEventListener\('visibilitychange', handleVisibilityChange\)/);
   assert.match(polling, /clearInterval\(interval\)/);

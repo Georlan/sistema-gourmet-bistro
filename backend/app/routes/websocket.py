@@ -1,3 +1,4 @@
+from collections.abc import Collection
 import os
 import logging
 import asyncio
@@ -11,7 +12,8 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config import settings, normalize_cors_origin
 from ..database import SessionLocal, current_restaurante_id
-from ..security import _authenticated_user_from_token
+from ..security import IPRateLimiter, _authenticated_user_from_token
+from ..services.client_ip import resolve_client_ip
 from ..websocket_manager import manager
 
 router = APIRouter(
@@ -19,12 +21,15 @@ router = APIRouter(
 )
 
 KOMA_AUTH_SUBPROTOCOL = "koma-auth"
-SESSION_REVALIDATION_SECONDS = 30.0
+SESSION_REVALIDATION_SECONDS = 180.0
 KOMA_TENANT_ORIGIN_RE = re.compile(r"^https://[a-z0-9-]+\.komafood\.com\.br$")
+MAX_WS_MESSAGE_BYTES = max(512, int(os.getenv("WS_MAX_MESSAGE_BYTES", "4096")))
+_ws_connect_rate_limiter = IPRateLimiter(requests_per_minute=60)
 
 
 async def _watch_internal_session(websocket, token, user_id, restaurante_id):
     """Recheck across processes and expire idle sockets without blocking the loop."""
+    code = status.WS_1008_POLICY_VIOLATION
     try:
         expires_at = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM],
                                 options={"require": ["exp"]})["exp"]
@@ -36,11 +41,13 @@ async def _watch_internal_session(websocket, token, user_id, restaurante_id):
             await run_in_threadpool(_validated_internal_websocket_identity, token, user_id)
     except asyncio.CancelledError:
         raise
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        pass
     except Exception:
-        pass  # Fail closed on revocation, suspension, expiry or DB outage.
+        code = status.WS_1011_INTERNAL_ERROR
     manager.disconnect(websocket, restaurante_id)
     with contextlib.suppress(Exception):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await websocket.close(code=code)
 
 
 def _websocket_auth_token(websocket: WebSocket, legacy_query_token: str | None) -> str | None:
@@ -95,7 +102,7 @@ def _validated_internal_websocket_identity(token: str, requested_user_id: str):
         current_restaurante_id.reset(tenant_token)
 
 
-def _websocket_origin_allowed(clean_origin: str, allowed_origins: list[str]) -> bool:
+def _websocket_origin_allowed(clean_origin: str, allowed_origins: Collection[str]) -> bool:
     return clean_origin in allowed_origins or bool(KOMA_TENANT_ORIGIN_RE.fullmatch(clean_origin))
 
 
@@ -110,7 +117,7 @@ async def validate_websocket_origin(websocket: WebSocket) -> bool:
     Registra apenas a origem sanitizada (nunca tokens, query params ou dados de usuário).
     """
     raw_origin = websocket.headers.get("origin") or websocket.headers.get("Origin")
-    allowed_origins = settings.get_cors_allowed_origins()
+    allowed_origins = settings.get_cors_allowed_origins_set()
 
     if raw_origin:
         try:
@@ -154,6 +161,12 @@ async def websocket_cliente_endpoint(
     if not await validate_websocket_origin(websocket):
         return
 
+    try:
+        _ws_connect_rate_limiter.check(websocket)
+    except HTTPException:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     if not restaurante_id:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
@@ -168,13 +181,26 @@ async def websocket_cliente_endpoint(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await manager.connect(websocket, restaurante_id_val, client_type="client")
+    client_ip = resolve_client_ip(websocket)
+    connected = await manager.connect(
+        websocket,
+        restaurante_id_val,
+        client_type="client",
+        client_ip=client_ip,
+    )
+    if not connected:
+        return
     try:
         while True:
-            await websocket.receive_text()
+            msg = await websocket.receive_text()
+            if len(msg.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
     except WebSocketDisconnect:
         manager.disconnect(websocket, restaurante_id_val)
     except Exception:
+        manager.disconnect(websocket, restaurante_id_val)
+    finally:
         manager.disconnect(websocket, restaurante_id_val)
 
 
@@ -235,6 +261,92 @@ async def websocket_courier_endpoint(websocket: WebSocket):
         pass
     finally:
         manager.disconnect(websocket, rid)
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+
+def _validated_super_admin_websocket_identity(token: str) -> dict:
+    from ..services.super_admin_rbac import has_super_admin_permission, resolve_admin_principal
+
+    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    principal = resolve_admin_principal(payload, db=None)
+    if not principal.get("active", True) or not has_super_admin_permission(principal, "overview:read"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso negado ao WebSocket da KÔMA Central.")
+    return principal
+
+
+async def _watch_super_admin_session(websocket: WebSocket, token: str):
+    """Revalida sessão SuperAdmin periodicamente e fecha o socket se expirar ou for revogada."""
+    code = status.WS_1008_POLICY_VIOLATION
+    try:
+        expires_at = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp"]},
+        )["exp"]
+        while True:
+            remaining = float(expires_at) - time.time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(SESSION_REVALIDATION_SECONDS, remaining))
+            await run_in_threadpool(_validated_super_admin_websocket_identity, token)
+    except asyncio.CancelledError:
+        raise
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        pass
+    except Exception:
+        code = status.WS_1011_INTERNAL_ERROR
+    manager.disconnect_super_admin(websocket)
+    with contextlib.suppress(Exception):
+        await websocket.close(code=code)
+
+
+@router.websocket("/ws/super-admin")
+async def websocket_super_admin_endpoint(
+    websocket: WebSocket,
+    token: str = None,
+):
+    if not await validate_websocket_origin(websocket):
+        return
+
+    token = _websocket_auth_token(websocket, token)
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    try:
+        principal = await run_in_threadpool(_validated_super_admin_websocket_identity, token)
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    except Exception:
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        return
+
+    await manager.connect_super_admin(
+        websocket,
+        subprotocol=KOMA_AUTH_SUBPROTOCOL,
+        operator_id=principal.get("operator_id"),
+        username=principal.get("user"),
+    )
+    watcher = asyncio.create_task(_watch_super_admin_session(websocket, token))
+    try:
+        await websocket.send_json({"type": "central_ready"})
+        while True:
+            data = await websocket.receive_text()
+            if websocket not in manager.super_admin_connections:
+                break
+            if len(data.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
+            if data == "ping":
+                await websocket.send_json({"type": "pong"})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        manager.disconnect_super_admin(websocket)
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher

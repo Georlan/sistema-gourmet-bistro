@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, SessionLocal, current_restaurante_id, engine
 from app.main import app
-from app.models import ConfigFidelizacao, Restaurante
+from app.models import ConfigFidelizacao, Cupom, Restaurante
 from app.smartpos_models import RestauranteCapability
 
 
@@ -23,10 +23,12 @@ def benefit_tenant():
         db.add(restaurant)
         db.commit()
         program = ConfigFidelizacao(restaurante_id=rid, ativo=True, tipo_recompensa="CASHBACK")
-        db.add(program)
+        coupon = Cupom(restaurante_id=rid, codigo="ATIVO5", valor_desconto=5.0, ativo=True)
+        db.add_all([program, coupon])
         db.commit()
         yield db, restaurant, program
         db.rollback()
+        db.query(Cupom).filter_by(restaurante_id=rid).delete()
         db.query(RestauranteCapability).filter_by(restaurante_id=rid).delete()
         db.query(ConfigFidelizacao).filter_by(restaurante_id=rid).delete()
         db.query(Restaurante).filter_by(id=rid).delete()

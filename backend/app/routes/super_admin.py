@@ -1,21 +1,22 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
 import os
 import time
 import uuid
-import hmac
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
 import jwt
 import httpx
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, text
 from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..database import SessionLocal, engine, tenant_session_scope
 from ..models import Lancamento, Pagamento, RestaurantPaymentAccount, Restaurante, SuperAdminAuditLog
-from ..security import IPRateLimiter, create_access_token, verify_password, superadmin_session_generation
+from ..security import IPRateLimiter
 from ..subscription import VALID_SUBSCRIPTION_PLANS
 from .super_admin_services import (
     CloudflareService,
@@ -75,30 +76,37 @@ def _get_superadmin_credentials() -> tuple[str, str]:
 
 @router.post("/token", response_model=TokenResponse)
 def login_for_access_token(payload: TokenRequest, request: Request):
-    """Verifica credenciais dedicadas e emite JWT exclusivo de superadmin."""
+    """Verifica credenciais dedicadas ou operador RBAC e emite JWT exclusivo de superadmin."""
+    from ..services.super_admin_rbac import (
+        authenticate_super_admin_operator,
+        create_super_admin_token,
+    )
+
     superadmin_login_rate_limiter.check(request)
-    try:
-        expected_username, expected_password_hash = _get_superadmin_credentials()
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+    env_configured = bool(
+        os.getenv("SUPERADMIN_USERNAME") and os.getenv("SUPERADMIN_PASSWORD_HASH")
+    )
+    with SessionLocal() as db:
+        principal = authenticate_super_admin_operator(
+            db, payload.username, payload.password
         )
 
-    if payload.username != expected_username or not verify_password(
-        payload.password, expected_password_hash
-    ):
+    if principal is None:
+        if not env_configured:
+            try:
+                _get_superadmin_credentials()
+            except RuntimeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=str(exc),
+                )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    access_token = create_access_token(
-        subject=payload.username,
-        restaurante_id=0,
-        role="superadmin",
-    )
+    access_token = create_super_admin_token(principal)
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -106,6 +114,8 @@ def login_for_access_token(payload: TokenRequest, request: Request):
 
 
 def get_current_admin(authorization: str = Header(None)) -> Dict[str, Any]:
+    from ..services.super_admin_rbac import resolve_admin_principal
+
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -127,25 +137,7 @@ def get_current_admin(authorization: str = Header(None)) -> Dict[str, Any]:
             detail="Valid authorization bearer token required.",
         )
 
-    if payload.get("role") != "superadmin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso restrito a superadministradores.",
-        )
-
-    if payload.get("sub") is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Valid authorization bearer token required.",
-        )
-
-    if (payload.get("sub") != os.getenv("SUPERADMIN_USERNAME")
-        or payload.get("restaurante_id") != 0
-        or not isinstance(payload.get("sa_gen"), str)
-        or not hmac.compare_digest(payload["sa_gen"], superadmin_session_generation())):
-        raise HTTPException(status_code=401, detail="Sessão administrativa encerrada. Entre novamente.")
-
-    return {"user": payload.get("sub"), "role": payload.get("role")}
+    return resolve_admin_principal(payload)
 
 
 # --- TENANTS MANAGEMENT ---
@@ -164,6 +156,17 @@ def _payment_status(account: RestaurantPaymentAccount | None) -> str:
     if account is None:
         return "disconnected"
     return "connected" if account.status == "active" else "disconnected"
+
+
+def _resolve_online_payment_connection(db, restaurant_id: int) -> tuple[str, str | None]:
+    """Resolve active online payment status across all supported providers (PagBank, Mercado Pago, Direct Pix)."""
+    from ..services.online_payments.account_connection import receiver_connection_status
+
+    info = receiver_connection_status(db, restaurant_id=restaurant_id, provider="mercado_pago")
+    provider = info.get("receiver_provider")
+    if provider:
+        return "connected", str(provider)
+    return "disconnected", None
 
 
 def _check_slug_available(db, slug: str, tenant_id: int) -> bool:
@@ -210,11 +213,21 @@ def _sanitize_audit_data(data: Any) -> Any:
     return sanitized
 
 
+@router.get("/health/diagnostics")
+def super_admin_health_diagnostics(admin: dict = Depends(require_super_admin_permission("platform:health:read"))):
+    """Diagnóstico detalhado de pool DB e WebSockets restrito ao Super Admin."""
+    del admin
+    from ..main import build_health_diagnostics_payload
+
+    ready, payload = build_health_diagnostics_payload()
+    return JSONResponse(status_code=200 if ready else 503, content=payload)
+
+
 @router.get("/restaurantes")
 def list_tenants(
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("tenants:read")),
 ):
     """Retorna uma projeção cross-tenant real sem desativar RLS.
 
@@ -266,23 +279,24 @@ def list_tenants(
                     .correlate(None)
                     .scalar_subquery()
                 )
+                total_orders_sq = (
+                    db.query(func.count(Lancamento.id))
+                    .filter(Lancamento.restaurante_id == restaurant_id)
+                    .correlate(None)
+                    .scalar_subquery()
+                )
                 row = (
                     db.query(
                         Restaurante,
                         SaaSSubscription,
-                        RestaurantPaymentAccount,
                         monthly_orders_sq,
                         monthly_billing_sq,
                         last_activity_sq,
+                        total_orders_sq,
                     )
                     .outerjoin(
                         SaaSSubscription,
                         SaaSSubscription.restaurante_id == Restaurante.id,
-                    )
-                    .outerjoin(
-                        RestaurantPaymentAccount,
-                        (RestaurantPaymentAccount.restaurante_id == Restaurante.id)
-                        & (RestaurantPaymentAccount.provider == "mercado_pago"),
                     )
                     .filter(Restaurante.id == restaurant_id)
                     .one_or_none()
@@ -292,7 +306,10 @@ def list_tenants(
                         f"Restaurante {restaurant_id} foi descoberto, mas não pôde ser lido no próprio escopo RLS."
                     )
 
-                restaurante, saas_sub, payment_account, monthly_orders, monthly_billing, last_activity = row
+                restaurante, saas_sub, monthly_orders, monthly_billing, last_activity, total_orders = row
+                online_payment_status, online_payment_provider = _resolve_online_payment_connection(
+                    db, restaurante.id
+                )
                 if isinstance(last_activity, str):
                     try:
                         last_activity = datetime.datetime.fromisoformat(last_activity)
@@ -300,6 +317,13 @@ def list_tenants(
                         pass
 
                 saas_status = str(getattr(restaurante, "saas_status", "active") or "active").upper()
+                account_type = str(getattr(restaurante, "account_type", "real") or "real")
+                if saas_status == "SUSPENDED":
+                    operational_stage = "paused"
+                elif int(total_orders or 0) > 0 or last_activity is not None:
+                    operational_stage = "operating"
+                else:
+                    operational_stage = "not_started"
                 sub_pair = (saas_sub, restaurante.billing_mode) if saas_sub is not None else None
                 billing = billing_summary(
                     db,
@@ -314,6 +338,8 @@ def list_tenants(
                         "subdomain": restaurante.slug,
                         "plan": restaurante.plano,
                         "status": saas_status,
+                        "accountType": account_type,
+                        "operationalStage": operational_stage,
                         "monthlyOrders": int(monthly_orders or 0),
                         "monthlyBilling": float(monthly_billing or 0),
                         "createdAt": None,
@@ -322,7 +348,8 @@ def list_tenants(
                             if hasattr(last_activity, "isoformat")
                             else (str(last_activity) if last_activity is not None else None)
                         ),
-                        "onlinePaymentStatus": _payment_status(payment_account),
+                        "onlinePaymentStatus": online_payment_status,
+                        "onlinePaymentProvider": online_payment_provider,
                         "billing": billing,
                     }
                 )
@@ -345,6 +372,50 @@ def list_tenants(
         db.close()
 
 
+class AccountTypeRequest(BaseModel):
+    account_type: str
+    reason: str = ""
+
+
+@router.patch("/restaurantes/{tenant_id}/account-type")
+def update_tenant_account_type(
+    tenant_id: int,
+    payload: AccountTypeRequest,
+    admin: dict = Depends(require_super_admin_permission("tenants:manage")),
+):
+    allowed = {"real", "test", "internal_demo", "pending_review"}
+    target_type = str(payload.account_type or "").strip().lower()
+    if target_type not in allowed:
+        raise HTTPException(status_code=400, detail="Natureza de conta inválida.")
+
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, tenant_id):
+            restaurante = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+            if restaurante is None:
+                raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+            previous_type = str(getattr(restaurante, "account_type", "real") or "real")
+            restaurante.account_type = target_type
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=tenant_id,
+                    actor=str(admin.get("user") or "superadmin"),
+                    action="tenant_account_type_updated",
+                    reason=payload.reason.strip() or "Classificação de conta",
+                    before_data={"account_type": previous_type},
+                    after_data={"account_type": target_type},
+                )
+            )
+            db.commit()
+        return {
+            "id": str(tenant_id),
+            "accountType": target_type,
+            "previousAccountType": previous_type,
+        }
+    finally:
+        db.close()
+
+
 class OnboardingRequest(BaseModel):
     name: str
     plan: str
@@ -354,7 +425,7 @@ class OnboardingRequest(BaseModel):
 @router.post("/restaurantes/onboarding")
 async def trigger_onboarding(
     payload: OnboardingRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     _unavailable(
         "Onboarding automático não possui provisionamento transacional e auditável.",
@@ -371,7 +442,7 @@ class StatusUpdateRequest(BaseModel):
 def update_tenant_status(
     tenant_id: str,
     payload: StatusUpdateRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("tenants:suspend")),
 ):
     """Suspende ou reativa um restaurante com persistência real e trilha de auditoria atômica."""
     try:
@@ -473,7 +544,7 @@ class TenantUpdateRequest(BaseModel):
 def update_tenant(
     tenant_id: str,
     payload: TenantUpdateRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("tenants:manage")),
 ):
     """Edita atributos permitidos do restaurante (nome, slug, plano) com auditoria atômica."""
     try:
@@ -624,7 +695,7 @@ def update_tenant(
 
 
 @router.get('/restaurantes/{restaurant_id}/billing')
-def restaurant_billing_history(restaurant_id: int, admin=Depends(get_current_admin)):
+def restaurant_billing_history(restaurant_id: int, admin=Depends(require_super_admin_permission("billing:read"))):
     from ..models import DirectPixFeeInvoice
     from ..services.direct_pix_billing import billing_summary
     with SessionLocal() as db:
@@ -654,7 +725,7 @@ def confirm_invoice_manual_pix(
     restaurant_id: int,
     invoice_id: str,
     payload: ManualPixPaymentRequest,
-    admin=Depends(get_current_admin),
+    admin=Depends(require_super_admin_permission("billing:manage")),
 ):
     """
     Confirma recebimento manual de fatura SaaS por Pix (ex.: Pix enviado ao fundador via WhatsApp).
@@ -710,6 +781,37 @@ def confirm_invoice_manual_pix(
                     "message": "Fatura já liquidada previamente.",
                 }
 
+            # Bloquear duplicação caso a fatura possua cobrança ativa/confirmada em gateway externo (Asaas/MP)
+            if invoice.provider == "asaas" and invoice.provider_payment_id:
+                if str(invoice.provider_status or "").upper() in {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cobrança já confirmada no Asaas; execute a conciliação em vez de baixa manual.",
+                    )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Fatura possui cobrança Asaas ativa vinculada; concilie ou cancele no gateway antes da baixa manual.",
+                )
+
+            existing_logs = (
+                db.query(SuperAdminAuditLog)
+                .filter(
+                    SuperAdminAuditLog.restaurante_id == restaurant_id,
+                    SuperAdminAuditLog.action == "invoice_manual_pix_confirmed",
+                )
+                .all()
+            )
+            for audit_entry in existing_logs:
+                after_map = audit_entry.after_data if isinstance(audit_entry.after_data, dict) else {}
+                if (
+                    str(after_map.get("bank_reference") or "").strip() == clean_reference
+                    and str(after_map.get("invoice_id") or "") != str(invoice.id)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Esta referência bancária já foi utilizada na quitação de outra fatura.",
+                    )
+
             if payload_amount != total_due:
                 raise HTTPException(
                     status_code=400,
@@ -731,12 +833,13 @@ def confirm_invoice_manual_pix(
                 .one_or_none()
             )
 
-            # Se a fatura continha valor de assinatura, avança o período coberto
+            # Se a fatura continha valor de assinatura, avança o período coberto preservando âncora
             if invoice.subscription_amount > Decimal("0.00") and sub is not None:
+                from ..services.saas_asaas_billing import advance_paid_period_preserving_anchor
                 due = invoice.subscription_due_at or payment_time
                 if due.tzinfo is None:
                     due = due.replace(tzinfo=datetime.timezone.utc)
-                _advance_paid_period(sub, due)
+                advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time)
 
             invoice.status = "paid"
             invoice.paid_at = payment_time
@@ -790,7 +893,7 @@ def confirm_invoice_manual_pix(
 
 @router.get("/audit")
 def list_audit_logs(
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("audit:read")),
     tenant_id: int | None = Query(default=None, gt=0),
 ):
     """Retorna a trilha de auditoria administrativa de todos os tenants sob isolamento RLS."""
@@ -843,14 +946,14 @@ def list_audit_logs(
 
 
 @router.post("/restaurantes/{tenant_id}/flush-cache")
-async def flush_tenant_cache(tenant_id: str, admin: dict = Depends(get_current_admin)):
+async def flush_tenant_cache(tenant_id: str, admin: dict = Depends(require_super_admin_permission("support:manage"))):
     _unavailable("Flush de cache não possui executor real configurado.", not_implemented=True)
 
 
 # --- DEVOPS & INFRASTRUCTURE ---
 @router.get("/railway/telemetry")
 async def fetch_devops_telemetry(
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:health:read")),
     railway: RailwayService = Depends(RailwayService),
 ):
     try:
@@ -861,7 +964,7 @@ async def fetch_devops_telemetry(
 
 @router.post("/railway/restart")
 async def trigger_emergency_reboot(
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:infra:deploy")),
     railway: RailwayService = Depends(RailwayService),
     telegram: TelegramService = Depends(TelegramService),
 ):
@@ -879,7 +982,7 @@ async def trigger_emergency_reboot(
 
 
 @router.get("/github/runs")
-async def get_github_runs(admin: dict = Depends(get_current_admin)):
+async def get_github_runs(admin: dict = Depends(require_super_admin_permission("platform:health:read"))):
     token = os.getenv("GITHUB_TOKEN", "").strip()
     owner = os.getenv("GITHUB_OWNER", "Georlan").strip()
     repo = os.getenv("GITHUB_REPO", "sistema-gourmet-bistro").strip()
@@ -904,7 +1007,7 @@ async def get_github_runs(admin: dict = Depends(get_current_admin)):
 
 
 @router.post("/github/dispatch")
-async def github_dispatch(admin: dict = Depends(get_current_admin)):
+async def github_dispatch(admin: dict = Depends(require_super_admin_permission("platform:infra:deploy"))):
     _unavailable(
         "Dispatch GitHub não possui workflow/ref explícitos configurados.",
         not_implemented=True,
@@ -912,13 +1015,13 @@ async def github_dispatch(admin: dict = Depends(get_current_admin)):
 
 
 @router.post("/git/deploy")
-async def git_deploy(admin: dict = Depends(get_current_admin)):
+async def git_deploy(admin: dict = Depends(require_super_admin_permission("platform:infra:deploy"))):
     _unavailable("Deploy pelo painel não possui executor real configurado.", not_implemented=True)
 
 
 @router.get("/cloudflare/dns")
 async def get_cloudflare_dns(
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:integrations:manage")),
     cloudflare: CloudflareService = Depends(CloudflareService),
 ):
     try:
@@ -930,7 +1033,7 @@ async def get_cloudflare_dns(
 @router.post("/cloudflare/cname")
 async def create_cloudflare_cname(
     payload: Dict[str, Any] = Body(...),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:integrations:manage")),
     cloudflare: CloudflareService = Depends(CloudflareService),
 ):
     subdomain = str(payload.get("subdomain") or "").strip()
@@ -948,7 +1051,7 @@ async def create_cloudflare_cname(
 
 
 @router.get("/integrations/health")
-def get_integrations_health(admin: dict = Depends(get_current_admin)):
+def get_integrations_health(admin: dict = Depends(require_super_admin_permission("platform:health:read"))):
     database_started = time.perf_counter()
     database_status = "available"
     try:
@@ -1022,7 +1125,7 @@ def get_integrations_health(admin: dict = Depends(get_current_admin)):
 # --- TELEGRAM BOT ALERTING ---
 @router.get("/telegram/health")
 async def get_telegram_health(
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:health:read")),
     telegram: TelegramService = Depends(TelegramService),
 ):
     return await telegram.get_health()
@@ -1031,7 +1134,7 @@ async def get_telegram_health(
 @router.post("/telegram/notify")
 async def trigger_developer_alert(
     text: str = Body(..., embed=True),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:integrations:manage")),
     telegram: TelegramService = Depends(TelegramService),
 ):
     try:
@@ -1043,7 +1146,7 @@ async def trigger_developer_alert(
 
 # --- CREDENTIALS MANAGEMENT ---
 @router.get("/credentials")
-async def get_credentials(admin: dict = Depends(get_current_admin)):
+async def get_credentials(admin: dict = Depends(require_super_admin_permission("platform:credentials:manage"))):
     return {
         "mercado_pago": {
             "configured": bool(os.getenv("MERCADO_PAGO_CLIENT_ID"))
@@ -1064,7 +1167,7 @@ async def get_credentials(admin: dict = Depends(get_current_admin)):
 
 
 @router.post("/credentials")
-async def update_credentials(admin: dict = Depends(get_current_admin)):
+async def update_credentials(admin: dict = Depends(require_super_admin_permission("platform:credentials:manage"))):
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Armazenamento seguro de credenciais não configurado.",
@@ -1074,7 +1177,7 @@ async def update_credentials(admin: dict = Depends(get_current_admin)):
 @router.post("/test-connection")
 async def test_connection(
     payload: Dict[str, str] = Body(...),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:integrations:manage")),
 ):
     service = payload.get("service", "").lower()
     if service == "cloudflare":
@@ -1105,7 +1208,7 @@ async def test_connection(
 
 # --- DATABASE EDITOR ---
 @router.get("/db/tables")
-async def list_db_tables(admin: dict = Depends(get_current_admin)):
+async def list_db_tables(admin: dict = Depends(require_super_admin_permission("platform:db:manage"))):
     _unavailable(
         "Editor genérico de banco foi desativado até possuir fonte e auditoria reais.",
         not_implemented=True,
@@ -1113,22 +1216,22 @@ async def list_db_tables(admin: dict = Depends(get_current_admin)):
 
 
 @router.get("/db/audit-log")
-async def get_db_audit_log(admin: dict = Depends(get_current_admin)):
+async def get_db_audit_log(admin: dict = Depends(require_super_admin_permission("platform:db:manage"))):
     _unavailable("Auditoria simulada removida; fonte real não configurada.", not_implemented=True)
 
 
 @router.post("/db/backup")
-async def trigger_db_backup(admin: dict = Depends(get_current_admin)):
+async def trigger_db_backup(admin: dict = Depends(require_super_admin_permission("platform:db:manage"))):
     _unavailable("Backup pelo painel não possui executor real configurado.", not_implemented=True)
 
 
 @router.get("/db/{tableName}/schema")
-async def get_table_schema(tableName: str, admin: dict = Depends(get_current_admin)):
+async def get_table_schema(tableName: str, admin: dict = Depends(require_super_admin_permission("platform:db:manage"))):
     _unavailable("Schema simulado removido; introspecção real não configurada.", not_implemented=True)
 
 
 @router.get("/db/{tableName}")
-async def get_table_data(tableName: str, admin: dict = Depends(get_current_admin)):
+async def get_table_data(tableName: str, admin: dict = Depends(require_super_admin_permission("platform:db:manage"))):
     _unavailable(
         "Dados simulados removidos; leitura genérica de tabelas não configurada.",
         not_implemented=True,
@@ -1139,7 +1242,7 @@ async def get_table_data(tableName: str, admin: dict = Depends(get_current_admin
 async def insert_table_row(
     tableName: str,
     payload: Dict[str, Any] = Body(...),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:db:manage")),
 ):
     _unavailable("Escrita genérica no banco desativada por segurança.", not_implemented=True)
 
@@ -1149,7 +1252,7 @@ async def update_table_row(
     tableName: str,
     rowId: str,
     payload: Dict[str, Any] = Body(...),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:db:manage")),
 ):
     _unavailable("Escrita genérica no banco desativada por segurança.", not_implemented=True)
 
@@ -1158,14 +1261,14 @@ async def update_table_row(
 async def delete_table_row(
     tableName: str,
     rowId: str,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:db:manage")),
 ):
     _unavailable("Exclusão genérica no banco desativada por segurança.", not_implemented=True)
 
 
 # --- WEBSOCKET CLIENTS MONITOR ---
 @router.get("/websocket-clients")
-async def get_websocket_clients(admin: dict = Depends(get_current_admin)):
+async def get_websocket_clients(admin: dict = Depends(require_super_admin_permission("platform:health:read"))):
     _unavailable(
         "Inventário detalhado de clientes WebSocket não está disponível.",
         not_implemented=True,
@@ -1175,6 +1278,6 @@ async def get_websocket_clients(admin: dict = Depends(get_current_admin)):
 @router.post("/websocket-clients/toggle")
 async def toggle_websocket_client(
     payload: Dict[str, Any] = Body(...),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:settings:manage")),
 ):
     _unavailable("Controle de cliente WebSocket não possui executor real.", not_implemented=True)

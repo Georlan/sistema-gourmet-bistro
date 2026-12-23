@@ -1,4 +1,4 @@
--c requirements.lock
+-c constraints.txt
 fastapi>=0.110.0
 uvicorn[standard]>=0.28.0
 sqlalchemy>=2.0.0
@@ -17,3 +17,4 @@ svix==2.6.0
 
 Pillow==13.0.0
 pillow-heif==1.8.0
+mcp==2.3.0

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { X, Search, Download, ShoppingBag } from 'lucide-react';
 import { formatBackendDateTime } from '../../utils/dateTime';
@@ -30,6 +30,14 @@ export const VendasDetalhesDrawer: React.FC<VendasDetalhesDrawerProps> = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const filteredVendas = vendas.filter(v => {
     const search = searchTerm.toLowerCase();
     return (
@@ -57,10 +65,10 @@ export const VendasDetalhesDrawer: React.FC<VendasDetalhesDrawerProps> = ({
 
   return (
     <div
-      className={"fixed inset-0 z-50 bg-koma-overlay backdrop-blur-sm flex justify-end animate-fade-in"}
+      className={"fixed inset-0 z-50 bg-koma-overlay flex justify-end animate-fade-in"}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className={"bg-koma-panel border-l border-koma-border w-full max-w-2xl h-full flex flex-col p-6 space-y-4 text-left"}>
+      <div role="dialog" aria-modal="true" aria-labelledby="sales-detail-drawer-title" className={"bg-koma-panel border-l border-koma-border w-full max-w-2xl h-full flex flex-col p-6 space-y-4 text-left"}>
         {/* Header */}
         <div className="flex justify-between items-center border-b border-koma-border pb-4">
           <div className="flex items-center gap-2.5">
@@ -68,7 +76,7 @@ export const VendasDetalhesDrawer: React.FC<VendasDetalhesDrawerProps> = ({
               <ShoppingBag size={18} />
             </div>
             <div>
-              <h3 className="font-serif font-bold text-base text-koma-foreground">Detalhamento de Vendas</h3>
+              <h3 id="sales-detail-drawer-title" className="font-serif font-bold text-base text-koma-foreground">Detalhamento de Vendas</h3>
               <p className="text-[10px] text-koma-subtle">
                 Período: {dataInicio} até {dataFim} ({filteredVendas.length} pedidos)
               </p>
@@ -77,7 +85,8 @@ export const VendasDetalhesDrawer: React.FC<VendasDetalhesDrawerProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 hover:bg-koma-raised rounded-full text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer"
+            aria-label="Fechar detalhamento de vendas"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center p-1.5 hover:bg-koma-raised rounded-full text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
@@ -142,7 +151,7 @@ export const VendasDetalhesDrawer: React.FC<VendasDetalhesDrawerProps> = ({
                     <td className="p-3 text-koma-muted">{v.forma_pagamento}</td>
                     <td className="p-3 text-koma-muted">{v.operador}</td>
                     <td className="p-3 text-right">
-                      <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[8px] font-bold px-2 py-0.5 rounded-full uppercase">
+                      <span className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-[8px] font-bold px-2 py-0.5 rounded-full uppercase">
                         {v.status}
                       </span>
                     </td>

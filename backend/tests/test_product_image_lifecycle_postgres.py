@@ -40,12 +40,18 @@ def pg():
         for model in (Restaurante, Categoria, Cardapio, ProdutoFamilia, Produto):
             model.__table__.to_metadata(metadata)
         metadata.create_all(engine)
-        spec = importlib.util.spec_from_file_location('retention_migration', Path(__file__).parents[1] / 'alembic/versions/82c7a941d5ef_product_image_retention.py')
-        migration = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(migration)
+        versions = Path(__file__).parents[1] / 'alembic/versions'
+        migrations = (
+            '82c7a941d5ef_product_image_retention',
+            '20261205imgdecode1_fast_plain_image_references',
+        )
         with engine.begin() as c:
             with Operations.context(MigrationContext.configure(c)):
-                migration.upgrade()
+                for migration_name in migrations:
+                    spec = importlib.util.spec_from_file_location(migration_name, versions / f'{migration_name}.py')
+                    migration = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(migration)
+                    migration.upgrade()
             c.execute(text('GRANT USAGE ON SCHEMA public, koma_internal TO koma_app'))
             c.execute(text('GRANT SELECT, INSERT, UPDATE, DELETE ON produtos TO koma_app'))
             c.execute(text('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO koma_app'))

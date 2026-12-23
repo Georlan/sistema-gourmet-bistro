@@ -12,16 +12,21 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Minus,
   Plus,
   Search,
   Share2,
-  ShoppingBag,
   Star,
   Tag,
   X,
 } from "lucide-react";
 import { getEffectiveProductPrice, getProductBadgeLabel } from "../../domain/productMerchandising";
+import {
+  calculateModifierGroupSurcharge,
+  calculateSelectedOptionsSurcharge,
+  meioAMeioPricingRuleLabel,
+} from "../../domain/modifierPricing";
 import {
   canIncrementSelectionQuantity,
   changeSelectionQuantity,
@@ -38,6 +43,7 @@ import {
   LOCAL_PRODUCT_PLACEHOLDER,
 } from "../CardapioTypes";
 import { isGroupedProduct, type GroupedDisplayProduct } from "../catalogGrouping";
+import { getCatalogDisplayEffectivePrice } from "../cartPricing";
 import { trackAnalyticsEvent } from "../../analytics";
 import { isMarmitariaSaladGroup } from "../../domain/marmitariaSalad";
 import { containModalFocus } from "../../utils/modalFocus";
@@ -58,6 +64,10 @@ interface CardapioProductModalProps {
     notes: string,
   ) => void;
   restaurantId?: string | number;
+  orderingEnabled?: boolean;
+  orderingMessage?: string;
+  nextOpeningLabel?: string;
+  availabilitySource?: string;
   // Reutiliza a montagem existente quando um pacote exige produtos em sequência.
   compositionStep?: {
     current: number;
@@ -184,9 +194,14 @@ export default function CardapioProductModal({
   onClose,
   onAddToCart,
   restaurantId,
+  orderingEnabled = true,
+  orderingMessage,
+  nextOpeningLabel,
+  availabilitySource,
   compositionStep,
 }: CardapioProductModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; y: number } | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
@@ -223,15 +238,19 @@ export default function CardapioProductModal({
 
   // A family may have one commercial photo; switching the sellable SKU
   // must not blank the customer's image when that SKU has no separate photo.
-  const effectiveProduct: Product = activeVariant ? {
+  const effectiveProduct = useMemo<Product>(() => activeVariant ? {
     ...activeVariant.product,
     image: activeVariant.product.image || product.image,
     imagesGallery: (activeVariant.product.imagesGallery || []).some(Boolean)
       ? activeVariant.product.imagesGallery
       : [product.image].filter(Boolean),
-  } : (product as Product);
+  } : (product as Product), [activeVariant, product]);
 
   const groupRefs = useRef(new Map<string, HTMLElement>());
+  const notesSectionRef = useRef<HTMLLabelElement | null>(null);
+  const pendingAdvance = useRef<{ group: QuantityModifier; before: number } | null>(null);
+  const userManualScrollRef = useRef(false);
+  const [ctaPulse, setCtaPulse] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const stepPillRefs = useRef(new Map<string, HTMLButtonElement>());
   const variantRef = useRef<HTMLDivElement>(null);
@@ -320,18 +339,22 @@ export default function CardapioProductModal({
     // Famílias visuais não são produtos reais: aguardar a escolha do SKU.
     if (reportedViewRef.current || needsVariantSelection) return;
     reportedViewRef.current = true;
+    const effectiveViewedPrice = getEffectiveProductPrice(
+      effectiveProduct.price,
+      effectiveProduct.promotionalPrice,
+    ).effectivePrice;
     trackAnalyticsEvent('public_product_viewed', {
       restaurant_id: restaurantId || '',
       product_id: effectiveProduct.id,
       product_name: effectiveProduct.name,
       category: effectiveProduct.category,
-      price: effectiveProduct.price,
+      price: effectiveViewedPrice,
       has_modifiers: Boolean(
         (effectiveProduct.modifiers && effectiveProduct.modifiers.length > 0)
         || (effectiveProduct.modifierGroups && effectiveProduct.modifierGroups.length > 0)
       ),
     });
-  }, [effectiveProduct.id, restaurantId, needsVariantSelection]);
+  }, [effectiveProduct.id, effectiveProduct.name, effectiveProduct.category, effectiveProduct.price, effectiveProduct.promotionalPrice, effectiveProduct.modifiers, effectiveProduct.modifierGroups, restaurantId, needsVariantSelection]);
 
   const galleryImages = useMemo(() => {
     const rawList =
@@ -349,7 +372,7 @@ export default function CardapioProductModal({
       return effectiveProduct.modifiers.map((modifier) => ({
         ...modifier,
         minSelection: modifier.required ? 1 : 0,
-      }));
+      })).sort((a, b) => Number(b.required) - Number(a.required));
     }
     if (effectiveProduct.modifierGroups && effectiveProduct.modifierGroups.length > 0) {
       return effectiveProduct.modifierGroups.map((g) => ({
@@ -358,7 +381,9 @@ export default function CardapioProductModal({
         required: typeof g.minSelection === "number" ? g.minSelection > 0 : g.type === "obrigatorio",
         maxSelection: g.maxSelection,
         minSelection: g.minSelection,
-        selectionMode: g.selectionMode,
+        selectionMode: g.selectionMode ?? (g.type === "meio_a_meio" ? "tipos" : undefined),
+        groupType: g.type,
+        meioAMeioPricingRule: g.meioAMeioPricingRule,
         options: g.options
           .filter((option) => option.active !== false)
           .map((o) => ({
@@ -366,7 +391,7 @@ export default function CardapioProductModal({
             name: o.name,
             extraPrice: o.extraPrice,
           })),
-      }));
+      })).sort((a, b) => Number(b.required) - Number(a.required));
     }
     return [];
   }, [effectiveProduct]);
@@ -520,29 +545,31 @@ export default function CardapioProductModal({
   }, [effectiveActiveModifierId]);
 
   const effectivePriceInfo = useMemo(
-    () => getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice),
-    [effectiveProduct.price, effectiveProduct.promotionalPrice],
+    () => (needsVariantSelection
+      ? getCatalogDisplayEffectivePrice(product)
+      : getEffectiveProductPrice(effectiveProduct.price, effectiveProduct.promotionalPrice)),
+    [effectiveProduct.price, effectiveProduct.promotionalPrice, needsVariantSelection, product],
   );
-
-  const unitPrice = useMemo(() => {
-    let value = effectivePriceInfo.effectivePrice;
-    Object.values(selectedOptions).forEach((options) => {
-      options.forEach((option) => {
-        value += option.extraPrice;
-      });
-    });
-    return value;
-  }, [effectivePriceInfo.effectivePrice, selectedOptions]);
-
-  const totalPrice = unitPrice * quantity;
 
   const extrasPerUnit = useMemo(
     () =>
-      Object.values(selectedOptions)
-        .flat()
-        .reduce((sum, option) => sum + (option.extraPrice || 0), 0),
-    [selectedOptions],
+      calculateSelectedOptionsSurcharge(
+        selectedOptions,
+        allModifiers.map((m) => ({
+          id: m.id,
+          type: m.groupType,
+          meioAMeioPricingRule: m.meioAMeioPricingRule,
+        })),
+      ),
+    [allModifiers, selectedOptions],
   );
+
+  const unitPrice = useMemo(
+    () => Math.round((effectivePriceInfo.effectivePrice + extrasPerUnit) * 100) / 100,
+    [effectivePriceInfo.effectivePrice, extrasPerUnit],
+  );
+
+  const totalPrice = unitPrice * quantity;
 
   const handleShare = async () => {
     const shareData = {
@@ -603,6 +630,8 @@ export default function CardapioProductModal({
       }
     }
 
+    pendingAdvance.current = delta > 0 ? { group: modifier, before: selectionCount(rules, currentIds) } : null;
+    userManualScrollRef.current = false;
     // O cálculo deve partir do estado mais recente, não do render anterior.
     // Dois toques no mesmo frame precisam somar duas porções sem ultrapassar o máximo.
     setSelectedOptions((current) => {
@@ -612,15 +641,52 @@ export default function CardapioProductModal({
         return current;
       }
       const optionsById = new Map(modifier.options.map((candidate) => [candidate.id, candidate] as const));
-      return {
+      const nextMap = {
         ...current,
         [modifier.id]: nextIds.flatMap((id) => {
           const selected = optionsById.get(id);
           return selected ? [selected] : [];
         }),
       };
+
+      return nextMap;
     });
   };
+
+  // Só a seleção confirmada pelo React pode iniciar o avanço. Uma nova seleção,
+  // troca de SKU, atualização de catálogo ou desmontagem cancela o timer anterior.
+  useEffect(() => {
+    const pending = pendingAdvance.current;
+    pendingAdvance.current = null;
+    if (!pending || !allModifiers.includes(pending.group)) return;
+    const { group, before } = pending;
+    const ids = (m: QuantityModifier) => (selectedOptions[m.id] || []).map(option => option.id);
+    const threshold = group.required ? Math.max(1, group.minSelection || 1) : group.maxSelection || 0;
+    if (before >= threshold || selectionCount(rulesForModifier(group), ids(group)) < threshold) return;
+
+    const timer = window.setTimeout(() => {
+      if (userManualScrollRef.current) return;
+      const incomplete = (m: QuantityModifier) => m.required
+        ? !selectionWithinRules(rulesForModifier(m), ids(m))
+        : selectionCount(rulesForModifier(m), ids(m)) < (m.maxSelection || 0);
+      const next = allModifiers.slice(allModifiers.indexOf(group) + 1).find(incomplete)
+        || allModifiers.find(m => m !== group && m.required && incomplete(m));
+      if (next) {
+        scrollToModifierGroup(next.id);
+      } else {
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        notesSectionRef.current?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+        setCtaPulse(true);
+      }
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [selectedOptions, allModifiers]);
+
+  useEffect(() => {
+    if (!ctaPulse) return;
+    const timer = window.setTimeout(() => setCtaPulse(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [ctaPulse]);
 
   const unsatisfiedModifiers = useMemo(() => {
     return allModifiers.filter((modifier) => {
@@ -635,16 +701,31 @@ export default function CardapioProductModal({
   const hasUnsatisfied = needsVariantSelection || unsatisfiedModifiers.length > 0;
 
   const handleAdd = () => {
+    if (!orderingEnabled && !compositionStep) {
+      const closedSummary = availabilitySource === "schedule" && nextOpeningLabel
+        ? `Estabelecimento fechado. Abre ${nextOpeningLabel}.`
+        : orderingMessage || "Pedidos pausados no momento.";
+      setFeedback(`${closedSummary} Você ainda pode consultar opções e preços.`);
+      return;
+    }
     if (needsVariantSelection) {
       setFeedback(isSizeVariant
         ? 'Escolha o tamanho antes de adicionar.'
         : 'Escolha o sabor antes de adicionar.');
       triggerErrorFocus("__variant__");
-      variantRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      variantRef.current?.scrollIntoView({
+        block: "center",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      });
       return;
     }
     if (unsatisfiedModifiers.length > 0) {
-      setFeedback(`Confira as escolhas em ${unsatisfiedModifiers.map((m) => m.title).join(", ")} antes de ${compositionStep ? "continuar" : initialItem ? "salvar" : "adicionar"}.`);
+      const firstUnsatisfied = unsatisfiedModifiers[0];
+      const firstRules = rulesForModifier(firstUnsatisfied);
+      const firstSelected = (selectedOptions[firstUnsatisfied.id] || []).map((s) => s.id);
+      const missingCount = Math.max(0, (firstRules.minSelection || 0) - selectionCount(firstRules, firstSelected));
+      const missingHint = missingCount > 0 ? ` (falta${missingCount === 1 ? "" : "m"} ${missingCount})` : "";
+      setFeedback(`Confira as escolhas em ${unsatisfiedModifiers.map((m) => m.title).join(", ")}${missingHint} antes de ${compositionStep ? "continuar" : initialItem ? "salvar" : "adicionar"}.`);
       scrollToModifierGroup(unsatisfiedModifiers[0].id, "error");
       return;
     }
@@ -662,7 +743,7 @@ export default function CardapioProductModal({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 animate-fade-in cursor-pointer"
+      className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 cursor-pointer"
       style={{ backgroundColor: "var(--km-overlay)" }}
       id="product-details-modal"
     >
@@ -670,16 +751,44 @@ export default function CardapioProductModal({
         ref={dialogRef}
         tabIndex={-1}
         role="dialog"
+        onPointerDownCapture={() => { userManualScrollRef.current = true; }}
+        onKeyDownCapture={() => { userManualScrollRef.current = true; }}
         aria-modal="true"
         aria-labelledby="modal-product-name"
-        className="koma-art-modal-sheet absolute inset-x-0 bottom-0 top-3 flex min-h-0 w-full flex-col overflow-hidden rounded-t-[32px] border shadow-2xl sm:relative sm:inset-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-[36px] animate-slide-up"
+        className="koma-art-modal-sheet absolute inset-x-0 bottom-0 top-3 flex min-h-0 w-full flex-col overflow-hidden rounded-t-[32px] border shadow-2xl sm:relative sm:inset-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-[36px]"
         style={{
           backgroundColor: "var(--km-dialog)",
           color: "var(--km-ink)",
           borderColor: "var(--km-line)",
         }}
       >
-        <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 h-1.5 w-12 rounded-full bg-[var(--km-line-strong)] sm:hidden" />
+        <div
+          className="absolute top-0 left-1/2 -translate-x-1/2 z-20 grid h-11 w-28 touch-none cursor-grab active:cursor-grabbing place-items-center sm:hidden"
+          aria-hidden="true"
+          onPointerDown={event => {
+            if (!event.isPrimary || event.button !== 0 || !dialogRef.current) return;
+            dialogRef.current.dataset.dragging = "true";
+            drag.current = { id: event.pointerId, y: event.clientY };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            if (drag.current?.id !== event.pointerId || !dialogRef.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+            dialogRef.current.style.translate = `0 ${Math.max(0, event.clientY - drag.current.y)}px`;
+          }}
+          onPointerUp={event => {
+            if (drag.current?.id !== event.pointerId) return;
+            if (event.clientY - drag.current.y >= 80) onClose();
+          }}
+          onLostPointerCapture={() => {
+            drag.current = null;
+            if (dialogRef.current) {
+              delete dialogRef.current.dataset.dragging;
+              dialogRef.current.style.removeProperty("translate");
+            }
+          }}
+        >
+          <span className="h-1.5 w-12 rounded-full bg-white shadow-[0_0_0_1px_#0006]" />
+        </div>
 
         <div className={`koma-art-modal-hero relative z-10 w-full shrink-0 overflow-hidden bg-[var(--km-panel)] ${allModifiers.length > 0 ? "h-28 sm:h-40" : "h-52 sm:h-64"}`}>
           <img
@@ -776,30 +885,40 @@ export default function CardapioProductModal({
               const isComplete = modifier.required ? satisfied : selections.length > 0;
               const isPendingRequired = modifier.required && !satisfied;
               const isActiveStep = effectiveActiveModifierId === modifier.id;
+              const tabCounter = modifier.maxSelection && modifier.maxSelection > 0
+                ? formatModifierCounter({
+                    selectedTypes: new Set(selectedIds).size,
+                    totalUnits: selectedIds.length,
+                    max: Number(modifier.maxSelection),
+                    selectionMode: modifier.selectionMode,
+                  }).label
+                : selectedTotal > 0 ? String(selectedTotal) : "";
 
-              const statusStyle: React.CSSProperties | undefined = isComplete
+              const statusStyle: React.CSSProperties | undefined = isActiveStep
                 ? {
-                    backgroundColor: "var(--km-accent-soft)",
-                    borderColor: isActiveStep ? "var(--km-accent)" : "var(--km-accent-border)",
-                    color: "var(--km-accent-text)",
+                    backgroundColor: "var(--km-accent)",
+                    borderColor: "var(--km-accent)",
+                    color: "var(--km-on-accent)",
                   }
-                : isPendingRequired
+                : isComplete
                   ? {
-                      backgroundColor: "var(--km-alert-soft)",
-                      borderColor: isActiveStep ? "var(--km-accent)" : "var(--km-alert-border)",
-                      color: "var(--km-alert-text)",
+                      backgroundColor: "var(--km-accent-soft)",
+                      borderColor: "var(--km-accent-border)",
+                      color: "var(--km-accent-text)",
                     }
-                  : isActiveStep
+                  : isPendingRequired
                     ? {
-                        borderColor: "var(--km-accent)",
+                        backgroundColor: "var(--km-alert-soft)",
+                        borderColor: "var(--km-alert-border)",
+                        color: "var(--km-alert-text)",
                       }
                     : undefined;
 
               const stepAriaLabel = isComplete
-                ? `${modifier.title}: concluído`
+                ? `${modifier.title}: concluído (${tabCounter})`
                 : isPendingRequired
-                  ? `${modifier.title}: ${missingCount > 0 ? `falta ${missingCount}` : "obrigatório"}`
-                  : `${modifier.title}: opcional`;
+                  ? `${modifier.title}: ${missingCount > 0 ? `falta ${missingCount}` : "obrigatório"} (${tabCounter})`
+                  : `${modifier.title}: opcional (${tabCounter})`;
 
               return (
                 <button
@@ -815,21 +934,22 @@ export default function CardapioProductModal({
                   data-step-active={isActiveStep ? "true" : "false"}
                   data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : "optional"}
                   style={statusStyle}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
-                    isActiveStep ? "ring-2 ring-[var(--km-accent)] ring-offset-1 ring-offset-[var(--km-dialog)]" : ""
-                  } ${
-                    !isComplete && !isPendingRequired
-                      ? isActiveStep
-                        ? "border-[var(--km-accent)] bg-[var(--km-raised)] text-[var(--km-ink)]"
-                        : "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
-                      : "hover:opacity-90"
+                  className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
+                    !isActiveStep && !isComplete && !isPendingRequired
+                      ? "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
+                      : "hover:opacity-95"
                   }`}
                 >
-                  {isComplete && (
-                    <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={3} aria-hidden="true" />
-                  )}
                   <span className="whitespace-nowrap">{modifier.title}</span>
-                  {isPendingRequired && (
+                  {tabCounter && (
+                    <span className={`text-[10px] font-extrabold tabular-nums ${isActiveStep ? "opacity-90" : "opacity-80"}`}>
+                      {tabCounter}
+                    </span>
+                  )}
+                  {isComplete && (
+                    <Check className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden="true" />
+                  )}
+                  {isPendingRequired && !isActiveStep && (
                     <span
                       className="rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums"
                       style={{
@@ -848,6 +968,8 @@ export default function CardapioProductModal({
 
         <div
           ref={scrollContainerRef}
+          onWheel={() => { userManualScrollRef.current = true; }}
+          onTouchStart={() => { userManualScrollRef.current = true; }}
           className="relative z-0 min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-3 px-4 pt-4 pb-10 sm:px-6 sm:pt-5 sm:pb-10 no-scrollbar"
           data-testid="product-modal-scroll"
         >
@@ -897,10 +1019,10 @@ export default function CardapioProductModal({
             <div className="shrink-0 text-right tabular-nums">
               {!compositionStep && !needsVariantSelection && effectivePriceInfo.hasDiscount && effectivePriceInfo.originalPrice != null && (
                 <span className="block text-xs text-[var(--km-muted)] line-through">
-                  De {formatPrice(effectivePriceInfo.originalPrice)}
+                  De {formatPrice(effectivePriceInfo.originalPrice + extrasPerUnit)}
                 </span>
               )}
-              <strong className="block font-serif text-lg font-black text-[var(--km-accent-text)] sm:text-xl">
+              <strong className="block text-lg font-bold text-[var(--km-ink)] sm:text-xl">
                 {compositionStep
                   ? "Incluso na promoção"
                   : needsVariantSelection
@@ -911,6 +1033,33 @@ export default function CardapioProductModal({
               </strong>
             </div>
           </div>
+
+          {!orderingEnabled && !compositionStep && (
+            <div
+              className="mt-4 flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed"
+              style={{
+                backgroundColor: "var(--km-alert-soft)",
+                borderColor: "var(--km-alert-border)",
+                color: "var(--km-ink)",
+              }}
+              role="status"
+            >
+              <Clock3 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-extrabold" style={{ color: "var(--km-alert-text)" }}>
+                  {availabilitySource === "schedule" && nextOpeningLabel
+                    ? `Estabelecimento fechado · Abre ${nextOpeningLabel}`
+                    : availabilitySource === "cash_closed"
+                      ? "Estabelecimento fechado no momento"
+                      : "Pedidos pausados no momento"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--km-muted)]">
+                  {orderingMessage || "Você pode consultar itens e valores enquanto a loja não recebe pedidos."}
+                  {availabilitySource !== "schedule" && nextOpeningLabel ? ` Próxima abertura: ${nextOpeningLabel}.` : ""}
+                </p>
+              </div>
+            </div>
+          )}
 
           {isGrouped && product.variants && product.variants.length > 0 && (
             <div
@@ -957,6 +1106,12 @@ export default function CardapioProductModal({
                 {product.variants.map((v) => {
                   const isSelected = v.id === selectedVariantId;
                   const isAvail = v.isAvailable;
+                  const variantPriceInfo = getEffectiveProductPrice(v.product.price, v.product.promotionalPrice);
+                  const mandatoryExtraOffset = Math.max(0, v.price - variantPriceInfo.effectivePrice);
+                  const variantOriginalPrice =
+                    variantPriceInfo.hasDiscount && variantPriceInfo.originalPrice != null
+                      ? variantPriceInfo.originalPrice + mandatoryExtraOffset
+                      : null;
                   return (
                     <button
                       key={v.id}
@@ -985,9 +1140,21 @@ export default function CardapioProductModal({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-2.5">
-                        <strong className={`text-xs font-black tabular-nums ${isSelected ? "text-[var(--km-accent-text)]" : "text-[var(--km-muted)]"}`}>
-                          {formatPrice(v.price)}
-                        </strong>
+                        <div className="flex flex-col items-end leading-tight tabular-nums">
+                          {variantOriginalPrice != null && (
+                            <span className="text-[10px] font-medium text-[var(--km-muted)] line-through">
+                              {formatPrice(variantOriginalPrice)}
+                            </span>
+                          )}
+                          <strong className={`text-xs font-black tabular-nums ${isSelected ? "text-[var(--km-accent-text)]" : "text-[var(--km-muted)]"}`}>
+                            {formatPrice(v.price)}
+                          </strong>
+                        </div>
+                        {!isAvail && (
+                          <span className="rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--km-muted)]">
+                            Esgotado
+                          </span>
+                        )}
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
                             isSelected
@@ -1040,7 +1207,12 @@ export default function CardapioProductModal({
                 const showCounter = max > 1 || (modifier.required && !complete);
                 const collapsible = min === 0 && modifier.options.length > 0;
                 const expanded = !collapsible || expandedExtras[modifier.id] === true;
-                const surcharge = selections.reduce((total, option) => total + option.extraPrice, 0);
+                const isMeioAMeio = modifier.groupType === "meio_a_meio";
+                const surcharge = calculateModifierGroupSurcharge(
+                  selections.map((option) => option.extraPrice),
+                  modifier.groupType,
+                  modifier.meioAMeioPricingRule,
+                );
                 const Heading = collapsible ? "button" : "div";
                 const showInlineSearch = expanded && modifier.options.length > 8;
                 const rawQuery = groupSearch[modifier.id] || "";
@@ -1090,10 +1262,10 @@ export default function CardapioProductModal({
                         collapsible && !expanded
                           ? "rounded-2xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3.5 transition hover:border-[var(--km-accent-border)] cursor-pointer"
                           : isErrorFocused
-                            ? "bg-transparent pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
+                            ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
                             : isNavFocused
-                              ? "bg-transparent pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
-                              : "py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
+                              ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
+                              : "sticky top-0 z-10 bg-[var(--km-dialog)] py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
                       }`}
                       style={
                         !(collapsible && !expanded) && isErrorFocused
@@ -1114,6 +1286,7 @@ export default function CardapioProductModal({
                         )}
                         <p className="mt-0.5 text-xs font-medium text-[var(--km-muted)]">
                           {instruction}
+                          {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
                           {counterPresentation.hintSuffix}
                         </p>
                       </div>
@@ -1218,6 +1391,26 @@ export default function CardapioProductModal({
                           </span>
                         </label>
                       )}
+                      {visibleOptions.length === 0 && !normalizedQuery && (
+                        <p
+                          className="rounded-xl border px-3.5 py-3 text-xs font-medium"
+                          style={modifier.required
+                            ? {
+                                backgroundColor: "var(--km-alert-soft)",
+                                borderColor: "var(--km-alert-border)",
+                                color: "var(--km-alert-text)",
+                              }
+                            : {
+                                backgroundColor: "var(--km-panel)",
+                                borderColor: "var(--km-line-subtle)",
+                                color: "var(--km-muted)",
+                              }}
+                        >
+                          {modifier.required
+                            ? "Nenhuma opção disponível neste grupo obrigatório no momento. Escolha outro produto ou fale com o restaurante."
+                            : "Nenhuma opção disponível no momento."}
+                        </p>
+                      )}
                       {visibleOptions.length === 0 && normalizedQuery && (
                         <p className="rounded-xl border border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-3.5 py-3 text-xs text-[var(--km-muted)]">
                           Nenhuma opção encontrada para "{rawQuery}".
@@ -1246,7 +1439,7 @@ export default function CardapioProductModal({
                                   : "border-[var(--km-line)] bg-[var(--km-card)] hover:border-[var(--km-line-strong)]"
                             }`}
                           >
-                            {optionalSalad && !simpleSelection && (
+                            {!simpleSelection && (
                               <button
                                 type="button"
                                 aria-label={`Escolher ${option.name}`}
@@ -1255,16 +1448,22 @@ export default function CardapioProductModal({
                                 className="absolute inset-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--km-focus)]"
                               />
                             )}
-                            <span className={`relative min-w-0 flex-1 text-left ${optionalSalad && !simpleSelection ? "pointer-events-none" : ""}`}>
+                            <span className={`relative min-w-0 flex-1 text-left ${!simpleSelection ? "pointer-events-none" : ""}`}>
                               <span className={`block text-sm font-bold leading-snug ${optionalSalad && !selected && selections.length === 0 ? "text-[var(--km-muted)]" : "text-[var(--km-ink)]"}`}>
                                 {option.name}
+                                {isMeioAMeio && selected && (
+                                  <span className="ml-2 inline-flex items-center rounded-md border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-1.5 py-0.5 text-[10px] font-extrabold text-[var(--km-accent-text)] tabular-nums">
+                                    {selections.length === 1 ? "Inteira" : `1/${selections.length}`}
+                                  </span>
+                                )}
                               </span>
+                            </span>
                               {option.extraPrice > 0 && (
-                                <span className="mt-0.5 block text-xs font-bold text-[var(--km-accent-text)] tabular-nums">
+                                <span className="pointer-events-none ml-auto text-right text-xs font-bold text-[var(--km-ink)] tabular-nums">
                                   + {formatPrice(option.extraPrice)}{modifier.selectionMode === "porcoes" && max > 1 ? " cada" : ""}
                                 </span>
                               )}
-                            </span>
+                            {selected && !simpleSelection && <Check aria-hidden="true" size={16} className="pointer-events-none shrink-0" />}
                             {simpleSelection ? (
                               <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
                                 <input
@@ -1289,7 +1488,7 @@ export default function CardapioProductModal({
                                 </span>
                               </span>
                             ) : (
-                            <span className={`${optionalSalad && !simpleSelection ? "relative z-[1] " : ""}flex shrink-0 items-center koma-art-stepper-pill`}>
+                            <span className={`${!simpleSelection ? "relative z-[1] " : ""}flex shrink-0 items-center koma-art-stepper-pill`}>
                               <button
                                 type="button"
                                 onClick={() => handleOptionQuantity(modifier, option, -1)}
@@ -1323,9 +1522,28 @@ export default function CardapioProductModal({
             </div>
           )}
 
-          <label className="mt-6 block border-t border-[var(--km-line-subtle)] pt-5">
+          <label ref={notesSectionRef} className="mt-6 block border-t border-[var(--km-line-subtle)] pt-5">
             <span className="text-sm font-black text-[var(--km-ink)]">Alguma observação?</span>
             <span className="mt-0.5 block text-xs text-[var(--km-muted)]">Opcional · até 200 caracteres</span>
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Sugestões rápidas de observação">
+              {["Sem cebola", "Molho à parte", "Sem salada", "Bem passado"].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => {
+                    setNotes((prev) => {
+                      const trimmed = prev.trim();
+                      if (trimmed.toLowerCase().includes(chip.toLowerCase())) return prev;
+                      const next = trimmed ? `${trimmed}, ${chip.toLowerCase()}` : chip;
+                      return next.slice(0, 200);
+                    });
+                  }}
+                  className="min-h-9 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-semibold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] active:scale-[0.97] cursor-pointer"
+                >
+                  + {chip}
+                </button>
+              ))}
+            </div>
             <textarea
               id="notes-textarea"
               placeholder="Ex.: sem cebola, massa bem assada..."
@@ -1352,9 +1570,22 @@ export default function CardapioProductModal({
           )}
         </div>
 
-        <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer">
+        <div className="shrink-0 relative z-20 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3.5 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:p-5 sm:px-6" data-testid="product-modal-footer" data-cta-highlight={ctaPulse ? "true" : "false"}>
           {compositionStep ? (
             <div>
+              {hasUnsatisfied && (
+                <p
+                  id="km-missing-choice"
+                  className="mb-2 flex items-center gap-1.5 text-xs font-bold"
+                  style={{ color: "var(--km-alert-text)" }}
+                  role="status"
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {needsVariantSelection
+                    ? (isSizeVariant ? "Escolha o tamanho para continuar" : "Escolha o sabor para continuar")
+                    : `Escolha ${unsatisfiedModifiers[0]?.title} para continuar`}
+                </p>
+              )}
               {compositionStep.unitMultiplier && compositionStep.unitMultiplier > 1 && extrasPerUnit > 0 && (
                 <p className="mb-2 text-xs font-medium text-[var(--km-ink-2)] tabular-nums">
                   Adicionais desta montagem: + {formatPrice(extrasPerUnit)} × {compositionStep.unitMultiplier} ={' '}
@@ -1370,8 +1601,14 @@ export default function CardapioProductModal({
                 <button
                   type="button"
                   onClick={handleAdd}
-                  className="min-h-12 min-w-0 flex-1 rounded-full bg-[var(--km-accent)] px-6 text-sm font-black text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)] transition-all cursor-pointer"
-                  style={{ boxShadow: "var(--km-shadow-cta)" }}
+                  aria-disabled={hasUnsatisfied || !orderingEnabled ? "true" : undefined}
+                  aria-describedby={hasUnsatisfied ? "km-missing-choice" : undefined}
+                  className={`min-h-12 min-w-0 flex-1 rounded-full px-6 text-sm font-black transition-all cursor-pointer ${
+                    hasUnsatisfied || !orderingEnabled
+                      ? "bg-[var(--km-raised)] text-[var(--km-muted)] border border-[var(--km-line)]"
+                      : "bg-[var(--km-accent)] text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)]"
+                  }`}
+                  style={hasUnsatisfied || !orderingEnabled ? undefined : { boxShadow: "var(--km-shadow-cta)" }}
                   aria-label={compositionStep.actionLabel}
                 >
                   {compositionStep.actionLabel}
@@ -1382,6 +1619,7 @@ export default function CardapioProductModal({
           <>
           {hasUnsatisfied ? (
             <p
+              id="km-missing-choice"
               className="mb-2 flex items-center gap-1.5 text-xs font-bold"
               style={{ color: "var(--km-alert-text)" }}
               role="status"
@@ -1389,7 +1627,7 @@ export default function CardapioProductModal({
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               {needsVariantSelection
                 ? (isSizeVariant ? 'Escolha o tamanho para continuar' : 'Escolha o sabor para continuar')
-                : `Escolha ${unsatisfiedModifiers.map((m) => m.title).join(", ")} para continuar`}
+                : `Escolha ${unsatisfiedModifiers[0]?.title} para continuar`}
             </p>
           ) : (
             <p className="mb-2 text-xs text-[var(--km-muted)]">Quantidade{quantity > 1 ? " · Mesma montagem para todas" : ""}</p>
@@ -1421,28 +1659,41 @@ export default function CardapioProductModal({
           <button
             type="button"
             onClick={handleAdd}
-            className={`flex min-h-12 min-w-0 touch-manipulation flex-1 items-center justify-between gap-3 rounded-full px-5 transition active:scale-[0.99] cursor-pointer ${
-              hasUnsatisfied
+            className={`flex min-h-[52px] min-w-0 touch-manipulation flex-1 flex-wrap items-center justify-center gap-x-2 rounded-full px-2 transition active:scale-[0.99] cursor-pointer ${
+              !orderingEnabled || hasUnsatisfied
                 ? "border"
                 : "koma-action-primary bg-[var(--km-accent)] text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)]"
             }`}
             style={
-              hasUnsatisfied
+              !orderingEnabled
                 ? {
-                    backgroundColor: "var(--km-alert-soft)",
-                    borderColor: "var(--km-alert-border)",
-                    color: "var(--km-alert-text)",
+                    backgroundColor: "var(--km-raised)",
+                    borderColor: "var(--km-line)",
+                    color: "var(--km-muted)",
                   }
-                : { boxShadow: "var(--km-shadow-cta)" }
+                : hasUnsatisfied
+                  ? {
+                      backgroundColor: "var(--km-alert-soft)",
+                      borderColor: "var(--km-alert-border)",
+                      color: "var(--km-alert-text)",
+                    }
+                  : { boxShadow: "var(--km-shadow-cta)" }
             }
             id="btn-add-to-cart-action"
+            aria-describedby={hasUnsatisfied ? "km-missing-choice" : undefined}
             aria-label={`${initialItem ? "Salvar" : "Adicionar"} ${quantity} × ${product.name} · ${formatPrice(totalPrice)}`}
           >
             <span className="flex items-center gap-2 text-xs font-black">
-              <ShoppingBag className="h-4 w-4 shrink-0" />
-              <span>{initialItem ? "Salvar" : "Adicionar"} {quantity}×</span>
+              <span>{!orderingEnabled ? "Loja fechada" : hasUnsatisfied ? "Escolher" : initialItem ? "Salvar" : "Adicionar"}</span>
             </span>
-            <strong className="text-sm font-black tabular-nums">{needsVariantSelection ? "Escolha uma opção" : formatPrice(totalPrice)}</strong>
+            <span aria-hidden="true">•</span>
+            <strong aria-live="polite" className="text-sm font-bold tabular-nums">
+              {!orderingEnabled
+                ? (nextOpeningLabel ? `Abre ${nextOpeningLabel}` : "Só consulta")
+                : needsVariantSelection
+                  ? "Escolha uma opção"
+                  : formatPrice(totalPrice)}
+            </strong>
           </button>
           </div>
           </>

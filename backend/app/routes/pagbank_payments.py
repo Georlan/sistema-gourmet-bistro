@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import uuid
 from urllib.parse import urlencode
 
@@ -25,6 +26,7 @@ from ..services.online_payments.account_connection import (
     _expires_at, guard_receiver_change, MercadoPagoAccountConnectionError,
     ensure_receiver_available, receiver_connection_status, enable_menu_pix,
 )
+from ..services.online_payments.late_receipts import late_receipt_exists
 from ..services.online_payments.pagbank import oauth
 from ..services.online_payments.pagbank.webhook import (
     extract_webhook_identifiers, verify_pagbank_signature,
@@ -67,28 +69,41 @@ def connect(request: Request, response: Response, db: Session = Depends(get_db),
         raise HTTPException(503, str(exc)) from exc
     except MercadoPagoAccountConnectionError as exc:
         db.rollback()
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(409, detail=exc.blocking_detail or str(exc)) from exc
     response.headers['Cache-Control'] = 'no-store'
     return {'authorization_url': url}
+
+
+def _pagbank_callback_redirect(origin: str, **params: str) -> RedirectResponse:
+    response = RedirectResponse(origin + '/?' + urlencode(params), status_code=303)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+def _pagbank_callback_retry(reason: str) -> RedirectResponse:
+    # Unsuccessful callbacks do not carry a code, state, account, or dynamic
+    # return origin. The result is an informational marker, not authorization.
+    logger.log(logging.WARNING if reason == 'state_expired' else logging.INFO,
+               'PAGBANK_OAUTH_CALLBACK_RETRY reason=%s', reason)
+    result = 'expired' if reason == 'state_expired' else 'retry'
+    return _pagbank_callback_redirect(settings.KOMA_PUBLIC_APP_URL, view='caixa', pagbank=result)
 
 
 @router.get('/pagbank/oauth/callback')
 def callback(code: str = '', state: str = '', error: str = ''):
     try:
         rid, _ = oauth.decode_state(state, state)
+        origin = oauth.return_origin_for_state(state)
     except oauth.PagBankOAuthError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return _pagbank_callback_retry('state_expired' if exc.reason == 'state_expired' else 'state_invalid')
     oauth.log_sandbox_oauth_evidence('callback_received', restaurant_id=rid, state=state,
                                     code_present=bool(code), error_present=bool(error))
-    params = {'view': 'caixa', 'pagbank': 'cancelled' if error else 'authorized'}
-    if not error:
-        if not code or len(code) > 512:
-            raise HTTPException(400, 'Retorno OAuth incompleto.')
-        params.update(code=code, state=state)
-    response = RedirectResponse(oauth.return_origin_for_state(state) + '/?' + urlencode(params), status_code=303)
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    return response
+    if error:
+        return _pagbank_callback_redirect(origin, view='caixa', pagbank='cancelled')
+    if not code or len(code) > 512:
+        return _pagbank_callback_retry('callback_incomplete')
+    return _pagbank_callback_redirect(origin, view='caixa', pagbank='authorized', code=code, state=state)
 
 
 @router.post('/pagbank/complete')
@@ -162,7 +177,7 @@ def complete(payload: AuthorizationCompletion, db: Session = Depends(get_db),
         raise HTTPException(409, 'Conta PagBank já vinculada a outro restaurante.') from exc
     except MercadoPagoAccountConnectionError as exc:
         db.rollback()
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(409, detail=exc.blocking_detail or str(exc)) from exc
     return {'status': 'connected', 'environment': environment}
 
 
@@ -171,18 +186,49 @@ def reconciliation_queue(db: Session = Depends(get_db),
                          user: Usuario = Depends(require_permission('configuracoes:administrar'))):
     """Operator recovery queue; never discloses credentials or buyer documents."""
     rid = require_tenant_id()
-    intents = db.query(OnlinePaymentIntent).filter(
+    from ..services.online_payments.pending_review import _classify_intents_batch
+
+    late_receipt = late_receipt_exists()
+    rows = db.query(OnlinePaymentIntent, late_receipt.label('late_receipt')).filter(
         OnlinePaymentIntent.restaurante_id == rid,
         OnlinePaymentIntent.provider == 'pagbank',
-        ((OnlinePaymentIntent.status.in_(('created', 'pending', 'error')))
-         | OnlinePaymentIntent.last_error.isnot(None)),
+        OnlinePaymentIntent.status.in_(('created', 'pending', 'error'))
+        | OnlinePaymentIntent.last_error.isnot(None)
+        | late_receipt,
     ).order_by(OnlinePaymentIntent.created_at).limit(100).all()
-    return {'items': [{'id': row.id, 'comanda_id': row.comanda_id, 'status': row.status,
-                       'expires_at': row.expires_at, 'last_attempt_at': row.reconciliation_attempted_at,
-                       'last_error': row.last_error,
-                       'requires_review': bool(row.last_error or (row.expires_at and
-                           (row.expires_at.replace(tzinfo=datetime.timezone.utc) if row.expires_at.tzinfo is None else row.expires_at)
-                           < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15)))} for row in intents]}
+    classified_by_id = {
+        item['id']: item
+        for item in _classify_intents_batch(
+            db, restaurant_id=rid, intents=[intent for intent, _ in rows], current_shift_id=None,
+            late_receipt_ids={intent.id for intent, late in rows if late},
+        )
+    }
+    items = []
+    for row, late in rows:
+        extra = classified_by_id.get(row.id, {})
+        items.append({
+            'id': row.id,
+            'comanda_id': row.comanda_id,
+            'order_number': extra.get('order_number'),
+            'amount': extra.get('amount'),
+            'status': row.status,
+            'situation': extra.get('situation'),
+            'situation_label': extra.get('situation_label'),
+            'reason_title': extra.get('reason_title'),
+            'reason_detail': extra.get('reason_detail'),
+            'can_reconcile': bool(extra.get('can_reconcile')),
+            'can_close_creation_failure': bool(extra.get('can_close_creation_failure')),
+            'requires_manual_escalation': bool(extra.get('requires_manual_escalation')),
+            'provider_code': extra.get('provider_code'),
+            'provider_request_id': extra.get('provider_request_id'),
+            'expires_at': row.expires_at,
+            'last_attempt_at': row.reconciliation_attempted_at,
+            'last_error': row.last_error,
+            'requires_review': bool(late or row.last_error or (row.expires_at and
+                (row.expires_at.replace(tzinfo=datetime.timezone.utc) if row.expires_at.tzinfo is None else row.expires_at)
+                < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=15))),
+        })
+    return {'items': items}
 
 
 @router.post('/pagbank/reconciliation/{intent_id}')
@@ -224,7 +270,25 @@ def disconnect(db: Session = Depends(get_db), user: Usuario = Depends(require_pe
     if account and account.status == 'active':
         if db.query(OnlinePaymentIntent.id).filter(OnlinePaymentIntent.restaurante_id == rid,
             OnlinePaymentIntent.provider == 'pagbank', OnlinePaymentIntent.status.in_(('created', 'pending', 'error'))).first():
-            raise HTTPException(409, 'Resolva os Pix pendentes antes de desconectar.')
+            from ..services.online_payments.pending_review import build_blocking_detail, log_payment_event
+
+            detail = build_blocking_detail(
+                db,
+                restaurant_id=rid,
+                code='PAYMENT_DISCONNECT_BLOCKED',
+                message='Resolva os Pix pendentes antes de desconectar.',
+                provider='pagbank',
+            )
+            log_payment_event(
+                'payment_disconnect_blocked',
+                level=logging.WARNING,
+                tenant_id=rid,
+                provider='pagbank',
+                blocking_count=detail['blocking_count'],
+                actor_user_id=str(user.id),
+                code='PAYMENT_DISCONNECT_BLOCKED',
+            )
+            raise HTTPException(409, detail=detail)
         # Disconnect new sales locally. Historical intents still depend on this
         # exact seller's credentials for reconciliation and refunds.
         account.status = 'disconnected'
@@ -240,13 +304,19 @@ async def webhook(account_id: str, request: Request, tasks: BackgroundTasks, db:
         raise HTTPException(413, 'Notificação muito grande.')
 
     authenticity_token = request.headers.get('x-authenticity-token', '').strip()
-    payload_signature = request.headers.get('x-payload-signature', '').strip()
+    payload_signature = ','.join(
+        value for value in request.headers.getlist('x-payload-signature') if value.strip()
+    )
 
     product_origin = safe_product_origin(request.headers.get('x-product-origin'))
     if not authenticity_token and not payload_signature:
+        cf_ray = request.headers.get('cf-ray', '')
         logger.warning(
-            'PagBank webhook rejected missing_signature account=%s product_origin=%s',
-            account_id, product_origin,
+            'PagBank webhook rejected missing_signature product_origin=%s '
+            'product_id_present=%s legacy_header_present=%s ecdsa_header_present=%s cf_ray=%s',
+            product_origin, 'x-product-id' in request.headers,
+            'x-authenticity-token' in request.headers, 'x-payload-signature' in request.headers,
+            cf_ray if re.fullmatch(r'[0-9a-fA-F]{16}-[A-Z]{3}', cf_ray) else 'unavailable',
         )
         raise HTTPException(401, 'Assinatura ausente.')
 

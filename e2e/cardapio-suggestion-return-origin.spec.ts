@@ -150,6 +150,9 @@ test.describe('B3.2 — retorno das sugestões e preservação da origem', () =>
     await page.locator('#mobile-nav-cart').click();
     const cart = page.locator('#cart-drawer-container');
     await expect(cart).toBeVisible();
+    await cart.locator('[data-step-id=contact]').click();
+    await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#input-guest-name').fill('Maria QA');
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
 
@@ -215,6 +218,9 @@ test.describe('B3.2 — retorno das sugestões e preservação da origem', () =>
     await expect(cart).toContainText('Milkshake Morango 300ml');
 
     // 9. Verificar que a modalidade Retirada foi preservada na sacola.
+    await cart.locator('[data-step-id=contact]').click();
+    await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#input-guest-name').fill('Maria QA');
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await expect(cart.getByRole('button', { name: /Retirada/i }).first()).toHaveAttribute('aria-pressed', 'true');
     await cart.getByRole('button', { name: 'Itens', exact: true }).click();

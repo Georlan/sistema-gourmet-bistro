@@ -7,6 +7,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
+from ..catalog_addons import (
+    lock_catalog,
+    snapshot_required_modifier_feasibility,
+    validate_feasible_required_modifier_groups,
+)
 from ..database import get_db, require_tenant_id
 from ..marmitaria_catalog import enabled as marmitaria_enabled
 from ..models import Cardapio, Categoria, GrupoModificador, Produto, ProdutoFamilia, ProdutoFamiliaGrupoModificador, Usuario
@@ -139,6 +144,7 @@ def update_family_personalizations(
     """Reuse existing groups without copying them into each variant's SKU."""
     del current_user
     tenant = require_tenant_id()
+    lock_catalog(db, tenant)
     if marmitaria_enabled(db, tenant):
         raise HTTPException(409, "A composição de marmitas tem regras próprias.")
     family = db.query(ProdutoFamilia).filter(
@@ -174,13 +180,22 @@ def update_family_personalizations(
     if valid != set(requested):
         raise HTTPException(422, "Grupo inválido ou pertencente a outro restaurante.")
 
+    changed = set(requested) != existing_ids
+    family_members = db.query(Produto).filter(
+        Produto.restaurante_id == tenant, Produto.familia_id == family_id,
+    ).all() if changed else []
+    before = snapshot_required_modifier_feasibility(db, tenant, family_members) if changed else None
     for link in existing:
         if link.grupo_id not in requested:
             db.delete(link)
-    for group_id in set(requested) - existing_ids:
+    added_group_ids = sorted(set(requested) - existing_ids)
+    for group_id in added_group_ids:
         db.add(ProdutoFamiliaGrupoModificador(
             restaurante_id=tenant, familia_id=family_id, grupo_id=group_id,
         ))
+    db.flush()
+    if changed:
+        validate_feasible_required_modifier_groups(db, tenant, family_members, before=before)
     db.commit()
     notify_catalog_update(background_tasks, "Escolhas do produto com variações atualizadas", tenant)
     return {"familia_id": family_id, "grupo_ids": sorted(set(requested))}
@@ -251,6 +266,7 @@ def _write_family(
             Produto.restaurante_id == tenant,
             Produto.familia_id == existing.id,
         ).with_for_update().all()
+    if existing is not None:
         missing = {p.id for p in existing_members} - set(requested_ids)
         if missing:
             raise HTTPException(
@@ -269,6 +285,8 @@ def _write_family(
         raise HTTPException(404, "Um dos produtos selecionados não existe neste restaurante.")
 
     for product in products_by_id.values():
+        if product.cardapios_extras_ids:
+            raise HTTPException(409, "Deixe o produto em um só cardápio antes de criar variações.")
         if product.marmitaria_tamanho:
             raise HTTPException(409, "Tamanhos de marmita não podem ser usados como variantes genéricas.")
         if product.familia_id and (existing is None or product.familia_id != existing.id):
@@ -282,6 +300,24 @@ def _write_family(
         image = validate_tenant_storage_reference(payload.imagem, tenant, "products") if payload.imagem else ""
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+    needs_modifier_check = (
+        existing is None
+        or payload.categoria_id != existing.categoria_id
+        or (shared_requested is not None and shared_requested != {str(row.grupo_id) for row in shared_links})
+        or any(
+            v.ativo and (
+                not v.produto_id
+                or not products_by_id[v.produto_id].ativo
+                or products_by_id[v.produto_id].familia_id != existing.id
+            )
+            for v in payload.variantes
+        )
+    )
+    before = (
+        snapshot_required_modifier_feasibility(db, tenant, list(products_by_id.values()))
+        if needs_modifier_check else None
+    )
 
     if existing is None:
         existing = ProdutoFamilia(
@@ -325,12 +361,14 @@ def _write_family(
         sku.preco = float(variant.preco)
         sku.ativo = variant.ativo
 
+    added_shared_ids: list[str] = []
     if shared_requested is not None:
         for row in shared_links:
             if row.grupo_id not in shared_requested:
                 db.delete(row)
         previous_ids = {str(row.grupo_id) for row in shared_links}
-        for group_id in shared_requested - previous_ids:
+        added_shared_ids = sorted(shared_requested - previous_ids)
+        for group_id in added_shared_ids:
             db.add(ProdutoFamiliaGrupoModificador(
                 restaurante_id=tenant, familia_id=existing.id, grupo_id=group_id,
             ))
@@ -338,6 +376,8 @@ def _write_family(
     members = db.query(Produto).filter(
         Produto.restaurante_id == tenant, Produto.familia_id == existing.id,
     ).all()
+    if needs_modifier_check:
+        validate_feasible_required_modifier_groups(db, tenant, members, before=before)
     response = _family_response(existing, members)
     if shared_requested is not None:
         response["grupo_ids"] = sorted(shared_requested)
@@ -354,6 +394,7 @@ def create_family(
 ):
     del current_user
     tenant = require_tenant_id()
+    lock_catalog(db, tenant)
     result = _write_family(db, tenant, payload, None)
     notify_catalog_update(background_tasks, "Família de produtos criada", tenant)
     return result
@@ -369,6 +410,7 @@ def update_family(
 ):
     del current_user
     tenant = require_tenant_id()
+    lock_catalog(db, tenant)
     family = db.query(ProdutoFamilia).filter(
         ProdutoFamilia.restaurante_id == tenant, ProdutoFamilia.id == family_id,
     ).with_for_update().first()

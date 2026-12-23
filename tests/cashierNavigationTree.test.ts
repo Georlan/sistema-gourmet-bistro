@@ -83,7 +83,7 @@ test('vendas and caixa expose existing operational views as children', () => {
   const caixa = parents().find((item) => item.id === 'financeiro');
 
   assert.deepEqual(vendas?.children?.map((child) => child.label), [
-    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas',
+    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
     'Turno atual', 'Movimentações', 'Fechamento',
@@ -91,7 +91,7 @@ test('vendas and caixa expose existing operational views as children', () => {
 
   assert.deepEqual(getCashierNavigationTarget('vendas_cozinha'), { tab: 'operacao', subTab: 'kds' });
   assert.deepEqual(getCashierNavigationTarget('vendas_retiradas'), { tab: 'operacao', subTab: 'retiradas' });
-  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregadores' });
+  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregas' });
   assert.deepEqual(getCashierNavigationTarget('caixa_fechamento'), { tab: 'financeiro', subTab: 'fechamento' });
   assert.equal(getCashierNavigationParentId('vendas_salao'), 'operacao');
   assert.equal(getCashierNavigationParentId('caixa_movimentacoes'), 'financeiro');
@@ -106,9 +106,9 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
     'Produtos', 'Complementos', 'Promoções e vitrine', 'Preparo e impressão',
   ]);
   assert.deepEqual(estoque?.children?.map((child) => child.label), [
-    'Ingredientes', 'Compras', 'Inventário', 'Fornecedores',
+    'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores',
   ]);
-  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados']);
+  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios']);
 
   assert.deepEqual(getCashierNavigationTarget('cardapio_preparo'), { tab: 'cardapio', subTab: 'categorias' });
   assert.deepEqual(getCashierNavigationTarget('estoque_fornecedores'), { tab: 'estoque', subTab: 'fornecedores' });
@@ -119,8 +119,8 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
 });
 
 
-test('CRM navigation has five visible destinations and preserves legacy benefit aliases', () => {
-  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados'];
+test('CRM navigation has six visible destinations and preserves legacy benefit aliases', () => {
+  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados', 'clientes_bloqueios'];
   const filtered = (loyalty: boolean, coupons: boolean) => getCashierSidebarGroupsForPlan('premium', {
     ...premiumEntitlements, loyalty, coupons,
   }).flatMap(g => g.items).find(i => i.id === 'clientes')?.children ?? [];
@@ -167,13 +167,18 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   assert.deepEqual(relatorios?.children?.map((child) => child.label), [
     'Visão geral',
     'Recebimentos',
+    'DRE Gerencial',
+    'Fluxo de Caixa',
+    'Contas a pagar e receber',
     'Vendas por produto',
     'Inteligência do Cardápio',
     'Desempenho da equipe',
+    'Entregas',
   ]);
   assert.deepEqual(equipe?.children?.map((child) => child.label), [
     'Pessoas',
     'Funções e acessos',
+    'Entregadores',
   ]);
   assert.deepEqual(getCashierNavigationTarget('relatorios'), {
     tab: 'relatorios', subTab: 'visao_geral',
@@ -190,6 +195,9 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   assert.deepEqual(getCashierNavigationTarget('relatorios_equipe'), {
     tab: 'relatorios', subTab: 'equipe',
   });
+  assert.deepEqual(getCashierNavigationTarget('relatorios_entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
+  });
   assert.deepEqual(getCashierNavigationTarget('permissoes_cargos'), {
     tab: 'permissoes_cargos', subTab: 'pessoas',
   });
@@ -198,6 +206,9 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   });
   assert.deepEqual(getCashierNavigationTarget('equipe_funcoes_acessos'), {
     tab: 'permissoes_cargos', subTab: 'cargos_permissoes',
+  });
+  assert.deepEqual(getCashierNavigationTarget('equipe_entregadores'), {
+    tab: 'permissoes_cargos', subTab: 'entregadores',
   });
 });
 
@@ -302,10 +313,10 @@ test('persisted aliases normalize with the active parent context', () => {
     tab: 'impressao_salao', subTab: 'impressao',
   });
   assert.deepEqual(normalizeCashierNavigationState('dashboard', 'dre'), {
-    tab: 'relatorios', subTab: 'financeiro',
+    tab: 'relatorios', subTab: 'dre',
   });
   assert.deepEqual(normalizeCashierNavigationState('relatorios', 'fluxo_caixa'), {
-    tab: 'relatorios', subTab: 'financeiro',
+    tab: 'relatorios', subTab: 'fluxo_caixa',
   });
   assert.deepEqual(normalizeCashierNavigationState('operacao', 'preparo'), {
     tab: 'operacao', subTab: 'preparo',
@@ -326,14 +337,44 @@ test('a stale or mismatched child falls back to the selected parent default', ()
 
 test('every nested parent always has exactly one active child', () => {
   for (const parent of parents().filter((item) => item.children?.length)) {
-    const states = [parent.target, ...(parent.children ?? []).map((child) => child.target)];
+    const visibleChildren = (parent.children ?? []).filter((child) => !child.navigationHidden);
+    const states = [parent.target, ...visibleChildren.map((child) => child.target)];
     for (const state of states) {
-      const activeChildren = parent.children?.filter((child) =>
-        !child.navigationHidden && isCashierNavigationActive(child.id, state.tab, state.subTab)) ?? [];
+      const activeChildren = visibleChildren.filter((child) =>
+        isCashierNavigationActive(child.id, state.tab, state.subTab));
       assert.equal(activeChildren.length, 1, `${parent.id}/${state.subTab} must have one active child`);
       assert.equal(isCashierNavigationActive(parent.id, state.tab, state.subTab), true);
     }
   }
+});
+
+test('Vendas -> Entregas, Equipe -> Entregadores e Relatórios -> Entregas são destinos separados', () => {
+  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'retiradas'), false);
+  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'entregas'), false);
+  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'retiradas'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'operacao', 'entregas'), false);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'operacao', 'entregas'), false);
+
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'permissoes_cargos', 'entregadores'), false);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'permissoes_cargos', 'entregadores'), false);
+
+  assert.equal(isCashierNavigationActive('relatorios', 'relatorios', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('relatorios_entregas', 'relatorios', 'entregas'), true);
+
+  assert.deepEqual(normalizeCashierNavigationState('operacao', 'entregadores'), {
+    tab: 'operacao', subTab: 'entregas',
+  });
+  assert.deepEqual(normalizeCashierNavigationState('permissoes_cargos', 'entregadores'), {
+    tab: 'permissoes_cargos', subTab: 'entregadores',
+  });
+  assert.deepEqual(normalizeCashierNavigationState('relatorios', 'entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
+  });
 });
 
 test('child aliases select the canonical visible shortcut only inside their parent', () => {
@@ -348,7 +389,6 @@ test('online-menu detail sections stay open under exactly one visible sidebar ch
     ['cardapio_perfil', 'online_perfil'],
     ['cardapio_marca', 'online_perfil'],
     ['cardapio_pedidos', 'online_pedidos'],
-    ['cardapio_bloqueios', 'online_pedidos'],
     ['cardapio_entrega', 'online_entrega'],
     ['cardapio_pagamentos', 'online_pagamentos'],
     ['cardapio_qr_links', 'online_divulgacao'],
@@ -363,6 +403,10 @@ test('online-menu detail sections stay open under exactly one visible sidebar ch
       !child.navigationHidden && isCashierNavigationActive(child.id, 'cardapio_digital', subTab)) ?? [];
     assert.deepEqual(activeVisibleChildren.map((child) => child.id), [expectedChild]);
   }
+  assert.deepEqual(normalizeCashierNavigationState('cardapio_digital', 'cardapio_bloqueios'), {
+    tab: 'clientes', subTab: 'bloqueios',
+  });
+  assert.equal(isCashierNavigationActive('clientes_bloqueios', 'cardapio_digital', 'cardapio_bloqueios'), true);
 });
 
 test('online menu and subscription are primary navigation, not duplicated footer shortcuts', () => {
@@ -417,7 +461,7 @@ test('online menu mirrors canonical destinations across responsive section navig
   );
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
-    ['online_marca', 'online_bloqueios'],
+    ['online_marca'],
   );
   assert.deepEqual(
     getCashierHorizontalItems('cardapio_digital', 'premium', premiumEntitlements).map((child) => child.id),
@@ -531,6 +575,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   assert.deepEqual(pocketTeam?.children?.map((child) => child.id), [
     'equipe_pessoas',
     'equipe_funcoes_acessos',
+    'equipe_entregadores',
   ]);
 
   const pocketSettings = pocketGroups
@@ -558,7 +603,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   assert.deepEqual(pocketKitchen?.target, { tab: 'operacao', subTab: 'preparo' });
 
   const proCustomers = getCashierSidebarGroupsForPlan('pro', proEntitlements).flatMap(group => group.items).find(item => item.id === 'clientes');
-  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados']);
+  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados', 'clientes_bloqueios']);
   assert.deepEqual(getCashierSidebarGroupsForPlan('premium', premiumEntitlements), CASHIER_SIDEBAR_GROUPS);
 });
 

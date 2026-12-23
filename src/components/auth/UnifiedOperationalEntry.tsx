@@ -13,6 +13,7 @@ import { useOperatorSessionToken } from './useOperatorSessionToken';
 import { requestCourierAccess, persistCourierAccess, clearCourierAccess } from '../../utils/courierAccessSession';
 import { releaseTabSessionOwnershipForNavigation } from '../../utils/tabSessionOwnership';
 import { waitForInstalledOperatorSessionWrite } from '../../utils/installedOperatorSession';
+import { operatorBrowserSessionEnabled, operatorBrowserSessionResume, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { authFetchJson, authRequestErrorMessage } from '../../utils/authRequest';
 import {
   clearOperatorSession,
@@ -22,8 +23,8 @@ import {
 } from '../../utils/authSession';
 import { identifyOperator, resetAnalytics } from '../../analytics';
 import { KomaLoading } from '../app/KomaLoading';
-import { OnboardingOperationalBoundary } from '../onboarding/OnboardingOperationalBoundary';
 import { OperationalLogin, type LoginRestaurantOption } from './OperationalLogin';
+import { clearPendingDeepLink, hasRequestedDeepLink, readRequestedDeepLink, stripGoParamFromUrl } from '../../utils/deepLinkStorage';
 
 const loadOperationalApp = () => import('../../App');
 const OperationalApp = React.lazy(loadOperationalApp);
@@ -42,6 +43,51 @@ export default function UnifiedOperationalEntry() {
   // a identidade operacional da outra aba.
   useOperatorSessionToken();
   const activePortal = getPersistedOperationalPortal();
+  const [unavailableSupportLink, setUnavailableSupportLink] = useState(false);
+  useEffect(() => {
+    if (activePortal !== 'garcom') {
+      setUnavailableSupportLink(false);
+      return;
+    }
+    const search = window.location.search;
+    if (hasRequestedDeepLink(search, window.location.pathname) || readRequestedDeepLink(search, window.location.pathname)) {
+      clearPendingDeepLink();
+      stripGoParamFromUrl();
+      setUnavailableSupportLink(true);
+    }
+  }, [activePortal]);
+  const [rememberBrowser, setRememberBrowser] = useState(false);
+  const [checkingBrowser, setCheckingBrowser] = useState(operatorBrowserSessionEnabled && !activePortal);
+  const [browserEndpointEnabled, setBrowserEndpointEnabled] = useState(false);
+  const probe = useRef<Promise<unknown> | null>(null);
+
+  function acceptBrowserResume(value: unknown) {
+    if (!value || typeof value !== 'object') return;
+    const result = value as { kind?: string };
+    if (result.kind === 'session') {
+      const { token, user, destination } = parseStaffLogin(result);
+      if (destination === 'caixa') saveOperatorSession(token, user);
+    }
+  }
+
+  useEffect(() => {
+    if (!operatorBrowserSessionEnabled || activePortal || !checkingBrowser) return;
+    let current = true;
+    probe.current ??= operatorBrowserSessionResume();
+    void probe.current.then(value => {
+      if (!current) return;
+      if (value) setBrowserEndpointEnabled(true);
+      if (!getPersistedOperationalPortal()) acceptBrowserResume(value);
+    }).catch(() => {
+      // A tentativa automática é opcional. O formulário continua disponível.
+    }).finally(() => {
+      if (!current) return;
+      probe.current = null;
+      setCheckingBrowser(false);
+    });
+    return () => { current = false; };
+  }, [activePortal, checkingBrowser]);
+
   const loginRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { loginRequest.current?.abort(); loginRequest.current = null; }, []);
   const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
@@ -60,7 +106,7 @@ export default function UnifiedOperationalEntry() {
     const syncTheme = () => setTheme(readKomaTheme());
     window.addEventListener('storage', syncTheme);
     window.addEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
-    // Warm the operational shell while thelogin screen is open so a deploy
+    // Warm the operational shell while the login screen is open so a deploy
     // before submitting credentials does not fail on the post-login transition.
     const warmTimer = window.setTimeout(() => {
       void loadOperationalApp().catch(() => null);
@@ -90,10 +136,11 @@ export default function UnifiedOperationalEntry() {
       username: username.trim().toLowerCase(),
       password,
     };
+    if (browserEndpointEnabled) requestPayload.remember_browser = rememberBrowser;
     if (restaurantId) requestPayload.restaurante_id = Number(restaurantId);
 
     try {
-      const { response, data } = await authFetchJson(`${API_BASE_URL}/auth/login`, {
+      const { response, data } = await authFetchJson(browserEndpointEnabled ? '/api/operator-browser/login' : `${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestPayload),
@@ -102,6 +149,13 @@ export default function UnifiedOperationalEntry() {
 
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        if (browserEndpointEnabled && [404, 502, 503, 504].includes(response.status)) {
+          setBrowserEndpointEnabled(false);
+          setRememberBrowser(false);
+          void operatorBrowserSessionForget();
+          setError('Não foi possível lembrar este navegador. Toque em Entrar novamente para usar o acesso normal.');
+          return;
+        }
         const detail = (data as { detail?: unknown } | null)?.detail;
         const detailRecord = detail && typeof detail === 'object'
           ? detail as Record<string, any>
@@ -141,6 +195,7 @@ export default function UnifiedOperationalEntry() {
       const { token, user, destination } = parseStaffLogin(data);
       if (controller.signal.aborted) return;
       if (destination === 'entregador') {
+        clearPendingDeepLink();
         const access = await requestCourierAccess(API_BASE_URL, token, controller.signal);
         if (controller.signal.aborted) return;
         persistCourierAccess(access);
@@ -170,6 +225,13 @@ export default function UnifiedOperationalEntry() {
 
     } catch (loginError) {
       if (controller.signal.aborted) return;
+      if (browserEndpointEnabled) {
+        setBrowserEndpointEnabled(false);
+        setRememberBrowser(false);
+        void operatorBrowserSessionForget();
+        setError('Não foi possível lembrar este navegador. Toque em Entrar novamente para usar o acesso normal.');
+        return;
+      }
       setError(authRequestErrorMessage(loginError, 'Erro ao conectar ao servidor do backend.'));
     } finally {
       if (loginRequest.current === controller) {
@@ -182,19 +244,27 @@ export default function UnifiedOperationalEntry() {
 
   if (activePortal) {
     return (
-      <OnboardingOperationalBoundary portal={activePortal}>
+      <>
+        {unavailableSupportLink && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm text-koma-foreground">
+            Este link abre uma área do Caixa que não está disponível para o seu perfil.
+          </p>
+        )}
         <OperationalAppBridge key={activePortal} portal={activePortal} />
-      </OnboardingOperationalBoundary>
+      </>
     );
   }
 
+  if (checkingBrowser) return <KomaLoading label="Conferindo sessão…" />;
   return (
     <OperationalLogin
       portal="unified"
+      fromSupportLink={Boolean(readRequestedDeepLink(window.location.search, window.location.pathname))}
       theme={theme}
       username={username}
       password={password}
       error={error}
+      browserRemember={browserEndpointEnabled ? { checked: rememberBrowser, set: setRememberBrowser } : undefined}
       isLoggingIn={isLoggingIn}
       restaurantOptions={restaurantOptions}
       restaurantId={restaurantId}
