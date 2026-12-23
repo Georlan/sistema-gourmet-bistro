@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 import math
 from typing import Optional, Tuple
+from .checkout_review import CheckoutReview
 from ...domain.orders.types import FulfillmentType, OrderChannel
 from ...domain.orders.errors import (
     EmptyOrderItemsError,
@@ -50,6 +52,38 @@ class ExternalOrderReference:
 
 
 @dataclass(frozen=True)
+class ExternalPricingSnapshot:
+    """Snapshot comercial autoritativo vindo de marketplace externo.
+
+    Preserva preços, descontos e frete fechados no parceiro, separando o total
+    cobrado do cliente do repasse esperado e da situação de pagamento.
+    """
+
+    delivery_fee: Decimal = Decimal("0.00")
+    service_fee: Decimal = Decimal("0.00")
+    merchant_discount: Decimal = Decimal("0.00")
+    marketplace_discount: Decimal = Decimal("0.00")
+    customer_total: Optional[Decimal] = None
+    merchant_payout_expected: Optional[Decimal] = None
+    prepaid: bool = False
+    delivered_by: str = "merchant"  # "marketplace" | "merchant" | "pickup"
+
+    prepaid_platform_fee: Decimal = Decimal("0.00")
+
+    def __post_init__(self) -> None:
+        if self.prepaid_platform_fee < 0 or (self.prepaid_platform_fee and not self.prepaid):
+            raise InvalidFulfillmentDetailsError("Taxa da plataforma exige pagamento antecipado.")
+        if self.delivery_fee < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("A taxa de entrega externa não pode ser negativa.")
+        if self.service_fee < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("A taxa de serviço externa não pode ser negativa.")
+        if self.merchant_discount < Decimal("0.00") or self.marketplace_discount < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("Descontos externos não podem ser negativos.")
+        if self.delivered_by not in {"marketplace", "merchant", "pickup"}:
+            raise InvalidFulfillmentDetailsError(f"delivered_by inválido: {self.delivered_by!r}")
+
+
+@dataclass(frozen=True)
 class OrderItemInput:
     """Item a ser lançado ou criado em um pedido."""
 
@@ -57,12 +91,20 @@ class OrderItemInput:
     quantity: Decimal
     modifier_ids: Tuple[str | int, ...] = ()
     notes: Optional[str] = None
+    external_unit_price: Optional[Decimal] = None
+    external_modifier_prices: Optional[Tuple[Decimal, ...]] = None
 
     def __post_init__(self) -> None:
         if not self.product_id or (isinstance(self.product_id, int) and self.product_id <= 0):
             raise InvalidItemQuantityError(self.product_id, self.quantity)
         if self.quantity <= Decimal("0"):
             raise InvalidItemQuantityError(self.product_id, self.quantity)
+        if self.external_unit_price is not None and self.external_unit_price < Decimal("0.00"):
+            raise InvalidItemQuantityError(self.product_id, self.quantity)
+        if self.external_modifier_prices is not None:
+            for mod_price in self.external_modifier_prices:
+                if mod_price < Decimal("0.00"):
+                    raise InvalidFulfillmentDetailsError("O preço de modificador externo não pode ser negativo.")
 
 
 @dataclass(frozen=True)
@@ -95,6 +137,7 @@ class DeliveryAddressInput:
     reference: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    area_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         street = _clean_address_text(self.street)
@@ -145,6 +188,7 @@ class DeliveryAddressInput:
     def to_snapshot(self) -> dict[str, object]:
         """Contrato persistido; nomes em PT-BR para coincidir com a API pública."""
         return {
+            **({"area_id": self.area_id} if self.area_id else {}),
             "logradouro": self.street,
             "numero": self.number,
             "complemento": self.complement,
@@ -224,13 +268,19 @@ class CreateOrderCommand:
     idempotency_fingerprint: Optional[str] = None
     idempotency_fingerprint_version: Optional[int] = None
     external_reference: Optional[ExternalOrderReference] = None
+    external_pricing: Optional[ExternalPricingSnapshot] = None
     operator_user_id: Optional[str | int] = None
     onboarding_test: bool = False
     # Pedidos com pagamento online existem antes da autorização, mas ainda não
     # podem ser publicados para cozinha/caixa. O webhook publica após aprovar.
     defer_operational_publish: bool = False
+    # A queue/acceptance decision, not a gateway or payment confirmation.
+    await_manual_acceptance: bool = False
     # Optional self-declared permission snapshot set only by the web checkout.
     whatsapp_status_opt_in: bool = False
+    expected_total_cents: Optional[int] = None
+    checkout_review: CheckoutReview | None = None
+    scheduled_for: Optional[datetime] = None
 
     def __post_init__(self) -> None:
         if self.restaurant_id <= 0:

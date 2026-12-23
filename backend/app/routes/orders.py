@@ -23,6 +23,7 @@ from ..application.printing import (
     PrintingApplicationService,
     UniversalPrintingError,
 )
+from ..application.printing.acceptance import load_unqueued_first_prints, try_first_accept_print
 from ..config import settings
 from ..database import current_restaurante_id, get_db, require_tenant_id, tenant_session_scope
 from ..domain.orders.errors import InvalidOrderTransitionError, OrderValidationError
@@ -34,8 +35,9 @@ from ..domain.orders.types import (
     to_legacy_order_status,
 )
 from ..models import Comanda, DeliveryCourierReassignmentAudit, Lancamento, Motoboy, Restaurante, Usuario
-from ..schemas import ComandaResponse
+from ..schemas import ComandaResponse, ExternalOrderSource
 from ..security import motoboy_rate_limiter, require_permission, verify_motoboy_token
+from ..services.courier_order_projection import load_external_order_sources
 from ..services.inventory import alertas_estoque_dos_itens
 from ..services.plan_entitlements import (
     ENTITLEMENT_COURIER_APP,
@@ -202,7 +204,15 @@ class OrderStatusReasonPayload(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 
 
-@router.put("/{comanda_id}/delivery/status", response_model=ComandaResponse)
+class DigitalOrderStatusResponse(ComandaResponse):
+    # O pedido pode ter avançado mesmo se o Core não enfileirou a via.
+    impressao_primeira_via_falhou: bool = False
+    source: ExternalOrderSource | None = None
+    delivered_by: str | None = None
+    prepaid_platform_fee: float | None = None
+
+
+@router.put("/{comanda_id}/delivery/status", response_model=DigitalOrderStatusResponse)
 def atualizar_status_delivery(
     comanda_id: str,
     status_novo: str,
@@ -234,10 +244,15 @@ def atualizar_status_delivery(
     target = _normalize_legacy_progress_target(comanda, target)
     current_status = normalize_to_order_status(comanda.delivery_status)
     target_status = normalize_to_order_status(target)
-    # Trânsito de delivery deve sempre possuir entregador. A rota dedicada de
-    # despacho faz vínculo + transição atomicamente; o Core repete essa proteção
-    # para qualquer futuro consumidor que não passe por esta rota.
-    if target_status == OrderStatus.DISPATCHED and _is_delivery(comanda) and not comanda.motoboy_id:
+    ext_sources = load_external_order_sources(db, rid, [comanda.id])
+    ext_info = ext_sources.get(comanda.id)
+    if target_status in {OrderStatus.REJECTED, OrderStatus.CANCELLED} and ext_info and ext_info.get("channel") == "ifood":
+        raise HTTPException(409, "Solicite o cancelamento com um motivo autorizado pelo iFood.")
+    is_marketplace_delivery = bool(ext_info and ext_info.get("delivered_by") == "marketplace")
+
+    # Trânsito de delivery deve sempre possuir entregador próprio, exceto quando
+    # a entrega é operada pelo próprio marketplace parceiro.
+    if target_status == OrderStatus.DISPATCHED and _is_delivery(comanda) and not comanda.motoboy_id and not is_marketplace_delivery:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Vincule um motoboy usando a ação de despacho antes de iniciar a entrega.",
@@ -251,6 +266,7 @@ def atualizar_status_delivery(
         db,
         restaurant_id=rid,
         comanda_id=comanda.id,
+        locked_comanda=comanda,
         target_status=target,
         operator_user_id=getattr(current_user, "id", None),
         courier_id=(
@@ -265,7 +281,9 @@ def atualizar_status_delivery(
         ),
     )
     if not transition.changed:
-        return transition.comanda
+        response = DigitalOrderStatusResponse.model_validate(transition.comanda)
+        response.impressao_primeira_via_falhou = bool(load_unqueued_first_prints(db, rid, [comanda.id]))
+        return response
 
     estoque_alertas = (
         alertas_estoque_dos_itens(db, comanda.itens or [])
@@ -273,26 +291,11 @@ def atualizar_status_delivery(
         else []
     )
 
-    if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=rid,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=comanda.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by=current_user.nome,
-                    idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-                ),
-            )
-        except UniversalPrintingError as print_err:
-            logger.warning(
-                "Falha no Core Universal de Impressão ao aceitar pedido %s: %s",
-                comanda.id,
-                print_err,
-            )
+    scheduled_ifood = bool(ext_info and ext_info.get("ifood_schedule"))
+    print_now = target_status == OrderStatus.PREPARING if scheduled_ifood else transition.first_accept
+    printing_failed = print_now and not try_first_accept_print(
+        db, rid, comanda.id, current_user.nome, current_user.id,
+    )
 
     db.commit()
     db.refresh(comanda)
@@ -311,6 +314,13 @@ def atualizar_status_delivery(
     )
     response_payload = ComandaResponse.model_validate(comanda).model_dump()
     response_payload["estoque_alertas"] = estoque_alertas
+    response_payload["impressao_primeira_via_falhou"] = (
+        printing_failed if print_now else bool(load_unqueued_first_prints(db, rid, [comanda.id]))
+    )
+    if ext_info:
+        response_payload["source"] = {"channel": ext_info["channel"]}
+        response_payload["delivered_by"] = ext_info.get("delivered_by")
+        response_payload["prepaid_platform_fee"] = ext_info.get("prepaid_platform_fee")
     return response_payload
 
 
@@ -358,6 +368,12 @@ def atribuir_entregador_delivery(
     if raw_motoboy_id in {None, "", 0, "0"}:
         motoboy_id = None
     else:
+        ext_info = load_external_order_sources(db, rid, [comanda.id]).get(comanda.id)
+        if ext_info and ext_info.get("delivered_by") == "marketplace":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Entrega operada pelo parceiro externo não aceita atribuição de entregador local.",
+            )
         try:
             motoboy_id = int(raw_motoboy_id)
         except (TypeError, ValueError) as exc:

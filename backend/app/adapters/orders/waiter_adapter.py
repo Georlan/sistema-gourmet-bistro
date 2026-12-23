@@ -105,7 +105,7 @@ class WaiterAdapter:
             )
 
         if comanda.fechada:
-            if comanda.mesa_id:
+            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
                 # Comanda de mesa fechada: abre uma nova comanda para a mesma mesa
                 nova_comanda = Comanda(
                     id=f"c-{uuid.uuid4().hex[:8]}",
@@ -275,6 +275,11 @@ class WaiterAdapter:
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Erro ao recuperar lançamento criado.",
                 )
+
+            # Persistir origem do terminal no lançamento gerado pelo Core.
+            # Não alterar replays idempotentes nem pedidos de outros canais.
+            if getattr(lancamento_in, "origem", None) == "smartpos":
+                novo_lancamento.origem = "smartpos"
 
             # Identificador operacional canônico para consumo no local
             if comanda.tipo == "Consumo no Local" and comanda.mesa_id is not None:

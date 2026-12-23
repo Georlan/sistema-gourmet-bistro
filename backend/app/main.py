@@ -11,13 +11,16 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .config import settings
+from .config import is_production_environment, settings
 from .database import Base, current_restaurante_id, engine
 from .logging_security import install_sensitive_query_log_filter
+from .mcp_edge import install_engineering_mcp
 from .routes import (
     atendimento_printing,
     atendimentos,
     auth,
+    b8_finance,
+    b8_supply,
     caixa,
     cardapio,
     cardapio_clientes,
@@ -29,6 +32,7 @@ from .routes import (
     modificadores,
     optimization,
     online_payments,
+    online_payment_review,
     pagbank_payments,
     direct_pix,
     orders,
@@ -37,6 +41,7 @@ from .routes import (
     products,
     relatorios,
     restaurant_features,
+    smartpos,
     super_admin,
     super_admin_whatsapp,
     super_admin_onboarding,
@@ -147,11 +152,22 @@ async def lifespan(app: FastAPI):
             print("[OUTBOX] Worker de integração finalizado com sucesso.", flush=True)
 
 
+def _public_api_docs_enabled() -> bool:
+    if os.getenv("ENABLE_PUBLIC_API_DOCS", "false").strip().lower() == "true":
+        return True
+    return not is_production_environment(os.getenv("ENVIRONMENT", "production"))
+
+
+_DOCS_ENABLED = _public_api_docs_enabled()
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.PROJECT_VERSION,
     description="Backend API local para o App de Garçons e Caixas do Bistrô",
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
 
 request_logger = logging.getLogger("koma.http")
@@ -279,6 +295,26 @@ async def run_migrations_on_startup():
 
 
 @app.middleware("http")
+async def enforce_max_request_body_size(request: Request, call_next):
+    from .services.http_limits import DEFAULT_GLOBAL_MAX_BODY_BYTES
+
+    raw_len = (request.headers.get("content-length") or "").strip()
+    if raw_len:
+        try:
+            if int(raw_len) > DEFAULT_GLOBAL_MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Requisição excede o tamanho máximo permitido."},
+                )
+        except ValueError:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Cabeçalho Content-Length inválido."},
+            )
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def add_request_id_and_structured_log(request: Request, call_next):
     supplied_request_id = (request.headers.get("X-Request-ID") or "").strip()
     request_id = (
@@ -344,8 +380,15 @@ async def add_request_tenant_context(request: Request, call_next):
     restaurante_id: int | None = None
     auth_header = request.headers.get("Authorization")
 
-    # Tokens de agente de impressão (koma_ag_*) são opacos e autenticados nas rotas /api/print-agents
-    if request.headers.get("X-Agent-Token") or (auth_header and auth_header.startswith("Bearer koma_ag_")):
+    # Tokens opacos de impressão (koma_ag_*) e de agentes de provisionamento/leitura são autenticados nas próprias rotas
+    if (
+        request.headers.get("X-Agent-Token")
+        or (auth_header and auth_header.startswith("Bearer koma_ag_"))
+        or request.url.path == "/api/provisioning/express"
+        or request.url.path == "/api/provisioning/tenants"
+        or request.url.path.startswith("/api/provisioning/tenants/")
+        or request.url.path.startswith("/api/provisioning/agent-coordination/")
+    ):
         return await call_next(request)
 
     if auth_header:
@@ -437,7 +480,7 @@ async def add_security_headers_middleware(request: Request, call_next):
 
     origin = request.headers.get("origin")
     if origin and (
-        origin in settings.get_cors_allowed_origins()
+        origin in settings.get_cors_allowed_origins_set()
         or _KOMA_SUBDOMAIN_ORIGIN_RE.match(origin)
     ):
         response.headers["Timing-Allow-Origin"] = origin
@@ -480,13 +523,17 @@ app.add_middleware(
         "Origin",
         "X-Requested-With",
         "X-Koma-Customer-Token",
+        "X-Koma-QA-Token",
         "X-Koma-Session-Action",
         "X-Koma-Delivery-Token",
         "X-Idempotency-Key",
+        "Idempotency-Key",
+        "X-Provisioning-Actor",
         "X-Tenant-ID",
         "X-Restaurante-ID",
         "X-Request-ID",
         "X-Signup-Token",
+        "X-Resume-Token",
     ],
     expose_headers=["X-Request-ID", "X-Total-Count", "X-Page-Limit", "X-Page-Offset", "X-Has-More", "X-Products-Included"],
     max_age=7200,
@@ -495,6 +542,8 @@ app.add_middleware(
 
 # Explicit composition: each HTTP operation has one registered owner.
 app.include_router(auth.router)
+from .routes import operator_browser
+app.include_router(operator_browser.router)
 from .routes import password_recovery
 app.include_router(password_recovery.router)
 app.include_router(products.router)
@@ -518,6 +567,7 @@ app.include_router(staff_push.router)
 app.include_router(optimization.router)
 app.include_router(customer_satisfaction.router)
 app.include_router(online_payments.router)
+app.include_router(online_payment_review.router)
 app.include_router(pagbank_payments.router)
 app.include_router(direct_pix.router)
 app.include_router(estoque.router)
@@ -532,14 +582,21 @@ from .routes import marmitaria
 app.include_router(marmitaria.router)
 app.include_router(print_agents.router)
 app.include_router(printing.router)
+app.include_router(smartpos.device_router)
 app.include_router(cardapio_digital.router)
 app.include_router(relatorios.router)
+app.include_router(b8_finance.router)
+app.include_router(b8_supply.router)
 app.include_router(restaurant_features.router)
 from .routes import super_admin_finance
 app.include_router(super_admin_finance.router)
 app.include_router(super_admin.router, prefix="/api")
 app.include_router(super_admin_whatsapp.router, prefix="/api")
 app.include_router(super_admin_onboarding.router, prefix="/api")
+from .routes import super_admin_billing_v5
+app.include_router(super_admin_billing_v5.agent_mcp_router)
+from .routes import universal_provisioning
+app.include_router(universal_provisioning.router, prefix="/api")
 from .routes import cearatech_leads
 app.include_router(cearatech_leads.router)
 
@@ -549,13 +606,15 @@ if settings.KOMA_WHATSAPP_AUTOMATION_ENABLED:
 
 @app.get("/")
 def read_root():
-    return {
+    payload = {
         "status": "online",
         "app": settings.PROJECT_NAME,
         "version": settings.PROJECT_VERSION,
         "commit": _deployment_commit(),
-        "docs": "/docs",
     }
+    if _public_api_docs_enabled():
+        payload["docs"] = "/docs"
+    return payload
 
 
 def _deployment_commit() -> str | None:
@@ -571,9 +630,13 @@ def _websocket_connections_count() -> int:
     try:
         from .websocket_manager import manager
 
-        return sum(
-            len(connections) for connections in manager.active_connections.values()
-        )
+        total = 0
+        for connections in manager.active_connections.values():
+            if isinstance(connections, dict):
+                total += sum(len(bucket) for bucket in connections.values())
+            else:
+                total += len(connections)
+        return total
     except Exception:
         return 0
 
@@ -588,11 +651,10 @@ def liveness_check():
     }
 
 
-@app.get("/health")
-@app.get("/health/ready")
-def health_check():
-    """Sinaliza prontidão real: sem PostgreSQL, o backend não recebe tráfego."""
+def build_health_diagnostics_payload() -> tuple[bool, dict]:
     from .websocket_manager import manager
+    from .database_diagnostics import get_pool_metrics_snapshot
+
     db_status = "healthy"
     started_at = perf_counter()
     try:
@@ -605,8 +667,6 @@ def health_check():
         db_status = f"unhealthy: {exc}" if is_dev else "unhealthy"
 
     ready = db_status == "healthy"
-    from .database_diagnostics import get_pool_metrics_snapshot
-
     payload = {
         "status": "ok" if ready else "unavailable",
         "version": settings.PROJECT_VERSION,
@@ -622,4 +682,25 @@ def health_check():
             "instance": manager.bus.instance_id[:8] if manager.bus else "local",
         },
     }
-    return JSONResponse(status_code=200 if ready else 503, content=payload)
+    return ready, payload
+
+
+@app.get("/health")
+@app.get("/health/ready")
+def health_check():
+    """Sinaliza prontidão real: sem PostgreSQL, o backend não recebe tráfego."""
+    ready, full_payload = build_health_diagnostics_payload()
+    expose_details = (
+        not is_production_environment(os.getenv("ENVIRONMENT", "production"))
+        or os.getenv("ENABLE_PUBLIC_HEALTH_DIAGNOSTICS", "false").strip().lower() == "true"
+    )
+    if expose_details:
+        return JSONResponse(status_code=200 if ready else 503, content=full_payload)
+    minimal_payload = {
+        "status": full_payload["status"],
+        "database": full_payload["database"],
+    }
+    return JSONResponse(status_code=200 if ready else 503, content=minimal_payload)
+
+
+install_engineering_mcp(app)

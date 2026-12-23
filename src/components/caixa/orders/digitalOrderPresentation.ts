@@ -10,7 +10,23 @@ export function getDigitalOrderVisualKind(order: Pick<DeliveryOrderView, 'origem
   return 'unknown';
 }
 
-export function getDigitalOrderSourceLabel(order: Pick<DeliveryOrderView, 'origemOperacional'>): string {
+export function getDigitalOrderSourceLabel(
+  order: Pick<DeliveryOrderView, 'origemOperacional' | 'sourceChannel'>,
+): string {
+  const channel = String(order.sourceChannel || '').trim().toLowerCase();
+  if (channel) {
+    if (channel === 'ifood') return 'iFood';
+    if (channel === '99food') return '99Food';
+    if (channel === 'keeta') return 'Keeta';
+    if (channel === 'komi') return 'Komi';
+    if (channel === 'whatsapp') return 'WhatsApp';
+    if (channel === 'external') return 'Marketplace';
+    return channel
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
   const kind = getDigitalOrderVisualKind(order);
   if (kind === 'online') return 'Online';
   if (kind === 'waiter') return 'Garçom';
@@ -90,17 +106,22 @@ export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined
   if (value === 'dinheiro') return 'Dinheiro';
   if (value === 'cartao' || value === 'cartão') return 'Cartão';
   if (value === 'cartao_debito' || value === 'cartão de débito') return 'Cartão de débito';
-  if (value === 'cartao_credito' || value === 'cartão de crédito') return 'Cartão de crédito';
+  if (value === 'credit' || value === 'cartao_credito' || value === 'cartão de crédito') return 'Cartão de crédito';
   return value.replaceAll('_', ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('pt-BR'));
 }
 
 export function getDigitalOrderPaymentSummary(
-  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor'>,
+  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'>,
 ): string {
   const method = getDigitalOrderPaymentMethodLabel(order.paymentMethod);
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);
   if (order.pago || due <= 0.009) {
+    if (order.pago && order.confirmedPaymentMethod === 'pix') return 'Pago no Pix';
+    if (method === 'Pix') {
+      if (!order.pago) return 'Conferir saldo';
+      return order.onlinePaymentStatus === 'approved' ? 'Pago no Pix' : 'Pago';
+    }
     return method ? `Pago · ${method}` : 'Pago';
   }
 

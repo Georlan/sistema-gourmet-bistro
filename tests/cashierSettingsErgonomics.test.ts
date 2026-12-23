@@ -67,27 +67,27 @@ test('mobile cashier topbar reserves independent 44px touch targets for menu, ch
   assert.match(responsiveCss, /\.cashier-subnav__button[\s\S]*min-height: 2\.75rem/);
 });
 
-test('cashier printing settings keeps every action while prioritizing daily operation', () => {
+test('cashier printing settings prioritizes daily operation without the retired large print tests', () => {
   const printing = readFileSync('src/components/caixa/settings/CashierPrintingSettings.tsx', 'utf8');
   const monitor = readFileSync('src/components/printing/PrintMonitorPanel.tsx', 'utf8');
 
-  // Contexto 1: leitura operacional primeiro, homologação avançada sob demanda.
-  assert.match(printing, /Veja primeiro o que precisa de atenção/);
+  // Contexto 1: operação e um teste curto, sem as comandas gigantes de homologação.
+  assert.match(printing, /id="printing-status-heading" className="sr-only"/);
+  assert.doesNotMatch(printing, /Veja primeiro o que precisa de atenção/);
   assert.match(printing, /<PrintMonitorPanel/);
-  assert.match(printing, /Testes avançados/);
-  assert.match(printing, /Teste extremo do App do Garçom/);
-  assert.match(printing, /Gerar comanda de teste/);
-  assert.match(printing, /\/impressao\/teste-extremo-garcom/);
-  assert.match(printing, /agent_id=\$\{encodeURIComponent\(agentId\)\}/);
-  assert.match(printing, /sem criar pedido real, estoque ou movimento de caixa/);
+  assert.doesNotMatch(printing, /Testes avançados|Teste extremo|Gerar comanda de teste/);
+  assert.match(printing, /onTestPrint=\{handleTestPrinter\}/);
+  assert.match(monitor, /Imprimir teste/);
   assert.match(printing, /Impressão não incluída no Kôma Pocket/);
   assert.doesNotMatch(printing, /Fila ativa/);
 
   // O monitor distingue o dispositivo local da impressora principal do restaurante.
-  assert.match(monitor, /label: 'KÔMA Print local'/);
-  assert.match(monitor, /label: 'Impressora local'/);
+  assert.match(monitor, /aria-label="Agente principal do restaurante"/);
+  assert.match(monitor, /aria-label="Monitor de impressão"/);
   assert.match(monitor, /Impressora principal do restaurante/);
-  assert.match(monitor, /impressora indisponível/);
+  assert.match(monitor, /detail-print-v2\.svg/);
+  assert.ok(monitor.indexOf('Fila de impressão') < monitor.indexOf('observedAgents={monitorData?.agents}'));
+  assert.doesNotMatch(printing, /print-agents\/register|koma-print:\/\/connect/);
   assert.doesNotMatch(monitor, /agente online · USB desconectado/);
   assert.doesNotMatch(monitor, /impressora física no USB/);
   assert.doesNotMatch(monitor, /sem surpresa na fila/);
@@ -95,14 +95,14 @@ test('cashier printing settings keeps every action while prioritizing daily oper
 
   // Contexto 2: Cupom
   assert.match(printing, /aria-labelledby="printing-receipt-heading"/);
-  assert.match(printing, /<Receipt /);
+  assert.match(printing, /detail-print-v2\.svg/);
   assert.match(printing, /Nome do restaurante no cupom:/);
   assert.match(printing, /Onde imprimir o nome:/);
   assert.match(printing, /Mensagem adicional de rodapé:/);
-  assert.match(printing, /SALVO NO RESTAURANTE/);
-  assert.match(printing, /Prévia aproximada/);
-  assert.match(printing, /PEDIDO #305/);
-  assert.doesNotMatch(printing, /PEDIDO: #305/);
+  assert.match(printing, /printSettingsSaveState !== 'saved'/);
+  assert.match(printing, /Prévia do layout do cupom/);
+  assert.match(printing, /Itens do pedido/);
+  assert.doesNotMatch(printing, /PEDIDO #305|CLIENTE: PAULO|HEINEKEN/);
 
   // Contexto 3: Delivery vira uma escolha explícita de duas opções.
   assert.match(printing, /aria-labelledby="printing-delivery-heading"/);
@@ -119,7 +119,7 @@ test('cashier printing settings keeps every action while prioritizing daily oper
 });
 
 test('printer test uses a synchronous ref lock to prevent duplicate POSTs before React rerenders', () => {
-  assert.match(settingsController, /teste-extremo-cardapio\?agent_id=\$\{encodeURIComponent\(agentId\)\}/);
+  assert.match(settingsController, /teste\?agent_id=\$\{encodeURIComponent\(agentId\)\}/);
   assert.match(settingsController, /const isTestingPrinterRef = useRef\(false\)/);
   assert.match(settingsController, /if \(isTestingPrinterRef\.current\) return;/);
   assert.match(settingsController, /isTestingPrinterRef\.current = true;[\s\S]*setIsTestingPrinter\(true\)/);
@@ -169,9 +169,8 @@ test('printing queue explains FIFO order and job origin', () => {
   assert.match(monitor, /mais antiga primeiro/);
   assert.match(monitor, /friendlyQueueOrigin/);
   assert.match(monitor, /Reimpressão manual/);
-  assert.match(monitor, /queue_origins/);
-  assert.match(monitor, /automática\(s\)/);
-  assert.match(monitor, /reimpressão\(ões\)/);
+  assert.match(monitor, /friendlyQueueOrigin\(job\)/);
+  assert.match(monitor, /Tentar novamente:.*job.reference/);
 });
 
 

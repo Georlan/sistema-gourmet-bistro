@@ -495,10 +495,27 @@ def test_cash_payment_uses_fee_and_discounts_without_finishing_fulfillment(setup
     finally:
         db.close()
 
+    premature = client.put(f"/comandas/{order_id}/fechar", headers=headers)
+    assert premature.status_code == 409, premature.text
+    with SessionLocal(restaurante_id=1) as db:
+        paid = db.get(Comanda, order_id)
+        assert paid.valor_pago == 18
+        assert paid.delivery_status == "pronto"
+        assert not paid.fechada
+
+    courier = client.post("/comandas/motoboys", headers=headers, json={
+        "nome": "Entregador da confirmação", "telefone": "11999998811",
+    })
+    assert courier.status_code == 201, courier.text
+    dispatched = client.post(f"/comandas/{order_id}/delivery/despachar", headers=headers,
+                             json={"motoboy_id": courier.json()["id"]})
+    assert dispatched.status_code == 200, dispatched.text
+
     finalized = client.put(f"/comandas/{order_id}/fechar", headers=headers)
     assert finalized.status_code == 200, finalized.text
     assert finalized.json()["fechada"] is True
     assert finalized.json()["delivery_status"] == "finalizado"
+    assert client.put(f"/comandas/{order_id}/fechar", headers=headers).status_code == 200
 
 
 def test_quick_counter_sale_still_closes_immediately_after_full_payment(setup_db):
@@ -662,3 +679,31 @@ def test_dispatch_rejects_inactive_linked_user_and_checks_printing_entitlement_o
     assert mock_allowed.call_count == 1
 
 
+
+
+def test_active_delivery_projects_persisted_neighborhood_without_changing_address(setup_db):
+    from app.application.orders.commands import DeliveryAddressInput
+
+    headers = _delivery_headers()
+    address = DeliveryAddressInput(street="Rua Teste", number="42", neighborhood="Centro",
+        city="Limoeiro do Norte", state="CE", postal_code="62930000",
+        reference="Portão azul", complement="Casa 2")
+    created = client.post("/comandas/", json={
+        "mesa_id": None, "garcom_id": "u-del-01", "tipo": "Delivery",
+        "identificador": "Destino sintético", "delivery_status": "producao",
+        "delivery_endereco": address.to_legacy_address(),
+    }, headers=headers)
+    assert created.status_code == 201, created.text
+    order_id = created.json()["id"]
+    db = SessionLocal(restaurante_id=1)
+    try:
+        row = db.query(Comanda).filter(Comanda.restaurante_id == 1, Comanda.id == order_id).one()
+        row.delivery_bairro = address.neighborhood
+        db.commit()
+    finally:
+        db.close()
+    active = client.get("/comandas/delivery/ativos", headers=headers)
+    assert active.status_code == 200, active.text
+    result = next(row for row in active.json() if row["id"] == order_id)
+    assert result["delivery_bairro"] == "Centro"
+    assert result["delivery_endereco"] == address.to_legacy_address()

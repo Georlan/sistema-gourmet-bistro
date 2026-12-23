@@ -39,14 +39,14 @@ export const contractRoutes = [
 ] as const;
 
 export const operatorSections = {
-  vendas: ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha/Preparo'],
+  vendas: ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha/Preparo', 'Entregas'],
   caixa: ['Turno atual', 'Movimentações', 'Fechamento'],
   cardapio: ['Produtos', 'Complementos', 'Preparo/impressão'],
   estoque: ['Estoque', 'Compras', 'Inventário', 'Fornecedores'],
   clientes: ['Lista', 'Busca', 'Detalhe'],
-  cardapioOnline: ['Dados da loja', 'Marca', 'Horários e pedidos', 'Bloqueios', 'Entrega', 'Pagamentos', 'Divulgação'],
-  relatorios: ['Visão geral', 'Recebimentos', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe'],
-  equipe: ['Pessoas', 'Funções/permissões'],
+  cardapioOnline: ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação'],
+  relatorios: ['Visão geral', 'Recebimentos', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe', 'Entregas'],
+  equipe: ['Pessoas', 'Funções/permissões', 'Entregadores'],
   configuracoes: ['Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial'],
   conta: ['Meu Plano', 'Upgrade', 'Contrato/documentos'],
 } as const;
@@ -58,14 +58,14 @@ export const centralSections = [
 
 /** Stable IDs from the operational navigation tree; the browser gate clicks each one. */
 export const operatorNavigationIds = [
-  'vendas_pedidos', 'vendas_novo_pedido', 'vendas_salao', 'vendas_cozinha',
+  'vendas_pedidos', 'vendas_novo_pedido', 'vendas_salao', 'vendas_cozinha', 'vendas_entregas',
   'caixa_turno_atual', 'caixa_movimentacoes', 'caixa_fechamento',
   'cardapio_produtos', 'cardapio_complementos', 'cardapio_preparo',
-  'estoque_ingredientes', 'estoque_historico', 'estoque_inventario', 'estoque_fornecedores',
+  'estoque_ingredientes', 'estoque_historico', 'estoque_lotes', 'estoque_producao', 'estoque_inventario', 'estoque_fornecedores',
   'clientes',
-  'online_perfil', 'online_marca', 'online_pedidos', 'online_bloqueios', 'online_entrega', 'online_pagamentos', 'online_divulgacao',
-  'relatorios_visao_geral', 'relatorios_financeiro', 'relatorios_produtos', 'relatorios_cardapio', 'relatorios_equipe',
-  'equipe_pessoas', 'equipe_funcoes_acessos',
+  'online_perfil', 'online_pedidos', 'online_entrega', 'online_pagamentos', 'online_divulgacao',
+  'relatorios_visao_geral', 'relatorios_financeiro', 'relatorios_dre', 'relatorios_fluxo_caixa', 'relatorios_contas_financeiras', 'relatorios_produtos', 'relatorios_cardapio', 'relatorios_equipe', 'relatorios_entregas',
+  'equipe_pessoas', 'equipe_funcoes_acessos', 'equipe_entregadores',
   'config_aparencia', 'config_impressao', 'config_mesas', 'config_atendimento', 'config_implantacao', 'config_fiscal', 'config_integracoes',
   'assinatura_meu_plano', 'assinatura_planos_upgrade', 'assinatura_contrato_documentos',
 ] as const;

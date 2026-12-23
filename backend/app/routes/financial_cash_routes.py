@@ -16,10 +16,11 @@ from ..security import require_permission
 from ..services.cash_reconciliation import (
     RefundDomainError,
     cash_shift_totals,
-    count_open_commands,
+    count_operational_open_commands,
     money,
     refund_payload,
 )
+from ..services.online_payments.late_receipts import closed_comanda_has_late_receipt
 from ..services.online_payments.mercado_pago import MercadoPagoError
 from ..services.online_payments.service import (
     OnlinePaymentConfigurationError,
@@ -282,17 +283,18 @@ def fechar_turno_reconciliado(
         OnlinePaymentIntent.restaurante_id == rest_id,
         OnlinePaymentIntent.turno_id == shift.id,
         OnlinePaymentIntent.status.in_(UNRESOLVED_ONLINE_PAYMENT_STATUSES),
+        ~closed_comanda_has_late_receipt(),
     ).count())
     pending = int(db.query(Pagamento).filter(
         Pagamento.restaurante_id == rest_id,
         Pagamento.turno_id == shift.id,
         Pagamento.status == "pendente",
     ).count())
-    open_commands = count_open_commands(db, rest_id)
+    open_commands = count_operational_open_commands(db, rest_id)
     if unresolved_online or pending or open_commands:
         parts = []
         if unresolved_online:
-            parts.append(f"{unresolved_online} Pix online aguardando confirmação ou cancelamento")
+            parts.append(f"{unresolved_online} Pix online aguardando confirmação ou cancelamento no turno")
         if pending:
             parts.append(f"{pending} pagamento(s) aguardando confirmação")
         if open_commands:

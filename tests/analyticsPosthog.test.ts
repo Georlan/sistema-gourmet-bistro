@@ -4,10 +4,12 @@ import test from 'node:test';
 
 import {
   captureAnalyticsException,
+  getAnalyticsHealth,
   identifyOperator,
   initAnalytics,
   isAnalyticsActive,
   resetAnalytics,
+  resetAnalyticsRuntimeForTests,
   sanitizePostHogProperties,
   setRestaurantGroup,
   trackAnalyticsEvent,
@@ -188,7 +190,9 @@ test('react initialization and error tracking are configured cleanly in main and
 
   // React initialization in main.tsx
   assert.match(main, /initAnalytics\(\)/);
-  assert.match(main, /<AnalyticsProvider disabled=\{isWhatsAppPrivateRoute\}>/);
+  assert.match(main, /<AnalyticsProvider disabled=\{isPrivateUtilityRoute\}>/);
+  assert.match(main, /const isPrivateUtilityRoute = \[.*ANDROID_PRINT_HANDOFF_PATH/);
+  assert.match(main, /if \(!isPrivateUtilityRoute\) \{\s*initAnalytics\(\)/);
 
   // Error tracking in AppRecoveryBoundary
   assert.match(recovery, /captureAnalyticsException\(error,\s*\{\s*source:\s*['"]AppRecoveryBoundary['"]\s*\}\)/);
@@ -242,4 +246,84 @@ test('SDK envelope preserves only its configured public project key while removi
   assert.equal(properties.customer_phone, undefined);
   assert.equal(JSON.stringify(properties).includes('secret-'), false);
   assert.equal(JSON.stringify(properties).includes('private-'), false);
+});
+
+test('web_vitals_metric preserves metric_name across PII sanitization', () => {
+  const target: any = globalThis;
+  target.__KOMA_ANALYTICS_EVENTS__ = [];
+  trackAnalyticsEvent('web_vitals_metric', {
+    metric_name: 'LCP',
+    value: 1840,
+    rating: 'good',
+    surface: 'public',
+  });
+  const recorded = target.__KOMA_ANALYTICS_EVENTS__.at(-1);
+  assert.equal(recorded.event, 'web_vitals_metric');
+  assert.equal(recorded.properties.metric_name, 'LCP');
+  assert.equal(recorded.properties.value, 1840);
+  assert.equal(recorded.properties.rating, 'good');
+  assert.equal(recorded.properties.surface, 'public');
+});
+
+test('analytics scrubs inline PII, tokens, and relative capability paths and bounds pre-init queue', async () => {
+  resetAnalyticsRuntimeForTests();
+  const target: any = globalThis;
+  target.__KOMA_ANALYTICS_EVENTS__ = [];
+
+  for (let i = 0; i < 105; i++) {
+    trackAnalyticsEvent('operational_action', {
+      action: 'cashier_navigation',
+      target: 'pedidos',
+      outcome: 'requested',
+      whatsapp: '85999990000',
+      chave_pix: 'pix-secret-key',
+      refresh_token: 'refresh-secret',
+      note: 'Cliente João CPF 123.456.789-00 tel (85) 99999-8888 email joao@example.com Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig',
+      rel_url: '/aceitar-contrato/secret-contract-token?telefone=85999990000',
+    } as any);
+  }
+
+  const last = target.__KOMA_ANALYTICS_EVENTS__.at(-1).properties;
+  assert.equal(last.whatsapp, undefined);
+  assert.equal(last.chave_pix, undefined);
+  assert.equal(last.refresh_token, undefined);
+  assert.equal(last.rel_url, '/aceitar-contrato/:id');
+  assert.equal(last.note.includes('123.456.789-00'), false);
+  assert.equal(last.note.includes('99999-8888'), false);
+  assert.equal(last.note.includes('joao@example.com'), false);
+  assert.equal(last.note.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+  assert.match(last.note, /\[CPF_REDACTED\]/);
+  assert.match(last.note, /\[TELEFONE_REDACTED\]/);
+  assert.match(last.note, /\[EMAIL_REDACTED\]/);
+  assert.match(last.note, /Bearer \[TOKEN_REDACTED\]/);
+
+  const preInitHealth = getAnalyticsHealth();
+  assert.equal(preInitHealth.status, 'uninitialized');
+  assert.equal(preInitHealth.queued_events, 100);
+  assert.equal(preInitHealth.dropped_events, 5);
+
+  const active = await initAnalytics();
+  assert.equal(active, false);
+  const postInitHealth = getAnalyticsHealth();
+  assert.equal(postInitHealth.status, 'disabled_unconfigured');
+  assert.equal(postInitHealth.reason, 'non_browser_environment');
+  assert.equal(postInitHealth.queued_events, 0);
+
+  resetAnalyticsRuntimeForTests();
+  const prevWindow = (globalThis as any).window;
+  (globalThis as any).window = {};
+  try {
+    const activeBrowser = await initAnalytics();
+    assert.equal(activeBrowser, false);
+    const browserHealth = getAnalyticsHealth();
+    assert.equal(browserHealth.status, 'disabled_unconfigured');
+    assert.equal(browserHealth.reason, 'missing_project_token');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as any).window;
+    } else {
+      (globalThis as any).window = prevWindow;
+    }
+    resetAnalyticsRuntimeForTests();
+  }
 });

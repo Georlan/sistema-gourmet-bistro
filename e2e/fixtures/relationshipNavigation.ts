@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-export type RelationshipDestination = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados' | 'fidelidade' | 'cupons';
+export type RelationshipDestination = 'oportunidades' | 'clientes' | 'campanhas' | 'beneficios' | 'resultados' | 'bloqueios' | 'fidelidade' | 'cupons';
 
 const labels: Record<Exclude<RelationshipDestination, 'fidelidade' | 'cupons'>, string> = {
   oportunidades: 'Hoje',
@@ -8,6 +8,7 @@ const labels: Record<Exclude<RelationshipDestination, 'fidelidade' | 'cupons'>, 
   campanhas: 'Campanhas',
   beneficios: 'Benefícios',
   resultados: 'Resultados',
+  bloqueios: 'Bloqueios',
 };
 
 export async function navigateRelationship(page: Page, requested: RelationshipDestination): Promise<void> {
@@ -33,10 +34,9 @@ export async function expectRelationshipSelected(page: Page, requested: Relation
   // rendered presentation instead of branching on an instantaneous isVisible().
   try {
     await expect.poll(async () => {
-      if (await horizontal.isVisible()) return horizontal.getAttribute('aria-current');
-      if (await sidebarChild.isVisible()) return sidebarChild.getAttribute('aria-current');
-      return null;
-    }, { message: `Esperando destino ativo do Relacionamento: ${destination}` }).toBe('page');
+      if (await horizontal.isVisible()) return await horizontal.getAttribute('aria-current') === 'page';
+      return await sidebarChild.isVisible() && await sidebarChild.getAttribute('data-active') === 'true';
+    }, { message: `Esperando destino ativo do Relacionamento: ${destination}` }).toBe(true);
   } catch (error) {
     const snapshot = await page.evaluate(() => ({
       activeTab: sessionStorage.getItem('koma_active_tab'),

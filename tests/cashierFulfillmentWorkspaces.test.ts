@@ -4,15 +4,18 @@ import test from 'node:test';
 import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { getDigitalOrderActionCapability } from '../src/domain/cashierOrderProjection';
 import { CashierCouriers } from '../src/components/caixa/orders/CashierCouriers';
 import { CashierPickups } from '../src/components/caixa/orders/CashierPickups';
 import { getDigitalOrderPaymentSummary } from '../src/components/caixa/orders/digitalOrderPresentation';
 
 const pickup = readFileSync(new URL('../src/components/caixa/orders/CashierPickups.tsx', import.meta.url), 'utf8');
 const couriers = readFileSync(new URL('../src/components/caixa/orders/CashierCouriers.tsx', import.meta.url), 'utf8');
+const teamCouriers = readFileSync(new URL('../src/components/caixa/team/EquipeEntregadoresTab.tsx', import.meta.url), 'utf8');
 const panel = readFileSync(new URL('../src/components/CaixaPanel.tsx', import.meta.url), 'utf8');
 const orders = readFileSync(new URL('../src/components/caixa/orders/useCashierOrders.ts', import.meta.url), 'utf8');
 const routes = readFileSync(new URL('../backend/app/routes/orders_core.py', import.meta.url), 'utf8');
+import { EquipeEntregadoresTab } from '../src/components/caixa/team/EquipeEntregadoresTab';
 
 test('payment summary deixa cobrança e troco explícitos no card operacional', () => {
   const pending = getDigitalOrderPaymentSummary({
@@ -32,10 +35,23 @@ test('payment summary deixa cobrança e troco explícitos no card operacional', 
       pago: true,
       amountDue: 0,
       paymentMethod: 'pix',
+      onlinePaymentStatus: 'approved',
       changeFor: null,
     }),
-    'Pago · Pix',
+    'Pago no Pix',
   );
+  assert.equal(getDigitalOrderPaymentSummary({
+    pago: true, amountDue: 0, paymentMethod: 'dinheiro', confirmedPaymentMethod: 'pix',
+  }), 'Pago no Pix');
+  assert.match(getDigitalOrderPaymentSummary({
+    pago: false, amountDue: 5, paymentMethod: 'pix', confirmedPaymentMethod: 'pix',
+  }), /^A cobrar/);
+  assert.equal(getDigitalOrderPaymentSummary({
+    pago: false, amountDue: 0, paymentMethod: 'pix', onlinePaymentStatus: 'pending',
+  }), 'Conferir saldo');
+  assert.equal(getDigitalOrderPaymentSummary({
+    pago: true, amountDue: 0, paymentMethod: 'pix',
+  }), 'Pago');
 });
 
 test('Retiradas resolve o ciclo normal sem criar endpoints próprios', () => {
@@ -44,9 +60,11 @@ test('Retiradas resolve o ciclo normal sem criar endpoints próprios', () => {
   assert.match(pickup, /handleAdvanceDigitalOrder/);
   assert.match(pickup, /handleFinalizeDigitalOrder/);
   assert.match(pickup, /Aceitar pedido/);
-  assert.match(pickup, /Marcar pronto para retirada/);
-  assert.match(pickup, /Receber e concluir retirada/);
-  assert.match(pickup, /Confirmar retirada/);
+  assert.match(pickup, /capability\.label/);
+  const label = (status: string, pago: boolean) => getDigitalOrderActionCapability({ id: 'p', modalidade: 'retirada', status, pago }).label;
+  assert.equal(label('producao', false), 'Pronto para retirada');
+  assert.equal(label('pronto', false), 'Receber pagamento');
+  assert.equal(label('pronto', true), 'Confirmar retirada');
   assert.match(pickup, /getDigitalOrderPaymentSummary\(order\)/);
   assert.match(pickup, /pendingIdsRef\.current\.has\(order\.id\)/);
   assert.doesNotMatch(pickup, /delivery\/status\?status_novo/);
@@ -60,13 +78,17 @@ test('Entregas resolve aceite, preparo, logística, cobrança e conclusão com a
   assert.match(couriers, /handleDespacharKanban/);
   assert.match(couriers, /handleFinalizarPedido/);
   assert.doesNotMatch(couriers, /Pré-atribuir entregador/);
-  assert.match(couriers, /Marcar como pronto/);
+  assert.match(couriers, /capability\.label/);
+  const label = (status: string, pago: boolean) => getDigitalOrderActionCapability({ id: 'e', modalidade: 'delivery', status, pago }).label;
+  assert.equal(label('producao', false), 'Marcar como pronto');
   assert.match(couriers, /Despachar pedido/);
-  assert.match(couriers, /Receber e marcar entregue/);
-  assert.match(couriers, /Marcar entregue/);
+  assert.equal(label('transito', false), 'Receber pagamento');
+  assert.equal(label('transito', true), 'Marcar entregue');
+  assert.equal(label('finalizado', false), 'Receber pagamento');
   assert.match(couriers, /getDigitalOrderPaymentSummary\(order\)/);
   assert.match(couriers, /pendingIdsRef\.current\.has\(orderId\)/);
   assert.match(couriers, /Gerenciar entregadores/);
+  assert.doesNotMatch(couriers, /handleAddMotoboy|handleGerarLinkMotoboy|handleRevogarAcessoMotoboy/);
   assert.match(couriers, /Entregas concluídas hoje/);
   assert.match(couriers, /Alterar para retirada/);
   assert.match(couriers, /onRequestFulfillmentConversion/);
@@ -117,28 +139,22 @@ test('loading e erro mantêm feedback explícito sem exigir conhecimento do Kanb
 
   const courierMarkup = renderToStaticMarkup(createElement(CashierCouriers, {
     query: '', setQuery: () => {},
-    activeSubTab: 'entregadores',
+    activeSubTab: 'entregas',
     deliveryOrders: [],
     deliveryOrdersLoadState: 'error',
     selectedMotoboys: {},
     setSelectedMotoboys: () => {},
     motoboys: [],
     motoboysLoadState: 'loaded',
-    hasCourierApp: false,
     handleDespacharKanban: async () => {},
-    handleRevogarAcessoMotoboy: async () => {},
     handleFinalizarPedido: async () => true,
-    handleAddMotoboy: async () => {},
-    novoMotoboyNome: '',
-    novoMotoboyTelefone: '',
-    setNewMotoboyNome: () => {},
-    setNewMotoboyTelefone: () => {},
     handleAcceptPendingDeliveryOrder: async () => {},
     handleRejectPendingDeliveryOrder: () => {},
     handleAdvanceDigitalOrder: async () => {},
     openDeliveryOrderDetails: () => {},
     onRequestCourierReassignment: () => {},
     onRequestFulfillmentConversion: () => {},
+    onOpenCourierTeam: () => {},
     apiBaseUrl: 'http://example.test',
     authHeaders: {},
     now: Date.UTC(2026, 8, 20, 12),
@@ -152,54 +168,48 @@ test('loading e erro mantêm feedback explícito sem exigir conhecimento do Kanb
 
 test('controles do PWA do entregador falham fechados fora de courier_app sem bloquear delivery operacional', () => {
   const baseProps = {
-    query: '', setQuery: () => {},
-    activeSubTab: 'entregadores',
-    deliveryOrders: [],
-    deliveryOrdersLoadState: 'loaded',
-    selectedMotoboys: {},
-    setSelectedMotoboys: () => {},
     motoboys: [{ id: 77, nome: 'Entregador Teste', telefone: '81999990000', ativo: true }],
-    motoboysLoadState: 'loaded',
-    handleDespacharKanban: async () => {},
-    handleRevogarAcessoMotoboy: async () => {},
-    handleFinalizarPedido: async () => true,
-    handleAddMotoboy: async () => {},
+    motoboysLoadState: 'loaded' as const,
+    systemUsers: [],
     novoMotoboyNome: '',
     novoMotoboyTelefone: '',
     setNewMotoboyNome: () => {},
     setNewMotoboyTelefone: () => {},
-    handleAcceptPendingDeliveryOrder: async () => {},
-    handleRejectPendingDeliveryOrder: () => {},
-    handleAdvanceDigitalOrder: async () => {},
-    openDeliveryOrderDetails: () => {},
-    onRequestCourierReassignment: () => {},
-    onRequestFulfillmentConversion: () => {},
-    apiBaseUrl: 'http://example.test',
-    authHeaders: {},
-    now: Date.UTC(2026, 8, 24, 12),
-  } as any;
+    onAddMotoboy: async () => {},
+    onCreateWithInvite: async () => {},
+    onGenerateCourierLink: async () => {},
+    onRevokeCourierAccess: async () => {},
+    onReactivateCourier: async () => {},
+    onUpdateAccess: async () => {},
+    onResendInvite: async () => {},
+    onRemoveUser: async () => {},
+    onRetryLoad: () => {},
+    onOpenDeliveriesOperation: () => {},
+  };
 
-  const pocketMarkup = renderToStaticMarkup(createElement(CashierCouriers, {
+  const pocketMarkup = renderToStaticMarkup(createElement(EquipeEntregadoresTab, {
     ...baseProps,
     hasCourierApp: false,
   }));
-  assert.match(pocketMarkup, /Gerenciar entregadores/);
   assert.match(pocketMarkup, /Novo entregador/);
+  assert.match(pocketMarkup, /Abrir operação de entregas/);
   assert.match(pocketMarkup, /atribuição e despacho continuam disponíveis sem o App do Entregador/);
   assert.doesNotMatch(pocketMarkup, /Revogar acesso/);
+  assert.doesNotMatch(pocketMarkup, /Copiar link/);
 
-  const premiumMarkup = renderToStaticMarkup(createElement(CashierCouriers, {
+  const premiumMarkup = renderToStaticMarkup(createElement(EquipeEntregadoresTab, {
     ...baseProps,
     hasCourierApp: true,
   }));
   assert.match(premiumMarkup, /Revogar acesso/);
-  assert.match(premiumMarkup, /acesso ao App do Entregador/);
+  assert.match(premiumMarkup, /Copiar link/);
+  assert.match(premiumMarkup, /Copiar link de acesso ao App do Entregador|links do App do Entregador|Abrir operação de entregas/);
 });
 
 test('Caixa só libera controles do PWA com entitlement courier_app explicitamente true', () => {
   assert.match(panel, /const hasCourierApp = operationalEntitlementEnabled\(planEntitlements, 'courier_app'\);/);
-  assert.match(panel, /hasCourierApp=\{hasCourierApp\}/);
-  assert.match(couriers, /hasCourierApp && motoboy\.ativo/);
+  assert.match(panel, /hasCourierApp,/);
+  assert.match(teamCouriers, /hasCourierApp && motoboy\.ativo/);
 });
 
 test('Caixa só monta estoque e relatórios quando o backend confirmou as capabilities', () => {

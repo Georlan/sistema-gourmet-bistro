@@ -14,7 +14,7 @@
 | `#1400` | `64a6421ca2cb5f7d285b0d492b72670a37877e4d` | Alocação de liquidação por item entre comandas e fechamento atômico de `AtendimentoMesa` (SmartPOS / PagBank PlugPag) |
 | `#1398` | `8369529e5397fd3ea3c237be60c82b6dca020ec2` | Isolamento de pedidos `Retirada` (com `mesa_id` opcional) contra cobrança, fechamento ou mescla em contas de mesa (`Comanda.tipo == 'Consumo no Local'`), exclusão de links legados de retirada em operações de mesa e bloqueio de `Delivery` com `mesa_id` |
 | `#1399` | `45f96055777344a19c9f7208ab8c9016969ad9e3` | Bloqueio autoritativo de `cancel_order` e `reject_order` quando há pagamento aprovado, diferenciando pagamento pendente vs. aprovado, alocação vs. referência de recibo e exigindo estorno auditado antes do cancelamento |
-| Este PR (`fix/b1-role-revocation-and-homologation`) | *(pendente merge)* | Revogação imediata de sessões (`revoke_user_sessions` / `token_version`) ao alterar o cargo (`role`) de um usuário ativo em `PATCH /auth/usuarios/{user_id}`, além de regressão automatizada e consolidação desta homologação |
+| [#1410](https://github.com/Georlan/sistema-gourmet-bistro/pull/1410) | `48b0cdfd` | Revogação imediata de sessões (`revoke_user_sessions` / `token_version`) ao alterar o cargo (`role`) de um usuário ativo em `PATCH /auth/usuarios/{user_id}`, além de regressão automatizada e consolidação desta homologação |
 
 ---
 

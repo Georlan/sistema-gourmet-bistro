@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type WebSocketRoute } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { API_ORIGIN, openOperationalScenario } from './fixtures/operational';
 
 test('KDS avança pedido aceito quando o último item fica pronto', async ({ page }) => {
   await mockCashierBackend(page);
@@ -24,4 +25,64 @@ test('KDS avança pedido aceito quando o último item fica pronto', async ({ pag
   await page.getByRole('button', { name: 'Prontos 1' }).click();
   await expect(page.locator('[data-stage="pronto"]')).toContainText('Para expedição');
   await expect(page.getByRole('button', { name: /marcar como entregue/i })).toHaveCount(0);
+});
+
+
+test('Salão confirma o lote e refaz apenas uma leitura; evento de outro terminal ainda atualiza', async ({ page }) => {
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket(/\/ws\//, route => { socket = route; });
+  let snapshotReads = 0;
+  page.on('request', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/comandas/detalhes/todos') {
+      snapshotReads++;
+    }
+  });
+  const sendReady = (requestId: string) => socket!.send(JSON.stringify({
+    event: 'tables_updated',
+    detail: { type: 'kds_items_ready', resource: 'salon', client_request_id: requestId },
+  }));
+
+  const state = await openOperationalScenario(page, {
+    subtab: 'pedidos', sameLaunch: true, statuses: ['preparando', 'preparando'],
+  });
+  const ready = page.getByRole('button', { name: 'Pronto para servir', exact: true });
+  let started = false;
+  let releaseResponse!: () => void;
+  const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
+  const batches: { item_ids: string[]; client_request_id: string }[] = [];
+  await page.route(`${API_ORIGIN}/comandas/kds/itens/prontos`, async route => {
+    const batch = route.request().postDataJSON();
+    batches.push(batch);
+    sendReady(batch.client_request_id);
+    started = true;
+    await responseGate;
+    await route.fulfill({ json: { confirmed_ids: batch.item_ids, already_ready_ids: [], delivery_status: null } });
+  });
+
+  await expect.poll(() => Boolean(socket)).toBe(true);
+  const before = snapshotReads;
+  await ready.click();
+  try {
+    await expect.poll(() => started).toBe(true);
+    await expect(ready).toBeDisabled();
+    await expect(ready).toBeVisible();
+    // Wait out the websocket's 90 ms debounce before releasing the server acknowledgement.
+    await page.waitForTimeout(150);
+    expect(snapshotReads).toBe(before);
+  } finally {
+    releaseResponse();
+  }
+  await expect(ready).toBeHidden();
+  expect(batches).toEqual([{
+    item_ids: ['item-phase7-1', 'item-phase7-2'],
+    client_request_id: expect.stringMatching(/^kds-ready-/),
+  }]);
+  expect(state.writes).toEqual([]);
+  await expect.poll(() => snapshotReads).toBe(before + 1);
+  sendReady(batches[0].client_request_id);
+  await page.waitForTimeout(150);
+  expect(snapshotReads).toBe(before + 1);
+
+  sendReady('outro-terminal');
+  await expect.poll(() => snapshotReads).toBe(before + 2);
 });

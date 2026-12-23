@@ -134,10 +134,11 @@ test('official operational navigation opens every registered screen', async ({ p
         await sidebar.locator(`.cashier-nav-item[title="${entry!.parent}"]`).click();
       }
       await child.click();
-      await expect(child, id).toHaveAttribute('aria-current', 'page');
+      await expect(child, id).toHaveAttribute('data-active', 'true');
     } else {
       await sidebar.locator(`.cashier-nav-item[title="${entry!.parent}"]`).click();
     }
+    await expect(sidebar.locator('[aria-current]'), id).toHaveAttribute('title', entry!.parent);
     await expect(page.locator('main').first(), id).toBeVisible();
   }
   await sidebar.locator('.cashier-nav-item[title="Vendas"]').click();

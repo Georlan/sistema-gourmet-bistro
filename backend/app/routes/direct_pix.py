@@ -1,6 +1,5 @@
 from __future__ import annotations
 import datetime as dt
-import logging
 import re
 from decimal import Decimal
 from typing import Annotated
@@ -15,6 +14,7 @@ from ..security import require_permission
 from ..security import get_current_user
 from ..services.online_payments.direct_pix import normalize_key, merchant_text
 from ..services.online_payments.base import ProviderPayment
+from ..services.online_payments.late_receipts import has_late_receipt
 from ..services.online_payments.account_connection import (
     enable_menu_pix,
     guard_receiver_change,
@@ -28,23 +28,17 @@ from ..online_order_control_models import OnlineOrderOperationalAudit
 from ..services.order_chat_service import queue_order_tracking_refresh
 
 router = APIRouter(prefix='/payments/direct-pix', tags=['Pix direto'])
-logger = logging.getLogger('koma.direct_pix')
 TERMS_VERSION = 'direct-pix-v2-zero-commission'
 
 
-def _advance_direct_pix_order_to_operation_in_session(
+def _advance_explicit_unpaid_release_in_session(
     db: Session,
     *,
     restaurant_id: int,
     intent: OnlinePaymentIntent,
     operator_user_id: str,
-    audit_action: str | None = 'direct_pix_confirmed_accepted',
 ) -> bool:
-    """Encaminha pedido Pix manual confirmado diretamente para a etapa operacional.
-
-    Evita o segundo aceite redundante em "Novos pedidos" sem marcar o pedido
-    como pronto/finalizado. É idempotente e preserva pedidos que já avançaram.
-    """
+    """Avança apenas quando o operador escolheu explicitamente preparar sem pagamento."""
     order = db.query(Comanda).filter(
         Comanda.restaurante_id == restaurant_id,
         Comanda.id == intent.comanda_id,
@@ -56,14 +50,7 @@ def _advance_direct_pix_order_to_operation_in_session(
         return False
 
     from ..application.orders.lifecycle import OrderLifecycleCoordinator
-    from ..application.printing import (
-        PrintAction,
-        PrintIntent,
-        PrintSourceType,
-        PrintTrigger,
-        PrintingApplicationService,
-        UniversalPrintingError,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
     target_status = (
         'aceito'
@@ -83,36 +70,10 @@ def _advance_direct_pix_order_to_operation_in_session(
         return False
 
     if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=restaurant_id,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=order.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by='Confirmação manual Pix',
-                    idempotency_key=f'aceite:pedido:{order.id}:producao',
-                ),
-            )
-        except UniversalPrintingError as exc:
-            logger.warning(
-                'Impressão automática falhou após confirmação manual Pix do pedido %s: %s',
-                order.id,
-                exc,
-            )
+        try_first_accept_print(
+            db, restaurant_id, order.id, 'Liberação manual sem Pix confirmado', operator_user_id,
+        )
 
-    if audit_action:
-        db.add(OnlineOrderOperationalAudit(
-            restaurante_id=restaurant_id,
-            actor_user_id=str(operator_user_id),
-            action=audit_action,
-            reason='Pedido encaminhado diretamente para preparo após confirmação manual do Pix.',
-            before_data={'order_id': str(order.id), 'status': current_status},
-            after_data={'order_id': str(order.id), 'status': order.delivery_status},
-        ))
-    queue_order_tracking_refresh(db, restaurant_id, str(order.id))
     return True
 
 
@@ -223,7 +184,7 @@ def save_settings(payload: PixConfiguration, db: Session = Depends(get_db), user
         if payload.enabled:
             enable_menu_pix(db, restaurant_id=rest_id)
     except MercadoPagoAccountConnectionError as exc:
-        raise HTTPException(409, str(exc)) from exc
+        raise HTTPException(409, detail=exc.blocking_detail or str(exc)) from exc
     if payload.enabled:
         from ..models import RestaurantPaymentAccount
         db.query(RestaurantPaymentAccount).filter(RestaurantPaymentAccount.restaurante_id == rest_id,
@@ -289,8 +250,9 @@ def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = 
     receipt = db.query(DirectPixReceipt).filter(DirectPixReceipt.restaurante_id == rest_id, DirectPixReceipt.intent_id == intent.id).one_or_none()
     if receipt and payload.bank_reference and receipt.bank_reference != payload.bank_reference:
         raise HTTPException(409,'Confirmação anterior tem outra referência bancária.')
-    if intent.status not in {'created','pending','approved'}:
+    if intent.status not in {'created','pending','approved','cancelled','expired','rejected'}:
         raise HTTPException(409,'Cobrança encerrada não pode ser confirmada.')
+    already_confirmed = receipt is not None
     if receipt is None:
         db.add(DirectPixReceipt(intent_id=intent.id,restaurante_id=rest_id,bank_reference=payload.bank_reference,
             confirmed_by=user.id,confirmed_at=dt.datetime.now(dt.timezone.utc),fee=Decimal(str(intent.marketplace_fee))))
@@ -301,17 +263,16 @@ def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = 
             payment=ProviderPayment(external_id=intent.external_payment_id or f'direct:{intent.id}',status='approved',
                 amount=payload.received_amount,external_reference=intent.id))
         if became_approved:
-            _advance_direct_pix_order_to_operation_in_session(
-                db,
-                restaurant_id=rest_id,
-                intent=intent,
-                operator_user_id=user.id,
-            )
+            queue_order_tracking_refresh(db, rest_id, str(intent.comanda_id))
             manager.queue_committed_broadcast(db, {'event':'tables_updated'},rest_id)
+        late_receipt = not became_approved and has_late_receipt(db, intent)
         db.commit()
     except (IntegrityError,OnlinePaymentConfigurationError,OnlinePaymentValidationError) as exc:
         db.rollback()
         raise HTTPException(409,'Recebimento já usado ou pedido indisponível para confirmação.') from exc
+    if late_receipt:
+        return {'status':'approved','already_confirmed':already_confirmed,
+                'late_receipt':True,'requires_manual_review':True}
     return {'status':'approved','already_confirmed':not became_approved}
 
 
@@ -354,12 +315,11 @@ def release_unpaid(
     try:
         if not OnlinePaymentService.publish_order_in_session(db, intent=intent, comanda=order):
             raise OnlinePaymentValidationError('Pedido sem lançamento não pode entrar no Kanban.')
-        _advance_direct_pix_order_to_operation_in_session(
+        _advance_explicit_unpaid_release_in_session(
             db,
             restaurant_id=tenant,
             intent=intent,
             operator_user_id=user.id,
-            audit_action=None,
         )
         db.add(OnlineOrderOperationalAudit(
             restaurante_id=tenant,
@@ -390,12 +350,45 @@ def cancel_pending(intent_id: str, payload: PendingCancellation, db: Session = D
         raise HTTPException(404,'Cobrança não encontrada.')
     if intent.status == 'approved':
         raise HTTPException(409,'Pix confirmado exige devolução bancária, não cancelamento de cobrança.')
+    if db.query(DirectPixReceipt.intent_id).filter(
+        DirectPixReceipt.restaurante_id == rest_id, DirectPixReceipt.intent_id == intent.id,
+    ).first():
+        raise HTTPException(409,'Recebimento tardio confirmado exige revisão ou devolução bancária.')
     order = db.query(Comanda).filter(Comanda.restaurante_id == rest_id,Comanda.id == intent.comanda_id).with_for_update().one()
     if order.online_payment_status == 'pending_released' and str(order.delivery_status or '').lower() not in {'pendente', 'analise'}:
         raise HTTPException(409, 'Pedido já em produção: regularize pela operação antes de cancelar o Pix.')
+    previous_intent_status = intent.status
+    previous_payment_status = order.online_payment_status
     intent.status = 'cancelled'
     order.online_payment_status = 'cancelled'
-    OnlinePaymentService._finalize_unpaid_order_in_session(db,intent=intent,comanda=order)
+    OnlinePaymentService._finalize_unpaid_order_in_session(
+        db,
+        intent=intent,
+        comanda=order,
+        usuario_id=str(user.id),
+    )
+    db.add(OnlineOrderOperationalAudit(
+        restaurante_id=rest_id,
+        actor_user_id=str(user.id),
+        action='direct_pix_cancelled_after_review',
+        reason='Cancelamento manual de Pix próprio após conferência sem recebimento no extrato.',
+        before_data={
+            'intent_id': str(intent.id),
+            'comanda_id': str(order.id),
+            'order_number': order.numero_pedido,
+            'intent_status': previous_intent_status,
+            'online_payment_status': previous_payment_status,
+        },
+        after_data={
+            'intent_id': str(intent.id),
+            'comanda_id': str(order.id),
+            'order_number': order.numero_pedido,
+            'intent_status': intent.status,
+            'online_payment_status': order.online_payment_status,
+            'evidence_code': 'direct_pix_statement_checked_no_receipt',
+        },
+    ))
+    queue_order_tracking_refresh(db, rest_id, str(order.id))
     manager.queue_committed_broadcast(db,{'event':'tables_updated'},rest_id)
     db.commit()
     return {'status':'cancelled','message':'Cancelamento no KÔMA não invalida o QR no banco. Confira eventuais recebimentos tardios.'}
@@ -462,8 +455,126 @@ def invoice_statement(invoice_id: str, db: Session = Depends(get_db), user: Usua
 
 @router.get('/billing-status')
 def read_billing_status(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
+    from ..models import DirectPixFeeInvoice
+    from ..security import ensure_permission
+    from ..services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
     from ..services.direct_pix_billing import billing_summary
-    return billing_summary(db, require_tenant_id())
+
+    tenant = require_tenant_id()
+    summary = billing_summary(db, tenant)
+    role = str(getattr(user, 'cargo', None) or getattr(user, 'role', '') or '').strip().lower()
+    can_manage_billing = role in {'admin', 'superadmin'}
+    if not can_manage_billing:
+        try:
+            ensure_permission(user, 'configuracoes:administrar')
+            can_manage_billing = True
+        except HTTPException:
+            can_manage_billing = False
+
+    if not can_manage_billing:
+        return {
+            'status': 'restricted' if not summary.get('new_sales_allowed', True) else 'current',
+            'new_sales_allowed': bool(summary.get('new_sales_allowed', True)),
+            'can_manage_billing': False,
+            'open_total': None,
+            'open_count': 0,
+            'invoice_id': None,
+            'due_at': None,
+            'grace_until': None,
+            'due_today': False,
+            'last_trial_day': False,
+        }
+
+    plan_label = None
+    expected_amount = None
+    is_founder = False
+    price_conflict = None
+    try:
+        resolved = resolve_tenant_subscription_price(db, tenant)
+        plan_label = resolved.plan_label
+        expected_amount = str(resolved.amount)
+        is_founder = resolved.is_founder
+    except FounderPriceConflictError as exc:
+        price_conflict = str(exc)
+        plan_label = 'KÔMA Founders'
+        is_founder = True
+    except Exception:
+        pass
+
+    latest_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.restaurante_id == tenant)
+        .order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
+        .first()
+    )
+    payment_state = 'none'
+    hosted_invoice_url = None
+    recently_confirmed = False
+    payment_provider = None
+    if latest_invoice is not None:
+        payment_provider = latest_invoice.provider
+        hosted_invoice_url = latest_invoice.hosted_invoice_url
+        prov_status = str(latest_invoice.provider_status or '').upper()
+        if latest_invoice.status == 'paid':
+            payment_state = 'confirmed'
+            if latest_invoice.paid_at is not None:
+                import datetime as dt
+                paid_at = latest_invoice.paid_at
+                if paid_at.tzinfo is None:
+                    paid_at = paid_at.replace(tzinfo=dt.timezone.utc)
+                recently_confirmed = (dt.datetime.now(dt.timezone.utc) - paid_at) <= dt.timedelta(hours=48)
+        elif latest_invoice.status == 'refunded':
+            payment_state = 'refunded'
+            hosted_invoice_url = None  # A refunded payment is not payable again.
+        elif prov_status in {'AWAITING_RISK_ANALYSIS', 'CONFIRMED'}:
+            payment_state = 'processing'
+        elif prov_status == 'OVERDUE' or summary.get('status') in {'overdue', 'restricted'}:
+            payment_state = 'overdue'
+        elif latest_invoice.provider_payment_id:
+            payment_state = 'pending'
+
+    from ..contract_models import RestaurantContractAcceptance
+    has_contract = (
+        db.query(RestaurantContractAcceptance.id)
+        .filter(RestaurantContractAcceptance.restaurante_id == tenant)
+        .first()
+        is not None
+    )
+    is_legitimate_owner = (
+        role == 'admin'
+        and getattr(user, 'qa_access_expires_at', None) is None
+        and not bool(getattr(user, 'is_support_mode', False))
+    )
+    from ..models import Restaurante
+
+    billing_mode = (
+        db.query(Restaurante.billing_mode)
+        .filter(Restaurante.id == tenant)
+        .scalar()
+    )
+    is_subscription_eligible = (
+        summary.get('subscription_status') != 'unconfigured'
+        or str(billing_mode or '').strip().lower() == 'subscription'
+    )
+    contract_acceptance_pending = bool(
+        is_legitimate_owner
+        and not has_contract
+        and is_subscription_eligible
+    )
+
+    return {
+        **summary,
+        'can_manage_billing': True,
+        'contract_acceptance_pending': contract_acceptance_pending,
+        'plan_label': plan_label,
+        'expected_amount': expected_amount,
+        'is_founder': is_founder,
+        'price_conflict': price_conflict,
+        'payment_provider': payment_provider,
+        'payment_state': payment_state,
+        'hosted_invoice_url': hosted_invoice_url,
+        'recently_confirmed': recently_confirmed,
+    }
 
 
 @router.get('/invoices/{invoice_id}/payment-status')
@@ -471,7 +582,7 @@ def invoice_payment_status(invoice_id: str, db: Session = Depends(get_db), user:
     from ..services.direct_pix_billing import reconcile_invoice_payment
     from ..services.saas_mercadopago import default_saas_mp_service as provider, SaasMercadoPagoError
     tenant = require_tenant_id()
-    row = db.query(DirectPixFeeInvoice.status, DirectPixFeeInvoice.provider_payment_id).filter(
+    row = db.query(DirectPixFeeInvoice.status, DirectPixFeeInvoice.provider_payment_id, DirectPixFeeInvoice.provider).filter(
         DirectPixFeeInvoice.restaurante_id == tenant, DirectPixFeeInvoice.id == invoice_id).one_or_none()
     if row is None:
         raise HTTPException(404, 'Fatura não encontrada.')
@@ -479,6 +590,11 @@ def invoice_payment_status(invoice_id: str, db: Session = Depends(get_db), user:
         return {'status': 'approved'}
     if not row.provider_payment_id:
         return {'status': 'not_generated'}
+    if row.provider == 'asaas':
+        from ..services.saas_asaas_billing import reconcile_asaas_invoice_status
+        return reconcile_asaas_invoice_status(db, restaurant_id=tenant, invoice_id=invoice_id)
+    if row.provider == 'manual_pix' or str(row.provider_payment_id).startswith('manual-'):
+        return {'status': 'pending', 'provider': 'manual_pix'}
     payment_id = row.provider_payment_id
     # Release the read transaction before waiting for the provider.
     db.commit()

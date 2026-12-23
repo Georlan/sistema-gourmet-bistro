@@ -43,6 +43,7 @@ for (const theme of ['dark','light']) for (const scale of [1,1.4]) {
 test('retira apenas a unidade escolhida e mantém o item após falha',async({page})=>{
  await page.goto('/e2e/fixtures/order-details-layout.html?grouped=1&fail=1');
  await expect(page.locator('.kd-items-disclosure')).toHaveAttribute('open', '');
+ await page.getByRole('button',{name:'Ajustar itens',exact:true}).click();
  await page.getByRole('button',{name:'Retirar item',exact:true}).click();
  expect(await page.evaluate(()=>(window as any).detailCalls)).toEqual([]);
  await page.getByRole('button',{name:'Manter item',exact:true}).click();
@@ -56,6 +57,7 @@ test('retira apenas a unidade escolhida e mantém o item após falha',async({pag
  expect(await page.evaluate(()=>(window as any).detailCalls)).toEqual([{action:'remove',id:'combo-2'}]);
  await page.goto('/e2e/fixtures/order-details-layout.html?grouped=1');
  await expect(page.locator('.kd-items-disclosure')).toHaveAttribute('open', '');
+ await page.getByRole('button',{name:'Ajustar itens',exact:true}).click();
  await page.getByRole('button',{name:'Retirar item',exact:true}).click();
  await page.getByRole('combobox',{name:'Unidade a retirar — Combo Bacon'}).selectOption('combo-2');
  await page.getByRole('button',{name:'Confirmar retirada'}).click();
@@ -65,9 +67,12 @@ test('retira apenas a unidade escolhida e mantém o item após falha',async({pag
 
 test('pedido pago não oferece retirada direta',async({page})=>{
  await page.goto('/e2e/fixtures/order-details-layout.html?grouped=1&paid=1');
+ const adjust = page.getByRole('button',{name:'Ajustar itens',exact:true});
+ if (await adjust.isVisible()) await adjust.click();
  await expect(page.getByRole('button',{name:'Retirar item',exact:true})).toHaveCount(0);
  await page.goto('/e2e/fixtures/order-details-layout.html?grouped=1&online=1');
  await expect(page.locator('.kd-items-disclosure')).toHaveAttribute('open', '');
+ if (await adjust.isVisible()) await adjust.click();
  await expect(page.getByRole('button',{name:'Retirar item',exact:true})).toHaveCount(0);
  await expect(page.getByText('Resolva a cobrança ou devolva o pagamento no Caixa antes de corrigir os itens.')).toBeVisible();
 });
@@ -84,6 +89,7 @@ test('caixa envia o ID exato e só fecha detalhe após confirmação do servidor
  await page.locator('.orders-card--salon').first().click();
  const dialog=page.getByRole('dialog');
  await expect(dialog.locator('.kd-items-disclosure')).toHaveAttribute('open', '');
+ await dialog.getByRole('button',{name:'Ajustar itens',exact:true}).click();
  await dialog.getByRole('button',{name:'Retirar item',exact:true}).first().click();
  await dialog.getByRole('button',{name:'Confirmar retirada'}).click();
  await expect(dialog.getByRole('alert')).toContainText('Pagamento registrado');
@@ -93,4 +99,13 @@ test('caixa envia o ID exato e só fecha detalhe após confirmação do servidor
  await expect(dialog).toBeHidden();
  await expect(page.locator('.orders-board')).toBeVisible();
  expect(writes).toHaveLength(2);
+});
+
+test('diferença do primeiro fechamento cabe junto dos valores contados', async ({ page }) => {
+  await page.goto('/e2e/fixtures/cash-register.html?tab=fechamento&closed=1');
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Diferença' })).toBeVisible();
+  await expect(table.locator('tfoot td')).toHaveText(['Total', 'R$ 22,00', 'R$ 22,00', 'R$ 0,00']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await table.evaluate(el => el.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
 });

@@ -30,26 +30,36 @@ async function openContact(page: Page, id = 2, useSlug = false) {
   if ((page.viewportSize()?.width || 0) < 1024) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   await expect(cart).toBeVisible();
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button', { name: /Retirada/i }).first().click();
-  await cart.locator('#btn-confirm-order').click();
-  await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#input-guest-phone')).toBeVisible();
   return cart;
 }
 
-test('guest contact is tab-scoped without a remember checkbox and never crosses restaurants', async ({ context, page }) => {
+test('guest contact and address persist on this device per restaurant and clear on Trocar dados', async ({ context, page }) => {
   await mockMenu(context);
   const cart = await openContact(page);
   await expect(cart.getByRole('checkbox', { name: /Lembrar meu nome/ })).toHaveCount(0);
   await cart.locator('#input-guest-name').fill('Ana Teste');
   await cart.locator('#input-guest-phone').fill('85999991111');
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_guest_checkout:2'))).not.toBeNull();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /Entrega/i }).first().click();
+  await cart.locator('#delivery-address-logradouro').fill('Rua das Flores');
+  await cart.locator('#delivery-address-numero').fill('42');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toContain('Rua das Flores');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_remembered_contact:2'))).toBeNull();
   await page.close();
   const next = await context.newPage();
   const returning = await openContact(next, 2, true);
+  await expect(returning.locator('#input-guest-phone')).toHaveValue('(85) 99999-1111');
+  await expect(returning.locator('#input-guest-name')).toHaveValue('Ana Teste');
+  await returning.locator('#btn-confirm-order').click();
+  await returning.getByRole('button', { name: /Entrega/i }).first().click();
+  await expect(returning.locator('#delivery-address-logradouro')).toHaveValue('Rua das Flores');
+  await expect(returning.locator('#delivery-address-numero')).toHaveValue('42');
+  await returning.getByRole('button', { name: /2\.\s*Seu contato/i }).click();
+  await returning.locator('#btn-clear-guest-data').click();
   await expect(returning.locator('#input-guest-phone')).toHaveValue('');
   await expect(returning.locator('#input-guest-name')).toHaveValue('');
+  await expect.poll(() => next.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toBeNull();
   const other = await openContact(next, 999);
   await expect(other.locator('#input-guest-phone')).toHaveValue('');
 });
@@ -65,11 +75,15 @@ test('post-purchase account invitation preserves the order and pre-fills registr
   const cart = await openContact(page);
   await cart.locator('#input-guest-name').fill('Ana Teste');
   await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /Retirada/i }).first().click();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.locator('#btn-place-order-final').click();
   await expect(page.locator('#checkout-card')).toContainText('Pedido #888');
   await page.screenshot({ path: `/tmp/koma-account-success-${testInfo.project.name}.png` });
-  await expect(page.getByRole('button', { name: /Acompanhar pedido/ })).toBeVisible();
+  await expect(page.locator('#btn-track-created-order')).toBeVisible();
   await page.getByRole('button', { name: 'Criar conta com meus dados', exact: true }).click();
   await expect(page.locator('#customer-register-name')).toHaveValue('Ana Teste');
   await page.screenshot({ path: `/tmp/koma-account-register-${testInfo.project.name}.png` });
@@ -123,9 +137,9 @@ test('verified browser account restores across tabs, isolates tenants, and signs
   await expect(other.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect(other.evaluate(() => sessionStorage.getItem('koma_customer_session:999'))).resolves.toBeNull();
 
-  page.once('dialog', dialog => dialog.accept());
   await page.locator('#btn-user-profile:visible, #mobile-nav-account:visible').first().click();
   await page.locator('#user-profile-overlay').getByRole('button', { name: /Sair/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect(secondTab.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect.poll(() => logoutCalls).toBe(1);
@@ -136,4 +150,55 @@ test('verified browser account restores across tabs, isolates tenants, and signs
   await expect(nextTab.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect.poll(() => nextTab.evaluate(() => localStorage.getItem('koma_customer_signed_out:2'))).toBe('1');
   expect(restoredCalls).toBe(beforeNextTab);
+});
+
+test('Trocar dados também apaga o endereço e o rascunho de outra aba aberta', async ({ context, page }) => {
+  await mockMenu(context);
+  const cart = await openContact(page);
+  await cart.locator('#input-guest-name').fill('Ana Teste');
+  await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /Entrega/i }).first().click();
+  await cart.locator('#delivery-address-logradouro').fill('Rua das Flores');
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_checkout_draft:2'))).toContain('Rua das Flores');
+  const next = await context.newPage();
+  const returning = await openContact(next, 2, true);
+  await returning.locator('#btn-clear-guest-data').click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('koma_checkout_draft:2') || '')).not.toContain('Rua das Flores');
+  await cart.locator('#btn-confirm-order').click();
+  await expect(cart.locator('#input-guest-name')).toHaveValue('');
+  await page.reload();
+  await expect(page.locator('#product-card-101')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_guest_checkout:2'))).toBeNull();
+});
+
+test('Trocar dados em outra aba durante a conferência do catálogo impede enviar contato antigo', async ({ context, page }) => {
+  await mockMenu(context);
+  const cart = await openContact(page);
+  await cart.locator('#input-guest-name').fill('Ana Teste');
+  await cart.locator('#input-guest-phone').fill('85999991111');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#payment-option-dinheiro').click();
+  await cart.locator('#btn-confirm-order').click();
+  const next = await context.newPage();
+  const returning = await openContact(next, 2, true);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let posts = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/cardapio/pedidos')) posts++;
+  });
+  await page.route('**/api/cardapio-digital/public?**', async route => {
+    await gate;
+    await route.fallback();
+  });
+  const waiting = page.waitForRequest('**/api/cardapio-digital/public?**');
+  await page.locator('#btn-place-order-final').click();
+  await waiting;
+  await returning.locator('#btn-clear-guest-data').click();
+  release();
+  await expect(page.locator('#checkout-card')).toHaveCount(0);
+  expect(posts).toBe(0);
 });

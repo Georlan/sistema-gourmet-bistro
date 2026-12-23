@@ -1,3 +1,4 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
 import logging
 from typing import Any, Literal
@@ -213,16 +214,10 @@ def _diagnostics(
 
 
 def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -> dict[str, Any]:
+    from .super_admin import _resolve_online_payment_connection
+
     state = _access_state(users)
-    account = (
-        db.query(RestaurantPaymentAccount)
-        .filter(
-            RestaurantPaymentAccount.restaurante_id == restaurante.id,
-            RestaurantPaymentAccount.provider == "mercado_pago",
-        )
-        .one_or_none()
-    )
-    online_payment_status = _payment_status(account)
+    online_payment_status, online_payment_provider = _resolve_online_payment_connection(db, restaurante.id)
     saas_status = str(restaurante.saas_status or "active").lower().strip()
 
     return {
@@ -232,6 +227,7 @@ def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -
         "plan": restaurante.plano,
         "saasStatus": saas_status.upper(),
         "onlinePaymentStatus": online_payment_status,
+        "onlinePaymentProvider": online_payment_provider,
         **state,
         "diagnostics": _diagnostics(
             saas_status=saas_status,
@@ -243,7 +239,7 @@ def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -
 
 
 @router.get("")
-def list_access_center(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_access_center(admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read"))):
     """Consolida acessos reais e sinais operacionais por tenant, sem expor credenciais."""
     db = SessionLocal()
     result: list[dict[str, Any]] = []
@@ -290,7 +286,7 @@ def list_access_center(admin: dict[str, Any] = Depends(get_current_admin)):
 @router.get("/restaurantes/{tenant_id}")
 def get_tenant_access(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     tenant_id_int = _parse_tenant_id(tenant_id)
     db = SessionLocal()
@@ -340,7 +336,7 @@ def update_user_access(
     tenant_id: str,
     user_id: str,
     payload: UserAccessUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:manage")),
 ):
     """Altera acesso/cargo e permite override explícito do último admin com auditoria."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -530,7 +526,7 @@ def revoke_user_access_sessions(
     tenant_id: str,
     user_id: str,
     payload: UserSessionRevokeRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:manage")),
 ):
     """Encerra JWTs operacionais já emitidos sem alterar senha, cargo ou status."""
     tenant_id_int = _parse_tenant_id(tenant_id)

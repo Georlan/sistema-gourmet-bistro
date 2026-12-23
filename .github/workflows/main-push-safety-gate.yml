@@ -28,19 +28,35 @@ jobs:
           node-version: '22'
       - name: Cache node_modules
         id: node_modules_cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
         if: steps.node_modules_cache.outputs.cache-hit != 'true'
         run: npm ci --no-audit --no-fund
-      - name: TypeScript check
-        run: npm run lint
+      - name: TypeScript check and production build (parallel)
+        run: |
+          set -uo pipefail
+          run_task() {
+            local name="$1"; shift
+            local start=$SECONDS
+            "$@" > "/tmp/ci-main-${name}.log" 2>&1
+            local rc=$?
+            echo "${name} finished in $((SECONDS - start))s (exit=${rc})"
+            return $rc
+          }
+          run_task lint npm run lint &
+          pid_lint=$!
+          run_task build npm run build &
+          pid_build=$!
+
+          rc=0
+          wait "$pid_lint" || { echo "::error::TypeScript check failed"; cat /tmp/ci-main-lint.log; rc=1; }
+          wait "$pid_build" || { echo "::error::Production build failed"; cat /tmp/ci-main-build.log; rc=1; }
+          exit "$rc"
       - name: Frontend unit tests
         run: npm run test:unit
-      - name: Production build
-        run: npm run build
 
   backend:
     name: Backend post-merge critical smoke
@@ -60,10 +76,10 @@ jobs:
           python-version: '3.13.15'
       - name: Cache Python virtualenv
         id: py_venv_cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: /tmp/koma-ci-venv
-          key: py-venv-${{ runner.os }}-py3.13.15-${{ hashFiles('backend/requirements.lock', 'backend/requirements.txt', 'backend/requirements-dev.txt') }}
+          key: py-venv-${{ runner.os }}-py3.13.15-${{ hashFiles('backend/constraints.txt', 'backend/requirements.txt', 'backend/requirements-dev.txt') }}
       - name: Prepare Python virtualenv
         run: |
           if [ "${{ steps.py_venv_cache.outputs.cache-hit }}" != "true" ] || ! /tmp/koma-ci-venv/bin/python -c "import pytest, alembic, fastapi, xdist" >/dev/null 2>&1; then

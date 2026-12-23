@@ -1,12 +1,27 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
+import select
+import threading
+from time import monotonic
 
-from fastapi import Request
+from anyio.lowlevel import RunVar
+from anyio.to_thread import current_default_thread_limiter
+from fastapi import HTTPException, Request
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker, with_loader_criteria
+from sqlalchemy.pool import QueuePool
 
 from .config import settings
+
+# Dedicated executor for Session.close() so DB cleanup never blocks the asyncio
+# event loop AND can never starve behind AnyIO's request worker threadpool.
+_DB_CLOSE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=4,
+    thread_name_prefix="koma-db-close",
+)
 
 # AJUSTADO: connect_args agora é condicional para não travar no PostgreSQL (Supabase)
 connect_args = {"connect_timeout": 10}
@@ -28,14 +43,41 @@ def _close_revoked_websockets(session):
         from .websocket_manager import manager
         for restaurante_id, user_id in revoked:
             manager.revoke(restaurante_id, user_id)
+    revoked_sa = session.info.pop("revoked_super_admin_websocket_sessions", set())
+    if revoked_sa:
+        from .websocket_manager import manager
+        for operator_id, username in revoked_sa:
+            manager.revoke_super_admin(operator_id=operator_id, username=username)
+    session.info.pop("print_monitor_commit_tenants", None)
     pending = session.info.pop("operational_realtime_after_commit", [])
     if pending:
         from .websocket_manager import manager
         for envelope in pending:
-            manager.broadcast_sync(
-                envelope["message"], envelope["restaurante_id"],
-                target_audience=envelope["audience"],
-            )
+            if envelope.get("action") == "super_admin_broadcast":
+                msg = envelope.get("message") or {}
+                manager.broadcast_super_admin_sync(
+                    msg.get("scope", "all"),
+                    reason=msg.get("reason"),
+                )
+            else:
+                manager.broadcast_sync(
+                    envelope["message"], envelope["restaurante_id"],
+                    target_audience=envelope["audience"],
+                )
+
+
+@event.listens_for(Session, "before_commit")
+def _flush_batched_pg_notify(session):
+    if session.in_nested_transaction():
+        return
+    payloads = session.info.pop("_koma_pg_notify_batch", None)
+    if not payloads:
+        return
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    from .services.operational_realtime_bus import OperationalRealtimeBus
+    OperationalRealtimeBus.flush_batch(session, payloads)
 
 
 @event.listens_for(Session, "after_rollback")
@@ -43,14 +85,20 @@ def _discard_websocket_revocations(session):
     nested = session.get_nested_transaction()
     snapshots = session.info.get("commit_notification_savepoints", {})
     if nested in snapshots:
-        outbox, revocations, broadcasts = snapshots[nested]
+        outbox, revocations, sa_revocations, broadcasts, print_monitors, pg_notify_batch = snapshots[nested]
         session.info["outbox_pending_notification"] = outbox
         session.info["revoked_websocket_sessions"] = set(revocations)
+        session.info["revoked_super_admin_websocket_sessions"] = set(sa_revocations)
         session.info["operational_realtime_after_commit"] = list(broadcasts)
+        session.info["print_monitor_commit_tenants"] = set(print_monitors)
+        session.info["_koma_pg_notify_batch"] = list(pg_notify_batch)
         return
     session.info.pop("outbox_pending_notification", None)
     session.info.pop("revoked_websocket_sessions", None)
+    session.info.pop("revoked_super_admin_websocket_sessions", None)
     session.info.pop("operational_realtime_after_commit", None)
+    session.info.pop("print_monitor_commit_tenants", None)
+    session.info.pop("_koma_pg_notify_batch", None)
 
 
 @event.listens_for(Session, "after_transaction_create")
@@ -59,7 +107,10 @@ def _snapshot_commit_notifications(session, transaction):
         session.info.setdefault("commit_notification_savepoints", {})[transaction] = (
             session.info.get("outbox_pending_notification", False),
             set(session.info.get("revoked_websocket_sessions", set())),
+            set(session.info.get("revoked_super_admin_websocket_sessions", set())),
             list(session.info.get("operational_realtime_after_commit", [])),
+            set(session.info.get("print_monitor_commit_tenants", set())),
+            list(session.info.get("_koma_pg_notify_batch", [])),
         )
 
 
@@ -70,7 +121,10 @@ def _clean_commit_notifications(session, transaction):
         # Session.close() can end a transaction without after_rollback.
         session.info.pop("outbox_pending_notification", None)
         session.info.pop("revoked_websocket_sessions", None)
+        session.info.pop("revoked_super_admin_websocket_sessions", None)
         session.info.pop("operational_realtime_after_commit", None)
+        session.info.pop("print_monitor_commit_tenants", None)
+        session.info.pop("_koma_pg_notify_batch", None)
         session.info.pop("commit_notification_savepoints", None)
 
 # ContextVar to track the logical restaurante_id for the current request context
@@ -197,6 +251,9 @@ def _set_postgres_tenant_for_transaction(session, transaction, connection):
     """Aplica o mesmo tenant efetivo do ORM a toda transação PostgreSQL."""
     if connection.dialect.name != "postgresql":
         return
+    if getattr(transaction, "nested", False):
+        # Savepoint runs on the parent transaction's connection where is_local=true is already bound.
+        return
 
     restaurante_id = _effective_tenant_id(session)
     connection.execute(
@@ -240,6 +297,29 @@ def _track_sqlite_product_images(session, flush_context, instances):
         sqlite_track_changes(session)
 
 
+_TENANT_FILTERED_MAPPERS_COUNT = -1
+_TENANT_FILTERED_MODELS: tuple[type, ...] = ()
+_TENANT_FILTERED_LOCK = threading.Lock()
+
+
+def _tenant_filtered_models() -> tuple[type, ...]:
+    global _TENANT_FILTERED_MAPPERS_COUNT, _TENANT_FILTERED_MODELS
+    mappers = tuple(Base.registry.mappers)
+    count = len(mappers)
+    if count != _TENANT_FILTERED_MAPPERS_COUNT:
+        with _TENANT_FILTERED_LOCK:
+            mappers = tuple(Base.registry.mappers)
+            count = len(mappers)
+            if count != _TENANT_FILTERED_MAPPERS_COUNT:
+                _TENANT_FILTERED_MODELS = tuple(
+                    mapper.class_
+                    for mapper in mappers
+                    if hasattr(mapper.class_, "restaurante_id")
+                )
+                _TENANT_FILTERED_MAPPERS_COUNT = count
+    return _TENANT_FILTERED_MODELS
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _add_tenant_id_filtering_criteria(execute_state):
     # Garante que a filtragem se aplica apenas a consultas SELECT comuns de entidades.
@@ -250,23 +330,15 @@ def _add_tenant_id_filtering_criteria(execute_state):
     ):
         tenant_id = _effective_tenant_id(execute_state.session)
         if tenant_id is not None:
-            # Aplica recursivamente o filtro para todas as classes mapeadas que tenham restaurante_id.
-            for mapper in Base.registry.mappers:
-                cls = mapper.class_
-                if hasattr(cls, "restaurante_id"):
-                    execute_state.statement = execute_state.statement.options(
-                        with_loader_criteria(
-                            cls,
-                            lambda target_cls: target_cls.restaurante_id == tenant_id,
-                            track_closure_variables=True,
-                        )
+            # Aplica recursivamente o filtro usando a tupla em cache dos modelos tenant-scoped.
+            for cls in _tenant_filtered_models():
+                execute_state.statement = execute_state.statement.options(
+                    with_loader_criteria(
+                        cls,
+                        lambda target_cls: target_cls.restaurante_id == tenant_id,
+                        track_closure_variables=True,
                     )
-
-
-import select
-from time import monotonic
-import threading
-from sqlalchemy.pool import QueuePool
+                )
 
 
 def _is_dbapi_socket_cleanly_idle(dbapi_conn) -> bool:
@@ -421,6 +493,7 @@ def set_default_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
@@ -447,30 +520,54 @@ def get_tenant_id_str(restaurante_id: int | None) -> str:
 
 
 # DB Session dependency generator supporting dynamic tenant databases
-async def get_db(request: Request = None):
-    """Entrega uma sessão síncrona sem consumir um worker apenas para o yield/cleanup.
-
-    As consultas continuam executadas pelas rotas/dependências síncronas no threadpool,
-    mas criar e devolver a sessão como dependência assíncrona impede starvation quando
-    a concorrência HTTP supera o tamanho do QueuePool. O cleanup também fica garantido
-    no contexto da própria requisição, devolvendo a conexão ao pool sem depender de um
-    novo worker disponível.
-    """
-    tenant_id = "default"
-    restaurante_id = current_restaurante_id.get()
-
-    if request:
-        tenant_id = request.headers.get("X-Tenant-ID", "default")
+_sync_admission: RunVar[asyncio.BoundedSemaphore] = RunVar("koma_sync_db_admission")
 
 
-    # O dependency HTTP sempre fixa explicitamente o tenant resolvido pelo JWT.
-    # Sessões de request portanto não acompanham trocas acidentais de ContextVar.
-    db = SessionLocal(restaurante_id=restaurante_id)
-
+async def _admit_sync_request(request: Request | None) -> asyncio.BoundedSemaphore | None:
+    # A sync dependency can hold a checkout while FastAPI queues the endpoint
+    # (or response validation) on the same workers as QueuePool waiters.
+    # Queue *before* dispatch. Leave workers for these continuations. Long-lived
+    # async streams and workers outside the HTTP lifecycle do not take a slot.
+    if (request is None or engine.dialect.name != "postgresql"
+            or not isinstance(engine.pool, QueuePool)
+            or asyncio.iscoroutinefunction(request.scope.get("endpoint"))):
+        return None
+    slots = _sync_admission.get(None)
+    if slots is None:
+        workers = int(current_default_thread_limiter().total_tokens)
+        capacity = max(1, min(workers // 2, 2 * engine.pool.size()))
+        slots = asyncio.BoundedSemaphore(capacity)
+        _sync_admission.set(slots)
     try:
-        yield db
+        await asyncio.wait_for(slots.acquire(), timeout=engine.pool.timeout())
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Servidor ocupado. Tente novamente.") from exc
+    return slots
+
+
+async def get_db(request: Request = None):
+    """Uma sessão por requisição, com fila assíncrona antes do pool síncrono."""
+    from .database_diagnostics import db_operation_scope
+
+    op_label = None
+    if request is not None:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None)
+        if route_path:
+            op_label = f"{request.method} {route_path}"
+
+    slots = await _admit_sync_request(request)
+    try:
+        with db_operation_scope(op_label):
+            db = SessionLocal(restaurante_id=current_restaurante_id.get())
+            try:
+                yield db
+            finally:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
     finally:
-        db.close()
+        if slots is not None:
+            slots.release()
 
 
 def validate_postgres_runtime_role() -> None:

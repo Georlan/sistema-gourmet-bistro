@@ -16,7 +16,7 @@ describe('Super Admin Hardening & Integrity', () => {
 
     const pocket = SUBSCRIPTION_PLANS.find(p => p.id === 'pocket');
     assert.ok(pocket);
-    assert.equal(pocket.price, 79.90);
+    assert.equal(pocket.price, 99.90);
     assert.equal(pocket.splitFeeRate, 0);
 
     const pro = SUBSCRIPTION_PLANS.find(p => p.id === 'pro');
@@ -26,7 +26,7 @@ describe('Super Admin Hardening & Integrity', () => {
 
     const premium = SUBSCRIPTION_PLANS.find(p => p.id === 'premium');
     assert.ok(premium);
-    assert.equal(premium.price, 329.90);
+    assert.equal(premium.price, 299.90);
     assert.equal(premium.splitFeeRate, 0);
   });
 
@@ -44,7 +44,8 @@ describe('Super Admin Hardening & Integrity', () => {
       /0[,.]39%/,
       /\bINITIAL_TENANTS\b/,
       /\bsentry\b/i,
-      /\basaas\b/i,
+      /\/webhooks\/asaas\//i,
+      /Taxas Gateway \(Asaas\)/i,
       /app\.koma\.com\.br/,
       /api\.koma\.com\.br/,
       /Reconciliar e Confirmar/i,
@@ -78,8 +79,6 @@ describe('Super Admin Hardening & Integrity', () => {
 
   it('usa a fonte oficial compartilhada de planos', () => {
     for (const file of [
-      'SuperAdminBillingTab.tsx',
-      'SuperAdminOverviewTab.tsx',
       'SuperAdminTenantsTab.tsx',
       'SuperAdminPaymentsTab.tsx',
     ]) {
@@ -97,7 +96,7 @@ describe('Super Admin Hardening & Integrity', () => {
     assert.equal(formatPercentage(0.10), '10,00%');
   });
 
-  it('rotula o catálogo do Super Admin como oferta, não como contrato do tenant', () => {
+  it('mantém Financeiro KÔMA focado em cobrança real, caixa e pagamentos sem catálogo estático', () => {
     const billing = fs.readFileSync(
       path.join(process.cwd(), 'src/super-admin/SuperAdminBillingTab.tsx'),
       'utf-8'
@@ -110,10 +109,10 @@ describe('Super Admin Hardening & Integrity', () => {
       path.join(process.cwd(), 'src/super-admin/SuperAdminPaymentsTab.tsx'),
       'utf-8'
     );
-    assert.ok(billing.includes('Catálogo vigente para novas contratações'));
-    assert.ok(billing.includes('não é receita recebida'));
-    assert.ok(billing.includes('não representa os contratos dos tenants'));
-    assert.ok(overview.includes('Recebimentos e custos'));
+    assert.equal(billing.includes('Catálogo e roadmap (referência)'), false);
+    assert.ok(billing.includes('SuperAdminAsaasBillingPanel'));
+    assert.ok(billing.includes('SuperAdminFoundersPanel'));
+    assert.ok(overview.includes('Cobranças e caixa'));
     assert.equal(overview.includes('Catálogo de split'), false);
     assert.ok(payments.includes('A taxa efetiva de cada restaurante vem do contrato vinculado'));
   });

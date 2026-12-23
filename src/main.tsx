@@ -1,15 +1,17 @@
 /// <reference types="vite/client" />
 import "./cardapio/whatsappOptOutToken";
+import { API_BASE_URL } from "./config/api";
+import { fetchPublicMenu, getPublicMenuIdentifier } from "./cardapio/publicMenuClient";
 import "./components/auth/passwordRecoveryToken";
 import "./components/auth/customerRegistrationToken";
 import React from "react";
 import { initializeTabSessionOwnership } from "./utils/tabSessionOwnership";
+import { isEnrolledOperatorBrowser } from "./utils/operatorBrowserPilotEnrollment";
 import { getPersistedOperationalPortal, saveOperatorSession } from "./utils/authSession";
 import { forgetInstalledOperatorSession, loadInstalledOperatorSession } from "./utils/installedOperatorSession";
 import ReactDOM from "react-dom/client";
 import "./index.css";
-import "./landing/siara-event.css";
-import "./components/shared/operationalHeader.css";
+import "./components/cardapio/catalogProductCards.css";
 import { KomaLoading } from "./components/app/KomaLoading";
 import { initializeKomaTheme } from "./config/theme";
 import { AppRecoveryBoundary } from "./components/auth/AppRecoveryBoundary";
@@ -26,7 +28,9 @@ const TenantSuspensionBoundary = React.lazy(
 import { SupportCodeNotice } from "./components/app/SupportCodeNotice";
 import { installSupportCodeObserver } from "./utils/supportCode";
 import { AnalyticsProvider, initAnalytics } from "./analytics";
+import { ANDROID_PRINT_HANDOFF_PATH } from "./components/printing/androidPrintLinks";
 import { canonicalOperationalQuery } from "./utils/operationalCallbackParams";
+import { capturePendingDeepLink, isContextualSupportPath, parseDeepLinkGoSyntax, parseSupportPath } from "./utils/deepLinkStorage";
 
 import {
   KOMA_OPERATIONAL_APP_URL,
@@ -54,15 +58,18 @@ function isPublicCommercialRoute(): boolean {
   const pathname = window.location.pathname;
   const resolved = resolveKomaHost();
   return resolved.surface === "landing"
+    || pathname === "/planos"
+    || pathname === "/planos/"
     || pathname.startsWith("/landing")
     || pathname.startsWith("/legal")
+    || pathname.startsWith("/comecar")
     || pathname.startsWith("/contratar")
     || (pathname.startsWith("/siaratech") || pathname.startsWith("/cearatech"));
 }
 
 function isOperationalUtilityRoute(): boolean {
   const pathname = window.location.pathname;
-  return (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
+  return pathname === ANDROID_PRINT_HANDOFF_PATH || (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
     || pathname === "/recuperar-senha"
     || pathname === "/confirmar-cadastro"
     || pathname.startsWith("/ferramentas/simulador-impressao")
@@ -88,6 +95,7 @@ function isLocalOperationalTestRoute(): boolean {
 }
 
 function isCanonicalOperationalEntryRoute(): boolean {
+  if (window.location.pathname.startsWith("/super-admin")) return false;
   const localOperationalTestRoute = isLocalOperationalTestRoute();
   if (!isOperationalAppHost() && !localOperationalTestRoute) return false;
 
@@ -127,6 +135,16 @@ function redirectLegacyOperationalStaffHost(): boolean {
   // Links antigos como restaurante-caixa/restaurante-garcom não são mais uma
   // segunda autenticação. Em produção eles convergem para o único acesso da equipe.
   if (isPublicMenuRoute() || isPublicCommercialRoute() || isOperationalUtilityRoute()) return false;
+  const goId = parseDeepLinkGoSyntax(window.location.search);
+  const supportId = parseSupportPath(window.location.pathname);
+  if (supportId) {
+    window.location.replace(`${KOMA_OPERATIONAL_APP_URL}ir/${supportId}`);
+    return true;
+  }
+  if (goId) {
+    window.location.replace(`${KOMA_OPERATIONAL_APP_URL}?go=${encodeURIComponent(goId)}`);
+    return true;
+  }
   window.location.replace(KOMA_OPERATIONAL_APP_URL);
   return true;
 }
@@ -135,7 +153,8 @@ function bypassTenantSuspensionBoundary(): boolean {
   const pathname = window.location.pathname;
   const resolved = resolveKomaHost();
 
-  return pathname === "/w/a"
+  return pathname === ANDROID_PRINT_HANDOFF_PATH
+    || pathname === "/w/a"
     || pathname === "/w/c"
     || pathname === "/whatsapp/avisos"
     || pathname === "/recuperar-senha"
@@ -162,10 +181,16 @@ const isLegacyOperationalRedirect = redirectLegacyOperationalStaffHost();
 installSupportCodeObserver();
 
 // O cardápio público preserva seu contrato explícito de isolamento do tema
-// operacional. As demais rotas públicas comerciais seguem o mesmo tema escuro,
-// mas em ramo separado para não diluir essa invariante.
+// operacional. Apenas o cadastro acompanha a preferência do dono da loja.
+// O tema precisa estar na raiz para que as cores semânticas sejam herdadas.
 if (isPublicMenuRoute()) {
   document.documentElement.setAttribute("data-koma-theme", "dark");
+} else if (window.location.pathname.startsWith("/comecar")) {
+  try {
+    initializeKomaTheme();
+  } catch {
+    document.documentElement.setAttribute("data-koma-theme", "dark");
+  }
 } else if (isPublicCommercialRoute()) {
   document.documentElement.setAttribute("data-koma-theme", "dark");
 } else {
@@ -197,27 +222,47 @@ if ("serviceWorker" in navigator) {
   }, { once: true });
 }
 
-const isWhatsAppPrivateRoute = ["/whatsapp/avisos", "/w/a", "/w/c"].includes(window.location.pathname);
-if (!isWhatsAppPrivateRoute) {
+const isPrivateUtilityRoute = ["/whatsapp/avisos", "/w/a", "/w/c", ANDROID_PRINT_HANDOFF_PATH].includes(window.location.pathname);
+if (!isPrivateUtilityRoute) {
   initAnalytics();
 }
 
 const pathname = window.location.pathname;
+if ((pathname === "/planos" || pathname === "/planos/") && resolveKomaHost().surface === "landing" && !window.location.hash) {
+  window.history.replaceState(window.history.state, "", "/#planos");
+}
 const isSmartPosRoute = pathname.startsWith("/smartpos");
 const isPrintSimulatorRoute = pathname.startsWith("/ferramentas/simulador-impressao");
 const isLegalRoute = pathname.startsWith("/legal");
+const isAutonomousStartRoute = pathname.startsWith("/comecar");
 const isPlanContractRoute = pathname.startsWith("/contratar");
 const isCearaTechQrRoute = ["/siaratech/qr", "/cearatech/qr"].includes(pathname.replace(/\/+$/, ""));
 const isCearaTechRoute = (pathname.startsWith("/siaratech") || pathname.startsWith("/cearatech"));
 const isUnifiedOperationalRoute = isCanonicalOperationalEntryRoute() || isLegacyOperationalRedirect;
-const isOnboardingAwareManagementRoute = isHostedManagementEntryRoute();
+const isHostedManagementRoute = isHostedManagementEntryRoute();
 const isInternalSupportOperationalRoute =
   isCentralSupportOperationalBridge() && hasInternalSupportSessionContext();
 const isEmbeddedOperationalPreview = pathname === '/' && ['garcom', 'caixa'].includes(new URLSearchParams(window.location.search).get('view') || '');
 const hasCustomerSupportSurface =
   !pathname.startsWith("/super-admin")
   && !isInternalSupportOperationalRoute
-  && (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isSmartPosRoute || isEmbeddedOperationalPreview);
+  && (isUnifiedOperationalRoute || isHostedManagementRoute || isSmartPosRoute || isEmbeddedOperationalPreview);
+
+if (
+  (isUnifiedOperationalRoute || isHostedManagementRoute || isEmbeddedOperationalPreview)
+  && !isInternalSupportOperationalRoute
+) {
+  capturePendingDeepLink(window.location.search, window.location.pathname);
+}
+
+// Capture only the pilot UI hint before canonical URL cleanup. This
+// neither authenticates a user nor changes the link destination.
+if (import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
+    && isUnifiedOperationalRoute && !isInternalSupportOperationalRoute && isOperationalAppHost()
+    && pathname === '/ir/online_pagamentos') {
+  try { isEnrolledOperatorBrowser(window.location.search, window.localStorage); }
+  catch { /* An unavailable storage keeps the normal login. */ }
+}
 
 // O Chrome mobile pode esconder path/query na barra e fazer links legados
 // parecerem o domínio puro. Em produção, antes de montar o shell, removemos
@@ -227,37 +272,35 @@ const hasCustomerSupportSurface =
 if (
   isUnifiedOperationalRoute
   && isOperationalAppHost()
+  && !pathname.startsWith("/super-admin")
   && (window.location.pathname !== "/" || window.location.search || window.location.hash)
 ) {
-  const canonicalSearch = canonicalOperationalQuery(window.location.search);
-  window.history.replaceState(
-    window.history.state,
-    "",
-    canonicalSearch ? `/?${canonicalSearch}` : "/",
-  );
+  if (isContextualSupportPath(pathname)) {
+    // Drop unrelated query parameters but keep the explicit destination through
+    // reload, login and onboarding. The Cashier clears it after deciding access.
+    window.history.replaceState(window.history.state, "", pathname);
+  } else {
+    const canonicalSearch = canonicalOperationalQuery(window.location.search);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      canonicalSearch ? `/?${canonicalSearch}` : "/",
+    );
+  }
 }
 
 const isPublicMenuEntry = isPublicMenuRoute() && !isOperationalUtilityRoute() && !pathname.startsWith("/super-admin");
 if (isPublicMenuEntry) {
-  void Promise.all([
-    import("./config/api"),
-    import("./cardapio/publicMenuClient"),
-    import("./cardapio/popularProductsClient"),
-  ]).then(([{ API_BASE_URL: apiBaseUrl }, { fetchPublicMenu, getPublicMenuIdentifier }, { fetchPopularProducts }]) => {
-    const identifier = getPublicMenuIdentifier();
-    if (!identifier) return;
-    const isNumericIdentifier = /^\d+$/.test(identifier);
-    void fetchPublicMenu({ apiBaseUrl, identifier }).catch(() => null);
-    void fetchPopularProducts({
-      apiBaseUrl,
-      slug: isNumericIdentifier ? null : identifier,
-      restaurantId: isNumericIdentifier ? identifier : null,
-    }).catch(() => []);
-  }).catch(() => null);
+  // Both modules already ship with the shell. Start the catalog before loading
+  // the menu chunk. Ranking is a progressive enhancement handled by CardapioPage.
+  const identifier = getPublicMenuIdentifier();
+  if (identifier) void fetchPublicMenu({ apiBaseUrl: API_BASE_URL, identifier }).catch(() => null);
 }
 
 const RootApp = React.lazy(
-  pathname === "/w/c"
+  pathname === ANDROID_PRINT_HANDOFF_PATH
+    ? () => import("./components/printing/AndroidPrintHandoffPage")
+    : pathname === "/w/c"
     ? () => import("./cardapio/WhatsAppConsentPage")
     : (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
     ? () => import("./cardapio/WhatsAppOptOutPage")
@@ -271,16 +314,18 @@ const RootApp = React.lazy(
       ? () => import("./smartpos/SmartPosPage")
       : isLegalRoute
       ? () => import("./legal/LegalPage")
-      : isPlanContractRoute
-        ? () => import("./legal/PlanContractPageV2")
+      : isAutonomousStartRoute
+        ? () => import("./legal/AutonomousStartPage")
+        : isPlanContractRoute
+          ? () => import("./legal/PlanContractPageV2")
         : isCearaTechQrRoute
-          ? () => import("./landing/CearaTechQrPage")
+          ? () => Promise.all([import("./landing/siara-event.css"), import("./landing/CearaTechQrPage")]).then(([, mod]) => mod)
           : isCearaTechRoute
-            ? () => import("./landing/CearaTechLeadPage")
+            ? () => Promise.all([import("./landing/siara-event.css"), import("./landing/CearaTechLeadPage")]).then(([, mod]) => mod)
             : isUnifiedOperationalRoute
             ? () => import("./components/auth/UnifiedOperationalEntry")
-            : isOnboardingAwareManagementRoute
-              ? () => import("./components/onboarding/OnboardingAwareOperationalEntry")
+            : isHostedManagementRoute
+              ? () => import("./App").then(({ default: App }) => ({ default: () => <App initialPortal="caixa" /> }))
               : isPublicMenuEntry
                 ? () => import("./cardapio/CardapioPage")
                 : () => import("./App"),
@@ -295,7 +340,7 @@ const RouteLoading = () => (pathname === "/recuperar-senha" || pathname === "/co
   : <KomaLoading label="Preparando Kôma…" />;
 
 async function mountApplication() {
-  if (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isEmbeddedOperationalPreview || pathname.startsWith("/entregador")) {
+  if (isUnifiedOperationalRoute || isHostedManagementRoute || isEmbeddedOperationalPreview || pathname.startsWith("/entregador")) {
     await initializeTabSessionOwnership();
   }
 
@@ -328,7 +373,7 @@ async function mountApplication() {
   );
   ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <AnalyticsProvider disabled={isWhatsAppPrivateRoute}>
+    <AnalyticsProvider disabled={isPrivateUtilityRoute}>
       <AppRecoveryBoundary>
         {bypassTenantSuspensionBoundary() ? (
           appTree

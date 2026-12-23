@@ -386,3 +386,61 @@ class TestSameNameDifferentTransportsDisambiguation:
         assert len(journal_calls) == 3
         for call in journal_calls:
             assert call[0][2] == "G250"  # printer_name preservado
+
+
+@pytest.mark.parametrize(
+    ("name", "options", "expected"),
+    [
+        ("Cozinha", {"paper_width_mm": 58}, (58, 32, "compact_58")),
+        ("POS-58", {"paper_width_mm": 80}, (80, 48, "standard")),
+        ("Cozinha", {"paper_profile": "thermal-58mm"}, (58, 32, "compact_58")),
+        ("Cozinha", {"detected_paper_width_mm": 58}, (58, 32, "compact_58")),
+        ("Cozinha", {"detected_paper_width_mm": 58, "columns": 30}, (58, 30, "compact_58")),
+        ("Bar_POS-58", {"detected_paper_width_mm": None}, (80, 48, "standard")),
+    ],
+)
+def test_calibration_overrides_inference_and_completes_missing_physical_settings(name, options, expected):
+    endpoint = PrinterEndpoint(name=name, transport="cups", options=options)
+    assert (endpoint.paper_width_mm, endpoint.columns, endpoint.options["semantic_layout"]) == expected
+
+
+def test_single_new_detected_cups_queue_uses_observed_model_width_and_keeps_named_queue():
+    from worker import _endpoint_from_detected_printer
+
+    source = {
+        "name": "Cozinha",
+        "uri": "usb://Fabricante/POS-58?serial=fixture",
+        "connection": "usb",
+        "detected_paper_width_mm": 58,
+        "paper_detection_source": "model_hint",
+    }
+    endpoint = _endpoint_from_detected_printer(source, "linux")
+    assert (endpoint.transport, endpoint.address, endpoint.columns) == ("cups", "Cozinha", 32)
+
+
+def test_no_width_suggestion_for_generic_or_conflicting_model_names():
+    from printer_profiles import suggest_printer_paper_profile
+
+    assert suggest_printer_paper_profile("Cozinha", "USB") is None
+    assert suggest_printer_paper_profile("Kapbom", "Mobile Printer") is None
+    assert suggest_printer_paper_profile("POS-58", "G250") is None
+    assert suggest_printer_paper_profile("EPSON", "POS_80").paper_width_mm == 80
+
+
+def test_reconnecting_the_same_queue_preserves_calibration(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({
+        "endpoints": [{
+            "id": "ep-cups-cozinha", "name": "Cozinha", "transport": "cups",
+            "address": "Cozinha", "options": {"paper_width_mm": 80, "columns": 42, "supports_cut": False},
+        }],
+        "destinations": {"PADRAO": "ep-cups-cozinha"},
+    }))
+    config = AgentConfig.load(str(path))
+    candidate = PrinterEndpoint(
+        name="Cozinha", transport="cups", address="Cozinha",
+        options={"detected_paper_width_mm": 58},
+    )
+    config.remember_printer("Cozinha", endpoint=candidate)
+    saved = AgentConfig.load(str(path)).resolve_destination("PADRAO")
+    assert (saved.paper_width_mm, saved.columns, saved.options["supports_cut"]) == (80, 42, False)

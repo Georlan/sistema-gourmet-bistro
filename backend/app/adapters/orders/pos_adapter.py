@@ -13,7 +13,8 @@ import logging
 
 from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ...application.orders.addressing import delivery_address_from_payload
 from ...application.orders.commands import (
@@ -46,7 +47,7 @@ from ...domain.orders.errors import (
     ProductNotFoundError,
     ProductTenantMismatchError,
 )
-from ...domain.orders.types import FulfillmentType, OrderChannel
+from ...domain.orders.types import FulfillmentType, OrderChannel, requires_manual_pix_order_acceptance
 from ...models import (
     CaixaTurno,
     Cliente,
@@ -262,6 +263,7 @@ class PosAdapter:
                 )
             return existing_sale
 
+        db_info = getattr(db, "info", None)
         if normalized_idempotency_key:
             existing_sale = (
                 db.query(Comanda)
@@ -277,20 +279,25 @@ class PosAdapter:
             )
             if existing_sale is not None:
                 return _ensure_sale_replay_matches(existing_sale)
+            if isinstance(db_info, dict):
+                db_info["_koma_checked_comanda_idem"] = (rid, normalized_idempotency_key)
 
         # 2. Resolução de operador / garçom
         garcom_id = venda_in.garcom_id or current_user.id
-        garcom = (
-            db.query(Usuario)
-            .filter(
-                Usuario.restaurante_id == rid,
-                Usuario.id == garcom_id,
-            )
-            .first()
-        )
-        if not garcom:
-            garcom_id = current_user.id
+        if garcom_id == current_user.id:
             garcom = current_user
+        else:
+            garcom = (
+                db.query(Usuario)
+                .filter(
+                    Usuario.restaurante_id == rid,
+                    Usuario.id == garcom_id,
+                )
+                .first()
+            )
+            if not garcom:
+                garcom_id = current_user.id
+                garcom = current_user
 
         # 3. Mapeamento para CreateOrderCommand
         if tipo_pedido == "Entrega":
@@ -323,6 +330,12 @@ class PosAdapter:
                 address_snapshot=address_snapshot,
             )
 
+        requested_payment_method = (
+            venda_in.delivery_forma_pagamento
+            if tipo_pedido in {"Entrega", "Retirada"} and not (is_smartpos and is_counter_sale)
+            else None
+        )
+        await_manual_acceptance = not is_smartpos and requires_manual_pix_order_acceptance(requested_payment_method)
         cmd = CreateOrderCommand(
             restaurant_id=rid,
             channel=OrderChannel.POS,
@@ -341,11 +354,8 @@ class PosAdapter:
                 else None
             ),
             expected_promotion_price=venda_in.promocao_preco_esperado,
-            payment_method=(
-                venda_in.delivery_forma_pagamento
-                if tipo_pedido in {"Entrega", "Retirada"} and not (is_smartpos and is_counter_sale)
-                else None
-            ),
+            payment_method=requested_payment_method,
+            await_manual_acceptance=await_manual_acceptance,
             change_for=(
                 str(venda_in.delivery_troco_para)
                 if venda_in.delivery_troco_para is not None
@@ -358,34 +368,57 @@ class PosAdapter:
         )
 
         # 4. Delegação ao OrderApplicationService + intenção universal de impressão
+        if isinstance(db_info, dict) and config is not None:
+            db_info.setdefault("_koma_config_by_rid", {})[rid] = config
         try:
             order_dto = OrderApplicationService.create_order(db, cmd, commit=False)
 
-            # Carregar a Comanda completa com relacionamentos
-            comanda = (
-                db.query(Comanda)
-                .options(
-                    joinedload(Comanda.itens).joinedload(Item.produto),
-                    joinedload(Comanda.lancamentos).joinedload(Lancamento.itens),
-                    joinedload(Comanda.criada_por),
+            fresh_comanda_ids = db_info.get("_koma_fresh_comanda_ids") if isinstance(db_info, dict) else None
+            created_ctx = db_info.get("_koma_created_order_ctx") if isinstance(db_info, dict) else None
+            if (
+                isinstance(fresh_comanda_ids, set)
+                and str(order_dto.comanda_id) in fresh_comanda_ids
+                and isinstance(created_ctx, dict)
+                and str(order_dto.order_id) in created_ctx
+            ):
+                lanc_rec, comanda, itens_criados = created_ctx[str(order_dto.order_id)]
+                loaded_prods = db_info.get("_koma_loaded_products_by_id") or {}
+                for it in itens_criados:
+                    prod_obj = loaded_prods.get(str(it.produto_id))
+                    if prod_obj is not None:
+                        set_committed_value(it, "produto", prod_obj)
+                    set_committed_value(it, "comanda", comanda)
+                set_committed_value(comanda, "itens", list(itens_criados))
+                set_committed_value(comanda, "lancamentos", [lanc_rec])
+                set_committed_value(lanc_rec, "itens", list(itens_criados))
+                set_committed_value(comanda, "criada_por", garcom)
+                set_committed_value(lanc_rec, "garcom", garcom)
+                db_info.setdefault("_koma_fresh_unscheduled_comanda_ids", set()).add(str(comanda.id))
+            else:
+                # Carregar a Comanda completa com relacionamentos (selectinload evita produto cartesiano)
+                comanda = (
+                    db.query(Comanda)
+                    .options(
+                        selectinload(Comanda.itens).joinedload(Item.produto),
+                        selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+                        joinedload(Comanda.criada_por),
+                    )
+                    .filter(
+                        Comanda.restaurante_id == rid,
+                        Comanda.id == order_dto.comanda_id,
+                    )
+                    .first()
                 )
-                .filter(
-                    Comanda.restaurante_id == rid,
-                    Comanda.id == order_dto.comanda_id,
+                lanc_rec = next(
+                    (lanc for lanc in comanda.lancamentos if lanc.id == order_dto.order_id),
+                    None,
                 )
-                .first()
-            )
 
             # Ajuste de origem caso SmartPOS
             if is_smartpos:
                 for lanc in comanda.lancamentos:
                     if lanc.id == order_dto.order_id:
                         lanc.origem = "smartpos"
-
-            lanc_rec = next(
-                (lanc for lanc in comanda.lancamentos if lanc.id == order_dto.order_id),
-                None,
-            )
 
             # Identificador em consumo local
             if tipo_pedido == "Consumo no Local" and venda_in.mesa_id is not None:
@@ -398,7 +431,7 @@ class PosAdapter:
             # operacional para retirada/delivery, inclusive somente bebidas.
             if lanc_rec is not None:
                 lanc_rec.dispensado_impressao = True
-            if waiter_permission_enabled(
+            if not await_manual_acceptance and waiter_permission_enabled(
                 db,
                 current_user,
                 "perm_garcom_print",
@@ -428,10 +461,44 @@ class PosAdapter:
                         print_err,
                     )
 
-            # Pedido e PrintJob são persistidos juntos; não há background paralelo
-            # criando uma segunda semântica de impressão.
+            # Serializa antes do commit para eliminar db.refresh() + lazy-loads pós-commit
+            # e enfileira broadcasts na mesma transação (evita 2ª conexão simultânea do pool).
+            if venda_in.mesa_id is not None:
+                manager.queue_committed_broadcast(
+                    db,
+                    {
+                        "type": "MESA_UPDATED",
+                        "mesa_id": venda_in.mesa_id,
+                        "status": "OCUPADA",
+                    },
+                    rid,
+                )
+            manager.queue_committed_broadcast(
+                db,
+                {
+                    "event": "tables_updated",
+                    "detail": {"type": "lancamento_criado", "comanda_id": comanda.id},
+                },
+                rid,
+            )
+            if comanda.cliente_id is not None:
+                manager.queue_committed_broadcast(
+                    db,
+                    {
+                        "event": "customers_updated",
+                        "detail": {
+                            "action": "order_linked",
+                            "cliente_id": comanda.cliente_id,
+                        },
+                    },
+                    rid,
+                    target_audience="internal",
+                )
+
+            response_comanda = ComandaDetail.model_validate(comanda)
+
+            # Pedido, PrintJob e notificações realtime são persistidos atomicamente.
             db.commit()
-            db.refresh(comanda)
 
         except HTTPException:
             db.rollback()
@@ -500,36 +567,10 @@ class PosAdapter:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Não foi possível processar a venda direta.",
             )
+        finally:
+            if isinstance(db_info, dict):
+                cached_configs = db_info.get("_koma_config_by_rid")
+                if isinstance(cached_configs, dict):
+                    cached_configs.pop(rid, None)
 
-        # 5. Broadcasts de WebSocket
-        if venda_in.mesa_id is not None:
-            background_tasks.add_task(
-                manager.broadcast,
-                {
-                    "type": "MESA_UPDATED",
-                    "mesa_id": venda_in.mesa_id,
-                    "status": "OCUPADA",
-                },
-                tenant_id=current_user.tenant_id,
-            )
-
-        background_tasks.add_task(
-            manager.broadcast,
-            {"event": "tables_updated"},
-            rid,
-        )
-        if comanda.cliente_id is not None:
-            background_tasks.add_task(
-                manager.broadcast,
-                {
-                    "event": "customers_updated",
-                    "detail": {
-                        "action": "order_linked",
-                        "cliente_id": comanda.cliente_id,
-                    },
-                },
-                rid,
-                target_audience="internal",
-            )
-
-        return comanda
+        return response_comanda

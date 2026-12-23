@@ -157,6 +157,7 @@ test('Transfer destination shows occupied versus free with same rose/green seman
   ] }));
   await page.reload();
   await page.getByRole('button', { name: 'Ver comanda' }).first().click();
+  await page.locator('.orders-detail-modal').getByText('Mais opções', { exact: true }).click();
   await page.locator('.orders-detail-modal').getByRole('button', { name: 'Transferir', exact: true }).click();
   const picker = page.getByRole('radiogroup', { name: 'Mesa de destino' });
   const occupied = picker.getByRole('radio', { name: 'Mesa 8 · Varanda · ocupada', exact: true });

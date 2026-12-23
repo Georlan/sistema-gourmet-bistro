@@ -1,0 +1,6 @@
+@reference "../index.css";
+
+/* Styles for this route only; keep them out of the public menu bundle. */
+.admin-ifood-focus {
+  @apply [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-[var(--koma-focus-ring)];
+}

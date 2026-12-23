@@ -7,14 +7,26 @@ import datetime
 import logging
 import os
 import time
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, text
+from sqlalchemy import func
 
+from .. import database
+from ..application.printing.failure_lifecycle import (
+    actionable_print_failure,
+    print_retry_cutoff,
+)
 from ..database import SessionLocal, tenant_session_scope
+from ..integrations.linear_client import LinearClient
+from ..integrations.posthog_client import PostHogClient
+from ..integrations.sanitizer import sanitize_text
+from ..mcp_catalog import CORE_TOOL_SPECS, MCP_CATALOG_VERSION
+from ..mcp_coordination import get_agent_coordination_board
+from ..mcp_observability import get_mcp_self_health
+from ..services.worker_telemetry import get_worker_and_connector_health
 from ..models import (
     ExternalIssueLink,
     PrintAgentToken,
@@ -22,10 +34,7 @@ from ..models import (
     Restaurante,
     SuperAdminAuditLog,
 )
-from .super_admin import get_current_admin
-from ..integrations.linear_client import LinearClient
-from ..integrations.posthog_client import PostHogClient
-from ..integrations.sanitizer import sanitize_text
+from ..services.super_admin_rbac import require_super_admin_permission
 
 logger = logging.getLogger("SuperAdminIntegrations")
 
@@ -39,14 +48,14 @@ class CreateIssueRequest(BaseModel):
     title: str = Field(..., min_length=3, max_length=200, description="Título conciso da tarefa ou problema")
     description: str = Field(..., min_length=5, max_length=4000, description="Descrição do comportamento ou contexto")
     type: str = Field(default="Bug", description="Tipo de issue: Bug, Feature, Improvement, Tech Debt, Ops")
-    area: Optional[str] = Field(default=None, description="Área do produto (ex: Cardápio, Caixa, Pagamentos, Delivery, Fiscal, Impressão)")
+    area: str | None = Field(default=None, description="Área do produto (ex: Cardápio, Caixa, Pagamentos, Delivery, Fiscal, Impressão)")
     priority: int = Field(default=3, ge=0, le=4, description="Prioridade Linear: 0=None, 1=Urgent, 2=High, 3=Medium, 4=Low")
-    posthog_evidence_url: Optional[str] = Field(default=None, description="Link opcional de evidência no PostHog")
+    posthog_evidence_url: str | None = Field(default=None, description="Link opcional de evidência no PostHog")
 
 
 # --- PROBES DE SAÚDE ---
 
-async def _probe_github() -> Dict[str, Any]:
+async def _probe_github() -> dict[str, Any]:
     token = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or "").strip()
     repo = (os.getenv("GITHUB_REPOSITORY") or "Georlan/sistema-gourmet-bistro").strip()
     console_url = f"https://github.com/{repo}"
@@ -144,7 +153,7 @@ async def _probe_github() -> Dict[str, Any]:
         }
 
 
-async def _probe_railway() -> Dict[str, Any]:
+async def _probe_railway() -> dict[str, Any]:
     api_token = (os.getenv("RAILWAY_API_TOKEN") or "").strip()
     project_id = (os.getenv("RAILWAY_PROJECT_ID") or "").strip()
     console_url = f"https://railway.com/project/{project_id}" if project_id else "https://railway.com/dashboard"
@@ -213,7 +222,7 @@ async def _probe_railway() -> Dict[str, Any]:
         }
 
 
-async def _probe_cloudflare() -> Dict[str, Any]:
+async def _probe_cloudflare() -> dict[str, Any]:
     api_token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
     zone_id = (os.getenv("CLOUDFLARE_ZONE_ID") or "").strip()
     console_url = f"https://dash.cloudflare.com/{zone_id}" if zone_id else "https://dash.cloudflare.com"
@@ -280,7 +289,7 @@ async def _probe_cloudflare() -> Dict[str, Any]:
         }
 
 
-async def _probe_resend() -> Dict[str, Any]:
+async def _probe_resend() -> dict[str, Any]:
     api_key = (os.getenv("RESEND_API_KEY") or "").strip()
     console_url = "https://resend.com/emails"
     start_time = time.perf_counter()
@@ -346,10 +355,90 @@ async def _probe_resend() -> Dict[str, Any]:
         }
 
 
+async def _probe_koma_mcp() -> dict[str, Any]:
+    enabled = os.getenv("KOMA_MCP_ENABLED", "false").strip().lower() == "true"
+    issuer = (os.getenv("KOMA_MCP_ISSUER") or "").strip().rstrip("/")
+    catalog_ver = MCP_CATALOG_VERSION
+    tools_count = len(CORE_TOOL_SPECS)
+    console_url = (os.getenv("KOMA_MCP_RESOURCE") or "https://sistema-gourmet-bistro-production.up.railway.app/.well-known/oauth-protected-resource/mcp").strip()
+    start_time = time.perf_counter()
+
+    if not enabled:
+        return {
+            "id": "koma_mcp",
+            "name": "KÔMA MCP V2",
+            "category": "agent_infra",
+            "purpose": "Infraestrutura central somente leitura de diagnóstico, veracidade e conhecimento dos agentes",
+            "status": "not_configured",
+            "configured": False,
+            "latency_ms": None,
+            "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "console_url": console_url,
+            "detail": f"MCP desabilitado neste ambiente; catálogo {catalog_ver} com {tools_count} ferramentas declaradas.",
+        }
+
+    if not issuer:
+        return {
+            "id": "koma_mcp",
+            "name": "KÔMA MCP V2",
+            "category": "agent_infra",
+            "purpose": "Infraestrutura central somente leitura de diagnóstico, veracidade e conhecimento dos agentes",
+            "status": "warning",
+            "configured": False,
+            "latency_ms": None,
+            "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "console_url": console_url,
+            "detail": f"KOMA_MCP_ENABLED ativo, porém emissor OAuth não configurado ({tools_count} ferramentas).",
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{issuer}/.well-known/oauth-authorization-server")
+        elapsed = round((time.perf_counter() - start_time) * 1000, 2)
+        if resp.status_code == 200:
+            return {
+                "id": "koma_mcp",
+                "name": "KÔMA MCP V2",
+                "category": "agent_infra",
+                "purpose": "Infraestrutura central somente leitura de diagnóstico, veracidade e conhecimento dos agentes",
+                "status": "connected",
+                "configured": True,
+                "latency_ms": elapsed,
+                "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "console_url": console_url,
+                "detail": f"Catálogo {catalog_ver} ({tools_count} ferramentas) e discovery OAuth acessíveis.",
+            }
+        return {
+            "id": "koma_mcp",
+            "name": "KÔMA MCP V2",
+            "category": "agent_infra",
+            "purpose": "Infraestrutura central somente leitura de diagnóstico, veracidade e conhecimento dos agentes",
+            "status": "warning",
+            "configured": True,
+            "latency_ms": elapsed,
+            "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "console_url": console_url,
+            "detail": f"Emissor OAuth respondeu HTTP {resp.status_code} para catálogo {catalog_ver}.",
+        }
+    except httpx.HTTPError:
+        return {
+            "id": "koma_mcp",
+            "name": "KÔMA MCP V2",
+            "category": "agent_infra",
+            "purpose": "Infraestrutura central somente leitura de diagnóstico, veracidade e conhecimento dos agentes",
+            "status": "warning",
+            "configured": True,
+            "latency_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "console_url": console_url,
+            "detail": f"Falha de rede ao sondar emissor OAuth; catálogo local {catalog_ver} ({tools_count} ferramentas).",
+        }
+
+
 # --- ENDPOINTS DO REGISTRY & ISSUES ---
 
 @router.get("/integrations/registry")
-async def get_integration_registry(admin: dict = Depends(get_current_admin)):
+async def get_integration_registry(admin: dict = Depends(require_super_admin_permission("support:read"))):
     """
     KOM-8: Painel unificado de status das integrações no SuperAdmin.
     Executa testes assíncronos protegidos por timeout e expõe links diretos sem segredos.
@@ -361,14 +450,16 @@ async def get_integration_registry(admin: dict = Depends(get_current_admin)):
     railway_task = _probe_railway()
     cf_task = _probe_cloudflare()
     resend_task = _probe_resend()
+    koma_mcp_task = _probe_koma_mcp()
 
-    linear_health, posthog_health, github_info, railway_info, cf_info, resend_info = await asyncio.gather(
+    linear_health, posthog_health, github_info, railway_info, cf_info, resend_info, koma_mcp_info = await asyncio.gather(
         linear_task,
         posthog_task,
         github_task,
         railway_task,
         cf_task,
         resend_task,
+        koma_mcp_task,
         return_exceptions=True,
     )
 
@@ -383,7 +474,7 @@ async def get_integration_registry(admin: dict = Depends(get_current_admin)):
         "latency_ms": linear_health.get("latency_ms") if isinstance(linear_health, dict) else None,
         "last_checked_at": linear_health.get("checked_at") if isinstance(linear_health, dict) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "console_url": "https://linear.app/komafood",
-        "detail": linear_health.get("detail", "Falha de execução") if isinstance(linear_health, dict) else str(linear_health),
+        "detail": sanitize_text(str(linear_health.get("detail", "Falha de execução"))) if isinstance(linear_health, dict) else sanitize_text(str(linear_health)),
     }
 
     posthog_entry = {
@@ -396,16 +487,17 @@ async def get_integration_registry(admin: dict = Depends(get_current_admin)):
         "latency_ms": posthog_health.get("latency_ms") if isinstance(posthog_health, dict) else None,
         "last_checked_at": posthog_health.get("checked_at") if isinstance(posthog_health, dict) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "console_url": posthog_client.get_dashboard_url(),
-        "detail": posthog_health.get("detail", "Falha de execução") if isinstance(posthog_health, dict) else str(posthog_health),
+        "detail": sanitize_text(str(posthog_health.get("detail", "Falha de execução"))) if isinstance(posthog_health, dict) else sanitize_text(str(posthog_health)),
     }
 
     services = [
         linear_entry,
         posthog_entry,
-        github_info if isinstance(github_info, dict) else {"id": "github", "name": "GitHub", "status": "disconnected", "detail": str(github_info)},
-        railway_info if isinstance(railway_info, dict) else {"id": "railway", "name": "Railway", "status": "disconnected", "detail": str(railway_info)},
-        cf_info if isinstance(cf_info, dict) else {"id": "cloudflare", "name": "Cloudflare", "status": "disconnected", "detail": str(cf_info)},
-        resend_info if isinstance(resend_info, dict) else {"id": "resend", "name": "Resend", "status": "disconnected", "detail": str(resend_info)},
+        github_info if isinstance(github_info, dict) else {"id": "github", "name": "GitHub", "status": "disconnected", "detail": sanitize_text(str(github_info))},
+        railway_info if isinstance(railway_info, dict) else {"id": "railway", "name": "Railway", "status": "disconnected", "detail": sanitize_text(str(railway_info))},
+        cf_info if isinstance(cf_info, dict) else {"id": "cloudflare", "name": "Cloudflare", "status": "disconnected", "detail": sanitize_text(str(cf_info))},
+        resend_info if isinstance(resend_info, dict) else {"id": "resend", "name": "Resend", "status": "disconnected", "detail": sanitize_text(str(resend_info))},
+        koma_mcp_info if isinstance(koma_mcp_info, dict) else {"id": "koma_mcp", "name": "KÔMA MCP V2", "status": "warning", "detail": sanitize_text(str(koma_mcp_info))},
     ]
 
     return {
@@ -414,11 +506,33 @@ async def get_integration_registry(admin: dict = Depends(get_current_admin)):
     }
 
 
+@router.get("/integrations/mcp-health")
+async def get_mcp_integration_health(
+    admin: Annotated[dict, Depends(require_super_admin_permission("platform:health:read"))],
+):
+    """Telemetria de saúde do KÔMA MCP V2 e quadro READ ONLY de coordenação de agentes."""
+    probe = await _probe_koma_mcp()
+    self_health = get_mcp_self_health()
+    with database.SessionLocal() as db:
+        coordination = get_agent_coordination_board(db, include_recent_released=True)
+    return {
+        "probe": probe,
+        "self_health": self_health,
+        "worker_telemetry": get_worker_and_connector_health(),
+        "catalog_version": MCP_CATALOG_VERSION,
+        "registered_tools_count": len(CORE_TOOL_SPECS),
+        "tools": [{"name": spec.name, "category": spec.category, "introduced_in": spec.introduced_in} for spec in CORE_TOOL_SPECS],
+        "coordination": coordination,
+        "pii_included": False,
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
 @router.get("/restaurantes/{restaurant_id}/issues")
 async def list_restaurant_issues(
     restaurant_id: Annotated[int, Path(gt=0)],
     refresh_live: bool = Query(default=False, description="Tenta sincronizar o estado mais recente do Linear"),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Retorna a lista de issues associadas a este restaurante específico.
@@ -457,14 +571,13 @@ async def list_restaurant_issues(
                 item["status"] = live["status"]
                 updates[item["id"]] = live["status"]
     if updates:
-        with SessionLocal() as db:
-            with tenant_session_scope(db, restaurant_id):
-                for link_id, snapshot in updates.items():
-                    db.query(ExternalIssueLink).filter(
-                        ExternalIssueLink.id == link_id,
-                        ExternalIssueLink.restaurante_id == restaurant_id,
-                    ).update({"status_snapshot": snapshot}, synchronize_session=False)
-                db.commit()
+        with SessionLocal() as db, tenant_session_scope(db, restaurant_id):
+            for link_id, snapshot in updates.items():
+                db.query(ExternalIssueLink).filter(
+                    ExternalIssueLink.id == link_id,
+                    ExternalIssueLink.restaurante_id == restaurant_id,
+                ).update({"status_snapshot": snapshot}, synchronize_session=False)
+            db.commit()
     return results
 
 
@@ -472,7 +585,7 @@ async def list_restaurant_issues(
 async def create_restaurant_issue(
     restaurant_id: Annotated[int, Path(gt=0)],
     payload: CreateIssueRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:manage")),
 ):
     """
     KOM-9: Criação de issue no Linear server-side com sanitização de PII e rastreabilidade bidirecional.
@@ -502,28 +615,28 @@ async def create_restaurant_issue(
         labels.append(payload.area.strip())
 
     description_parts = [
-        f"### Contexto Operacional",
+        "### Contexto Operacional",
         f"- **Restaurante:** {restaurante_nome} (Tenant ID: `{restaurant_id}`)",
         f"- **Área:** {payload.area or 'Geral'}",
-        f"- **Origem:** KÔMA SuperAdmin Cockpit",
+        "- **Origem:** KÔMA SuperAdmin Cockpit",
         f"- **Operador:** `{admin.get('user', 'superadmin')}`",
-        f"",
-        f"### Descrição",
+        "",
+        "### Descrição",
         clean_description,
     ]
 
     if payload.posthog_evidence_url:
         clean_evidence = sanitize_text(payload.posthog_evidence_url.strip())
         description_parts.extend([
-            f"",
-            f"### Evidência / PostHog",
+            "",
+            "### Evidência / PostHog",
             f"[Visualizar evidência no PostHog]({clean_evidence})",
         ])
 
     description_parts.extend([
-        f"",
-        f"---",
-        f"*Registrado via KÔMA SuperAdmin em {datetime.datetime.now(datetime.timezone.utc).strftime('%d/%m/%Y %H:%M:%S UTC')}*",
+        "",
+        "---",
+        f"*Registrado via KÔMA SuperAdmin em {datetime.datetime.now(datetime.UTC).strftime('%d/%m/%Y %H:%M:%S UTC')}*",
     ])
 
     final_description = "\n".join(description_parts)
@@ -594,7 +707,7 @@ async def create_restaurant_issue(
 @router.get("/restaurantes/{restaurant_id}/analytics")
 async def get_restaurant_analytics_links(
     restaurant_id: Annotated[int, Path(gt=0)],
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Retorna deep links seguros de observabilidade no PostHog para este tenant.
@@ -616,34 +729,28 @@ async def get_restaurant_analytics_links(
 
 
 @router.get("/restaurantes/{restaurant_id}/print-status")
-async def get_restaurant_print_status(
+def get_restaurant_print_status(
     restaurant_id: Annotated[int, Path(gt=0)],
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Diagnóstico em tempo real do Print Agent e fila do tenant para o cockpit SuperAdmin.
     Permite visualizar status, agente principal, heartbeat e filas sem necessidade de entrar em Modo Suporte.
     """
-    with SessionLocal() as db:
+    from ..database_diagnostics import db_operation_scope
+
+    with db_operation_scope("GET /super-admin/restaurantes/{restaurant_id}/print-status"), SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
             restaurante = db.query(Restaurante).filter(Restaurante.id == restaurant_id).first()
             if not restaurante:
                 raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-            active_agents = (
-                db.query(PrintAgentToken)
-                .filter(
-                    PrintAgentToken.restaurante_id == restaurant_id,
-                    PrintAgentToken.ativo == True,
-                )
-                .all()
-            )
 
             all_agents = (
                 db.query(PrintAgentToken)
                 .filter(PrintAgentToken.restaurante_id == restaurant_id)
                 .all()
             )
+            active_agents = [a for a in all_agents if getattr(a, "ativo", False)]
 
             configured = len(all_agents) > 0
 
@@ -656,16 +763,16 @@ async def get_restaurant_print_status(
                 else:
                     selected_agent = sorted(
                         active_agents,
-                        key=lambda a: (a.last_seen_at or a.created_at or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)),
+                        key=lambda a: (a.last_seen_at or a.created_at or datetime.datetime.min.replace(tzinfo=datetime.UTC)),
                         reverse=True,
                     )[0]
             elif all_agents:
                 selected_agent = all_agents[0]
 
-            now = datetime.datetime.now(datetime.timezone.utc)
+            now = datetime.datetime.now(datetime.UTC)
             last_seen = selected_agent.last_seen_at if selected_agent else None
             if last_seen and last_seen.tzinfo is None:
-                last_seen = last_seen.replace(tzinfo=datetime.timezone.utc)
+                last_seen = last_seen.replace(tzinfo=datetime.UTC)
 
             seconds_since_heartbeat = None
             if last_seen:
@@ -727,7 +834,7 @@ async def get_restaurant_print_status(
                 db.query(func.count(PrintJob.id))
                 .filter(
                     PrintJob.restaurante_id == restaurant_id,
-                    PrintJob.status == "failed",
+                    actionable_print_failure(print_retry_cutoff(now)),
                 )
                 .scalar()
                 or 0
@@ -746,7 +853,7 @@ async def get_restaurant_print_status(
             if last_job_record:
                 last_job_created = last_job_record.created_at
                 if last_job_created and last_job_created.tzinfo is None:
-                    last_job_created = last_job_created.replace(tzinfo=datetime.timezone.utc)
+                    last_job_created = last_job_created.replace(tzinfo=datetime.UTC)
 
                 last_job_data = {
                     "id": last_job_record.id,

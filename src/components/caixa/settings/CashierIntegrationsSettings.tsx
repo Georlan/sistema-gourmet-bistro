@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import './cashierIntegrations.css';
+import { handleTabNavigation } from '../../shared/handleTabNavigation';
+import { useMemo, useState } from 'react';
 import { KomaPaymentsSettings } from './KomaPaymentsSettings';
 import { CashierFiscalSettings } from './CashierFiscalSettings';
 import { RestaurantWhatsAppSettings } from './RestaurantWhatsAppSettings';
 import { CashierCustomerWhatsAppSettings } from './CashierCustomerWhatsAppSettings';
+import { CashierIfoodChannelSettings } from './CashierIfoodChannelSettings';
 
 interface Props {
   apiBaseUrl: string;
@@ -15,7 +18,7 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
   // Fiscal drafts and credentials belong to one authenticated API scope. A new
   // scope must get a fresh subtree; equivalent header objects preserve drafts.
   // The identity stays in memory only and is never rendered, logged or stored.
-  const [activeIntegration, setActiveIntegration] = useState<"payments" | "whatsapp">("payments");
+  const [activeIntegration, setActiveIntegration] = useState<'payments' | 'channels' | 'whatsapp'>('payments');
   const fiscalScopeKey = JSON.stringify([
     apiBaseUrl,
     [...new Headers(authHeaders).entries()].sort(([a], [b]) => a.localeCompare(b)),
@@ -30,31 +33,36 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
       {section === 'fiscal' ? (
         <CashierFiscalSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
       ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tipos de integração">
-            <button type="button" role="tab" aria-selected={activeIntegration === 'payments'}
-              onClick={() => setActiveIntegration('payments')}
-              className={`min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors ${activeIntegration === 'payments'
-                ? 'border-emerald-500/50 bg-emerald-500/10 text-koma-foreground'
-                : 'border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground'}`}>
-              Pagamentos
-            </button>
-            <button type="button" role="tab" aria-selected={activeIntegration === 'whatsapp'}
-              onClick={() => setActiveIntegration('whatsapp')}
-              className={`min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors ${activeIntegration === 'whatsapp'
-                ? 'border-emerald-500/50 bg-emerald-500/10 text-koma-foreground'
-                : 'border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground'}`}>
-              WhatsApp
-            </button>
+        <div className="max-w-6xl space-y-3 [overflow-wrap:anywhere] cashier-integrations-focus cashier-integrations-targets">
+          <div className="flex gap-1.5 sm:gap-2" role="tablist" aria-label="Tipos de integração" onKeyDown={handleTabNavigation}>
+            {([['payments', 'Pagamentos'], ['channels', 'Canais iFood'], ['whatsapp', 'WhatsApp']] as const).map(([id, name]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activeIntegration === id}
+                aria-controls="integration-panel"
+                tabIndex={activeIntegration === id ? 0 : -1}
+                onClick={() => setActiveIntegration(id)}
+                className="min-w-0 flex-1 rounded-xl border border-koma-border bg-koma-panel px-1 py-2 text-xs font-bold text-koma-secondary hover:bg-koma-raised cashier-integrations-selected sm:flex-none sm:px-4 sm:text-sm"
+              >
+                {name}
+              </button>
+            ))}
           </div>
+
           {activeIntegration === 'payments' ? (
-            <div role="tabpanel" aria-label="Integrações de pagamento">
+            <div id="integration-panel" role="tabpanel" aria-label="Integrações de pagamento">
               <KomaPaymentsSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
             </div>
+          ) : activeIntegration === 'channels' ? (
+            <div id="integration-panel" role="tabpanel" aria-label="Marketplaces e canais externos" className="space-y-4">
+              <CashierIfoodChannelSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
+            </div>
           ) : (
-            <div role="tabpanel" aria-label="Integrações de WhatsApp" className="space-y-4">
-              <RestaurantWhatsAppSettings apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
-              <CashierCustomerWhatsAppSettings apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+            <div id="integration-panel" role="tabpanel" aria-label="Integrações de WhatsApp" key={fiscalScopeKey} className="grid items-start gap-4 xl:grid-cols-2">
+              <RestaurantWhatsAppSettings apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
+              <CashierCustomerWhatsAppSettings apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
             </div>
           )}
         </div>

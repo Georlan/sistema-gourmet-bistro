@@ -13,16 +13,22 @@ from ..models import ActivityLog, Restaurante, Usuario, Motoboy, MotoboyTokenAti
 from ..schemas import LoginRequest, LoginResponse, UsuarioAccessUpdate, UsuarioResponse, AtivarContaRequest
 from ..security import (
     create_access_token,
+    get_current_user,
     get_password_hash,
     get_user_token_version,
+    qa_staff_access_remaining,
     require_permission,
     revoke_user_sessions,
     verify_password,
 )
+from ..services.client_ip import resolve_client_ip
+from ..services.courier_realtime import queue_courier_revocation
 from ..services.staff_login_rate_limit import (
     clear_staff_login_failures,
     record_staff_login_failure,
+    record_unknown_staff_login_failure,
     staff_login_is_blocked,
+    unknown_staff_login_is_blocked,
 )
 from ..services.team_invitations import enqueue_invite, with_delivery_status
 from ..schemas import TeamInviteResend
@@ -53,11 +59,11 @@ router = APIRouter(
 )
 
 
+_DUMMY_PASSWORD_HASH = get_password_hash("koma-anti-timing-dummy-password-2026")
+
+
 def _client_ip(request: Request) -> str:
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
-    if forwarded:
-        return forwarded
-    return request.client.host if request.client else "unknown"
+    return getattr(request.state, "operator_edge_client_ip", None) or resolve_client_ip(request)
 
 
 def _lookup_users_before_tenant(
@@ -210,16 +216,29 @@ def login(
     )
     candidate_restaurants = [candidate.get("restaurante_id") for candidate in candidates]
 
-    if candidates and staff_login_is_blocked(
-        db,
-        candidate_restaurants,
-        identifier=username_val,
-        client_ip=client_ip,
+    if (
+        candidates
+        and staff_login_is_blocked(
+            db,
+            candidate_restaurants,
+            identifier=username_val,
+            client_ip=client_ip,
+        )
+    ) or (
+        not candidates
+        and unknown_staff_login_is_blocked(
+            identifier=username_val,
+            client_ip=client_ip,
+        )
     ):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
         )
+
+    if not candidates:
+        # Equaliza o custo de CPU com uma verificação bcrypt real antes de falhar.
+        verify_password(login_data.password or "", _DUMMY_PASSWORD_HASH)
 
     try:
         identity = _select_login_identity(candidates, login_data.password)
@@ -235,11 +254,15 @@ def login(
             )
         raise
     if not identity:
-        blocked = False
         if candidates:
             blocked = record_staff_login_failure(
                 db,
                 candidate_restaurants,
+                identifier=username_val,
+                client_ip=client_ip,
+            )
+        else:
+            blocked = record_unknown_staff_login_failure(
                 identifier=username_val,
                 client_ip=client_ip,
             )
@@ -263,8 +286,11 @@ def login(
     bind_session_to_tenant(db, restaurante_id)
     tenant_context = current_restaurante_id.set(restaurante_id)
     try:
-        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).first()
-        if not usuario:
+        user_query = db.query(Usuario).filter(Usuario.id == identity["id"])
+        if username_val.endswith("@koma.invalid"):
+            user_query = user_query.with_for_update()
+        usuario = user_query.first()
+        if not usuario or usuario.senha_hash != identity["senha_hash"]:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Usuário ou senha incorretos"
@@ -276,6 +302,10 @@ def login(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Conta de usuário pendente, inativa ou bloqueada.",
             )
+
+        qa_remaining = qa_staff_access_remaining(usuario)
+        if qa_remaining is not None and qa_remaining <= datetime.timedelta():
+            raise HTTPException(status_code=401, detail="Acesso provisório expirado.")
 
         _require_waiter_app_for_user(db, usuario)
 
@@ -291,6 +321,7 @@ def login(
             subject=usuario.id,
             restaurante_id=usuario.restaurante_id,
             token_version=token_version,
+            expires_delta=qa_remaining,
         )
         user_data = _login_user_payload(usuario)
     finally:
@@ -309,6 +340,49 @@ def login(
         "garcom": user_data,
         "usuario": user_data
     }
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Revoga sessões e desconecta WebSockets ativos do usuário autenticado."""
+    if getattr(current_user, "is_support_mode", False):
+        from ..support_models import SupportSession
+        session_id = str(getattr(current_user, "support_session_id", ""))
+        operator = str(getattr(current_user, "support_operator", ""))
+        rec = db.query(SupportSession).filter(
+            SupportSession.id == session_id,
+            SupportSession.restaurante_id == current_user.restaurante_id,
+            SupportSession.status == "active",
+        ).first()
+        if rec:
+            rec.status = "ended"
+            rec.ended_at = datetime.datetime.now(datetime.timezone.utc)
+        db.info.setdefault("revoked_websocket_sessions", set()).add(
+            (int(current_user.restaurante_id), f"support:{operator}")
+        )
+        db.commit()
+        return
+
+    revoke_user_sessions(
+        db,
+        user_id=current_user.id,
+        restaurante_id=current_user.restaurante_id,
+    )
+    motoboy = db.query(Motoboy).filter(
+        Motoboy.restaurante_id == current_user.restaurante_id,
+        Motoboy.usuario_id == current_user.id,
+    ).first()
+    if motoboy:
+        db.query(MotoboyTokenAtivo).filter(
+            MotoboyTokenAtivo.motoboy_id == motoboy.id,
+            MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
+            MotoboyTokenAtivo.revogado == False,
+        ).update({MotoboyTokenAtivo.revogado: True})
+        queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
+    db.commit()
 
 
 @router.post("/ativar", response_model=LoginResponse)
@@ -346,8 +420,8 @@ def ativar_conta(
     bind_session_to_tenant(db, restaurante_id)
     tenant_context = current_restaurante_id.set(restaurante_id)
     try:
-        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).first()
-        if not usuario:
+        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).with_for_update().first()
+        if not usuario or usuario.token_convite != token_str:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Link de ativação inválido ou expirado"
@@ -436,6 +510,7 @@ def ativar_conta(
         "usuario": user_data
     }
 
+
 @router.get("/usuarios", response_model=List[UsuarioResponse])
 def get_usuarios(
     db: Session = Depends(get_db),
@@ -478,7 +553,12 @@ def update_usuario_access(
             detail="Somente administradores podem alterar contas administrativas.",
         )
 
-    next_role = payload.cargo or target_role
+    next_role = str(payload.cargo or target_role).lower().strip()
+    if next_role in {"admin", "superadmin"} and target_role not in {"admin", "superadmin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Não é permitido promover contas para administrador por esta rota.",
+        )
     next_status = payload.status or str(usuario.status or "pendente_ativacao").lower().strip()
     if str(next_role).lower().strip() == "garcom" and str(next_status).lower().strip() == "ativo":
         require_plan_entitlement(
@@ -560,6 +640,7 @@ def update_usuario_access(
                     MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                     MotoboyTokenAtivo.revogado == False,
                 ).update({MotoboyTokenAtivo.revogado: True})
+                queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
         else:
             tel_clean = re.sub(r"\D", "", usuario.telefone or "")
             motoboy_tel = db.query(Motoboy).filter(
@@ -591,6 +672,7 @@ def update_usuario_access(
                 MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                 MotoboyTokenAtivo.revogado == False,
             ).update({MotoboyTokenAtivo.revogado: True})
+            queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
 
     db.add(ActivityLog(
         restaurante_id=current_user.restaurante_id,
@@ -681,6 +763,7 @@ def delete_usuario(
                 MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                 MotoboyTokenAtivo.revogado == False,
             ).update({MotoboyTokenAtivo.revogado: True})
+            queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
 
         if remover_cadastro:
             usuario.removed_at = datetime.datetime.now(datetime.timezone.utc)
@@ -709,6 +792,7 @@ def delete_usuario(
 from pydantic import BaseModel, Field
 from typing import Optional
 from ..models import Comanda, RascunhoPedido, MensagemWhatsApp
+from ..services.clientes import buscar_cliente_por_telefone
 
 class GdprOptOutRequest(BaseModel):
     telefone: str = Field(min_length=8, max_length=32)
@@ -729,19 +813,24 @@ def gdpr_opt_out(
     """
     target_phone = req.telefone.strip()
 
-    # 1. Locate all matching messages (check decrypted values)
-    messages = db.query(MensagemWhatsApp).all()
+    tenant_id = require_tenant_id()
+    digits = re.sub(r"[^0-9]", "", target_phone)
+    if not re.fullmatch(r"[+0-9() .-]+", target_phone) or not 8 <= len(digits) <= 15:
+        raise HTTPException(422, "Informe um telefone válido.")
+    messages = db.query(MensagemWhatsApp).filter_by(restaurante_id=tenant_id).all()
     matched_msgs = [msg for msg in messages if msg.cliente_telefone == target_phone]
+    drafts = db.query(RascunhoPedido).filter_by(restaurante_id=tenant_id).all()
+    matched_drafts = [draft for draft in drafts if draft.cliente_telefone == target_phone]
 
-    # 2. Locate matching drafts
-    drafts = db.query(RascunhoPedido).all()
-    matched_drafts = [d for d in drafts if d.cliente_telefone == target_phone]
-
-    # 3. Locate matching comandas by name
+    # Older records without a customer link require individual review.
+    national_phone = digits[2:] if len(digits) in {12, 13} and digits.startswith("55") else digits
     matched_comandas = []
-    if req.nome:
-        comandas = db.query(Comanda).all()
-        matched_comandas = [c for c in comandas if c.identificador and c.identificador.strip().lower() == req.nome.strip().lower()]
+    if req.nome and len(national_phone) in {10, 11}:
+        customer = buscar_cliente_por_telefone(db, restaurante_id=tenant_id, telefone=national_phone)
+        if customer is not None:
+            matched_comandas = db.query(Comanda).filter_by(
+                restaurante_id=tenant_id, cliente_id=customer.id,
+            ).all()
 
     try:
         # Apply action
@@ -772,7 +861,7 @@ def gdpr_opt_out(
         # Registra a operação sem reintroduzir o telefone do titular no log.
         log = ActivityLog(
             restaurante_id=current_restaurante_id.get(),
-            garcom_id="admin",
+            garcom_id=current_user.id,
             action="PRIVACY_REQUEST",
             details=(
                 f"{detail_msg} mensagens={len(matched_msgs)}; "

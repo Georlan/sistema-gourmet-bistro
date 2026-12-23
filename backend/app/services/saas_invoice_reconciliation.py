@@ -1,14 +1,20 @@
 import calendar
 import datetime as dt
+import uuid
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 from ..database import tenant_session_scope
 from ..saas_billing_models import SaaSSubscription
+from ..super_admin_finance_models import SaaSCompanyReceipt
 from .billing_service import (
+    FounderPriceConflictError,
     contract_billing_terms,
     get_billing_setup_by_provider_sub,
+    resolve_tenant_subscription_price,
     tenant_commercial_terms,
 )
 from .saas_billing_policy import is_recurring_trial_payment_method
@@ -82,15 +88,27 @@ def reconcile_invoice(db, invoice_id):
         }
 
     with tenant_session_scope(db, billing.restaurante_id):
+        current_terms = None
         try:
             amount = Decimal(str(verified.get("transaction_amount")))
             current_terms = tenant_commercial_terms(
                 db,
                 int(billing.restaurante_id),
             )
-            if current_terms is not None:
-                expected = Decimal(str(current_terms.billing_amount))
-            else:
+            try:
+                resolved_price = resolve_tenant_subscription_price(
+                    db,
+                    int(billing.restaurante_id),
+                    terms_loader=lambda _db, _rid: current_terms,
+                )
+                expected = resolved_price.amount
+            except FounderPriceConflictError:
+                return {
+                    "status": "received",
+                    "reconciled": False,
+                    "reason": "founders_contract_conflict",
+                }
+            except ValueError:
                 # Compatibilidade somente para tenant sem aceite atual. O protocolo
                 # original continua sendo a evidência da autorização do provider.
                 expected = Decimal(
@@ -129,6 +147,8 @@ def reconcile_invoice(db, invoice_id):
         )
         if sub is None:
             return {"status": "received", "reconciled": False}
+        if sub.provider != "mercado_pago" or str(sub.provider_subscription_id or "") != str(billing.provider_subscription_id or ""):
+            return {"status": "received", "reconciled": False, "reason": "legacy_provider_review_required"}
 
         if verified.get("status") == "approved":
             try:
@@ -159,8 +179,87 @@ def reconcile_invoice(db, invoice_id):
                     sub.status = "active"
                 sub.grace_until = None
 
+            _record_mp_company_receipt(
+                db,
+                restaurante_id=int(billing.restaurante_id),
+                payment_id=str(payment["id"]),
+                amount=amount,
+                paid_at=paid_at,
+                plan_code=getattr(current_terms, "plan", None) if current_terms is not None else None,
+                payment_method=str(
+                    getattr(sub, "payment_method_type", None)
+                    or getattr(billing, "payment_method_type", None)
+                    or "credit_card"
+                ),
+                status="paid",
+            )
+        elif verified.get("status") in {"refunded", "charged_back"}:
+            _record_mp_company_receipt(
+                db,
+                restaurante_id=int(billing.restaurante_id),
+                payment_id=str(payment["id"]),
+                amount=amount,
+                paid_at=dt.datetime.now(dt.timezone.utc),
+                plan_code=getattr(current_terms, "plan", None) if current_terms is not None else None,
+                payment_method=str(
+                    getattr(sub, "payment_method_type", None)
+                    or getattr(billing, "payment_method_type", None)
+                    or "credit_card"
+                ),
+                status="refunded",
+            )
+
         # Rejected or pending invoices cannot erase a previously paid period.
         sub.updated_at = dt.datetime.now(dt.timezone.utc)
         db.commit()
 
     return {"status": "received", "reconciled": True}
+
+
+def _record_mp_company_receipt(
+    db,
+    *,
+    restaurante_id: int,
+    payment_id: str,
+    amount: Decimal,
+    paid_at: dt.datetime,
+    plan_code: str | None,
+    payment_method: str,
+    status: str,
+) -> None:
+    """Registra recebimento ou estorno SaaS de forma idempotente no ledger da empresa."""
+    external_ref = f"mp_payment:{payment_id}"
+    competence = paid_at.astimezone(ZoneInfo("America/Fortaleza")).strftime("%Y-%m")
+    existing = (
+        db.query(SaaSCompanyReceipt)
+        .filter(
+            SaaSCompanyReceipt.provider == "mercado_pago",
+            SaaSCompanyReceipt.external_reference == external_ref,
+        )
+        .one_or_none()
+    )
+    if existing is not None:
+        if status == "refunded" and existing.status != "refunded":
+            existing.status = "refunded"
+        return
+
+    try:
+        with db.begin_nested():
+            db.add(
+                SaaSCompanyReceipt(
+                    id=str(uuid.uuid4()),
+                    restaurante_id=restaurante_id,
+                    source_type="mp_recurring_payment",
+                    provider="mercado_pago",
+                    external_reference=external_ref,
+                    plan_code=plan_code,
+                    payment_method=payment_method,
+                    status=status,
+                    competence_period=competence,
+                    gross_amount=amount.quantize(Decimal("0.01")),
+                    received_at=paid_at if status == "paid" else None,
+                )
+            )
+            db.flush()
+    except IntegrityError:
+        pass

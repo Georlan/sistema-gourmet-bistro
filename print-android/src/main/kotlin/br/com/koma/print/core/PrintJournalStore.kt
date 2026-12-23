@@ -14,6 +14,7 @@ interface PrintJournal {
     fun isBackendConfirmed(jobId: String): Boolean
     fun recordReceivedLocal(jobId: String, idempotencyKey: String, printerName: String): JournalEntry
     fun recordSentToTransport(jobId: String, idempotencyKey: String, printerName: String): JournalEntry
+    fun recordTransportUncertain(jobId: String, idempotencyKey: String, printerName: String): JournalEntry
     fun markBackendConfirmed(jobId: String): JournalEntry?
     fun markPhysicallyVerified(jobId: String): JournalEntry?
     fun unconfirmedPrintedJobs(): List<JournalEntry>
@@ -102,6 +103,14 @@ class FilePrintJournal(
             stage = resolvedStage,
             updatedAtEpochMs = clockEpochMs(),
         )
+        entriesByJobId[jobId] = entry
+        persistToDisk()
+        return entry
+    }
+
+    @Synchronized
+    override fun recordTransportUncertain(jobId: String, idempotencyKey: String, printerName: String): JournalEntry {
+        val entry = JournalEntry(jobId, idempotencyKey, printerName, PrintReceiptStage.ENVIO_INCERTO, clockEpochMs())
         entriesByJobId[jobId] = entry
         persistToDisk()
         return entry

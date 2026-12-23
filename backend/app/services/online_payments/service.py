@@ -24,8 +24,9 @@ from ...models import (
 )
 from ..outbox import enqueue_outbox_event_in_session
 from .base import ProviderPayment
+from .late_receipts import closed_comanda_has_late_receipt, has_late_receipt, record_late_receipt
 from .mercado_pago import MercadoPagoError, MercadoPagoProvider
-from .provider_registry import UnsupportedPaymentProviderError, provider_for_account
+from .provider_registry import UnsupportedPaymentProviderError, close_provider, provider_for_account
 from .oauth import MercadoPagoOAuthError, refresh_access_token
 from .account_connection import is_marketplace_owner_account
 from .pagbank.oauth import PagBankOAuthError, refresh_access_token as refresh_pagbank, environment_for_restaurant as pagbank_environment, is_application_owner, credential as pagbank_credential, owner_receiver_blocked, owner_receiver_pilot_enabled
@@ -43,6 +44,10 @@ class OnlinePaymentConfigurationError(RuntimeError):
 
 
 class OnlinePaymentValidationError(RuntimeError):
+    pass
+
+
+class OnlinePaymentOriginalShiftError(OnlinePaymentConfigurationError):
     pass
 
 
@@ -141,8 +146,8 @@ class OnlinePaymentService:
                               if locked.provider == "pagbank" else refresh_access_token(current_refresh_token))
                 except (MercadoPagoOAuthError, PagBankOAuthError) as exc:
                     logger.warning(
-                        "Falha ao renovar OAuth Mercado Pago do restaurante %s.",
-                        account.restaurante_id,
+                        "Falha ao renovar OAuth provider=%s tenant=%s",
+                        locked.provider, account.restaurante_id,
                     )
                     raise OnlinePaymentConfigurationError(
                         "Não foi possível renovar a conexão de pagamento. Reconecte a conta e tente novamente."
@@ -168,8 +173,8 @@ class OnlinePaymentService:
                 locked.updated_at = datetime.datetime.now(datetime.timezone.utc)
                 refresh_db.commit()
                 logger.info(
-                    "Credenciais OAuth Mercado Pago renovadas para o restaurante %s.",
-                    account.restaurante_id,
+                    "Credenciais OAuth renovadas provider=%s tenant=%s",
+                    locked.provider, account.restaurante_id,
                 )
         except OnlinePaymentConfigurationError:
             refresh_db.rollback()
@@ -296,7 +301,7 @@ class OnlinePaymentService:
                 account = cls._refresh_account_credentials(db, account)
         else:
             try:
-                _provider_adapter(account)
+                close_provider(_provider_adapter(account))
             except UnsupportedPaymentProviderError as exc:
                 raise OnlinePaymentConfigurationError(str(exc)) from exc
 
@@ -400,10 +405,15 @@ class OnlinePaymentService:
         *,
         intent: OnlinePaymentIntent,
         comanda: Comanda,
+        usuario_id: str | None = None,
     ) -> None:
         """Encerra pedido nunca publicado após estado terminal sem recebimento."""
         if intent.status not in UNPAID_TERMINAL_STATUSES or comanda.fechada:
             return
+
+        from ..inventory import estornar_estoque_dos_itens
+
+        estornar_estoque_dos_itens(db, comanda.itens, usuario_id=usuario_id)
 
         lancamentos = db.query(Lancamento).filter(
             Lancamento.restaurante_id == intent.restaurante_id,
@@ -498,6 +508,10 @@ class OnlinePaymentService:
         ):
             raise OnlinePaymentValidationError("Pagamento externo divergente da intenção registrada.")
 
+        # Persisted bank evidence wins over subsequent provider snapshots and
+        # over the transient diagnostic stored in last_error.
+        if locked_intent.status != "approved" and has_late_receipt(db, locked_intent):
+            return locked_intent, False
         locked_intent.external_payment_id = payment.external_id
         mapped = _mapped_status(payment.status)
 
@@ -538,16 +552,32 @@ class OnlinePaymentService:
                 # sobrescrever o estado posterior da comanda (ex: pedido já estornado).
                 return locked_intent, False
         if locked_intent.status in UNPAID_TERMINAL_STATUSES:
-            if mapped == "approved":
-                raise OnlinePaymentValidationError(
-                    "Pagamento aprovado após encerramento definitivo da cobrança."
-                )
-            return locked_intent, False
+            if mapped != "approved":
+                return locked_intent, False
 
         comanda = db.query(Comanda).filter(
             Comanda.restaurante_id == account.restaurante_id,
             Comanda.id == locked_intent.comanda_id,
         ).populate_existing().with_for_update().one()
+        if mapped == "approved":
+            shift = db.query(CaixaTurno).filter(
+                CaixaTurno.restaurante_id == account.restaurante_id,
+                CaixaTurno.id == locked_intent.turno_id,
+            ).with_for_update().first()
+            if shift is None:
+                raise OnlinePaymentOriginalShiftError(
+                    "Pagamento aprovado sem o turno de caixa original para conciliação."
+                )
+            # A local QR deadline does not prove bank expiry or when money moved.
+            # Preserve tracking/recovery of an otherwise active, valid payment.
+            if locked_intent.status in UNPAID_TERMINAL_STATUSES or comanda.fechada or shift.status != "aberto":
+                record_late_receipt(
+                    db, intent=locked_intent,
+                    reason="closed_shift" if shift.status != "aberto" else (
+                        "closed_order" if comanda.fechada else "expired_or_cancelled_charge"
+                    ),
+                )
+                return locked_intent, False
         was_released_unpaid = comanda.online_payment_status == "pending_released"
         locked_intent.status = mapped
         locked_intent.last_error = None
@@ -577,19 +607,6 @@ class OnlinePaymentService:
 
         approval_effects_applied = pagamento is None
         if pagamento is None:
-            shift = db.query(CaixaTurno).filter(
-                CaixaTurno.restaurante_id == account.restaurante_id,
-                CaixaTurno.id == locked_intent.turno_id,
-            ).with_for_update().first()
-            if shift is None:
-                raise OnlinePaymentConfigurationError(
-                    "Pagamento aprovado sem o turno de caixa original para conciliação."
-                )
-            if shift.status != "aberto":
-                raise OnlinePaymentConfigurationError(
-                    "Pagamento aprovado para Pix vinculado a turno já encerrado."
-                )
-
             pagamento = Pagamento(
                 id=str(uuid.uuid4()),
                 restaurante_id=account.restaurante_id,
@@ -627,14 +644,12 @@ class OnlinePaymentService:
 
         if approval_effects_applied and not was_released_unpaid:
             cls.publish_order_in_session(db, intent=locked_intent, comanda=comanda)
-
-        if approval_effects_applied and not was_released_unpaid:
+            # A quitação não muda o estado por conta própria: reutiliza a
+            # política operacional do restaurante, só na primeira aprovação.
             from ..online_order_control import auto_accept_online_order_if_enabled
 
             auto_accept_online_order_if_enabled(
-                db,
-                restaurante_id=account.restaurante_id,
-                comanda=comanda,
+                db, restaurante_id=account.restaurante_id, comanda=comanda,
                 operator_user_id=getattr(comanda, "garcom_id", None),
             )
 
@@ -687,20 +702,23 @@ class OnlinePaymentService:
                 provider_adapter = _provider_adapter(account)
             except UnsupportedPaymentProviderError as exc:
                 raise OnlinePaymentConfigurationError(str(exc)) from exc
-            buyer = {"payer_name": payer_name, "payer_tax_id": payer_tax_id} if account.provider == "pagbank" else {}
-            return provider_adapter.create_pix(
-                amount=_money(intent.amount),
-                marketplace_fee=_money(intent.marketplace_fee),
-                payer_email=payer_email,
-                external_reference=intent.id,
-                idempotency_key=f"koma-online-{intent.id}",
-                notification_url=(
-                    f"{settings.KOMA_PUBLIC_API_URL}/payments/webhooks/"
-                    f"{account.provider.replace('_', '-')}/{account.id}"
-                ),
-                expires_at=expires_at,
-                **buyer,
-            )
+            try:
+                buyer = {"payer_name": payer_name, "payer_tax_id": payer_tax_id} if account.provider == "pagbank" else {}
+                return provider_adapter.create_pix(
+                    amount=_money(intent.amount),
+                    marketplace_fee=_money(intent.marketplace_fee),
+                    payer_email=payer_email,
+                    external_reference=intent.id,
+                    idempotency_key=f"koma-online-{intent.id}",
+                    notification_url=(
+                        f"{settings.KOMA_PUBLIC_API_URL}/payments/webhooks/"
+                        f"{account.provider.replace('_', '-')}/{account.id}"
+                    ),
+                    expires_at=expires_at,
+                    **buyer,
+                )
+            finally:
+                close_provider(provider_adapter)
 
         try:
             try:
@@ -737,13 +755,92 @@ class OnlinePaymentService:
             return settled_intent
         except Exception as exc:
             db.rollback()
+            from ...online_order_control_models import OnlineOrderOperationalAudit
+            from .pagbank.provider import PagBankError
+            from .pending_review import format_intent_error, log_payment_event
+
+            # O webhook pode ter confirmado a cobrança enquanto o POST expirava.
+            # Só a intenção ainda em criação pertence ao tratamento desta falha.
             persisted = db.query(OnlinePaymentIntent).filter(
                 OnlinePaymentIntent.restaurante_id == intent.restaurante_id,
                 OnlinePaymentIntent.id == intent.id,
-            ).first()
+                OnlinePaymentIntent.status == "created",
+                OnlinePaymentIntent.external_payment_id.is_(None),
+            ).with_for_update().first()
             if persisted is not None:
-                persisted.status = "error"
-                persisted.last_error = str(exc)[:1000]
+                persisted.last_error = format_intent_error(exc)
+                error_stage = getattr(exc, "error_stage", None)
+                auto_close_refusal = (
+                    getattr(persisted, "external_payment_id", None) is None
+                    and getattr(persisted, "qr_code", None) is None
+                    and getattr(persisted, "comanda_id", None) is not None
+                    and (
+                        error_stage == "create_preflight"
+                        or (
+                            isinstance(exc, PagBankError)
+                            and exc.reason == "customer_email_rejected"
+                            and exc.status_code == 400
+                        )
+                    )
+                )
+                if auto_close_refusal:
+                    locked_comanda = db.query(Comanda).filter(
+                        Comanda.restaurante_id == persisted.restaurante_id,
+                        Comanda.id == persisted.comanda_id,
+                    ).with_for_update().first()
+                    previous_status = persisted.status
+                    persisted.status = "cancelled"
+                    if locked_comanda is not None and not locked_comanda.fechada:
+                        locked_comanda.online_payment_status = "cancelled"
+                        cls._finalize_unpaid_order_in_session(
+                            db,
+                            intent=persisted,
+                            comanda=locked_comanda,
+                        )
+                    db.add(
+                        OnlineOrderOperationalAudit(
+                            restaurante_id=persisted.restaurante_id,
+                            actor_user_id=None,
+                            action="online_payment_creation_refused_auto_closed",
+                            reason="Criação recusada de forma definitiva antes da emissão da cobrança.",
+                            before_data={
+                                "intent_id": persisted.id,
+                                "comanda_id": persisted.comanda_id,
+                                "provider": persisted.provider,
+                                "intent_status": previous_status,
+                                "error_stage": error_stage,
+                            },
+                            after_data={
+                                "intent_id": persisted.id,
+                                "comanda_id": persisted.comanda_id,
+                                "provider": persisted.provider,
+                                "intent_status": persisted.status,
+                                "evidence_code": (
+                                    "pagbank_customer_email_rejected"
+                                    if isinstance(exc, PagBankError)
+                                    and exc.reason == "customer_email_rejected"
+                                    else "preflight_validation_rejected"
+                                ),
+                            },
+                        )
+                    )
+                else:
+                    persisted.status = "error"
+
+                log_payment_event(
+                    "online_payment_creation_failed",
+                    level=logging.WARNING,
+                    tenant_id=persisted.restaurante_id,
+                    intent_id=persisted.id,
+                    comanda_id=getattr(persisted, "comanda_id", None),
+                    provider=persisted.provider,
+                    error_stage=error_stage,
+                    http_status=getattr(exc, "status_code", None),
+                    provider_code=getattr(exc, "provider_code", None),
+                    provider_parameter=getattr(exc, "provider_parameter", None),
+                    provider_request_id=getattr(exc, "provider_request_id", None),
+                    outcome="auto_closed" if auto_close_refusal else "marked_error",
+                )
                 db.commit()
             raise
 
@@ -768,29 +865,33 @@ class OnlinePaymentService:
         except UnsupportedPaymentProviderError as exc:
             raise OnlinePaymentConfigurationError(str(exc)) from exc
         try:
-            payment = provider.cancel_payment(intent.external_payment_id)
-        except MercadoPagoError as exc:
-            if exc.status_code == 401:
-                stale_access_token = account.access_token
-                account = cls._refresh_account_credentials(
-                    db,
-                    account,
-                    force=True,
-                    known_access_token=stale_access_token,
-                )
-                try:
-                    provider = _provider_adapter(account)
-                except UnsupportedPaymentProviderError as provider_exc:
-                    raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
-                try:
-                    payment = provider.cancel_payment(intent.external_payment_id)
-                except MercadoPagoError:
+            try:
+                payment = provider.cancel_payment(intent.external_payment_id)
+            except MercadoPagoError as exc:
+                if exc.status_code == 401:
+                    stale_access_token = account.access_token
+                    account = cls._refresh_account_credentials(
+                        db,
+                        account,
+                        force=True,
+                        known_access_token=stale_access_token,
+                    )
+                    close_provider(provider)
+                    try:
+                        provider = _provider_adapter(account)
+                    except UnsupportedPaymentProviderError as provider_exc:
+                        raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
+                    try:
+                        payment = provider.cancel_payment(intent.external_payment_id)
+                    except MercadoPagoError:
+                        payment = provider.get_payment(intent.external_payment_id)
+                else:
+                    # A aprovação pode vencer a corrida entre o GET e o cancelamento.
+                    # Nessa situação consultamos novamente a fonte de verdade e deixamos
+                    # a resposta autoritativa decidir entre approved e ainda-pendente.
                     payment = provider.get_payment(intent.external_payment_id)
-            else:
-                # A aprovação pode vencer a corrida entre o GET e o cancelamento.
-                # Nessa situação consultamos novamente a fonte de verdade e deixamos
-                # a resposta autoritativa decidir entre approved e ainda-pendente.
-                payment = provider.get_payment(intent.external_payment_id)
+        finally:
+            close_provider(provider)
 
         settled_intent, _ = cls.apply_provider_snapshot_in_session(
             db,
@@ -812,6 +913,7 @@ class OnlinePaymentService:
     @staticmethod
     def public_payload(intent: OnlinePaymentIntent) -> dict:
         is_direct_pix = intent.provider == "direct_pix"
+        can_pay = intent.status in {"created", "pending"}
         return {
             "status": intent.status,
             "cobranca_online": True,
@@ -828,9 +930,9 @@ class OnlinePaymentService:
                 if is_direct_pix and intent.reconciliation_attempted_at
                 else None
             ),
-            "qr_code": intent.qr_code,
-            "qr_code_base64": intent.qr_code_base64,
-            "ticket_url": intent.ticket_url,
+            "qr_code": intent.qr_code if can_pay else None,
+            "qr_code_base64": intent.qr_code_base64 if can_pay else None,
+            "ticket_url": intent.ticket_url if can_pay else None,
             "expira_em": intent.expires_at.isoformat() if intent.expires_at else None,
         }
 
@@ -860,31 +962,86 @@ class OnlinePaymentService:
         account: RestaurantPaymentAccount,
         external_payment_id: str,
     ) -> tuple[OnlinePaymentIntent | None, bool]:
+        account_id = getattr(account, "id", None)
+        account_rid = getattr(account, "restaurante_id", None)
+        account_provider = getattr(account, "provider", None)
+        queried_access_token = getattr(account, "access_token", None)
+        try:
+            provider = _provider_adapter(account)
+        except UnsupportedPaymentProviderError as provider_exc:
+            raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
+
+        # Return QueuePool PostgreSQL connections before external HTTP I/O when the
+        # session has no pending ORM mutations.
+        bind = db.get_bind()
+        if (
+            bind is not None
+            and bind.dialect.name == "postgresql"
+            and not db.new
+            and not db.dirty
+            and not db.deleted
+            and db.in_transaction()
+        ):
+            db.rollback()
+
         try:
             try:
-                provider = _provider_adapter(account)
-            except UnsupportedPaymentProviderError as provider_exc:
-                raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
-            payment = provider.get_payment(external_payment_id)
-        except MercadoPagoError as exc:
-            if exc.status_code != 401:
-                raise
-            stale_access_token = account.access_token
-            account = cls._refresh_account_credentials(
-                db,
-                account,
-                force=True,
-                known_access_token=stale_access_token,
+                payment = provider.get_payment(external_payment_id)
+            except MercadoPagoError as exc:
+                if exc.status_code != 401:
+                    raise
+                account_for_refresh = account
+                if account_id is not None and account_rid is not None:
+                    account_for_refresh = (
+                        db.query(RestaurantPaymentAccount)
+                        .filter(
+                            RestaurantPaymentAccount.restaurante_id == account_rid,
+                            RestaurantPaymentAccount.id == account_id,
+                        )
+                        .first()
+                        or account
+                    )
+                account = cls._refresh_account_credentials(
+                    db,
+                    account_for_refresh,
+                    force=True,
+                    known_access_token=queried_access_token,
+                )
+                close_provider(provider)
+                try:
+                    provider = _provider_adapter(account)
+                except UnsupportedPaymentProviderError as provider_exc:
+                    raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
+                if (
+                    bind is not None
+                    and bind.dialect.name == "postgresql"
+                    and not db.new
+                    and not db.dirty
+                    and not db.deleted
+                    and db.in_transaction()
+                ):
+                    db.rollback()
+                payment = provider.get_payment(external_payment_id)
+        finally:
+            close_provider(provider)
+
+        if account_provider == "pagbank" and payment.external_id != external_payment_id:
+            raise OnlinePaymentValidationError("PagBank retornou outro pedido em resposta à consulta.")
+
+        if account_id is not None and account_rid is not None:
+            account = (
+                db.query(RestaurantPaymentAccount)
+                .filter(
+                    RestaurantPaymentAccount.restaurante_id == account_rid,
+                    RestaurantPaymentAccount.id == account_id,
+                )
+                .first()
+                or account
             )
-            try:
-                provider = _provider_adapter(account)
-            except UnsupportedPaymentProviderError as provider_exc:
-                raise OnlinePaymentConfigurationError(str(provider_exc)) from provider_exc
-            payment = provider.get_payment(external_payment_id)
 
         intent = db.query(OnlinePaymentIntent).filter(
-            OnlinePaymentIntent.restaurante_id == account.restaurante_id,
-            OnlinePaymentIntent.provider == account.provider,
+            OnlinePaymentIntent.restaurante_id == account_rid,
+            OnlinePaymentIntent.provider == account_provider,
             OnlinePaymentIntent.external_payment_id == payment.external_id,
         ).first()
         if intent is None:
@@ -910,7 +1067,9 @@ class OnlinePaymentService:
     ) -> None:
         """Resolve Pix do turno antes de adquirir o lock final de fechamento.
 
-        O fechamento consulta sempre o provedor para intents com payment_id externo.
+        Comandas encerradas com recebimento tardio já comprovado não exigem
+        nova consulta ao provedor nem alteram o turno ou o histórico do pedido.
+        As demais intents com payment_id externo são verificadas no provedor.
         Intents ainda pendentes só podem ser canceladas após a janela operacional
         de fechamento. A validade do QR no provedor permanece independente e
         respeita o mínimo aceito pelo Mercado Pago. Nenhuma intenção é movida
@@ -924,12 +1083,13 @@ class OnlinePaymentService:
         account: RestaurantPaymentAccount | None = None
 
         for snapshot in intents:
-            intent = db.query(OnlinePaymentIntent).filter(
+            row = db.query(OnlinePaymentIntent, closed_comanda_has_late_receipt()).filter(
                 OnlinePaymentIntent.restaurante_id == restaurant_id,
                 OnlinePaymentIntent.id == snapshot.id,
             ).first()
-            if intent is None:
+            if row is None:
                 continue
+            intent, late_receipt_on_closed_comanda = row
 
             if intent.status == "approved":
                 pagamento = None
@@ -947,6 +1107,9 @@ class OnlinePaymentService:
                     raise OnlinePaymentConfigurationError(
                         "Pix aprovado sem recebimento íntegro no turno de origem."
                     )
+                continue
+
+            if late_receipt_on_closed_comanda:
                 continue
 
             if intent.status in UNPAID_TERMINAL_STATUSES:
@@ -979,6 +1142,13 @@ class OnlinePaymentService:
                     )
                 if intent.status == "approved" or intent.status in UNPAID_TERMINAL_STATUSES:
                     continue
+                # The provider may have just persisted the late receipt. Do not
+                # fall through to cancellation when the original order is closed.
+                if db.query(closed_comanda_has_late_receipt()).select_from(OnlinePaymentIntent).filter(
+                    OnlinePaymentIntent.restaurante_id == restaurant_id,
+                    OnlinePaymentIntent.id == intent.id,
+                ).scalar():
+                    continue
 
             created_at = _as_utc(intent.created_at)
             close_grace_at = created_at + datetime.timedelta(
@@ -987,30 +1157,11 @@ class OnlinePaymentService:
             if current_time < close_grace_at:
                 continue
 
-            if intent.status in {"created", "error"} and not intent.external_payment_id:
-                locked_intent = db.query(OnlinePaymentIntent).filter(
-                    OnlinePaymentIntent.restaurante_id == restaurant_id,
-                    OnlinePaymentIntent.id == intent.id,
-                ).with_for_update().one()
-                comanda = db.query(Comanda).filter(
-                    Comanda.restaurante_id == restaurant_id,
-                    Comanda.id == locked_intent.comanda_id,
-                ).with_for_update().one()
-                locked_intent.status = "cancelled"
-                comanda.online_payment_status = "cancelled"
-                cls._finalize_unpaid_order_in_session(
-                    db,
-                    intent=locked_intent,
-                    comanda=comanda,
-                )
-                db.commit()
-                continue
-
             if intent.provider == "direct_pix":
                 raise OnlinePaymentConfigurationError(
                     "Confira os Pix diretos pendentes no extrato e confirme ou cancele os pedidos antes de fechar o caixa."
                 )
-            if intent.external_payment_id:
+            if intent.external_payment_id and intent.provider == "mercado_pago":
                 account = cls.account_for_intent(db, intent)
                 cls.cancel_provider_payment(
                     db,
@@ -1019,6 +1170,7 @@ class OnlinePaymentService:
                 )
                 continue
 
-            raise OnlinePaymentConfigurationError(
-                "Pix pendente sem identificação externa não pode ser encerrado com segurança."
-            )
+            # Never simulate cancellation or expiry by elapsed time when an
+            # intent lacks external confirmation; leave unresolved so shift close
+            # returns HTTP 409 directing the operator to the Financial Pending Center.
+            continue

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Iterable, Sequence
 
-from sqlalchemy import case, func, true
+from sqlalchemy import and_, case, exists, func, or_, true
 from sqlalchemy.orm import Session
 
 from ..financial_models import PagamentoAlocacao, PagamentoEstorno
@@ -15,7 +15,7 @@ from ..financial_refund_models import (
     PagamentoEstornoAlocacao,
     PagamentoEstornoLiquidacao,
 )
-from ..models import CaixaMovimentacao, CaixaTurno, Comanda, Pagamento
+from ..models import CaixaMovimentacao, CaixaTurno, Comanda, Lancamento, OnlinePaymentIntent, Pagamento
 from ..operational_models import AtendimentoComanda
 from .financeiro import CARD_METHODS, money
 
@@ -125,10 +125,17 @@ def cash_shift_totals(
             ).label("gross_card"),
             func.count(func.distinct(Pagamento.comanda_id)).label("paid_count"),
         )
+        .select_from(Pagamento)
+        .outerjoin(
+            Comanda,
+            (Comanda.id == Pagamento.comanda_id)
+            & (Comanda.restaurante_id == Pagamento.restaurante_id),
+        )
         .filter(
             Pagamento.restaurante_id == restaurante_id,
             Pagamento.turno_id == turno.id,
             Pagamento.status == "aprovado",
+            or_(Comanda.id.is_(None), Comanda.onboarding_test.is_(False)),
         )
         .subquery()
     )
@@ -166,9 +173,20 @@ def cash_shift_totals(
             (PagamentoEstornoLiquidacao.estorno_id == PagamentoEstorno.id)
             & (PagamentoEstornoLiquidacao.restaurante_id == PagamentoEstorno.restaurante_id),
         )
+        .outerjoin(
+            Pagamento,
+            (Pagamento.id == PagamentoEstorno.pagamento_id)
+            & (Pagamento.restaurante_id == PagamentoEstorno.restaurante_id),
+        )
+        .outerjoin(
+            Comanda,
+            (Comanda.id == Pagamento.comanda_id)
+            & (Comanda.restaurante_id == Pagamento.restaurante_id),
+        )
         .filter(
             PagamentoEstorno.restaurante_id == restaurante_id,
             PagamentoEstorno.turno_id == turno.id,
+            or_(Comanda.id.is_(None), Comanda.onboarding_test.is_(False)),
         )
         .subquery()
     )
@@ -250,10 +268,45 @@ def cash_shift_totals(
     )
 
 
+def operational_online_payment_filter():
+    """Separa o método Pix presencial de uma cobrança online em aberto."""
+    manual_pos_pix = and_(
+        exists().where(
+            Lancamento.restaurante_id == Comanda.restaurante_id,
+            Lancamento.comanda_id == Comanda.id,
+            Lancamento.origem == "caixa",
+        ),
+        ~exists().where(
+            OnlinePaymentIntent.restaurante_id == Comanda.restaurante_id,
+            OnlinePaymentIntent.comanda_id == Comanda.id,
+        ),
+    )
+    return or_(
+        Comanda.online_payment_status.in_(("approved", "pending_released")),
+        and_(
+            Comanda.online_payment_status.is_(None),
+            or_(
+                Comanda.delivery_forma_pagamento.is_(None),
+                Comanda.delivery_forma_pagamento != "pix",
+                manual_pos_pix,
+            ),
+        ),
+    )
+
+
 def count_open_commands(db: Session, restaurante_id: int) -> int:
     return int(db.query(func.count(Comanda.id)).filter(
         Comanda.restaurante_id == restaurante_id,
         Comanda.fechada == False,
+    ).scalar() or 0)
+
+
+def count_operational_open_commands(db: Session, restaurante_id: int) -> int:
+    """Conta somente comandas abertas visíveis na operação do Caixa."""
+    return int(db.query(func.count(Comanda.id)).filter(
+        Comanda.restaurante_id == restaurante_id,
+        Comanda.fechada == False,
+        operational_online_payment_filter(),
     ).scalar() or 0)
 
 

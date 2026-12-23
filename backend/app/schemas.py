@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from typing import Any, List, Literal, Optional, Union
 from datetime import datetime
 import uuid
+from .application.orders.checkout_review import CheckoutReview
 from .services.operational_modes import normalize_active_order_types
 
 # ----------------- AUTHENTICATION -----------------
@@ -230,6 +231,8 @@ class ProdutoBase(BaseModel):
 
 
 class ProdutoCreate(ProdutoBase):
+    cardapios_extras_ids: List[str] = Field(default_factory=list, max_length=50)
+
     @field_validator("selo", mode="before")
     @classmethod
     def validate_selo(cls, v):
@@ -249,6 +252,7 @@ class ProdutoCreate(ProdutoBase):
 
 
 class ProdutoUpdate(BaseModel):
+    cardapios_extras_ids: List[str] = Field(default_factory=list, max_length=50)
     nome: Optional[str] = None
     categoria_id: Optional[str] = None
     cardapio_id: Optional[str] = None
@@ -281,6 +285,7 @@ class ProdutoUpdate(BaseModel):
         return self
 
 class ProdutoResponse(ProdutoBase):
+    cardapios_extras_ids: List[str] = Field(default_factory=list)
     familia_id: Optional[str] = None
     variacao_rotulo: Optional[str] = None
     marmitaria_tamanho: Optional[str] = None
@@ -417,6 +422,7 @@ class DeliveryAddressSnapshotSchema(BaseModel):
     logradouro: str = Field(min_length=1, max_length=180)
     numero: str = Field(min_length=1, max_length=32)
     complemento: Optional[str] = Field(default=None, max_length=120)
+    area_id: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     bairro: str = Field(default="", max_length=100)
     cidade: str = Field(default="", max_length=100)
     uf: str = Field(default="", max_length=2)
@@ -469,6 +475,7 @@ class DeliveryAddressSnapshotSchema(BaseModel):
 
 # ----------------- ACTIONS & CREATIONS -----------------
 class ComandaCreate(BaseModel):
+    idempotency_key: Optional[str] = Field(default=None, min_length=8, max_length=96, pattern=r"^[A-Za-z0-9_-]+$")
     mesa_id: Optional[int] = None
     garcom_id: str
     tipo: str = "Consumo no Local"
@@ -533,9 +540,27 @@ class LancamentoResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class ExternalOrderSource(BaseModel):
+    channel: str
+
+
 class ComandaDetail(ComandaResponse):
+    # Bairro persistido, para a leitura operacional resumida do Kanban.
+    delivery_bairro: Optional[str] = None
+    impressao_primeira_via_falhou: bool = False
     online_payment_status: Optional[str] = None
+    confirmed_payment_method: Optional[str] = None
     scheduled_for: Optional[datetime] = None
+    scheduled_window_ends_at: Optional[datetime] = None
+    ifood_preparation_starts_at: Optional[datetime] = None
+    source: ExternalOrderSource | None = None
+    delivered_by: Optional[str] = None
+    pending_external_confirm: bool = False
+    has_sync_divergence: bool = False
+    outbound_status: Optional[str] = None
+    prepaid_platform_fee: float | None = None
+    payment_needs_review: bool = False
+    payment_review_reason: Optional[str] = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []
     # Nested: garcom name (populated via SQLAlchemy relationship)
@@ -615,6 +640,11 @@ class CaixaTurnoResumoResponse(BaseModel):
     saldo_esperado_dinheiro: float = 0.0
     total_pedidos_pagos: int = 0
     comandas_abertas_count: int = 0
+    pendencias_financeiras_count: int = 0
+    pendencias_financeiras_turno_atual_count: int = 0
+    pendencias_financeiras_anteriores_count: int = 0
+    pendencias_financeiras_total: float = 0.0
+    pendencias_financeiras_turno_atual_total: float = 0.0
     atividades_recentes: List[dict] = Field(default_factory=list)
     ultima_movimentacao: Optional[dict] = None
     resumo_dia: Optional[dict] = None
@@ -689,6 +719,7 @@ class CaixaTurnoDetalhe(CaixaTurnoResponse):
 
 # ----------------- WHITE-LABEL CONFIGURATION -----------------
 class ConfiguracaoRestauranteResponse(BaseModel):
+    cardapio_teste_disponivel: bool = False
     operation_profile: str = "generic"
     id: int
     restaurante_id: int
@@ -997,6 +1028,14 @@ class SessaoContagemEstoqueResponse(BaseModel):
 
 
 # ----------------- CONFIGURAÇÕES WHITELABEL DO RESTAURANTE -----------------
+class MenuAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fonte: Literal["display", "serif", "inter"] = "display"
+    raio: Literal[8, 16, 24] = 16
+    capa: Literal["foto", "cor"] = "foto"
+    entrega_minutos: int | None = Field(default=None, ge=1, le=720, strict=True)
+
+
 class RestauranteConfigResponse(BaseModel):
     id: int
     nome: str
@@ -1016,6 +1055,7 @@ class RestauranteConfigResponse(BaseModel):
     horarios_funcionamento: Optional[Any] = None
     formas_pagamento_aceitas: Optional[Any] = None
     cor_primaria: Optional[str] = "#00b894"
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = "#090a0f"
 
     model_config = ConfigDict(from_attributes=True)
@@ -1036,6 +1076,7 @@ class RestauranteConfigUpdate(BaseModel):
     horarios_funcionamento: Optional[Any] = None
     formas_pagamento_aceitas: Optional[Any] = None
     cor_primaria: Optional[str] = None
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = None
 
 
@@ -1080,6 +1121,7 @@ class CardapioPublicRestaurantResponse(BaseModel):
 
     delivery_ativo: bool = True
     cor_primaria: Optional[str] = "#00b894"
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = "#090a0f"
     pedido_minimo: Optional[float] = 0.0
     pedido_minimo_retirada: bool = False
@@ -1109,6 +1151,7 @@ class CardapioPublicProductResponse(BaseModel):
     familia_imagem: Optional[str] = None
     variacao_rotulo: Optional[str] = None
     marmitaria: bool = False
+    revisao_checkout: str | None = None
     id: str
     nome: str
     descricao: str = ""
@@ -1130,6 +1173,8 @@ class CardapioPublicResponse(BaseModel):
     produtos_promocionais: List[CardapioPublicProductResponse] = Field(default_factory=list)
     promocoes: List[dict] = Field(default_factory=list)
     promocao_composicao_explicita: bool = False
+    revisao_checkout_versao: Literal[1] | None = None
+    modo_homologacao_qa: bool = False
 
 
 class DeliveryFeeQuoteRequest(BaseModel):
@@ -1299,7 +1344,7 @@ class CardapioItemPedido(BaseModel):
     quantidade: int = Field(gt=0, le=100)
     observacao: str = Field(default="", max_length=500)
     cliente_nome: Optional[str] = Field(default=None, max_length=100)
-    modificador_ids: Optional[List[str]] = Field(default_factory=list)
+    modificador_ids: Optional[List[str]] = Field(default_factory=list, max_length=100)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1325,6 +1370,8 @@ class CardapioPedidoCreate(BaseModel):
     usar_cashback: bool = Field(default=False)
     tipo_pedido: Literal["delivery", "retirada", "consumo_local"] = "delivery"
     idempotency_key: Optional[str] = Field(default=None, max_length=128)
+    total_esperado_centavos: Optional[int] = Field(default=None, strict=True, ge=0)
+    revisao_checkout: CheckoutReview | None = None
 
     @field_validator("cliente_nome")
     @classmethod
@@ -1430,11 +1477,15 @@ class OpcaoModificadorResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+MeioAMeioPricingRule = Literal["maior_preco", "media", "soma"]
+
+
 class GrupoModificadorCreate(BaseModel):
     nome: str = Field(min_length=1, max_length=100)
     min_selecoes: int = Field(default=0, ge=0)
     max_selecoes: int = Field(default=1, ge=1)
     tipo: Literal["obrigatorio", "opcional", "meio_a_meio"] = "opcional"
+    regra_preco_meio_a_meio: MeioAMeioPricingRule = "maior_preco"
     opcoes: Optional[List[OpcaoModificadorCreate]] = Field(default_factory=list)
     produto_ids: Optional[List[str]] = Field(default_factory=list)
 
@@ -1445,6 +1496,7 @@ class GrupoModificadorResponse(BaseModel):
     min_selecoes: int
     max_selecoes: int
     tipo: str
+    regra_preco_meio_a_meio: str = "maior_preco"
     opcoes: List[OpcaoModificadorResponse] = []
     produto_ids: List[str] = []
 

@@ -1,0 +1,53 @@
+name: Windows Print Spooler QA
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      authorize_loopback_qa:
+        description: 'Run only on a disposable GitHub-hosted Windows runner'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows-raw-spooler:
+    name: Windows Print native Spooler RAW loopback
+    if: >-
+      ${{ !github.event.repository.private &&
+          ((github.event_name == 'workflow_dispatch' && inputs.authorize_loopback_qa) ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            contains(github.event.pull_request.labels.*.name, 'qa:windows-spooler'))) }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare dependency wheelhouse before the test
+        shell: powershell
+        run: |
+          $wheelhouse = Join-Path $env:RUNNER_TEMP "koma-print-spooler-wheelhouse"
+          $launcher = Get-Command py -ErrorAction SilentlyContinue
+          if ($launcher) {
+            & $launcher.Source -3 -m pip download --only-binary=:all: -r print-agent/requirements.txt --dest $wheelhouse
+          } else {
+            python -m pip download --only-binary=:all: -r print-agent/requirements.txt --dest $wheelhouse
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Windows dependencies are unavailable" }
+          "PIP_NO_INDEX=1" >> $env:GITHUB_ENV
+          "PIP_FIND_LINKS=$wheelhouse" >> $env:GITHUB_ENV
+      - name: Run installer and real Windows Print Spooler against disposable localhost fixtures
+        shell: powershell
+        env:
+          KOMA_PRINT_WINDOWS_SPOOLER_QA: '1'
+        run: python -u scripts/tests/windows_print_spooler_qa.py

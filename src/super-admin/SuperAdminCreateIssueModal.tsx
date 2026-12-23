@@ -118,22 +118,22 @@ export function SuperAdminCreateIssueModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-xl rounded-2xl border border-zinc-800 bg-[#0f172a] p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-koma-overlay p-4">
+      <div className="relative w-full max-w-xl rounded-2xl border border-koma-border bg-koma-dialog p-6 shadow-2xl">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1 text-koma-muted hover:bg-zinc-800 hover:text-koma-foreground"
+          className="absolute right-4 top-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-koma-muted hover:bg-koma-raised hover:text-koma-foreground"
         >
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#00b894]/40 bg-[#00b894]/10 text-[#00b894]">
-            <Layers className="h-5 w-5" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-koma-border bg-koma-page" style={{ color: "var(--koma-accent-text)" }}>
+            <Layers className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-koma-foreground">Criar Issue no Linear</h2>
+            <h2 className="font-display text-base font-bold text-koma-foreground">Criar Issue no Linear</h2>
             <p className="text-xs text-koma-muted">
               Vincular demanda operacional ao Control Plane de Engenharia
             </p>
@@ -141,20 +141,20 @@ export function SuperAdminCreateIssueModal({
         </div>
 
         {createdIssue ? (
-          <div className="mt-6 space-y-4 rounded-xl border border-emerald-800/50 bg-emerald-950/20 p-5 text-center">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
-            <h3 className="text-base font-bold text-emerald-300">Issue criada com sucesso!</h3>
+          <div className="mt-6 space-y-4 rounded-xl border border-koma-success-border bg-koma-success-bg p-5 text-center">
+            <CheckCircle2 className="mx-auto h-10 w-10 text-koma-success-text" aria-hidden="true" />
+            <h3 className="text-base font-bold text-koma-success-text">Issue criada com sucesso!</h3>
             <p className="text-xs text-koma-secondary">
-              A tarefa <strong className="text-emerald-300 font-mono">{createdIssue.identifier}</strong> foi registrada no Linear e associada a este restaurante.
+              A tarefa <strong className="font-mono text-koma-success-text">{createdIssue.identifier}</strong> foi registrada no Linear e associada a este restaurante.
             </p>
             <div className="pt-2">
               <a
                 href={createdIssue.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-lg bg-[#00b894] px-4 py-2 text-xs font-black text-black hover:bg-[#00a383]"
+                className="sa-btn-primary text-xs"
               >
-                <ExternalLink className="h-4 w-4" />
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 Abrir {createdIssue.identifier} no Linear
               </a>
             </div>
@@ -170,22 +170,21 @@ export function SuperAdminCreateIssueModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4 text-xs">
-            {/* Aviso de Tenant e Sanitização */}
-            <div className="rounded-lg border border-amber-900/40 bg-amber-950/20 p-3 text-[11px] text-amber-300/90 flex items-start gap-2">
-              <ShieldAlert className="h-4 w-4 flex-shrink-0 text-amber-400 mt-0.5" />
+            <div className="flex items-start gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-[11px] text-koma-warning-text">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <div>
-                <p className="font-semibold text-amber-200">
+                <p className="font-semibold">
                   Tenant: #{tenant.id} — {tenant.name}
                 </p>
-                <p className="mt-0.5 text-amber-300/80">
+                <p className="mt-0.5">
                   Sanitização ativa: dados pessoais de clientes (nomes, CPFs, telefones, cartões) são proibidos e serão redigidos automaticamente pelo servidor.
                 </p>
               </div>
             </div>
 
             {errorMessage && (
-              <div className="rounded-lg border border-rose-800/50 bg-rose-950/30 p-3 text-[11px] text-rose-300 flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 flex-shrink-0" />
+              <div className="flex items-center gap-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-[11px] text-koma-danger-text" role="alert">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{errorMessage}</span>
               </div>
             )}
@@ -198,7 +197,7 @@ export function SuperAdminCreateIssueModal({
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Ex: Falha ao sincronizar mesas com smartpos"
                 required
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-3 py-2 text-xs text-koma-foreground placeholder-zinc-500 focus:border-[#00b894] focus:outline-none"
+                className="sa-focus-ring mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-xs text-koma-foreground placeholder:text-koma-subtle"
               />
             </div>
 
@@ -208,7 +207,7 @@ export function SuperAdminCreateIssueModal({
                 <select
                   value={type}
                   onChange={(e) => setType(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-2 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none"
+                  className="sa-focus-ring mt-1 w-full rounded-xl border border-koma-border bg-koma-input px-2 text-xs text-koma-foreground"
                 >
                   {issueTypes.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -223,7 +222,7 @@ export function SuperAdminCreateIssueModal({
                 <select
                   value={area}
                   onChange={(e) => setArea(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-2 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none"
+                  className="sa-focus-ring mt-1 w-full rounded-xl border border-koma-border bg-koma-input px-2 text-xs text-koma-foreground"
                 >
                   {productAreas.map((a) => (
                     <option key={a} value={a}>
@@ -238,7 +237,7 @@ export function SuperAdminCreateIssueModal({
                 <select
                   value={priority}
                   onChange={(e) => setPriority(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-2 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none"
+                  className="sa-focus-ring mt-1 w-full rounded-xl border border-koma-border bg-koma-input px-2 text-xs text-koma-foreground"
                 >
                   {priorityOptions.map((p) => (
                     <option key={p.value} value={p.value}>
@@ -257,38 +256,38 @@ export function SuperAdminCreateIssueModal({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Descreva o comportamento observado, passos para reprodução e contexto operacional..."
                 required
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-3 py-2 text-xs text-koma-foreground placeholder-zinc-500 focus:border-[#00b894] focus:outline-none"
+                className="sa-focus-ring mt-1 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-xs text-koma-foreground placeholder:text-koma-subtle"
               />
             </div>
 
             <div>
               <label className="block font-bold text-koma-foreground">
-                Link de evidência / PostHog <span className="text-koma-muted font-normal">(opcional)</span>
+                Link de evidência / PostHog <span className="font-normal text-koma-muted">(opcional)</span>
               </label>
               <input
                 type="url"
                 value={posthogUrl}
                 onChange={(e) => setPosthogUrl(e.target.value)}
                 placeholder="https://us.posthog.com/project/648305/events/..."
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-koma-page px-3 py-2 text-xs text-koma-foreground placeholder-zinc-500 focus:border-[#00b894] focus:outline-none"
+                className="sa-focus-ring mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-xs text-koma-foreground placeholder:text-koma-subtle"
               />
             </div>
 
-            <div className="mt-5 flex justify-end gap-3 pt-3 border-t border-zinc-800">
+            <div className="mt-5 flex justify-end gap-3 border-t border-koma-border pt-3">
               <button
                 type="button"
                 onClick={onClose}
                 disabled={isSubmitting}
-                className="rounded-lg border border-zinc-700 px-4 py-2 font-bold text-koma-secondary hover:bg-zinc-800 hover:text-koma-foreground"
+                className="sa-btn-secondary text-xs"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#00b894] px-4 py-2 font-black text-black hover:bg-[#00a383] disabled:opacity-50"
+                className="sa-btn-primary text-xs"
               >
-                {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 Criar issue no Linear
               </button>
             </div>

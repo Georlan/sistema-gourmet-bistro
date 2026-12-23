@@ -1,0 +1,20 @@
+# Saída 06 | Homologação por lacunas
+
+Bancada sintética: main de referência `b83d6a49`; backend integrado de bancada congelado quando indicado em `df46f348` (PG17/RLS). As áreas de Cardápio, pedidos e estoque avaliadas não mudaram entre as duas revisões. Nenhuma cobrança real, impressão adicional, substituição de aplicativo operacional ou carga em produção.
+
+**3 novos HF aprovados em bancada: HF14, HF24 e HF26. Total 14/28; 14 pendentes/parciais e nenhuma reprovação vigente.**
+
+## Evidências novas
+
+- **HF14 aprovado em bancada:** reusa a corrida de preços com total constante validada no Galaxy em HF28. Na main exata: 16 testes de API, 1 sonda de arquivamento e 56 testes Playwright aprovados (2 skips condicionais). Produto indisponível, opção removida, modificadores, promoção, cupom e frete exigiram revisão; 13 rejeições 409 foram conferidas sem mudança de saldo/movimentos de estoque, pedido, pagamento, fila ou impressão. Arquivamento preservou o histórico e permitiu retomar com uma única comanda. A regra vigente de estoque interno zerado/negativo é alertar sem pausar nem tornar indisponível automaticamente; não se alterou essa regra. Não foram repetidas fisicamente todas as variantes.
+- **HF07 Android:** além das jornadas completas de Retirada/Delivery já registradas, no Galaxy com 96 produtos houve escolha de complemento entre quatro opções, adição por sugestão simples, ajuste de quantidade, fechamento e recuperação da sacola com zero novos envios. Sugestão configurável e retorno via X/Escape/Voltar compõem o recorte automatizado; não foram tratados como validação física de iOS.
+- **HF13 e HF20:** 17 testes de API passaram; 16 testes de navegador passaram na rodada original e os 8 restantes passaram ao carregar no teste o CSS já usado pelo Caixa real. Pix antecipado simulado conciliou uma vez; comprovante digital de turno conferido com R$ 280,00 esperados e declarados, diferença zero. O retorno real do banco e a via em papel não foram homologados. A divergência de CSS foi da fixture, não do produto; nenhuma mudança de runtime.
+- **HF26 USB:** no Galaxy com o frontend equivalente ao da main, três observações por condição. Até a primeira visão utilizável: Caixa Pedidos 2,52 s frio / 1,72 s quente; Cardápio com 320 produtos 1,71 s / 1,58 s. Preservados os sete pares A/B do PDV da Saída 05. Não extrapolar para p95 ou latência produtiva.
+- **HF24 Wi-Fi:** oito itens foram transferidos com identidade e totais intactos e um item ficou na origem. Um segundo terminal conferiu os dois estados. Comando 239 ms (um commit), replay 185 ms (zero commits). O recorte novo foi a API real disparada pelo Galaxy em Wi-Fi; a interação visual de transferência parcial já tinha sido conferida no Galaxy via USB.
+- **HF26 Wi-Fi:** Caixa Pedidos 2,98 s frio / 1,92 s quente; Cardápio 320 2,44 s / 1,65 s (n=3 por condição; por bytes, a cache aquecida de estáticos foi confirmada). Galaxy em Wi-Fi com HTTPS protegido, backend/PG17 locais. Não equivale a RTT produtivo nem mede p95 ou rede móvel; HF27 continua parcial.
+- **HF08/HF10/HF25:** distribuição publicada e integridade confirmadas para APK Android Print 1.4.3 (code 8) e ZIP Windows 2026.11.29.8. Integridade do artefato não substitui instalação. Continuidade QA Android/58 mm foi reaproveitada; não houve substituição do app operacional.
+- **HF27:** observação agregada natural sem carga. Railway em 24 h: 1.441 amostras, pico de 0,171 núcleo e 0,530 GB. Supavisor: 38 registros de erro em agregado, sem relação demonstrada com PDV. PostHog coletou 16 sinais etiquetados no Balcão em sete dias (11 lentos, 5 de erro); amostra seletiva que não estima taxa/p95. Ainda faltam histograma HTTP por rota, ocupação/espera do pool e RTT API→banco na mesma janela.
+
+## Ações de campo
+
+A virada HF04/HF23 foi preparada para a próxima meia-noite local; nenhum histórico foi ajustado para simular a data. Os demais bloqueios com critérios exatos estão na [matriz](MATRIZ-HF01-HF28.md). RT02–RT05 permanecem separados. Não liberar a Etapa 6.

@@ -33,7 +33,8 @@ test('primeiro acesso Pocket aceita PDF para implantação assistida sem exigir 
   await page.locator('button[type=submit]').click();
 
   await expect.poll(() => receivedInvitationToken).toBe('test-invitation');
-  await expect(page).toHaveURL(/\?view=ativar$/);
+  await expect(page).toHaveURL(/\?view=caixa$/);
+  await page.goto('/ativar?resume=1');
   await expect(page.getByRole('heading', { name: 'Já possui um cardápio?', exact: true })).toBeVisible();
   await expect(page.getByText(/não precisa preparar JSON/i)).toBeVisible();
   await page.getByLabel('Arquivo do cardápio para implantação assistida').setInputFiles({

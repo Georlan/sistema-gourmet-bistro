@@ -41,7 +41,13 @@ for (const width of [360, 390, 1366]) {
     await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
     const add = page.locator('.cashier-pdv-product-actions > button').first();
     expect(await add.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    expect(await page.locator('.cashier-pdv-product-actions > span').first().evaluate(el => el.getClientRects().length)).toBe(1);
+    const price = page.getByTestId('cashier-pdv-product-card').first().locator('.cashier-pdv-product-card__price');
+    await expect(price).toBeVisible();
+    expect(await price.evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return text.getClientRects().length;
+    })).toBe(1);
     await page.screenshot({ path: test.info().outputPath(`texto-gigante-${width}.png`), fullPage: true });
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-koma-text-size', 'gigante');

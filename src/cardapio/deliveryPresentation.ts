@@ -1,3 +1,5 @@
+import { resolveDeliveryArea } from './deliveryAreas';
+import type { DeliveryAddressDraft } from '../domain/deliveryAddress';
 import type { BrandConfig } from './CardapioTypes';
 
 export function getDeliveryMinimumRemaining(
@@ -16,7 +18,7 @@ type DeliveryConfig = Pick<
 >;
 
 /** Regras de apresentação; o backend continua sendo a autoridade do valor final. */
-export function getDeliveryQuote(config: DeliveryConfig | undefined, subtotal: number, bairro: string) {
+export function getDeliveryQuote(config: DeliveryConfig | undefined, subtotal: number, bairro: string, address?: DeliveryAddressDraft) {
   const threshold = Number(config?.freteGratisValor || 0);
   const freeBySubtotal = threshold > 0 && subtotal >= threshold;
   const mode = config?.tipoTaxaEntrega
@@ -34,13 +36,10 @@ export function getDeliveryQuote(config: DeliveryConfig | undefined, subtotal: n
 
   if (mode === 'bairro') {
     const neighborhoods = config?.tabelaTaxasBairros ?? [];
-    const cleanBairro = (bairro || '').trim();
-    const selected = cleanBairro
-      ? neighborhoods.find((row) => row.bairro.toLowerCase() === cleanBairro.toLowerCase())
-      : undefined;
+    const { selected, needsConfirmation } = resolveDeliveryArea(neighborhoods, bairro, address);
     return {
       fee: freeBySubtotal ? 0 : selected?.taxa ?? config?.taxaEntregaPadrao ?? 0,
-      awaitingNeighborhood: false,
+      awaitingNeighborhood: needsConfirmation,
     };
   }
 

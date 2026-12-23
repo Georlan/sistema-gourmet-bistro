@@ -4,6 +4,7 @@ No message content, phone, recipient hash, provider token or order identifier is
 Actual handset delivery is not observable by the Evolution HTTP acceptance counter.
 """
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime as dt
 import os
@@ -220,7 +221,7 @@ def whatsapp_platform_overview(
     limit: int = Query(25, ge=1, le=50),
     offset: int = Query(0, ge=0),
     verify_sender: bool = Query(False),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("platform:health:read")),
 ):
     """Tenant-scoped reads. No table-wide access to FORCE RLS rows."""
     db = SessionLocal()
@@ -280,7 +281,7 @@ def whatsapp_platform_overview(
 def update_platform_permissions(
     restaurant_id: int,
     body: PlatformPermissionUpdate,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("whatsapp:manage")),
 ):
     """One tenant, one transaction, one immutable audit log; no provider sends."""
     if restaurant_id < 1:
@@ -345,7 +346,7 @@ def update_platform_permissions(
 
 
 @router.post("/sender/resume")
-def resume_central_sender(admin: dict = Depends(get_current_admin)):
+def resume_central_sender(admin: dict = Depends(require_super_admin_permission("whatsapp:manage"))):
     """Explicit admin action; a fresh provider proof precedes new-event resumption."""
     cfg = transport_configuration()
     if cfg is None:

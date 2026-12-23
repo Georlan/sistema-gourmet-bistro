@@ -1,5 +1,6 @@
+import { userMessage } from '../../shared/useActionDialog';
 import React, { useEffect, useMemo, useState } from 'react';
-import { isCashierTableOrder as isTableCheckoutOrder } from '../../../domain/cashierOrderProjection';
+import { isCashierTableOrder as isTableCheckoutOrder, requiresExplicitFulfillmentConfirmation } from '../../../domain/cashierOrderProjection';
 import type { Order, OrderItem } from '../../../types';
 import { splitPlanStatus, toCents, type SplitPaymentPart } from './splitPaymentPlan';
 import { operationalFetch } from '../../../utils/operationalRequest';
@@ -23,6 +24,7 @@ type Props = Pick<
   | 'apiBaseUrl'
   | 'authHeaders'
   | 'onRefreshOrders'
+  | 'onRefreshTables'
   | 'onRemovePendingPaymentOptimistic'
   | 'onRefreshPagamentosPendentes'
 > & {
@@ -56,8 +58,9 @@ export function shouldAutoCloseDigitalOrderAfterPayment(
   order: Order,
   selectedItemIds: readonly string[],
   paymentAmount: number,
+  waitForFulfillmentConfirmation = false,
 ): boolean {
-  if (isTableCheckoutOrder(order)) return false;
+  if (waitForFulfillmentConfirmation || isTableCheckoutOrder(order)) return false;
 
   const balance = Math.max(0, getDigitalPayableTotal(order) - Number(order.valorPago || 0));
   if (balance <= 0 || paymentAmount + 0.01 < balance) return false;
@@ -73,12 +76,24 @@ export function shouldAutoCloseDigitalOrderAfterPayment(
   );
 }
 
+/** Prefill is a hint for the unpaid balance, never proof of settlement. */
+export function tableCheckoutPixHint(tableOrders: readonly Pick<Order, 'itens' | 'valorPago' | 'paymentMethod'>[]): 'pix' | '' {
+  const openOrders = tableOrders.filter(order => {
+    const active = order.itens.filter(item => (item.status as string) !== 'cancelado');
+    return active.some(item => !item.pago && toCents(Number(item.preco)) > 0)
+      && active.reduce((sum, item) => sum + toCents(Number(item.preco)), 0) > toCents(Number(order.valorPago || 0));
+  });
+  return openOrders.length > 0
+    && openOrders.every(order => String(order.paymentMethod || '').trim().toLowerCase() === 'pix') ? 'pix' : '';
+}
+
 /** Owns checkout state, effects and actions; composition supplies only cross-feature dependencies. */
 export function useCheckoutController({
   orders,
   apiBaseUrl,
   authHeaders,
   onRefreshOrders,
+  onRefreshTables,
   onRemovePendingPaymentOptimistic,
   onRefreshPagamentosPendentes,
   showToast,
@@ -389,8 +404,8 @@ export function useCheckoutController({
 
   useEffect(() => {
     setIdempotencyKey('');
-    if (splitParts.length > 0) return;
-    const method = selectedOrder && !isTableCheckoutOrder(selectedOrder) ? selectedOrder.paymentMethod : null;
+    if (splitParts.length > 0 || (selectedOrder && isTableCheckoutOrder(selectedOrder))) return;
+    const method = selectedOrder?.paymentMethod;
     if (method === 'pix' || method === 'dinheiro' || method === 'cartao_credito' || method === 'cartao_debito') {
       setPaymentMetodo(method);
     } else {
@@ -426,6 +441,11 @@ export function useCheckoutController({
       setPaymentMetodo('');
     }
   }, [showCheckoutModal, selectedOrder, selectedItemIds, mixedPayment]);
+
+  const tableProofScope = React.useRef({ apiBaseUrl, authorization: authHeaders.Authorization });
+  tableProofScope.current = { apiBaseUrl, authorization: authHeaders.Authorization };
+  // Keep operator intent across canonical order refreshes during split payment.
+  const receiveOnlyOrderId = React.useRef<string | null>(null);
 
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -470,10 +490,13 @@ export function useCheckoutController({
 
       const comandaIds: string[] = (selectedOrder as any).comandaIds || [selectedOrder.id];
       const isMesaPayment = isTableCheckoutOrder(selectedOrder);
+      let tablePaymentApproved = false;
+      let tablePaymentValue = 0;
       const shouldCloseDigitalOrder = shouldAutoCloseDigitalOrderAfterPayment(
         selectedOrder,
         selectedItemIds,
         valorPagamento,
+        receiveOnlyOrderId.current === selectedOrder.id && selectedOrder.deliveryStatus !== 'finalizado',
       );
       const effectiveIdempotencyKey = idempotencyKey || createSecureIdempotencyKey('idem');
       if (!idempotencyKey) setIdempotencyKey(effectiveIdempotencyKey);
@@ -518,8 +541,10 @@ export function useCheckoutController({
           }
           throw new Error(errData.detail || 'Erro ao registrar pagamento da mesa');
         }
+        const payment = mixedPayment ? await res.json() : await res.json().catch(() => null);
+        tablePaymentValue = Number(payment?.valor || 0);
+        tablePaymentApproved = payment?.status === 'aprovado' && Number.isFinite(tablePaymentValue) && tablePaymentValue > 0;
         if (mixedPayment) {
-          const payment = await res.json();
           confirmedAmount = Number(payment.valor);
           confirmedApproved = payment.status === 'aprovado';
         }
@@ -656,6 +681,10 @@ export function useCheckoutController({
         }
       }
 
+      if (receiveOnlyOrderId.current === selectedOrder.id && selectedOrder.deliveryStatus !== 'finalizado') {
+        // Refresh the digital read model even when the realtime bridge is unavailable.
+        window.dispatchEvent(new CustomEvent('koma_orders_updated', { detail: { resources: ['digital'] } }));
+      }
       if (shouldCloseDigitalOrder) {
         const closed = await closeDigitalOrder(selectedOrder.id);
         if (!closed) {
@@ -674,7 +703,45 @@ export function useCheckoutController({
 
       setSelectedOrder(null);
       setShowCheckoutModal(false);
-      await Promise.all([onRefreshOrders(), fetchTurno()]);
+      const [openOrders] = await Promise.all([onRefreshOrders(), fetchTurno()]);
+      if (isMesaPayment && tablePaymentApproved) {
+        const tableId = Number(selectedOrder.mesaId);
+        const tableLabel = String(tableId).padStart(2, '0');
+        const sameTableScope = () => tableProofScope.current.apiBaseUrl === apiBaseUrl
+          && tableProofScope.current.authorization === authHeaders.Authorization;
+        if (!sameTableScope()) return;
+        let tableCheckoutClosed = Array.isArray(openOrders) && !openOrders.some(
+          (order) => Number(order.mesaId) === tableId,
+        );
+        let closedFromTableRead = false;
+        if (!tableCheckoutClosed && toCents(tablePaymentValue) >= toCents(balanceBeforePayment)) {
+          // The full read is coalesced on websocket bursts; confirm locally with one bounded read of this table.
+          try {
+            const proof = await operationalFetch(
+              `${apiBaseUrl}/comandas/detalhes/todos?mesa_id=${tableId}&fechada=false`,
+              { headers: authHeaders, cache: 'no-store' },
+              2500,
+            );
+            if (proof.ok) {
+              const rows: unknown = await proof.json();
+              closedFromTableRead = Array.isArray(rows) && rows.length === 0;
+              tableCheckoutClosed = closedFromTableRead;
+            }
+          } catch {
+            // The payment is confirmed; a failed verification is not proof of table closure.
+          }
+        }
+        if (!sameTableScope()) return;
+        showToast(
+          tableCheckoutClosed ? `Mesa ${tableLabel} fechada.` : `Recebimento registrado na Mesa ${tableLabel}.`,
+          'success',
+          'table',
+        );
+        if (tableCheckoutClosed) {
+          // Salão also reads table occupancy; update it when there is no realtime event.
+          await Promise.allSettled([onRefreshTables?.(), closedFromTableRead ? onRefreshOrders() : undefined]);
+        }
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Erro de conexão ao servidor.');
     } finally {
@@ -750,7 +817,7 @@ export function useCheckoutController({
     setCheckoutServiceTax(true);
     setSplitPeople('1');
     setSelectedItemIds([]);
-    setPaymentMetodo('');
+    setPaymentMetodo(tableCheckoutPixHint(tableComandas));
     setSmartPosRecoveryError('');
     if (fullBalance) setPaymentValor(getCheckoutBalance(checkoutOrder, true));
     else setPaymentValor('');
@@ -758,6 +825,7 @@ export function useCheckoutController({
 
   const handleFinalizeDigitalOrder = async (order: DeliveryOrderView) => {
     if (isLoading) return;
+    receiveOnlyOrderId.current = requiresExplicitFulfillmentConfirmation(order) ? order.id : null;
     if (order.pago) {
       await closeDigitalOrder(order.id);
       return;
@@ -813,7 +881,7 @@ export function useCheckoutController({
     setCheckoutServiceTax(true);
     setSplitPeople('1');
     setSelectedItemIds([]);
-    setPaymentMetodo('');
+    setPaymentMetodo(tableCheckoutPixHint(tableOrders));
     const subtotal = checkoutOrder.itens
       .filter((item) => (item.status as string) !== 'cancelado')
       .reduce((sum, item) => sum + item.preco, 0);
@@ -834,11 +902,11 @@ export function useCheckoutController({
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const err = await response.json();
-        alert(`Erro ao imprimir: ${err.detail}`);
+        showToast(userMessage(err.detail, 'Não foi possível enviar o extrato.'), 'error');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro de conexão ao imprimir extrato.');
+      showToast('Erro de conexão ao imprimir extrato.', 'error');
     }
   };
 
@@ -855,11 +923,11 @@ export function useCheckoutController({
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const err = await response.json();
-        alert(`Erro ao imprimir: ${err.detail}`);
+        showToast(userMessage(err.detail, 'Não foi possível enviar o extrato.'), 'error');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro de conexão ao imprimir extrato resumido.');
+      showToast('Erro de conexão ao imprimir extrato resumido.', 'error');
     }
   };
 

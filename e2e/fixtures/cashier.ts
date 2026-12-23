@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-const API_ORIGIN = 'http://127.0.0.1:8000';
+const API_ORIGIN = process.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const DESKTOP_BREAKPOINT = 769;
 
 const tables = Array.from({ length: 10 }, (_, index) => ({
@@ -125,6 +125,7 @@ async function mockCashierBackend(page: Page) {
     let body: unknown = {};
 
     if (pathname === '/mesas/') body = tables;
+    else if (pathname === '/api/online-orders/control') body = { auto_accept: false };
     else if (pathname === '/comandas/detalhes/todos') body = commands;
     else if (pathname === '/produtos/catalogo') body = {
       categorias: [
@@ -256,6 +257,35 @@ async function mockCashierBackend(page: Page) {
         status: 'active',
         provider_user_id: 'mp-test-operator',
         token_expires_at: null,
+      };
+    } else if (pathname === '/payments/pending-review') {
+      body = {
+        summary: {
+          blocking_count: 0,
+          blocking_total_amount: '0.00',
+          current_shift_id: null,
+          current_shift_blocking_count: 0,
+          current_shift_blocking_total_amount: '0.00',
+          previous_shift_blocking_count: 0,
+          previous_shift_blocking_total_amount: '0.00',
+          by_situation: {
+            awaiting_payment: 0,
+            creation_failed: 0,
+            uncertain: 0,
+            provider_query_failed: 0,
+          },
+          by_provider: {
+            pagbank: 0,
+            mercado_pago: 0,
+            direct_pix: 0,
+          },
+          can_disconnect_pagbank: true,
+          can_disconnect_mercado_pago: true,
+          can_switch_receiver: true,
+          active_receiver: 'mercado_pago',
+        },
+        items: [],
+        history_items: [],
       };
     } else if (pathname === '/api/print-agents/monitor' || pathname === '/printing/monitors/overview') {
       body = {

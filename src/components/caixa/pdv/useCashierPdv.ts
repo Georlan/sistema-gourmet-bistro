@@ -14,6 +14,7 @@ import {
   getDeliveryAddressValidationError,
   parseDeliveryAddressLegacy,
 } from '../../../domain/deliveryAddress';
+import { calculateCatalogModifierIdsSurcharge } from '../../../domain/modifierPricing';
 import { getEffectiveProductPrice } from '../../../domain/productMerchandising';
 import { smartSearchMatch } from '../../../domain/search';
 import { Product } from '../../../types';
@@ -23,10 +24,15 @@ import type { CaixaPanelProps, CashierNotice, CashierTab } from '../cashierContr
 import { formatCompactCurrency } from '../cashierPresentation';
 import type { PromotionPartSelection } from '../../../cardapio/promotionComposition';
 import {
+  allocatePdvOptimisticItemPrices,
+  calculatePdvCartPricing,
   extractPdvPromotionOrderFields,
   extractPromotionsPayload,
   filterActivePdvPromotions,
+  findConflictingPdvPromotion,
+  getNextPdvPromotionTransition,
   partSelectionToPdvCartFields,
+  removePdvPromotionInstanceAt,
   type PdvPromotion,
 } from './pdvPromotions';
 import {
@@ -58,11 +64,22 @@ export type PdvCartItem = {
   modifierIds?: string[];
   modifiers?: PdvModifierSelection[];
   promotionId?: string;
+  promotionInstanceId?: string;
+  promotionName?: string;
+  promotionPrice?: number;
 };
 
-export const pdvCartItemUnitPrice = (item: PdvCartItem) =>
-  getEffectiveProductPrice(Number(item.product.preco || 0), item.product.preco_promocional).effectivePrice
-  + (item.modifiers || []).reduce((sum, modifier) => sum + Number(modifier.preco || 0), 0);
+export const pdvCartItemUnitPrice = (item: PdvCartItem) => {
+  const base = getEffectiveProductPrice(Number(item.product.preco || 0), item.product.preco_promocional).effectivePrice;
+  const groups = (item.product as Product & { grupos_modificadores?: Array<{ id: string; tipo?: string; regra_preco_meio_a_meio?: string; opcoes: Array<{ id: string; preco_adicional?: number; ativo?: boolean }> }> }).grupos_modificadores;
+  if (groups && groups.length > 0) {
+    const ids = item.modifierIds && item.modifierIds.length > 0
+      ? item.modifierIds
+      : (item.modifiers || []).map((modifier) => modifier.id);
+    return base + calculateCatalogModifierIdsSurcharge(groups, ids);
+  }
+  return base + (item.modifiers || []).reduce((sum, modifier) => sum + Number(modifier.preco || 0), 0);
+};
 
 type Props = {
   apiBaseUrl: string;
@@ -116,7 +133,15 @@ export function useCashierPdv({
   const [pdvSelectedCategory, setPdvSelectedCategory] = useState<string>('todos');
 
   const [pdvCart, setPdvCart] = useState<PdvCartItem[]>([]);
-  const [activePromotions, setActivePromotions] = useState<PdvPromotion[]>([]);
+  const pdvCartRef = React.useRef(pdvCart);
+  pdvCartRef.current = pdvCart;
+  const promoInstanceSeqRef = React.useRef(0);
+  const [rawPromotions, setRawPromotions] = useState<PdvPromotion[]>([]);
+  const [promotionClockMs, setPromotionClockMs] = useState(() => Date.now());
+  const activePromotions = useMemo(
+    () => filterActivePdvPromotions(rawPromotions, promotionClockMs),
+    [rawPromotions, promotionClockMs],
+  );
   const [configuringPromotion, setConfiguringPromotion] = useState<PdvPromotion | null>(null);
 
   const [customerState, setCustomerState] = useState<CustomerSessionState>(createEmptyCustomerState);
@@ -180,8 +205,8 @@ export function useCashierPdv({
   } | null>(null);
 
   const pdvItemsSubtotal = useMemo(
-    () => pdvCart.reduce((total, item) => total + pdvCartItemUnitPrice(item) * item.quantity, 0),
-    [pdvCart],
+    () => calculatePdvCartPricing(pdvCart, activePromotions).itemsSubtotal,
+    [pdvCart, activePromotions],
   );
 
   const pdvDeliveryQuote = useMemo(
@@ -204,37 +229,44 @@ export function useCashierPdv({
       }));
   }, [pdvDeliveryConfig]);
 
-  useEffect(() => {
-    if (activeTab !== 'operacao' && activeSubTab !== 'balcao' && pdvOrderType !== 'delivery') return;
-    let cancelled = false;
+  const loadPdvDeliveryConfig = useCallback(async (force = false, signal?: AbortSignal) => {
     const authorization = authHeaders.Authorization || '';
     const restaurantHeader = authHeaders['X-Restaurant-Id'];
     const restaurantId = restaurantHeader ? Number(restaurantHeader) || undefined : undefined;
-    fetchCardapioDigitalConfig<Record<string, any>>(apiBaseUrl, authorization, { restaurantId })
-      .then((data) => {
-        if (cancelled || !data || typeof data !== 'object') return;
-        const rawNeighborhoods = Array.isArray(data.tabela_taxas_bairros) ? data.tabela_taxas_bairros : [];
-        const tabelaTaxasBairros = rawNeighborhoods
-          .map((row: any) => ({
-            bairro: String(row?.bairro || '').trim(),
-            taxa: Number(row?.taxa || 0),
-          }))
-          .filter((row: { bairro: string; taxa: number }) => row.bairro.length > 0 && Number.isFinite(row.taxa) && row.taxa >= 0);
-        setPdvDeliveryConfig({
-          freteGratisValor: Number(data.frete_gratis_valor || 0),
-          tipoTaxaEntrega: String(data.tipo_taxa_entrega || (tabelaTaxasBairros.length > 0 ? 'bairro' : 'fixa')),
-          taxaEntregaPadrao: Number(data.taxa_entrega_fixa ?? data.taxa_entrega_padrao ?? 0),
-          tabelaTaxasBairros,
-          tabelaTaxasKm: Array.isArray(data.tabela_taxas_km) ? data.tabela_taxas_km : undefined,
-        });
-      })
-      .catch(() => {
-        // Falha transitória mantém configuração anterior; servidor valida no lançamento.
+    try {
+      const data = await fetchCardapioDigitalConfig<Record<string, any>>(apiBaseUrl, authorization, {
+        restaurantId,
+        force,
+        signal,
       });
+      if (signal?.aborted || !data || typeof data !== 'object') return;
+      const rawNeighborhoods = Array.isArray(data.tabela_taxas_bairros) ? data.tabela_taxas_bairros : [];
+      const tabelaTaxasBairros = rawNeighborhoods
+        .map((row: any) => ({
+          bairro: String(row?.bairro || '').trim(),
+          taxa: Number(row?.taxa || 0),
+        }))
+        .filter((row: { bairro: string; taxa: number }) => row.bairro.length > 0 && Number.isFinite(row.taxa) && row.taxa >= 0);
+      setPdvDeliveryConfig({
+        freteGratisValor: Number(data.frete_gratis_valor || 0),
+        tipoTaxaEntrega: String(data.tipo_taxa_entrega || (tabelaTaxasBairros.length > 0 ? 'bairro' : 'fixa')),
+        taxaEntregaPadrao: Number(data.taxa_entrega_fixa ?? data.taxa_entrega_padrao ?? 0),
+        tabelaTaxasBairros,
+        tabelaTaxasKm: Array.isArray(data.tabela_taxas_km) ? data.tabela_taxas_km : undefined,
+      });
+    } catch {
+      // Falha transitória mantém configuração anterior; servidor valida no lançamento.
+    }
+  }, [apiBaseUrl, authHeaders]);
+
+  useEffect(() => {
+    if (activeTab !== 'operacao' && activeSubTab !== 'balcao' && pdvOrderType !== 'delivery') return;
+    const controller = new AbortController();
+    void loadPdvDeliveryConfig(false, controller.signal);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [activeTab, activeSubTab, pdvOrderType, apiBaseUrl, authHeaders]);
+  }, [activeTab, activeSubTab, pdvOrderType, loadPdvDeliveryConfig]);
 
   const [pdvTargetMesaId, setPdvTargetMesaId] = useState<number>(0);
 
@@ -243,12 +275,19 @@ export function useCashierPdv({
   const pdvCartItemCount = pdvCart.reduce((sum, item) => sum + item.quantity, 0);
 
   const authScopeKey = `${apiBaseUrl}:${authHeaders.Authorization || ''}:${authHeaders['X-Restaurant-Id'] || ''}`;
+  const currentNavigationRef = React.useRef({ activeTab, activeSubTab, authScopeKey });
+  currentNavigationRef.current = { activeTab, activeSubTab, authScopeKey };
 
   // Reset defensivo de identificação ao alternar sessão/restaurante
+  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; phone: string; body: string } | null>(null);
+
+  const [pdvRecovery, setPdvRecovery] = useState<'unknown' | 'edited' | null>(null);
   const previousAuthScopeRef = React.useRef(authScopeKey);
   useEffect(() => {
     if (previousAuthScopeRef.current !== authScopeKey) {
       previousAuthScopeRef.current = authScopeKey;
+      pdvPendingOperationRef.current = null;
+      setPdvRecovery(null);
       setPdvDeliveryConfig(null);
       setCustomerState(createEmptyCustomerState());
     }
@@ -263,6 +302,10 @@ export function useCashierPdv({
     if (normalizedPhone.length < 10 || normalizedPhone.length > 11) {
       return;
     }
+
+    // A venda sem resposta pode ter criado a ficha. Uma nova busca pelo mesmo
+    // telefone mudaria o ID ou endereço do rascunho sem edição do operador.
+    if (pdvRecovery && pdvPendingOperationRef.current?.phone === normalizedPhone) return;
 
     // Se já está reconhecido com sucesso para este número exato, não refaz busca
     if (
@@ -311,7 +354,7 @@ export function useCashierPdv({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey]);
+  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey, pdvRecovery]);
 
   useEffect(() => {
     if (activeSubTab !== 'balcao') return;
@@ -386,7 +429,8 @@ export function useCashierPdv({
   const handlePdvAddToCart = useCallback((product: Product) => {
     setPdvCart((prev) => {
       const idx = prev.findIndex((item) =>
-        item.product.id === product.id
+        !item.promotionId
+        && item.product.id === product.id
         && item.client === 'Balcão'
         && !item.obs
         && (item.modifierIds || []).length === 0,
@@ -400,17 +444,39 @@ export function useCashierPdv({
     });
   }, []);
 
-  const handlePdvUpdateCartQty = (idx: number, delta: number) => {
+  const handlePdvUpdateCartQty = useCallback((idx: number, delta: number) => {
+    const target = pdvCartRef.current[idx];
+    if (!target) return;
+    if (target.promotionId) {
+      if (delta > 0) {
+        showToast(
+          `Para adicionar outra unidade de "${target.promotionName || 'oferta'}", use "Lançar oferta" no card da promoção.`,
+          'info',
+        );
+        return;
+      }
+      setPdvCart((prev) => removePdvPromotionInstanceAt(prev, idx).nextCart);
+      showToast(`Oferta "${target.promotionName || 'Promoção'}" removida do pedido.`, 'info');
+      return;
+    }
     setPdvCart((prev) => {
       const copy = [...prev];
+      if (!copy[idx]) return prev;
       copy[idx] = { ...copy[idx], quantity: Math.max(1, copy[idx].quantity + delta) };
       return copy;
     });
-  };
+  }, [showToast]);
 
-  const handlePdvRemoveCartItem = (idx: number) => {
+  const handlePdvRemoveCartItem = useCallback((idx: number) => {
+    const target = pdvCartRef.current[idx];
+    if (!target) return;
+    if (target.promotionId) {
+      setPdvCart((prev) => removePdvPromotionInstanceAt(prev, idx).nextCart);
+      showToast(`Oferta "${target.promotionName || 'Promoção'}" removida do pedido.`, 'info');
+      return;
+    }
     setPdvCart((prev) => prev.filter((_, i) => i !== idx));
-  };
+  }, [showToast]);
 
   const cartUnavailableItemNames = useMemo(() => {
     const names = new Set<string>();
@@ -441,10 +507,16 @@ export function useCashierPdv({
 
   const isPdvSubmittingRef = React.useRef(false);
 
-  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; key: string } | null>(null);
-
   const handlePdvSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!navigator.onLine) {
+      showToast('Sem conexão com a internet. Reconecte antes de lançar o pedido.', 'error');
+      return;
+    }
+    if (pdvRecovery === 'edited') {
+      showToast('O pedido mudou. Confirme em "Já conferi em Pedidos" antes de lançar.', 'info');
+      return;
+    }
     if (isPdvSubmittingRef.current) return; // Sync ref guard (faster than isLoading state check)
     if (pdvCart.length === 0) {
       showToast('Seu carrinho de vendas está vazio.', 'info');
@@ -506,6 +578,7 @@ export function useCashierPdv({
     const mesaId = pdvTargetMesaId;
     const orderType = pdvOrderType;
     const paymentMethod = pdvPaymentMethod;
+    const awaitsAcceptance = orderType !== 'dine_in' && paymentMethod === 'pix';
     const customerPhone = pdvCustomerPhone;
     const customerId = pdvCustomerId;
     const deliveryAddressDraft = { ...pdvDeliveryAddressDraft };
@@ -513,9 +586,16 @@ export function useCashierPdv({
     const deliveryAddress = deliverySnapshot ? formatDeliveryAddressLegacy(deliverySnapshot) : '';
     const deliveryTaxa = pdvDeliveryFee;
 
-    setActiveTab('operacao');
-    setActiveSubTab('pedidos');
-    showToast('Enviando pedido para a cozinha...', 'info');
+    // Pending orders keep the existing optimistic destination. A failed attempt
+    // returns to its restored draft only while the operator is still there;
+    // a later choice of area/session must retain ownership of navigation.
+    const restoreDraftLocation = () => {
+      const current = currentNavigationRef.current;
+      if (current.authScopeKey !== authScopeKey || current.activeTab !== 'operacao'
+        || !['pedidos', 'balcao'].includes(current.activeSubTab)) return;
+      setActiveSubTab('balcao');
+      setBalcaoMobileView('carrinho');
+    };
 
     let optimisticTempId: string | null = null;
     const clearOptimisticOrder = () => {
@@ -525,55 +605,68 @@ export function useCashierPdv({
       }));
     };
 
-    if (onOptimisticAddOrder) {
-      const now = Date.now();
-      const tempId = `temp-${now}`;
-      optimisticTempId = tempId;
-      const tempItems = cartItems.flatMap((item, idx) =>
-        Array.from({ length: item.quantity }, (_, qtyIdx) => ({
-          id: `temp-item-${idx}-${qtyIdx}-${now}`,
-          produtoId: item.product.id,
-          nome: item.product.nome,
-          preco: pdvCartItemUnitPrice(item),
-          observacao: item.obs || '',
-          clienteNome: customerName || 'Consumo Geral',
-          status: 'preparando' as const,
-          lancamentoId: `temp-l-${now}`,
-        })),
-      );
+    const beginSubmission = () => {
+      setActiveTab('operacao');
+      setActiveSubTab('pedidos');
+      showToast(pdvRecovery ? 'Conferindo pedido…'
+        : awaitsAcceptance ? 'Registrando em Novos pedidos...' : 'Enviando pedido para a cozinha...', 'info');
+      if (onOptimisticAddOrder && !awaitsAcceptance && !pdvRecovery) {
+        const now = Date.now();
+        const tempId = `temp-${now}`;
+        optimisticTempId = tempId;
+        const allocatedPrices = allocatePdvOptimisticItemPrices(cartItems, activePromotions);
+        let flatCursor = 0;
+        const tempItems = cartItems.flatMap((item, idx) =>
+          Array.from({ length: item.quantity }, (_, qtyIdx) => {
+            const allocatedPrice = allocatedPrices[flatCursor++] ?? pdvCartItemUnitPrice(item);
+            return {
+              id: `temp-item-${idx}-${qtyIdx}-${now}`,
+              produtoId: item.product.id,
+              nome: item.product.nome,
+              preco: allocatedPrice,
+              observacao: item.obs || '',
+              clienteNome: customerName || 'Consumo Geral',
+              status: 'preparando' as const,
+              lancamentoId: `temp-l-${now}`,
+            };
+          }),
+        );
 
-      const optimisticOrder = {
-        id: tempId,
-        mesaId: orderType === 'delivery' ? 0 : mesaId || 0,
-        garcomId: 'c-01',
-        garcomNome: activeWaiterNome || 'Caixa 1',
-        timestamp: now,
-        created_at: new Date(now).toISOString(),
-        tipo: orderType === 'dine_in' ? 'Consumo no Local' as const : orderType === 'delivery' ? 'Entrega' as const : 'Retirada' as const,
-        valorPago: 0,
-        identificador: customerName || undefined,
-        clienteId: customerId,
-        clientePhone: orderType === 'dine_in' ? null : customerPhone,
-        statusComanda: null,
-        deliveryStatus: orderType === 'dine_in'
-          ? (mesaId > 0 ? null : 'producao' as const)
-          : 'producao' as const,
-        deliveryAddress: orderType === 'delivery' ? deliveryAddress : null,
-        deliveryTax: orderType === 'delivery' ? Number(deliveryTaxa || 0) : 0,
-        paymentMethod: orderType === 'dine_in' ? null : paymentMethod,
-        origemOperacional: 'caixa' as const,
-        mesaOrigemId: null,
-        mesaTransferidaDe: null,
-        itens: tempItems,
-      };
-      onOptimisticAddOrder(optimisticOrder);
-    }
+        const optimisticOrder = {
+          id: tempId,
+          mesaId: orderType === 'delivery' ? 0 : mesaId || 0,
+          garcomId: 'c-01',
+          garcomNome: activeWaiterNome || 'Caixa 1',
+          timestamp: now,
+          created_at: new Date(now).toISOString(),
+          tipo: orderType === 'dine_in' ? 'Consumo no Local' as const : orderType === 'delivery' ? 'Entrega' as const : 'Retirada' as const,
+          valorPago: 0,
+          identificador: customerName || undefined,
+          clienteId: customerId,
+          clientePhone: orderType === 'dine_in' ? null : customerPhone,
+          statusComanda: null,
+          deliveryStatus: orderType === 'dine_in'
+            ? (mesaId > 0 ? null : 'producao' as const)
+            : 'producao' as const,
+          deliveryAddress: orderType === 'delivery' ? deliveryAddress : null,
+          deliveryTax: orderType === 'delivery' ? Number(deliveryTaxa || 0) : 0,
+          paymentMethod: orderType === 'dine_in' ? null : paymentMethod,
+          origemOperacional: 'caixa' as const,
+          mesaOrigemId: null,
+          mesaTransferidaDe: null,
+          itens: tempItems,
+        };
+        onOptimisticAddOrder(optimisticOrder);
+      }
 
-    setPdvCart([]);
-    setCustomerState(createEmptyCustomerState());
-    setPdvCustomerCPF('');
-    setPdvPaymentMethod(null);
+      setPdvCart([]);
+      setCustomerState(createEmptyCustomerState());
+      setPdvCustomerCPF('');
+      setPdvPaymentMethod(null);
+    };
 
+    let sent = false;
+    let confirmed = false;
     try {
       const itemsList = cartItems.flatMap((item) =>
         Array.from({ length: item.quantity }, () => ({
@@ -601,7 +694,7 @@ export function useCashierPdv({
               ? 'Retirada'
               : 'Balcão',
         identificador: customerName.trim() || undefined,
-        delivery_status: orderType === 'dine_in' ? undefined : 'producao',
+        delivery_status: orderType === 'dine_in' ? undefined : awaitsAcceptance ? 'pendente' : 'producao',
         delivery_telefone: orderType === 'dine_in' || !customerPhone ? undefined : customerPhone,
         delivery_endereco: orderType === 'delivery' ? deliveryAddress : undefined,
         address_snapshot: orderType === 'delivery' ? deliverySnapshot || undefined : undefined,
@@ -609,29 +702,38 @@ export function useCashierPdv({
         delivery_forma_pagamento: orderType === 'dine_in' ? undefined : paymentMethod || undefined,
         delivery_troco_para: cashTender,
         onboarding_test: onboardingTest,
-        ...extractPdvPromotionOrderFields(cartItems),
+        ...extractPdvPromotionOrderFields(cartItems, activePromotions),
         itens: itemsList,
       };
       const saleFingerprint = JSON.stringify(salePayload);
       if (pdvPendingOperationRef.current?.fingerprint !== saleFingerprint) {
+        if (pdvRecovery) {
+          setPdvRecovery('edited');
+          return;
+        }
         pdvPendingOperationRef.current = {
           fingerprint: saleFingerprint,
-          key: makeOperationKey('cashier-sale'),
+          phone: normalizedCustomerPhone,
+          body: JSON.stringify({ ...salePayload, idempotency_key: makeOperationKey('cashier-sale') }),
         };
       }
 
+      beginSubmission();
+      sent = true;
       const res = await operationalFetch(`${apiBaseUrl}/cardapio/modificadores/venda-direta`, {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...salePayload,
-          idempotency_key: pdvPendingOperationRef.current.key,
-        }),
+        body: pdvPendingOperationRef.current.body,
       });
 
+      if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
       if (res.ok) {
         const confirmedComanda = await res.json().catch(() => null);
+        if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+        if (!confirmedComanda?.id) throw new Error('Incomplete sale response');
+        confirmed = true;
         pdvPendingOperationRef.current = null;
+        setPdvRecovery(null);
         if (onboardingTest) {
           try {
             sessionStorage.removeItem("koma_onboarding_test_order");
@@ -642,20 +744,27 @@ export function useCashierPdv({
 
         setChangeFor('');
         setPdvTargetMesaId(0);
-        if (confirmedComanda?.id && orderType !== 'dine_in') applyConfirmedPdvOrder?.(confirmedComanda);
-        if (optimisticTempId && confirmedComanda?.id) {
+        if (orderType !== 'dine_in') applyConfirmedPdvOrder?.(confirmedComanda);
+        if (optimisticTempId) {
           window.dispatchEvent(new CustomEvent('koma_optimistic_order_reconcile', {
             detail: { tempId: optimisticTempId, comanda: confirmedComanda },
           }));
         }
 
-        showToast('Pedido confirmado e enviado à cozinha.', 'success');
+        const isPending = ['pendente', 'analise', 'recebido', 'pending'].includes(String(confirmedComanda?.delivery_status));
+        showToast(pdvRecovery && !isPending && confirmedComanda.numero_pedido
+          ? `Pedido #${confirmedComanda.numero_pedido} confirmado. Confira em Pedidos.`
+          : isPending
+          ? 'Pedido registrado. Confira e aceite em Novos pedidos.'
+          : awaitsAcceptance && !confirmedComanda?.delivery_status
+            ? 'Pedido registrado. Confira o estado em Pedidos.'
+            : 'Pedido confirmado e enviado à cozinha.', 'success');
         window.dispatchEvent(new Event('koma_orders_updated'));
-        void Promise.allSettled([Promise.resolve(onRefreshOrders())]).then(() => {
-          if (!confirmedComanda?.id) clearOptimisticOrder();
-        });
+        void Promise.allSettled([Promise.resolve().then(() => onRefreshOrders())]);
       } else {
         const err = await res.json().catch(() => null);
+        if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+        if (res.status >= 500 || res.status === 408) setPdvRecovery('unknown');
         clearOptimisticOrder();
         showToast(`Erro ao registrar venda: ${formatApiError(err, 'Falha no servidor. Tente novamente.')}`, 'error');
         setPdvCart((prev) => (prev.length > 0 ? prev : cartItems));
@@ -670,11 +779,17 @@ export function useCashierPdv({
           }),
         );
         setPdvPaymentMethod(paymentMethod);
+        restoreDraftLocation();
       }
     } catch (err) {
-      console.error(err);
+      if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+      if (confirmed) {
+        showToast('Pedido confirmado. Confira em Pedidos.', 'success');
+        return;
+      }
       clearOptimisticOrder();
-      showToast('A rede falhou. O carrinho foi restaurado para você tentar novamente.', 'error');
+      if (sent) setPdvRecovery('unknown');
+      showToast(sent ? 'Envio sem confirmação. Confira em Pedidos.' : 'Não foi possível preparar o pedido.', 'error');
       setPdvCart((prev) => (prev.length > 0 ? prev : cartItems));
       setCustomerState(
         handleOrderSubmissionRecovery({
@@ -687,6 +802,7 @@ export function useCashierPdv({
         }),
       );
       setPdvPaymentMethod(paymentMethod);
+      restoreDraftLocation();
     } finally {
       isPdvSubmittingRef.current = false;
       setIsLoading(false);
@@ -705,7 +821,6 @@ export function useCashierPdv({
 
   const pdvMenuInsights = useMemo(() => {
     const itemCount = pdvCart.reduce((total, item) => total + item.quantity, 0);
-    const cartTotal = pdvCart.reduce((total, item) => total + pdvCartItemUnitPrice(item) * item.quantity, 0);
     const destination =
       pdvOrderType === 'delivery'
         ? 'Delivery'
@@ -717,10 +832,10 @@ export function useCashierPdv({
     return {
       destination,
       itemCount,
-      total: formatCompactCurrency(cartTotal),
+      total: formatCompactCurrency(pdvItemsSubtotal),
       pausedCount: Math.max(0, dynamicMenu.length - sellableProducts.length),
     };
-  }, [dynamicMenu.length, pdvCart, pdvOrderType, pdvTargetMesaId, sellableProducts.length]);
+  }, [dynamicMenu.length, pdvCart, pdvItemsSubtotal, pdvOrderType, pdvTargetMesaId, sellableProducts.length]);
 
   const filteredProducts = useMemo(
     () =>
@@ -778,15 +893,23 @@ export function useCashierPdv({
 
   const loadPromotions = useCallback(async () => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/cardapio-digital/promocoes`, { headers: authHeaders });
+      const res = await fetch(`${apiBaseUrl}/api/cardapio-digital/promocoes`, {
+        headers: authHeaders,
+        cache: 'no-store',
+      });
       if (!res.ok) return;
       const data = await res.json();
       const { promotions, isValid } = extractPromotionsPayload(data);
       if (!isValid) {
-        showToast('Não foi possível carregar as ofertas ativas do PDV.', 'info');
+        // O Caixa exibe um aviso por vez. A leitura secundária na volta ao
+        // balcão não pode substituir a falha de uma venda ainda sem resolução.
+        if (!pdvPendingOperationRef.current) {
+          showToast('Não foi possível carregar as ofertas ativas do PDV.', 'info');
+        }
         return;
       }
-      setActivePromotions(filterActivePdvPromotions(promotions));
+      setRawPromotions(promotions);
+      setPromotionClockMs(Date.now());
     } catch {
       // Keep existing promotions if transient network failure occurs.
     }
@@ -797,7 +920,57 @@ export function useCashierPdv({
     void loadPromotions();
   }, [activeTab, activeSubTab, loadPromotions]);
 
+  useEffect(() => {
+    const now = Date.now();
+    const transition = getNextPdvPromotionTransition(rawPromotions, now);
+    if (!transition) return;
+    const delay = Math.min(Math.max(transition.nextAtMs - now + 1, 1), 2_147_483_647);
+    const timer = window.setTimeout(() => {
+      setPromotionClockMs(Date.now());
+      if (transition.isStartBoundary && (activeTab === 'operacao' || activeSubTab === 'balcao')) {
+        void loadPromotions();
+      }
+    }, delay);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [rawPromotions, promotionClockMs, activeTab, activeSubTab, loadPromotions]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleConfigUpdated = () => {
+      if (activeTab === 'operacao' || activeSubTab === 'balcao' || pdvOrderType === 'delivery') {
+        void loadPdvDeliveryConfig(true);
+      }
+      if (activeTab === 'operacao' || activeSubTab === 'balcao') {
+        void loadPromotions();
+      }
+    };
+    const handleCatalogUpdated = () => {
+      if (activeTab === 'operacao' || activeSubTab === 'balcao') {
+        void loadPromotions();
+      }
+    };
+    window.addEventListener('koma_cardapio_config_updated', handleConfigUpdated);
+    window.addEventListener('koma_catalog_updated', handleCatalogUpdated);
+    return () => {
+      window.removeEventListener('koma_cardapio_config_updated', handleConfigUpdated);
+      window.removeEventListener('koma_catalog_updated', handleCatalogUpdated);
+    };
+  }, [activeTab, activeSubTab, pdvOrderType, loadPdvDeliveryConfig, loadPromotions]);
+
   const addPromotionToCart = useCallback((promo: PdvPromotion, parts: PromotionPartSelection[]) => {
+    const conflict = findConflictingPdvPromotion(pdvCartRef.current, promo.id);
+    if (conflict) {
+      showToast(
+        `Este pedido já possui a oferta "${conflict.promotionName || 'ativa'}". Remova-a antes de adicionar outra campanha.`,
+        'info',
+      );
+      return;
+    }
+
+    promoInstanceSeqRef.current += 1;
+    const promotionInstanceId = `${promo.id}:${Date.now()}:${promoInstanceSeqRef.current}`;
     const newItems: PdvCartItem[] = [];
     for (const part of parts) {
       const fields = partSelectionToPdvCartFields(part);
@@ -811,15 +984,23 @@ export function useCashierPdv({
         modifierIds: fields.modifierIds,
         modifiers: fields.modifiers,
         promotionId: promo.id,
+        promotionInstanceId,
+        promotionName: promo.nome,
+        promotionPrice: Number(promo.preco),
       });
     }
     if (newItems.length > 0) {
-      setPdvCart((prev) => [...prev, ...newItems]);
+      setPdvCart((prev) => {
+        if (findConflictingPdvPromotion(prev, promo.id)) return prev;
+        return [...prev, ...newItems];
+      });
       showToast(`Oferta "${promo.nome}" adicionada ao carrinho.`, 'success');
     }
   }, [dynamicMenu, pdvCustomerName, showToast]);
 
   return {
+    pdvRecovery,
+    acknowledgeEditedDraft: () => setPdvRecovery(null),
     activePromotions,
     configuringPromotion,
     setConfiguringPromotion,

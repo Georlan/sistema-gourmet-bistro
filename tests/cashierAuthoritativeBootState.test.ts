@@ -20,8 +20,9 @@ test('digital orders have a single identity-based sound owner and reload only es
 
   assert.match(alerts, /isCashierTableOrder\(o\)/);
   assert.match(alerts, /knownDigitalOrderIdsRef = useRef<Set<string> \| null>\(null\)/);
-  assert.match(alerts, /if \(knownDigitalOrderIdsRef\.current === null\)/);
-  assert.match(alerts, /some\(\(id\) => !known\.has\(id\)\)/);
+  assert.match(alerts, /if \(known === null\)/);
+  assert.match(alerts, /if \(known\.has\(id\)\) continue/);
+  assert.match(alerts, /if \(!hasDeliverySnapshot\) return/);
   assert.doesNotMatch(alerts, /prevDeliveryPendingCountRef/);
 });
 

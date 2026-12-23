@@ -7,7 +7,7 @@ import math
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -312,7 +312,7 @@ def _test_order_type_values(order_types: list[str]) -> list[str]:
 def _build_onboarding_status(
     db: Session,
     *,
-    current_user: Usuario,
+    current_user: Usuario | Any | None = None,
 ) -> dict[str, Any]:
     tenant_id = require_tenant_id()
     restaurant = (
@@ -339,7 +339,7 @@ def _build_onboarding_status(
     )
     from ..services.restaurant_provisioning import is_provisional_preparation
 
-    provisional_preparation = is_provisional_preparation(db, tenant_id)
+    provisional_preparation = is_provisional_preparation(db, tenant_id, allow_qa=False)
     subscription = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == tenant_id)
@@ -524,6 +524,13 @@ def _build_onboarding_status(
             "plan": str(restaurant.plano or ""),
             "operationProfile": operation_profile,
         },
+        "operator": {
+            "name": str(getattr(current_user, "nome", "") or ""),
+            "email": str(getattr(current_user, "email", "") or ""),
+            "phone": str(getattr(current_user, "telefone", "") or ""),
+        }
+        if current_user is not None
+        else None,
         "trial": trial_snapshot,
         "onboarding": {
             "mode": onboarding_mode,
@@ -596,6 +603,29 @@ def _enqueue_release_ready_owner_notification(
             plan=restaurant.get("plan"),
         )
     )
+
+
+@router.post("/qa-menu")
+def open_preparation_qa_menu(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Entrega o link efêmero no próprio painel, sob a sessão operacional do restaurante."""
+    _require_onboarding_role(current_user)
+    if getattr(current_user, "is_support_mode", False):
+        raise HTTPException(403, "Abra o cardápio de teste com uma conta do restaurante.")
+
+    from ..services.restaurant_provisioning import get_or_start_preparation_qa, preparation_qa_menu_path
+
+    restaurant = db.query(Restaurante).filter_by(id=require_tenant_id()).with_for_update().one_or_none()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    record = get_or_start_preparation_qa(db, restaurant, actor=str(current_user.id))
+    path = preparation_qa_menu_path(restaurant, record)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"path": path, "expiresAt": record["expires_at"]}
 
 
 @router.get("/status")
@@ -673,6 +703,7 @@ def update_onboarding_operation_profile(
         )
         db.commit()
 
+    _maybe_start_trial_after_essential_config(db, current_user)
     return _build_onboarding_status(db, current_user=current_user)
 
 
@@ -775,7 +806,35 @@ def update_onboarding_operations(
         )
     )
     db.commit()
+    _maybe_start_trial_after_essential_config(db, current_user)
     return _build_onboarding_status(db, current_user=current_user)
+
+
+def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario) -> None:
+    from ..config import settings
+
+    if settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
+        return
+    tenant_id = int(current_user.restaurante_id)
+    status_snapshot = _build_onboarding_status(db, current_user=current_user)
+    if not bool((status_snapshot.get("readiness") or {}).get("configurationComplete")):
+        return
+    from ..saas_billing_models import SaaSSubscription
+    from ..services.billing_service import tenant_commercial_terms
+    from ..services.onboarding_trial import ensure_trial_started_after_onboarding
+
+    if tenant_commercial_terms(db, tenant_id) is None:
+        return
+    sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+    if sub is None or str(sub.status or "").lower() != "onboarding" or sub.trial_started_at is not None:
+        return
+    result = ensure_trial_started_after_onboarding(
+        db,
+        restaurante_id=tenant_id,
+        actor=f"onboarding_complete:{current_user.id}",
+    )
+    if result is not None:
+        db.commit()
 
 
 @router.post("/start-trial")

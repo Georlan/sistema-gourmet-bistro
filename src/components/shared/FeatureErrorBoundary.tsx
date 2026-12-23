@@ -1,10 +1,11 @@
+import { ActionConfirmationDialog } from './ActionConfirmationDialog';
 import React, { Component } from 'react';
 import { isChunkLoadError, reloadFreshAppEntry, tryAutoRecoverChunkSkew } from '../../utils/chunkRecovery';
 
 type BoundaryProps = { label: string; children: React.ReactNode };
 
-export class FeatureErrorBoundary extends Component<BoundaryProps, { failed: boolean; chunkFailure: boolean }> {
-  state = { failed: false, chunkFailure: false };
+export class FeatureErrorBoundary extends Component<BoundaryProps, { failed: boolean; chunkFailure: boolean; confirmReload: boolean }> {
+  state = { failed: false, chunkFailure: false, confirmReload: false };
 
   static getDerivedStateFromError(error: unknown) {
     return { failed: true, chunkFailure: isChunkLoadError(error) };
@@ -21,6 +22,12 @@ export class FeatureErrorBoundary extends Component<BoundaryProps, { failed: boo
         role="alert"
         className="rounded-xl border border-koma-border bg-koma-panel p-5 text-koma-foreground"
       >
+        {this.state.confirmReload && <ActionConfirmationDialog title="Recarregar a página?"
+          confirmLabel="Recarregar página" cancelLabel="Continuar nesta tela"
+          onCancel={() => this.setState({ confirmReload: false })}
+          onConfirm={() => { this.setState({ confirmReload: false }); reloadFreshAppEntry(); }}>
+          <p>Rascunhos não salvos serão perdidos. Conclua pagamentos em andamento antes de continuar.</p>
+        </ActionConfirmationDialog>}
         <p>{this.state.chunkFailure
           ? `Uma atualização do Kôma interrompeu o carregamento de ${this.props.label}. As outras áreas continuam disponíveis.`
           : `Não foi possível abrir ${this.props.label}. As outras áreas continuam disponíveis.`}</p>
@@ -29,17 +36,8 @@ export class FeatureErrorBoundary extends Component<BoundaryProps, { failed: boo
         </p>
         <button
           type="button"
-          onClick={() => {
-            // Failed ES module imports can be cached until document reload. Never
-            // refresh automatically: payment attempts and drafts may still be live.
-            if (
-              window.confirm(
-                'Recarregar a página? Rascunhos não salvos serão perdidos. Conclua pagamentos em andamento antes de continuar.',
-              )
-            ) {
-              reloadFreshAppEntry();
-            }
-          }}
+          onClick={() => this.setState({ confirmReload: true })}
+          style={{ minWidth: 44, minHeight: 44 }}
           className="mt-3 rounded-lg border border-koma-border px-4 py-2"
         >
           Recarregar página

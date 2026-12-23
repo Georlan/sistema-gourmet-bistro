@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Isolated Windows download</title></head><body><div id="root"></div><script type="module">
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {WindowsPrintDownload} from '/src/components/printing/WindowsPrintDownload.tsx';
+import '/src/index.css';
+const params = new URLSearchParams(location.search);
+createRoot(document.getElementById('root')).render(React.createElement(WindowsPrintDownload, {
+  localAgentIdentified: params.has('installed'),
+  installedVersion: params.get('installed') || undefined,
+  releaseConfig: window.releaseFixture,
+}));
+</script></body></html>

@@ -27,14 +27,18 @@ def test_branded_loader_is_reserved_for_blocking_or_fullscreen_waits():
     main = source("src/main.tsx")
     route_boundary = source("src/components/app/AppRouteBoundary.tsx")
     unified_entry = source("src/components/auth/UnifiedOperationalEntry.tsx")
-    onboarding_entry = source("src/components/onboarding/OnboardingAwareOperationalEntry.tsx")
+    # The old onboarding entry was replaced by OperationalAppBridge in #1708.
+    operational_bridge = unified_entry.split("function OperationalAppBridge(", 1)[1].split(
+        "export default function UnifiedOperationalEntry(", 1
+    )[0]
     cardapio = source("src/cardapio/CardapioPage.tsx")
     motoboy = source("src/components/MotoboyPwaPage.tsx")
 
     assert '<KomaLoading label="Preparando Kôma…" />' in main
     assert "<KomaLoading label={`Preparando ${label}…`} />" in route_boundary
-    assert '<KomaLoading label="Preparando operação…" />' in unified_entry
-    assert '<KomaLoading label="Preparando operação…" />' in onboarding_entry
+    assert '<React.Suspense fallback={<KomaLoading label="Preparando operação…" />}>' in operational_bridge
+    assert '<OperationalApp initialPortal={portal} />' in operational_bridge
+    assert '<OperationalAppBridge key={activePortal} portal={activePortal} />' in unified_entry
     assert 'label="Carregando cardápio"' in cardapio
     assert "KomaLoading" not in motoboy
     assert 'role="status"' in motoboy

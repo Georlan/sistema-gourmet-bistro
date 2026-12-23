@@ -76,4 +76,37 @@ class TerminalRuntimeTest {
             dir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun deviceHeartbeatUpdatesDesiredConfigWithoutTouchingPaymentFlow() {
+        val dir = Files.createTempDirectory("koma-runtime-hb")
+        try {
+            val api = object : TerminalBackendApi {
+                override fun prepare(intentId: String, provider: String, operationKey: String, terminalId: String): TerminalCommand =
+                    error("prepare não esperado")
+                override fun submitResult(command: TerminalCommand, result: TerminalPaymentResult): TerminalResultAck =
+                    error("submitResult não esperado")
+                override fun sendDeviceHeartbeat(payload: DeviceHeartbeatPayload): DeviceHeartbeatResponse =
+                    DeviceHeartbeatResponse(
+                        status = "ok",
+                        deviceId = "dev-1",
+                        desiredConfigRev = 2,
+                        desiredConfigJson = """{"paper_width":58}""",
+                        configSyncNeeded = true,
+                    )
+            }
+            val runtime = TerminalRuntime(
+                api,
+                TerminalCoordinator(FakeTerminalPaymentBridge(), FileOperationStore(dir)),
+                provider = "pagbank",
+                terminalId = "POS-01",
+            )
+            val res = runtime.sendDeviceHeartbeat("0.4.0", "Gertec", "GPOS780", 30, true)
+            assertEquals(2, res.desiredConfigRev)
+            assertEquals(2, runtime.lastDesiredConfigRev)
+            assertEquals("""{"paper_width":58}""", runtime.lastDesiredConfigJson)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
 }

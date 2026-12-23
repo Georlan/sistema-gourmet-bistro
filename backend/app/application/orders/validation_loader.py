@@ -10,9 +10,9 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 from typing import Sequence
-from sqlalchemy.orm import Session, load_only, raiseload
+from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
-from ...catalog_addons import effective_modifier_rules_by_product
+from ...catalog_addons import effective_modifier_rules_and_groups_for_validation
 from ...domain.orders.pricing import to_money_decimal
 from ...domain.orders.types import FulfillmentType, normalize_to_fulfillment
 from ...domain.orders.validation import (
@@ -25,14 +25,17 @@ from ...domain.orders.validation import (
     ValidationProduct,
 )
 from ...models import (
+    ProdutoCardapioExtra,
     Cliente,
     Comanda,
     ConfiguracaoRestaurante,
     Cupom,
+    GrupoModificador,
     OpcaoModificador,
     Produto,
 )
 from ...services.coupon_eligibility import customer_matches_targeted_coupon
+from .checkout_review import modifier_group_terms, product_review
 from .pricing_loader import effective_product_price
 
 
@@ -52,6 +55,7 @@ class ValidationDataLoader:
         cliente_telefone: str | None = None,
         cliente_id: str | None = None,
         usar_cashback: bool = False,
+        include_checkout_revision: bool = False,
     ) -> ValidationContext:
         """Carrega e mapeia entidades do banco para o ValidationContext puro."""
         canonical_fulfillment = normalize_to_fulfillment(fulfillment)
@@ -61,11 +65,15 @@ class ValidationDataLoader:
         enforce_minimum_pickup = False
         active_cardapio_id: str | None = None
         db_info = getattr(db, "info", None)
+        cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
         cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
-        if isinstance(cached_configs, dict) and restaurante_id in cached_configs:
+        if isinstance(cached_order_configs, dict) and restaurante_id in cached_order_configs:
+            config = cached_order_configs[restaurante_id]
+        elif isinstance(cached_configs, dict) and restaurante_id in cached_configs:
             config = cached_configs[restaurante_id]
         else:
-            config = (
+            from types import SimpleNamespace
+            config_row = (
                 db.query(ConfiguracaoRestaurante)
                 .options(
                     load_only(
@@ -73,6 +81,12 @@ class ValidationDataLoader:
                         ConfiguracaoRestaurante.pedido_minimo_retirada,
                         ConfiguracaoRestaurante.cardapio_ativo_id,
                         ConfiguracaoRestaurante.cardapios_adicionais_ids,
+                        ConfiguracaoRestaurante.tipo_taxa_entrega,
+                        ConfiguracaoRestaurante.taxa_entrega_fixa,
+                        ConfiguracaoRestaurante.tabela_taxas_bairros,
+                        ConfiguracaoRestaurante.tabela_taxas_km,
+                        ConfiguracaoRestaurante.frete_gratis_valor,
+                        ConfiguracaoRestaurante.promocoes,
                         raiseload=True,
                     ),
                     raiseload(ConfiguracaoRestaurante.restaurante),
@@ -80,6 +94,24 @@ class ValidationDataLoader:
                 .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
                 .first()
             )
+            config = (
+                SimpleNamespace(
+                    pedido_minimo=config_row.pedido_minimo,
+                    pedido_minimo_retirada=bool(getattr(config_row, "pedido_minimo_retirada", False)),
+                    cardapio_ativo_id=config_row.cardapio_ativo_id,
+                    cardapios_adicionais_ids=tuple(config_row.cardapios_adicionais_ids or ()),
+                    tipo_taxa_entrega=getattr(config_row, "tipo_taxa_entrega", None),
+                    taxa_entrega_fixa=getattr(config_row, "taxa_entrega_fixa", None),
+                    tabela_taxas_bairros=list(config_row.tabela_taxas_bairros or []),
+                    tabela_taxas_km=list(config_row.tabela_taxas_km or []),
+                    frete_gratis_valor=getattr(config_row, "frete_gratis_valor", None),
+                    promocoes=list(config_row.promocoes or []),
+                )
+                if config_row is not None
+                else None
+            )
+            if isinstance(db_info, dict):
+                db_info.setdefault("_koma_order_config_by_rid", {})[restaurante_id] = config
         if config:
             if config.pedido_minimo:
                 min_delivery_subtotal = to_money_decimal(config.pedido_minimo)
@@ -90,25 +122,75 @@ class ValidationDataLoader:
         # 2. Carregar Produtos e os grupos efetivos (produto + categoria + ancestrais)
         prod_ids = {str(it.get("produto_id")) for it in itens_solicitados if it.get("produto_id")}
         catalog_products: dict[str, ValidationProduct] = {}
+        groups_by_id: dict[str, GrupoModificador] = {}
 
         if prod_ids:
             # Buscar produtos sem filtro inicial de tenant preserva a detecção explícita
             # de ProductTenantMismatchError no serviço de domínio.
-            prods = db.query(Produto).filter(Produto.id.in_(prod_ids)).all()
-            grupos_by_prod, limits_by_product = effective_modifier_rules_by_product(
+            prods = (
+                db.query(Produto)
+                .options(joinedload(Produto.categoria))
+                .filter(Produto.id.in_(prod_ids))
+                .all()
+            )
+            if isinstance(db_info, dict):
+                loaded_prods = db_info.setdefault("_koma_loaded_products_by_id", {})
+                for prod_obj in prods:
+                    loaded_prods[str(prod_obj.id)] = prod_obj
+            extra_by_product: dict[str, list[str]] = {}
+            if active_cardapio_id:
+                menu_ids = (active_cardapio_id, *(config.cardapios_adicionais_ids or ()))
+                needs_extra = {
+                    p.id for p in prods if p.restaurante_id == restaurante_id and p.cardapio_id not in menu_ids
+                }
+            else:
+                needs_extra = set()
+            if needs_extra:
+                for product_id, menu_id in db.query(
+                    ProdutoCardapioExtra.produto_id, ProdutoCardapioExtra.cardapio_id,
+                ).filter(
+                    ProdutoCardapioExtra.restaurante_id == restaurante_id,
+                    ProdutoCardapioExtra.produto_id.in_(needs_extra),
+                    ProdutoCardapioExtra.cardapio_id.in_(menu_ids),
+                ).all():
+                    extra_by_product.setdefault(product_id, []).append(menu_id)
+            grupos_by_prod, limits_by_product, groups_by_id = effective_modifier_rules_and_groups_for_validation(
                 db, restaurante_id, prods,
             )
+
             for p in prods:
+                group_ids = grupos_by_prod.get(str(p.id), ())
+                limits = dict(limits_by_product.get(str(p.id), {}))
+                for group_id in group_ids:
+                    group = groups_by_id.get(group_id)
+                    if group and group.validar_limites_no_pedido:
+                        limits.setdefault(group_id, (group.min_selecoes, group.max_selecoes, "tipos"))
+                price = effective_product_price(p)
+                revision = None
+                if include_checkout_revision:
+                    groups = []
+                    for group_id in group_ids:
+                        group = groups_by_id.get(group_id)
+                        if group is not None:
+                            minimum, maximum, mode = limits.get(
+                                group_id, (group.min_selecoes, group.max_selecoes or 1, None),
+                            )
+                            groups.append(modifier_group_terms(
+                                group_id, group.tipo, minimum, maximum, mode, group.regra_preco_meio_a_meio,
+                            ))
+                    revision = product_review(restaurante_id, p.id, price, groups)
                 catalog_products[str(p.id)] = ValidationProduct(
                     id=p.id,
                     restaurant_id=p.restaurante_id,
                     name=p.nome,
-                    price=effective_product_price(p),
+                    price=price,
+                    checkout_revision=revision,
                     is_active=bool(p.ativo),
                     cardapio_id=p.cardapio_id,
+                    cardapios_extras_ids=tuple(extra_by_product.get(p.id, ())),
                     is_promotion_exclusive=bool(getattr(p, "somente_promocao", False)),
-                    allowed_modifier_group_ids=tuple(grupos_by_prod.get(str(p.id), ())),
-                    modifier_selection_limits=tuple((group, *limits) for group, limits in limits_by_product.get(str(p.id), {}).items()),
+                    allowed_modifier_group_ids=group_ids,
+                    modifier_selection_limits=tuple((group, *rule) for group, rule in limits.items()),
                 )
 
         # 3. Carregar Modificadores
@@ -121,6 +203,7 @@ class ValidationDataLoader:
         if all_mod_ids:
             mods = db.query(OpcaoModificador).filter(OpcaoModificador.id.in_(all_mod_ids)).all()
             for m in mods:
+                grp = groups_by_id.get(str(m.grupo_id))
                 catalog_modifiers[str(m.id)] = ValidationModifier(
                     id=m.id,
                     group_id=str(m.grupo_id),
@@ -128,6 +211,8 @@ class ValidationDataLoader:
                     name=m.nome,
                     price=to_money_decimal(m.preco_adicional or 0.0),
                     is_active=bool(m.ativo) and not bool(m.arquivada),
+                    group_type=(grp.tipo if grp and grp.tipo == "meio_a_meio" else "opcional"),
+                    meio_a_meio_pricing_rule=(getattr(grp, "regra_preco_meio_a_meio", None) or "maior_preco") if grp else "maior_preco",
                 )
 
         # 4. Mapear Itens de Entrada
@@ -204,6 +289,7 @@ class ValidationDataLoader:
                     is_usage_limit_reached=limit_reached,
                     is_first_purchase_only=bool(cupom.apenas_primeira_compra),
                     customer_has_previous_orders=has_prev_orders,
+                    cupom_id=cupom.id,
                 )
 
         # 6. Carregar Cashback

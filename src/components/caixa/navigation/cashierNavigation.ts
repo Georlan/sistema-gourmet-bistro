@@ -38,6 +38,8 @@ export type CashierNavigationChild = {
   requiredAnyFeatures?: readonly SubscriptionFeatureId[];
   /** Kept for legacy routes and function search, but not shown as a sixth destination. */
   navigationHidden?: boolean;
+  /** Horizontal workspace destination, not duplicated in the sidebar shortcuts. */
+  sidebarHidden?: boolean;
 };
 
 export type CashierNavigationItem = {
@@ -87,7 +89,8 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'vendas_salao', label: 'Salão', target: { tab: 'operacao', subTab: 'mesas' } },
           { id: 'vendas_cozinha', label: 'Cozinha', target: { tab: 'operacao', subTab: 'kds' } },
           { id: 'vendas_retiradas', navigationHidden: true, label: 'Retiradas', target: { tab: 'operacao', subTab: 'retiradas' } },
-          { id: 'vendas_entregas', navigationHidden: true, label: 'Entregas', target: { tab: 'operacao', subTab: 'entregadores' } },
+          { id: 'vendas_entregas', label: 'Entregas', target: { tab: 'operacao', subTab: 'entregas' } },
+          { id: 'vendas_historico', label: 'Histórico', sidebarHidden: true, searchAliases: ['histórico do turno', 'pedidos concluídos', 'pedidos cancelados'], target: { tab: 'operacao', subTab: 'historico_pedidos' } },
         ],
       },
       {
@@ -138,11 +141,15 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           },
           { id: 'online_pedidos', label: 'Horários e pedidos', target: { tab: 'cardapio_digital', subTab: 'cardapio_pedidos' } },
           { id: 'online_entrega', label: 'Entrega', target: { tab: 'cardapio_digital', subTab: 'cardapio_entrega' } },
-          { id: 'online_pagamentos', label: 'Pagamentos', target: { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' } },
+          {
+            id: 'online_pagamentos',
+            label: 'Recebimento',
+            searchAliases: ['pagamentos', 'formas de pagamento', 'recebimento'],
+            target: { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' },
+          },
           { id: 'online_divulgacao', label: 'Divulgação', target: { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' } },
           // Compatibility destinations remain searchable and deep-linkable without cluttering navigation.
           { id: 'online_marca', label: 'Marca', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_marca' } },
-          { id: 'online_bloqueios', label: 'Bloqueios', navigationHidden: true, target: { tab: 'cardapio_digital', subTab: 'cardapio_bloqueios' } },
         ],
       },
     ],
@@ -159,6 +166,8 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
         children: [
           { id: 'estoque_ingredientes', label: 'Ingredientes', target: { tab: 'estoque', subTab: 'insumos' } },
           { id: 'estoque_historico', label: 'Compras', target: { tab: 'estoque', subTab: 'historico' } },
+          { id: 'estoque_lotes', label: 'Lotes e perdas', target: { tab: 'estoque', subTab: 'lotes' } },
+          { id: 'estoque_producao', label: 'Produção', target: { tab: 'estoque', subTab: 'producao' } },
           { id: 'estoque_inventario', label: 'Inventário', target: { tab: 'estoque', subTab: 'inventario' } },
           { id: 'estoque_fornecedores', label: 'Fornecedores', target: { tab: 'estoque', subTab: 'fornecedores' } },
         ],
@@ -174,6 +183,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'clientes_campanhas', label: 'Campanhas', target: { tab: 'clientes', subTab: 'campanhas' } },
           { id: 'clientes_beneficios', label: 'Benefícios', requiredAnyFeatures: ['loyalty', 'coupons'], target: { tab: 'clientes', subTab: 'beneficios' } },
           { id: 'clientes_resultados', label: 'Resultados', target: { tab: 'clientes', subTab: 'resultados' } },
+          {
+            id: 'clientes_bloqueios',
+            label: 'Bloqueios',
+            target: { tab: 'clientes', subTab: 'bloqueios' },
+            searchAliases: ['clientes bloqueados', 'bloqueio cliente', 'desbloquear cliente', 'historico bloqueios', 'histórico bloqueios'],
+          },
           // Compatibility destinations remain searchable and independently entitlement-gated.
           { id: 'clientes_fidelidade', label: 'Fidelidade', requiredFeature: 'loyalty', navigationHidden: true, target: { tab: 'clientes', subTab: 'fidelidade' } },
           { id: 'clientes_cupons', label: 'Cupons', requiredFeature: 'coupons', navigationHidden: true, target: { tab: 'clientes', subTab: 'cupons' } },
@@ -188,9 +203,18 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
         children: [
           { id: 'relatorios_visao_geral', label: 'Visão geral', target: { tab: 'relatorios', subTab: 'visao_geral' } },
           { id: 'relatorios_financeiro', label: 'Recebimentos', target: { tab: 'relatorios', subTab: 'financeiro' } },
+          { id: 'relatorios_dre', label: 'DRE Gerencial', target: { tab: 'relatorios', subTab: 'dre' } },
+          { id: 'relatorios_fluxo_caixa', label: 'Fluxo de Caixa', target: { tab: 'relatorios', subTab: 'fluxo_caixa' } },
+          { id: 'relatorios_contas_financeiras', label: 'Contas a pagar e receber', target: { tab: 'relatorios', subTab: 'contas_financeiras' } },
           { id: 'relatorios_produtos', label: 'Vendas por produto', target: { tab: 'relatorios', subTab: 'produtos' } },
           { id: 'relatorios_cardapio', label: 'Inteligência do Cardápio', target: { tab: 'relatorios', subTab: 'gestao_cardapio' } },
           { id: 'relatorios_equipe', label: 'Desempenho da equipe', target: { tab: 'relatorios', subTab: 'equipe' } },
+          {
+            id: 'relatorios_entregas',
+            label: 'Entregas',
+            target: { tab: 'relatorios', subTab: 'entregas' },
+            searchAliases: ['entregadores', 'motoboys', 'historico entregas', 'acertos entregas', 'tempos entrega'],
+          },
         ],
       },
     ],
@@ -206,6 +230,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
         children: [
           { id: 'equipe_pessoas', label: 'Pessoas', target: { tab: 'permissoes_cargos', subTab: 'pessoas' } },
           { id: 'equipe_funcoes_acessos', label: 'Funções e acessos', target: { tab: 'permissoes_cargos', subTab: 'cargos_permissoes' } },
+          {
+            id: 'equipe_entregadores',
+            label: 'Entregadores',
+            target: { tab: 'permissoes_cargos', subTab: 'entregadores' },
+            searchAliases: ['motoboy', 'motoboys', 'entregador', 'entregadores', 'cadastro entregador', 'link entregador'],
+          },
         ],
       },
       {
@@ -302,6 +332,7 @@ const SETUP_ALLOWED_CHILD_IDS = new Set([
   'online_divulgacao',
   'equipe_pessoas',
   'equipe_funcoes_acessos',
+  'equipe_entregadores',
   'config_aparencia',
   'config_impressao',
   'config_mesas',
@@ -370,7 +401,9 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     retirada: 'retiradas',
     retiradas: 'retiradas',
     pickup: 'retiradas',
-    entregas: 'entregadores',
+    entregas: 'entregas',
+    entregadores: 'entregas',
+    motoboys: 'entregas',
     chat_copiloto: 'pedidos',
     chat: 'pedidos',
     robo_ia: 'pedidos',
@@ -419,6 +452,8 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     cupons_desconto: 'cupons',
     recuperador: 'clientes',
     carrinhos_abandonados: 'clientes',
+    cardapio_bloqueios: 'bloqueios',
+    clientes_bloqueados: 'bloqueios',
   },
   relatorios: {
     metas: 'visao_geral',
@@ -427,9 +462,7 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     dashboard: 'visao_geral',
     relatorio_geral: 'visao_geral',
     faturamento_garcom: 'visao_geral',
-    dre: 'financeiro',
-    demonstrativo_dre: 'financeiro',
-    fluxo_caixa: 'financeiro',
+    demonstrativo_dre: 'dre',
     produtos_mais_vendidos: 'produtos',
     top10: 'produtos',
     mais_vendidos: 'produtos',
@@ -437,12 +470,17 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     desempenho: 'equipe',
     relatorio_garcons: 'equipe',
     'relatorio_garçons': 'equipe',
+    entregas: 'entregas',
+    entregadores: 'entregas',
+    historico_entregas: 'entregas',
   },
   permissoes_cargos: {
     equipe: 'pessoas',
     convites: 'pessoas',
     cargos: 'cargos_permissoes',
     permissoes: 'cargos_permissoes',
+    entregadores: 'entregadores',
+    motoboys: 'entregadores',
   },
   cardapio_digital: {
     cardapio_digital: 'cardapio_perfil',
@@ -466,23 +504,29 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
 const VALID_TABS = new Set<CashierTab>(CASHIER_PARENT_ITEMS.map((item) => item.target.tab));
 
 const CHILD_DETAIL_SUBTABS: Readonly<Record<string, readonly string[]>> = {
+  vendas_entregas: ['entregas', 'entregadores'],
   clientes_beneficios: ['beneficios', 'fidelidade', 'cupons'],
+  clientes_bloqueios: ['bloqueios', 'cardapio_bloqueios'],
   vendas_cozinha: ['kds', 'preparo'],
   config_atendimento: ['atendimento', 'garcom', 'taxa'],
   relatorios_visao_geral: ['visao_geral', 'metas', 'vendas', 'indicadores', 'relatorio_geral', 'consolidado_vendas'],
-  relatorios_financeiro: ['financeiro', 'dre', 'demonstrativo_dre', 'fluxo_caixa'],
+  relatorios_financeiro: ['financeiro'],
+  relatorios_dre: ['dre', 'demonstrativo_dre'],
+  relatorios_fluxo_caixa: ['fluxo_caixa'],
+  relatorios_contas_financeiras: ['contas_financeiras'],
   relatorios_produtos: ['produtos', 'produtos_mais_vendidos', 'top10', 'mais_vendidos'],
   relatorios_cardapio: ['gestao_cardapio'],
   relatorios_equipe: ['equipe', 'desempenho_equipe', 'desempenho', 'relatorio_garcons', 'relatorio_garçons'],
+  relatorios_entregas: ['entregas', 'entregadores', 'historico_entregas'],
   equipe_pessoas: ['pessoas', 'equipe', 'convites'],
   equipe_funcoes_acessos: ['cargos_permissoes', 'cargos', 'permissoes'],
+  equipe_entregadores: ['entregadores', 'motoboys'],
   assinatura_meu_plano: ['meu_plano', 'planos', 'plano'],
   assinatura_planos_upgrade: ['planos_upgrade', 'upgrade'],
   assinatura_contrato_documentos: ['contrato_documentos', 'contrato', 'documentos'],
   online_perfil: ['cardapio_perfil', 'cardapio_marca'],
   online_marca: ['cardapio_marca'],
-  online_pedidos: ['cardapio_pedidos', 'cardapio_bloqueios'],
-  online_bloqueios: ['cardapio_bloqueios'],
+  online_pedidos: ['cardapio_pedidos'],
   online_entrega: ['cardapio_entrega'],
   online_pagamentos: ['cardapio_pagamentos'],
   online_divulgacao: ['cardapio_qr_links'],
@@ -493,7 +537,7 @@ function childOwnsSubTab(child: CashierNavigationChild, subTab: string): boolean
 }
 
 function normalizeLegacySettingsTab(savedSubTab: string): CashierTab {
-  if (['equipe', 'pessoas', 'convites', 'cargos', 'cargos_permissoes', 'permissoes'].includes(savedSubTab)) {
+  if (['equipe', 'pessoas', 'convites', 'cargos', 'cargos_permissoes', 'permissoes', 'entregadores'].includes(savedSubTab)) {
     return 'permissoes_cargos';
   }
   if (savedSubTab === 'planos') return 'assinatura_pix';
@@ -512,6 +556,9 @@ export function normalizeCashierNavigationState(
 ): CashierNavigationTarget {
   const rawTab = (savedTab || 'operacao').trim();
   const rawSubTab = (savedSubTab || '').trim();
+  if (rawSubTab === 'cardapio_bloqueios' && (rawTab === 'cardapio_digital' || rawTab === 'config_cardapio' || rawTab === 'configuracoes_cardapio')) {
+    return { tab: 'clientes', subTab: 'bloqueios' };
+  }
   const tab = rawTab === 'configuracoes'
     ? normalizeLegacySettingsTab(rawSubTab)
     : TAB_ALIASES[rawTab] ?? (VALID_TABS.has(rawTab as CashierTab) ? rawTab as CashierTab : 'operacao');
@@ -521,7 +568,7 @@ export function normalizeCashierNavigationState(
 
   if (parent?.children?.length) {
     const matchingChild = parent.children.find((child) => childOwnsSubTab(child, normalizedSubTab));
-    return matchingChild ? { tab, subTab: normalizedSubTab } : parent.target;
+    return matchingChild ? { tab: matchingChild.target.tab, subTab: normalizedSubTab } : parent.target;
   }
 
   return { tab, subTab: normalizedSubTab };
@@ -577,7 +624,6 @@ export function isCashierNavigationActive(
   activeSubTab: string,
 ): boolean {
   const state = normalizeCashierNavigationState(activeTab, activeSubTab);
-  if (navigationId === 'vendas_pedidos' && state.tab === 'operacao' && ['retiradas', 'entregadores'].includes(state.subTab)) return true;
   const parentId = getCashierNavigationParentId(navigationId);
   const target = getCashierNavigationTarget(navigationId);
   if (!target) return false;
@@ -585,7 +631,10 @@ export function isCashierNavigationActive(
     const child = getCashierNavigationChild(navigationId);
     return Boolean(child && state.tab === target.tab && childOwnsSubTab(child, state.subTab));
   }
-  return state.tab === target.tab;
+  const parent = getCashierNavigationItem(navigationId);
+  return state.tab === target.tab || Boolean(
+    parent?.children?.some((child) => !child.navigationHidden && state.tab === child.target.tab && childOwnsSubTab(child, state.subTab)),
+  );
 }
 
 export function getCashierNavigationItem(id: string): CashierNavigationItem | undefined {
@@ -602,6 +651,7 @@ export function getCashierNavigationParentId(id: string): string | undefined {
 
 export function getCashierNavigationTarget(id: string): CashierNavigationTarget | undefined {
   if (id === 'config_garcom' || id === 'config_taxa') return { tab: 'impressao_salao', subTab: id === 'config_garcom' ? 'garcom' : 'taxa' };
+  if (id === 'online_bloqueios') return { tab: 'clientes', subTab: 'bloqueios' };
   return getCashierNavigationItem(id)?.target ?? getCashierNavigationChild(id)?.target;
 }
 

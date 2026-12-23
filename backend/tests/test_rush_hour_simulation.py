@@ -26,7 +26,8 @@ from app.models import (
 from app.routes.auth import create_access_token
 
 client = TestClient(app)
-SIM_REST_ID = 777
+# Keep concurrent orders separate from the critical PDV fixtures.
+SIM_REST_ID = 75_777
 
 
 @pytest.fixture(scope="module", autouse=True)

@@ -144,7 +144,9 @@ test('consulta fica antes dos produtos e usa a loja ativa', () => {
 test('checkout solicita e valida documento somente para Pix PagBank', () => {
   const cart = readFileSync(new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url), 'utf8');
   const page = readFileSync(new URL('../src/cardapio/CardapioPage.tsx', import.meta.url), 'utf8');
-  assert.match(page, /pixPayerDocumentRequired: restaurant\.documento_pix_obrigatorio === true/);
+  const mapper = readFileSync(new URL('../src/cardapio/mapPublicMenuBrand.ts', import.meta.url), 'utf8');
+  assert.match(page, /mapPublicMenuBrand\(payload,/);
+  assert.match(mapper, /pixPayerDocumentRequired: restaurant\.documento_pix_obrigatorio === true/);
   assert.match(cart, /paymentDetail === "pix" && brandConfig\?\.pixPayerDocumentRequired/);
   assert.match(cart, /isValidCpf\(guestDocument\) \|\| isValidCnpj\(guestDocument\)/);
   assert.match(cart, /id="input-customer-document"/);
@@ -153,7 +155,7 @@ test('checkout solicita e valida documento somente para Pix PagBank', () => {
 
 test('controles de pagamento configurados mantêm seleção e troco acessíveis', () => {
   const cart = readFileSync(new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url), 'utf8');
-  assert.match(cart, /<CardapioPaymentOptions available=\{availablePayments\} selected=\{paymentDetail\} onSelect=\{selectPayment\}/);
+  assert.match(cart, /<CardapioPaymentOptions\s+available=\{availablePayments\}\s+selected=\{paymentDetail\}\s+onSelect=\{selectPayment\}\s+fulfillment=\{deliveryMethod\}/);
   assert.match(cart, /htmlFor="payment-change-for"/);
   assert.match(cart, /id="payment-change-for"/);
   assert.match(cart, /if \(method !== 'dinheiro'\) \{\s*setPrecisaTroco\(false\);\s*setTrocoPara\(""\)/);

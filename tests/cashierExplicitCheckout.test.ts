@@ -1,3 +1,5 @@
+import { tableCheckoutPixHint } from '../src/components/caixa/checkout/useCheckoutController';
+import type { OrderItem } from '../src/types';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -37,13 +39,27 @@ test('opening a table payment starts without hidden item selection or amount', (
   const openTable = functionSlice('const handleOpenTablePayment', 'const handleFinalizeDigitalOrder');
 
   assert.match(openTable, /setSelectedItemIds\(\[\]\);/);
-  assert.match(openTable, /setPaymentMetodo\(''\);/);
+  assert.match(openTable, /setPaymentMetodo\(tableCheckoutPixHint\(tableComandas\)\);/);
   assert.match(openTable, /setPaymentValor\(''\);/);
   assert.doesNotMatch(openTable, /readyItemIds/);
 });
 
-test('generic salon receive also requires an explicit payment method', () => {
+test('generic salon receive uses the same Pix hint without selecting items', () => {
   const salonReceive = functionSlice('const handleReceiveSalonTable', 'const printCheckoutReceipt');
   assert.match(salonReceive, /setSelectedItemIds\(\[\]\);/);
-  assert.match(salonReceive, /setPaymentMetodo\(''\);/);
+  assert.match(salonReceive, /setPaymentMetodo\(tableCheckoutPixHint\(tableOrders\)\);/);
+});
+
+test('Pix prefill requires matching unpaid checks and does not infer payment', () => {
+  const open = { preco: 15, pago: false, status: 'entregue' } as OrderItem;
+  const pix = { itens: [open], paymentMethod: ' Pix ', valorPago: 0 };
+  const other = { ...pix, paymentMethod: 'dinheiro' };
+  assert.equal(tableCheckoutPixHint([pix]), 'pix');
+  assert.equal(tableCheckoutPixHint([pix, pix]), 'pix');
+  assert.equal(tableCheckoutPixHint([pix, other]), '');
+  assert.equal(tableCheckoutPixHint([pix, { ...pix, paymentMethod: null }]), '');
+  assert.equal(tableCheckoutPixHint([{ ...pix, itens: [{ ...open, pago: true }] }]), '');
+  assert.equal(tableCheckoutPixHint([{ ...pix, valorPago: 15 }]), '');
+  assert.equal(tableCheckoutPixHint([{ ...pix, valorPago: 7 }]), 'pix');
+  assert.equal(tableCheckoutPixHint([pix, { ...other, valorPago: 15 }]), 'pix');
 });

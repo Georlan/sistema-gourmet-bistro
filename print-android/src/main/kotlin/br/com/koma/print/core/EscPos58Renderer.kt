@@ -552,34 +552,14 @@ object EscPos58Renderer {
         return INITIALIZE + PORTUGUESE_CODE_PAGE + body + feedBytes + cutBytes
     }
 
-    fun buildKapbomSelfTestPayload(
-        restaurantName: String = "JE LANCHES",
-        printerName: String = "Kapbom KA-1445",
-        printerAddress: String = "00:00:00:00:00:00",
-    ): ByteArray {
-        val sampleText = buildString {
-            appendLine("================================")
-            appendLine("          $restaurantName          ")
-            appendLine("      TESTE REAL KOMA 58MM      ")
-            appendLine("================================")
-            appendLine("IMPRESSORA: $printerName")
-            appendLine("BLUETOOTH: $printerAddress")
-            appendLine("PAPEL: 58mm (32 colunas)")
-            appendLine("--------------------------------")
-            appendLine("1x X-Burguer              R$12,00")
-            appendLine("  + Bacon                 R$ 2,00")
-            appendLine("1x Suco de Acerola 300ml  R$ 5,00")
-            appendLine("--------------------------------")
-            appendLine("TOTAL DO PEDIDO           R$19,00")
-            appendLine("MODALIDADE: RETIRADA NA LOJA")
-            appendLine("PAGAMENTO: PIX / DINHEIRO")
-            appendLine("================================")
-            appendLine("       DOCUMENTO NAO FISCAL     ")
-            append("[CUT]")
-        }
-        return buildEscPosPayload(
-            payloadText = sampleText,
-            profile = PrinterPaperProfile.KAPBOM_KA1445_58MM,
-        )
-    }
+    /**
+     * Short transport check only, not an example order. The paper profile
+     * keeps its normal charset and minimum feed, but the test never cuts it.
+     */
+    fun buildSelfTestPayload(
+        profile: PrinterPaperProfile = PrinterPaperProfile.KAPBOM_KA1445_58MM,
+    ): ByteArray = buildEscPosPayload(
+        payloadText = "KÔMA Print - Teste\nABC 0123456789",
+        profile = profile.copy(supportsCut = false),
+    )
 }

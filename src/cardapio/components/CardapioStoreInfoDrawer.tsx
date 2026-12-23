@@ -1,3 +1,4 @@
+import { areaLabel } from "../deliveryAreas";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -249,7 +250,7 @@ export default function CardapioStoreInfoDrawer({
                       <div className="max-h-32 overflow-y-auto space-y-1 pr-1 text-[11px]">
                         {neighborhoods.map((n, i) => (
                           <div key={i} className="flex items-start justify-between gap-2 text-[var(--km-ink-2)]">
-                            <span className="break-words min-w-0">{n.bairro}</span>
+                            <span className="break-words min-w-0">{areaLabel(n)}</span>
                             <span className="shrink-0 font-bold font-mono text-[var(--km-ink)]">
                               {n.taxa === 0 ? "Grátis" : money(n.taxa)}
                             </span>
@@ -362,11 +363,12 @@ export default function CardapioStoreInfoDrawer({
                 <a
                   href={buildWhatsAppContactUrl(brand.phone)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   id="store-info-whatsapp-link"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3.5 text-xs font-bold text-[var(--km-accent-text)] hover:opacity-90 transition cursor-pointer"
+                  aria-label="Falar no WhatsApp"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3.5 text-xs font-bold text-[var(--km-accent-text)] hover:opacity-90 transition cursor-pointer"
                 >
-                  <Phone className="h-3.5 w-3.5" /> WhatsApp
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" /> WhatsApp
                 </a>
               )}
               {brand.socials
@@ -376,14 +378,21 @@ export default function CardapioStoreInfoDrawer({
                     key={`${social.platform}-${social.url}`}
                     href={social.url}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     id={`store-info-social-${social.platform.toLowerCase()}`}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3.5 text-xs font-semibold text-[var(--km-ink)] hover:border-[var(--km-line-strong)] transition cursor-pointer"
+                    aria-label={
+                      social.platform.toLowerCase() === "instagram"
+                        ? "Abrir Instagram do restaurante"
+                        : social.platform.toLowerCase() === "whatsapp"
+                          ? "Falar no WhatsApp"
+                          : `Abrir ${social.platform}`
+                    }
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3.5 text-xs font-semibold text-[var(--km-ink)] hover:border-[var(--km-line-strong)] transition cursor-pointer"
                   >
                     {social.platform.toLowerCase() === "instagram" ? (
                       <KomaSocialCameraIcon size={14} />
                     ) : (
-                      <ExternalLink className="h-3 w-3 text-[var(--km-muted)]" />
+                      <ExternalLink className="h-3 w-3 text-[var(--km-muted)]" aria-hidden="true" />
                     )}
                     <span>{social.platform}</span>
                   </a>

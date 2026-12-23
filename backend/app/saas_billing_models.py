@@ -4,6 +4,7 @@ import datetime
 import uuid
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     text,
 )
 
@@ -70,11 +72,11 @@ class SaaSBillingSetup(ContractEvidenceBase):
             name="ck_saas_billing_setups_status",
         ),
         CheckConstraint(
-            "provider IN ('mercado_pago')",
+            "provider IN ('mercado_pago', 'asaas', 'manual_pix')",
             name="ck_saas_billing_setups_provider",
         ),
         CheckConstraint(
-            "payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money')",
+            "payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money', 'boleto', 'hosted_invoice')",
             name="ck_saas_billing_setups_payment_method",
         ),
         CheckConstraint(
@@ -112,6 +114,9 @@ class SaaSSubscription(Base):
     provider = Column(String(32), nullable=False, default="mercado_pago")
     provider_customer_id = Column(String(100), nullable=True)
     provider_subscription_id = Column(String(100), nullable=True)
+    payer_name = Column(String(160), nullable=True)
+    payer_email = Column(String(254), nullable=True)
+    payer_tax_id_encrypted = Column(Text, nullable=True)
     payment_method_type = Column(String(32), nullable=True)
     billing_cycle = Column(String(16), nullable=False, default="monthly")
     # onboarding | trialing | active | past_due | canceled | suspended
@@ -119,9 +124,20 @@ class SaaSSubscription(Base):
 
     trial_started_at = Column(DateTime(timezone=True), nullable=True)
     trial_ends_at = Column(DateTime(timezone=True), nullable=True)
+    onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
+    first_charge_eligible_at = Column(DateTime(timezone=True), nullable=True)
+    billing_due_day = Column(Integer, nullable=True)
+    payment_term_days = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_emission_at = Column(DateTime(timezone=True), nullable=True)
+    grace_days = Column(Integer, nullable=False, default=5, server_default=text("5"))
     current_period_start = Column(DateTime(timezone=True), nullable=True)
     current_period_end = Column(DateTime(timezone=True), nullable=True)
     grace_until = Column(DateTime(timezone=True), nullable=True)
+    delinquency_block_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    delinquency_block_after_at = Column(DateTime(timezone=True), nullable=True)
+    # Covers only the exact paid period invalidated by an authoritative Asaas refund.
+    asaas_refunded_period_start = Column(DateTime(timezone=True), nullable=True)
+    asaas_refunded_period_end = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(
         DateTime(timezone=True),
@@ -141,7 +157,7 @@ class SaaSSubscription(Base):
             name="ck_saas_subscriptions_status",
         ),
         CheckConstraint(
-            "provider IN ('mercado_pago')",
+            "provider IN ('mercado_pago', 'asaas', 'manual_pix')",
             name="ck_saas_subscriptions_provider",
         ),
         CheckConstraint(
@@ -149,8 +165,20 @@ class SaaSSubscription(Base):
             name="ck_saas_subscriptions_billing_cycle",
         ),
         CheckConstraint(
-            "payment_method_type IS NULL OR payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money')",
+            "payment_method_type IS NULL OR payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money', 'boleto', 'hosted_invoice')",
             name="ck_saas_subscriptions_payment_method",
+        ),
+        CheckConstraint(
+            "billing_due_day IS NULL OR (billing_due_day >= 1 AND billing_due_day <= 31)",
+            name="ck_saas_subscriptions_billing_due_day",
+        ),
+        CheckConstraint(
+            "payment_term_days >= 0 AND payment_term_days <= 60",
+            name="ck_saas_subscriptions_payment_term_days",
+        ),
+        CheckConstraint(
+            "grace_days >= 0 AND grace_days <= 60",
+            name="ck_saas_subscriptions_grace_days",
         ),
         Index(
             "uq_saas_subscriptions_provider_sub",
@@ -227,6 +255,56 @@ class SaaSPlanChange(Base):
             sqlite_where=text(
                 "status IN ('pending', 'provider_syncing', 'provider_synced')"
             ),
+        ),
+    )
+
+
+class SaaSCommercialGrant(Base):
+    """Condição comercial especial persistente e auditável (ex.: KÔMA Founders)."""
+
+    __tablename__ = "saas_commercial_grants"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+        index=True,
+    )
+    cohort_code = Column(String(32), nullable=False, default="founders_5")
+    fixed_monthly_price = Column(Numeric(12, 2), nullable=False)
+    free_addon_licenses = Column(Boolean, nullable=False, default=True)
+    active = Column(Boolean, nullable=False, default=True, index=True)
+
+    granted_by = Column(String(64), nullable=False)
+    reason = Column(Text, nullable=False)
+    granted_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+
+    revoked_by = Column(String(64), nullable=True)
+    revoke_reason = Column(Text, nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "cohort_code IN ('founders_5')",
+            name="ck_saas_commercial_grants_cohort",
+        ),
+        CheckConstraint(
+            "fixed_monthly_price >= 0",
+            name="ck_saas_commercial_grants_price",
+        ),
+        Index(
+            "uq_saas_commercial_grants_active_tenant_cohort",
+            "restaurante_id",
+            "cohort_code",
+            unique=True,
+            postgresql_where=text("active IS TRUE"),
+            sqlite_where=text("active = 1"),
         ),
     )
 

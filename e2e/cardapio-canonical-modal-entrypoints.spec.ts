@@ -169,7 +169,7 @@ test(`marmita grande respeita contagem por ${mode} e limita a duas escolhas`, as
   const modal = page.locator('#product-details-modal');
   await modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Frango' : 'Adicionar uma unidade de Frango', exact: true }).click();
   await modal.locator('#btn-add-to-cart-action').click();
-  await expect(modal.getByText('Confira as escolhas em Proteínas antes de adicionar.', { exact: true })).toBeVisible();
+  await expect(modal.getByText('Confira as escolhas em Proteínas (falta 1) antes de adicionar.', { exact: true })).toBeVisible();
   if (mode === 'tipos') await expect(modal.getByRole('checkbox', { name: 'Selecionar Frango', exact: true })).toBeChecked();
   await modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Carne' : 'Adicionar uma unidade de Frango', exact: true }).click();
   await expect(modal.getByRole(mode === 'tipos' ? 'checkbox' : 'button', { name: mode === 'tipos' ? 'Selecionar Peixe' : 'Adicionar uma unidade de Peixe', exact: true })).toBeDisabled();
@@ -221,13 +221,15 @@ test('editar montagem preserva quantidade e contato; cancelar não altera a saco
   await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente local');
   await expect(cart.locator('[id^="cart-item-"]')).toHaveCount(1);
   await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
   await expect(cart.locator('#cart-items-content')).toBeHidden();
   await cart.getByRole('button', { name: /Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
-  await cart.locator('#btn-confirm-order').click();
-  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await cart.getByRole('button', { name: 'Itens', exact: true }).click();
   await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente local');
   await cart.locator('#cart-items').evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));

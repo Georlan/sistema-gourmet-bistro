@@ -112,6 +112,9 @@ test.describe('B3.2/B3.3 — retomada segura do rascunho e simplificação do ch
     await page.locator('#mobile-nav-cart').click();
     const cart = page.locator('#cart-drawer-container');
     await expect(cart).toBeVisible();
+    await cart.locator('[data-step-id=contact]').click();
+    await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#input-guest-name').fill('Maria QA');
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
 
@@ -188,7 +191,10 @@ test.describe('B3.2/B3.3 — retomada segura do rascunho e simplificação do ch
     const cart = page.locator('#cart-drawer-container');
     await expect(cart).toBeVisible();
 
-    // Avançar para Receber pelo único CTA do rodapé
+    // Preencher Contato antes de Receber usando o único CTA do rodapé
+    await cart.locator('#btn-confirm-order').click();
+    await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#input-guest-name').fill('Cliente B3');
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
     // Não deve existir botão duplicado "Continuar para pagamento" dentro da seção
@@ -199,11 +205,9 @@ test.describe('B3.2/B3.3 — retomada segura do rascunho e simplificação do ch
     await cart.getByRole('button', { name: 'Pix', exact: true }).click();
     await expect(cart.locator('#cart-payment-methods-content').getByRole('button', { name: /Continuar/i })).toHaveCount(0);
 
-    // Avançar para Contato
-    await cart.locator('#btn-confirm-order').click();
+    await expect(cart.getByText(/O restaurante confere o Pix recebido/)).toHaveCount(1);
+    // Pix direto permite revisar sem pedir e-mail extra
     await expect(cart.locator('#input-customer-email')).toHaveCount(0);
-    await cart.locator('#input-guest-phone').fill('85999999999');
-    await cart.locator('#input-guest-name').fill('Cliente B3');
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
     // Revisão final: Pix próprio deve explicar confirmação manual do restaurante

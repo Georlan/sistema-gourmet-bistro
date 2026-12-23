@@ -1,5 +1,6 @@
 import { RefreshCw, Trash2, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { IfoodCancellationDialog } from './IfoodCancellationDialog';
 import type { useCashierOrders } from './useCashierOrders';
 
 type BoundaryProps = Pick<
@@ -10,10 +11,11 @@ type BoundaryProps = Pick<
   | 'cancelTableReason'
   | 'setCancelTableReason'
   | 'handleCancelTableConsumption'
->;
+> & { apiBaseUrl: string; authorization: string };
 
 /** Cancellation/rejection confirmation preserving the order authority in the owner hook. */
 export function CashierCancelConsumptionDialog({
+  apiBaseUrl, authorization,
   cancelConsumptionTarget,
   setCancelConsumptionTarget,
   isCancellingTable,
@@ -45,10 +47,15 @@ export function CashierCancelConsumptionDialog({
     });
   };
 
+  if (cancelConsumptionTarget?.ifood && cancelConsumptionTarget.orderId) {
+    const endpoint = `${apiBaseUrl}/comandas/${encodeURIComponent(cancelConsumptionTarget.orderId)}/ifood/cancelamento`;
+    return <IfoodCancellationDialog key={endpoint} endpoint={endpoint} authorization={authorization} close={closeDialog} />;
+  }
+
   return (
     <>
       {cancelConsumptionTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4">
           <div
             role="dialog"
             aria-modal="true"

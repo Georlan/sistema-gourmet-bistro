@@ -12,9 +12,12 @@ from ..application.printing import (
     PrintingApplicationService,
     UniversalPrintingError,
 )
+from ..application.printing.acceptance import recover_first_accept_print
 from ..database import get_db, require_tenant_id
 from ..models import Comanda, Item, Lancamento, Usuario
 from ..security import get_current_user
+from ..services.printing import EXPLICIT_ORDER_REPRINT_KEY_PREFIX
+from .print_request_identity import PrintActionKey
 from ..waiter_permissions import require_waiter_permission
 
 
@@ -28,7 +31,14 @@ def _enqueue_reprint(
     lancamento_id: str,
     current_user: Usuario,
     table_id: Optional[int] = None,
+    action_key: str | None = None,
 ):
+    # Uma retransmissão usa a mesma intenção para todos os destinos do
+    # documento. Mesa/fatia integra a identidade, sem misturar pedidos.
+    intent_key = (
+        f"{EXPLICIT_ORDER_REPRINT_KEY_PREFIX}{lancamento_id}:{table_id or '-'}:{action_key}"
+        if action_key else None
+    )
     try:
         jobs = PrintingApplicationService.request_print(
             db,
@@ -39,6 +49,8 @@ def _enqueue_reprint(
                 action=PrintAction.REPRINT,
                 table_id=table_id,
                 requested_by=current_user.nome,
+                idempotency_key=intent_key,
+                explicit_reprint=bool(intent_key),
             ),
         )
         db.commit()
@@ -78,6 +90,8 @@ def reimprimir_comanda_compatibilidade(
     comanda_id: str,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    action_key: PrintActionKey = None,
+    recuperar_primeira_via: bool = False,
 ):
     """Compatibilidade para Caixas antigos sem reintroduzir formatter legado.
 
@@ -87,18 +101,35 @@ def reimprimir_comanda_compatibilidade(
     """
     require_waiter_permission(db, current_user, "perm_garcom_print")
     rid = require_tenant_id()
-    exists = db.query(Comanda.id).filter(
+    scoped_order = db.query(Comanda.id, Comanda.fechada).filter(
         Comanda.restaurante_id == rid,
         Comanda.id == comanda_id,
-    ).first()
-    if exists is None:
+    )
+    order = (scoped_order.with_for_update() if recuperar_primeira_via else scoped_order).first()
+    if order is None:
         raise HTTPException(status_code=404, detail="Comanda não encontrada")
+
+    if recuperar_primeira_via:
+        if order.fechada:
+            raise HTTPException(status_code=409, detail="A recuperação da via inicial exige um pedido aberto.")
+        try:
+            jobs = recover_first_accept_print(db, rid, comanda_id, current_user.nome, current_user.id)
+            db.commit()
+        except UniversalPrintingError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        return {
+            "status": "success",
+            "detail": "Via de produção registrada na fila." if jobs else "A via inicial já foi recuperada.",
+            "job_ids": [job.id for job in jobs],
+        }
 
     jobs = _enqueue_reprint(
         db=db,
         restaurante_id=rid,
         lancamento_id=comanda_id,
         current_user=current_user,
+        action_key=action_key,
     )
     return _reprint_response(jobs)
 
@@ -113,6 +144,7 @@ def reimprimir_lancamento_na_mesa_atual(
     mesa_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    action_key: PrintActionKey = None,
 ):
     """Alias compatível de reimpressão para o Core Universal de Impressão.
 
@@ -132,6 +164,7 @@ def reimprimir_lancamento_na_mesa_atual(
             restaurante_id=rid,
             lancamento_id=lancamento_id,
             current_user=current_user,
+            action_key=action_key,
         )
         return _reprint_response(jobs)
 
@@ -163,6 +196,7 @@ def reimprimir_lancamento_na_mesa_atual(
             restaurante_id=rid,
             lancamento_id=lancamento_id,
             current_user=current_user,
+            action_key=action_key,
         )
         return _reprint_response(jobs)
 
@@ -214,5 +248,6 @@ def reimprimir_lancamento_na_mesa_atual(
         lancamento_id=lancamento_id,
         current_user=current_user,
         table_id=target_table,
+        action_key=action_key,
     )
     return _reprint_response(jobs, mesa_id=target_table)

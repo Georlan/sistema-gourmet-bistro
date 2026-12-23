@@ -212,10 +212,12 @@ export function useOperationalDrafts({
       }));
     });
 
-    const existingComanda = orders.find((o) => o.mesaId === mesaId);
+    const existingComanda = orderType === 'Consumo no Local'
+      ? orders.find(order => order.mesaId === mesaId && order.tipo === orderType)
+      : undefined;
     if (existingComanda) {
-      setOrders((prev) => prev.map((o) =>
-        o.mesaId === mesaId ? { ...o, itens: [...o.itens, ...optimisticItems] } : o,
+      setOrders((prev) => prev.map((order) =>
+        order.id === existingComanda.id ? { ...order, itens: [...order.itens, ...optimisticItems] } : order,
       ));
     } else {
       const optimisticOrder: Order = {
@@ -237,7 +239,8 @@ export function useOperationalDrafts({
       return copy;
     });
     setSelectedTableId(null);
-    showToast('Enviando pedido para a cozinha...', 'info');
+    const noticeGroup = `launch-${storageKey}-${mesaId}`;
+    showToast('Enviando pedido para a cozinha...', 'info', undefined, noticeGroup);
 
     const restoreDraftAndNotify = (errorMessage?: string) => {
       setDrafts((prev) => ({ ...prev, [mesaId]: items }));
@@ -248,27 +251,12 @@ export function useOperationalDrafts({
           ? `${errorMessage}. Pedido preservado na mesa.`
           : 'Falha de conexão. Pedido preservado na mesa para reenviar.',
         'error',
+        undefined,
+        noticeGroup,
       );
     };
 
     try {
-      const activeComanda = orders.find((o) => o.mesaId === mesaId);
-      let comandaId = activeComanda?.id;
-      if (!comandaId) {
-        const openRes = await operationalFetch(`${API_BASE_URL}/comandas/`, {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({ mesa_id: mesaId, garcom_id: activeWaiterId, tipo: orderType }),
-        });
-        if (!openRes.ok) {
-          const errData = await openRes.json().catch(() => null);
-          restoreDraftAndNotify(errData?.detail || `Falha ao abrir comanda (${openRes.statusText})`);
-          return;
-        }
-        const newComanda = await openRes.json();
-        comandaId = newComanda.id;
-      }
-
       const launchItems = items.flatMap((item) => {
         const expanded = [];
         const qty = item.quantidade || 1;
@@ -283,6 +271,28 @@ export function useOperationalDrafts({
         }
         return expanded;
       });
+      const pickupStorageKey = `koma_pending_pickup_open_${storageKey}_${mesaId}`;
+      const pickupKey = orderType === 'Retirada'
+        ? getOrCreatePersistedOperationKey(pickupStorageKey, JSON.stringify(launchItems), 'waiter-pickup')
+        : undefined;
+      let comandaId = existingComanda?.id;
+      if (!comandaId) {
+        const openRes = await operationalFetch(`${API_BASE_URL}/comandas/`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            mesa_id: mesaId, garcom_id: activeWaiterId, tipo: orderType, idempotency_key: pickupKey,
+          }),
+        });
+        if (!openRes.ok) {
+          const errData = await openRes.json().catch(() => null);
+          restoreDraftAndNotify(errData?.detail || `Falha ao abrir comanda (${openRes.statusText})`);
+          return;
+        }
+        const newComanda = await openRes.json();
+        comandaId = newComanda.id;
+      }
+
       const launchStorageKey = `koma_pending_launch_${comandaId}`;
       const launchFingerprint = JSON.stringify({ comandaId, garcomId: activeWaiterId, itens: launchItems });
       const launchIdempotencyKey = getOrCreatePersistedOperationKey(
@@ -310,10 +320,11 @@ export function useOperationalDrafts({
 
       const launchData = await launchRes.json();
       clearPersistedOperationKey(launchStorageKey, launchIdempotencyKey);
+      if (pickupKey) clearPersistedOperationKey(pickupStorageKey, pickupKey);
       if (launchData.dispensado_impressao) {
-        showToast('Pedido registrado (sem impressão física).', 'info');
+        showToast('Pedido registrado (sem impressão física).', 'info', undefined, noticeGroup);
       } else {
-        showToast('Pedido lançado para a cozinha com sucesso.', 'success');
+        showToast('Pedido lançado para a cozinha com sucesso.', 'success', undefined, noticeGroup);
       }
       fetchOrdersFromAPI();
     } catch (err) {

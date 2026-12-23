@@ -2,7 +2,7 @@
 
 ## Quality gates de merge
 
-A proteção ativa de `main` usa o ruleset **Protect main branch**. Seu único status obrigatório é `Merge verdict` (GitHub Actions), com a branch atualizada em relação à base (`strict_required_status_checks_policy: true`), PR obrigatório e threads de revisão resolvidas. Não há atores com bypass. Consulte o ruleset novamente antes de integrar: a configuração do GitHub é a fonte de verdade dos checks exigidos.
+A proteção ativa de `main` usa o ruleset **Protect main branch**. Em consulta ao ruleset em 02/12/2026, os status obrigatórios são `Merge verdict`, `Browser targeted regressions`, `Gitleaks secret scan` e `PostgreSQL critical boundaries` (GitHub Actions), com `strict_required_status_checks_policy: false` (`allow_auto_merge: true`), PR obrigatório e threads de revisão resolvidas. Não há atores com bypass. Consulte o ruleset novamente antes de integrar: a configuração do GitHub é a fonte de verdade dos checks exigidos.
 
 `Merge verdict` executa `.github/workflows/quality-gate.yml` (**Koma Minimal Gate**): TypeScript (`npm run lint`), suíte unitária frontend (`npm run test:unit`, cobrindo todos os `tests/*.test.ts`), build de produção (`npm run build`) e compilação sintática de `backend/app`. Quando o detector de paths sensíveis é acionado, também executa no mesmo check:
 - validação de head único do Alembic (`alembic heads == 1`) ao tocar migrations ou modelos;
@@ -31,6 +31,12 @@ Não integrar com falhas relevantes abertas nem com validações necessárias pe
 
 `Main Push Safety Gate` roda a cada push em `main`: typecheck, testes unitários e build frontend; head Alembic único e smoke crítico backend. Esse workflow é uma verificação pós-merge, não a suíte backend completa.
 
+## Convergência de release e saúde da versão servida
+
+- **Production deploy convergence** roda em pushes da `main` e verifica a publicação do SHA do Cloudflare Pages pelo `/meta.json`. Exige o mesmo SHA completo na API somente se o diff de todo o push tocar `backend/`, correspondente à raiz e ao watch path `/backend/**` configurados no Railway. Se esse filtro mudar no Railway, atualize o detector no mesmo ciclo operacional. Um push só de docs/frontend não exige uma nova API.
+- O gate espera até 10 minutos pela convergência e depois roda o smoke completo. Reconfere uma única vez, após 15 segundos, apenas se um asset referenciado no HTML retornou 404. A segunda falha continua vermelha; contrato, CORS, MIME e ausência de fallback SPA indevido não têm exceção.
+- **Production smoke (non-destructive)** roda separadamente, por cron ou manual, sem exigir um SHA recém-publicado. Mede a saúde da versão servida. Ambos usam somente GET/OPTIONS e não implantam nem reexecutam deploy.
+
 Após deploy, confira o commit ativo na API e o deployment Railway. Execute `node scripts/production-smoke.mjs`; quando validar uma publicação específica, forneça `KOMA_EXPECTED_API_SHA` (40 caracteres) e `KOMA_EXPECTED_FRONTEND_SHA`. Um smoke verde sem conferir o SHA prova saúde da versão servida, não que a nova versão foi publicada.
 
 ## Eficiência sem regressão: contrato de mudança
@@ -53,3 +59,10 @@ Antes de publicar, registrar no PR evidência antes/depois, compatibilidade inst
 - Falha real não é corrigida relaxando um contrato sem justificar a intenção do teste.
 - Testes de governança devem distinguir tabelas globais, tabelas tenant-owned do runtime e tabelas tenant-owned operadas explicitamente pelo control plane.
 - Quando um teste está verificando uma regra de domínio persistida, prefira validar o estado canônico no banco/serviço em vez de acoplar a regressão a um detalhe opcional da resposta HTTP.
+
+## Diretriz permanente de segurança e autonomia operacional
+
+- Preservar a autoridade administrativa máxima do proprietário por mecanismos autenticados e auditáveis, os poderes legítimos do Super Admin e a capacidade de delegar responsabilidades a futuros colaboradores.
+- Preservar a capacidade de manutenção e desenvolvimento assistido por IA (ChatGPT, Antigravity e outras ferramentas autorizadas) utilizando os acessos existentes, sem introduzir burocracia ou confirmações manuais desnecessárias.
+- Proibido implementar backdoors, credenciais universais ou bypass global de segurança. Não criar Automation API, novos serviços de autenticação para agentes ou infraestrutura adicional sem necessidade operacional comprovada; reutilizar os mecanismos existentes sempre que suficientes.
+- Toda restrição de segurança deve possuir testes negativos (bloqueio do acesso/ação indevida) e positivos (preservação do acesso/fluxo legítimo). Bloqueios indevidos de operações autorizadas devem ser tratados como regressões funcionais.

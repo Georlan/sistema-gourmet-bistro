@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChefHat, CirclePlus, Menu, ReceiptText, Wallet } from 'lucide-react';
+import { ChefHat, CirclePlus, Lock, Menu, ReceiptText, Wallet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CashierTab } from '../cashierContracts';
 
@@ -8,6 +8,7 @@ interface CashierMobileBottomBarProps {
   activeSubTab: string;
   onNavigate: (navigationId: string) => void;
   onOpenMenu: () => void;
+  newSalesBlocked?: boolean;
   dedicatedKds?: boolean;
   orderCount?: number;
   kitchenCount?: number;
@@ -23,6 +24,7 @@ interface DockActionProps {
   countTone?: 'orders' | 'kitchen';
   shiftOpen?: boolean;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 const DockAction: React.FC<DockActionProps> = ({
@@ -34,17 +36,20 @@ const DockAction: React.FC<DockActionProps> = ({
   countTone = 'orders',
   shiftOpen,
   ariaLabel,
+  disabled = false,
 }) => (
   <button
     type="button"
     className="cashier-mobile-bottom-bar__action"
+    disabled={disabled}
+    title={disabled ? 'Bloqueado por falta de pagamento' : undefined}
     onClick={onClick}
     aria-current={active ? 'page' : undefined}
     aria-label={ariaLabel ?? label}
     aria-describedby={shiftOpen === undefined ? undefined : 'cashier-mobile-shift-status'}
   >
     <span className="cashier-mobile-bottom-bar__icon" aria-hidden="true">
-      <Icon size={22} strokeWidth={2} />
+      {disabled ? <Lock size={22} strokeWidth={2} /> : <Icon size={22} strokeWidth={2} />}
       {count > 0 && (
         <span
           className={`cashier-mobile-bottom-bar__count cashier-mobile-bottom-bar__count--${countTone}`}
@@ -76,6 +81,7 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
   activeSubTab,
   onNavigate,
   onOpenMenu,
+  newSalesBlocked = false,
   dedicatedKds = true,
   orderCount = 0,
   kitchenCount = 0,
@@ -99,6 +105,7 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
         <DockAction
           icon={CirclePlus}
           label="+ Pedido"
+          disabled={newSalesBlocked}
           active={isPdvActive}
           onClick={() => onNavigate('vendas_novo_pedido')}
         />

@@ -27,7 +27,7 @@ test('arrival with autoaccept and an open drawer; manual pending loop has one ow
     const root = ReactDOM.createRoot(host);
     function Harness(props: any) { useCashierAlerts(props); return React.createElement('button', { id: 'audio-gesture' }, 'Interação normal'); }
     w.renderAlerts = (ids: string[], pending: string[]) => root.render(React.createElement(Harness, {
-      orders: [], deliveryOrders: ids.map(id => ({ id })), pendingAcceptanceOrders: pending.map(id => ({ id })), isDrawerOpen: true,
+      orders: [], deliveryOrders: ids.map(id => ({ id, origemOperacional: 'cardapio', status: pending.includes(id) ? 'pendente' : 'aceito' })), pendingAcceptanceOrders: pending.map(id => ({ id })), isDrawerOpen: true,
     }));
     w.unmountAlerts = () => root.unmount();
     w.renderAlerts([], []);
@@ -51,14 +51,16 @@ test('arrival with autoaccept and an open drawer; manual pending loop has one ow
   await expect.poll(() => page.evaluate(() => (window as any).alertNotes)).toBe(12);
   await page.clock.runFor(3000);
   expect(await page.evaluate(() => (window as any).alertNotes)).toBe(15);
+  await page.clock.runFor(8000);
+  expect(await page.evaluate(() => (window as any).alertNotes)).toBe(21);
   await page.evaluate(() => (window as any).renderAlerts(['auto-1', 'manual-1', 'manual-2'], []));
   await page.clock.runFor(8000);
-  expect(await page.evaluate(() => (window as any).alertNotes)).toBe(15);
+  expect(await page.evaluate(() => (window as any).alertNotes)).toBe(21);
   await page.evaluate(() => (window as any).renderAlerts(['auto-1', 'manual-1', 'manual-2'], ['manual-2']));
-  await expect.poll(() => page.evaluate(() => (window as any).alertNotes)).toBe(18);
+  await expect.poll(() => page.evaluate(() => (window as any).alertNotes)).toBe(24);
   await page.evaluate(() => (window as any).unmountAlerts());
   await page.clock.runFor(8000);
-  expect(await page.evaluate(() => (window as any).alertNotes)).toBe(18);
+  expect(await page.evaluate(() => (window as any).alertNotes)).toBe(24);
   expect(await page.evaluate(() => (window as any).closedContexts)).toBe(1);
 });
 

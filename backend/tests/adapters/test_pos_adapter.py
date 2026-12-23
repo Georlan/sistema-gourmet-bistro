@@ -133,7 +133,13 @@ class TestPosAdapter:
         assert data["mesa_id"] is None
         assert data["delivery_status"] == "producao"
 
-    def test_pos_adapter_accepts_pickup_associated_with_table(self, char_client, char_setup):
+    @pytest.mark.parametrize(
+        "payment_method, initial_status",
+        [("cartao_debito", "producao"), ("pix", "pendente")],
+    )
+    def test_pos_adapter_accepts_pickup_associated_with_table(
+        self, char_client, char_setup, payment_method, initial_status
+    ):
         """[CONTRATO] Retirada preserva a mesa opcional sem mudar de modalidade."""
         headers = char_setup["headers"]
         payload = {
@@ -141,7 +147,7 @@ class TestPosAdapter:
             "mesa_id": 1,
             "identificador": "Cliente Retirada",
             "delivery_telefone": "81999997777",
-            "delivery_forma_pagamento": "pix",
+            "delivery_forma_pagamento": payment_method,
             "itens": [{"produto_id": "prod-char-simples"}],
         }
         res = char_client.post("/comandas/venda-direta", json=payload, headers=headers)
@@ -149,8 +155,13 @@ class TestPosAdapter:
         data = res.json()
         assert data["tipo"] == "Retirada"
         assert data["mesa_id"] == 1
-        assert data["delivery_status"] == "producao"
-        assert data["delivery_forma_pagamento"] == "pix"
+        assert data["delivery_status"] == initial_status
+        assert data["delivery_forma_pagamento"] == payment_method
+        with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+            launch = db.query(Lancamento).filter_by(
+                restaurante_id=CHAR_RESTAURANT_ID, comanda_id=data["id"],
+            ).one()
+            assert launch.status == initial_status
 
     def test_pos_adapter_preserves_payment_method_in_canonical_command(self, char_client, char_setup):
         headers = char_setup["headers"]

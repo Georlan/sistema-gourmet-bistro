@@ -85,10 +85,7 @@ def test_commercial_signup_profile_is_written_when_tenant_is_provisioned(signup_
     assert accepted.status_code == 201, accepted.text
     protocol = accepted.json()["protocol"]
 
-    activated = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "test-token"},
-    )
+    activated = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert activated.status_code == 200, activated.text
 
     with Session() as db:
@@ -234,35 +231,30 @@ def test_notification_failure_persists_and_retries(signup_client, monkeypatch):
         assert all(row.status == "sent" and row.payload_encrypted == "" for row in db.query(SignupNotification))
 
 
-def test_card_without_authorization_never_activates(client_and_session, monkeypatch):
+def test_legacy_mercado_pago_setup_is_retired_for_new_contracts(client_and_session):
     client, Session = client_and_session
     protocol = client.post("/api/contracts/accept", json=_contract_payload()).json()["protocol"]
-    monkeypatch.setattr(
-        default_saas_mp_service,
-        "create_preapproval",
-        lambda **_kwargs: {"id": "unconfirmed", "status": "pending"},
-    )
-    response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "test-token"},
-    )
-    assert response.status_code == 402
+    for payload in (
+        {"payment_method_type": "credit_card", "card_token_id": "test-token"},
+        {"payment_method_type": "account_money"},
+        {"payment_method_type": "pix_automatic"},
+    ):
+        response = client.post(f"/api/contracts/{protocol}/billing/setup", json=payload)
+        assert response.status_code == 410, response.text
     with Session() as db:
         assert db.query(SaaSSubscription).count() == 0
-        assert db.query(SaaSBillingSetup).one().status == "pending"
+        assert db.query(SaaSBillingSetup).count() == 0
+        assert db.query(Restaurante).count() == 0
 
 
-def test_authorized_card_waits_for_manual_release_and_notifies_owner(client_and_session, monkeypatch):
+def test_authorized_pix_waits_for_manual_release_and_notifies_owner(client_and_session, monkeypatch):
     client, Session = client_and_session
     monkeypatch.setattr(settings, "KOMA_SAAS_MANUAL_RELEASE_REQUIRED", True)
     monkeypatch.setattr(settings, "KOMA_OWNER_EMAIL", "owner@example.com")
     monkeypatch.setenv("KOMA_OWNER_WHATSAPP_PHONE", "5585999999999")
     protocol = client.post("/api/contracts/accept", json=_contract_payload()).json()["protocol"]
 
-    response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "test-token"},
-    )
+    response = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "awaiting_release"
     assert response.json().get("restaurantId") is None
@@ -270,121 +262,12 @@ def test_authorized_card_waits_for_manual_release_and_notifies_owner(client_and_
         assert db.query(Restaurante).count() == 0
         setup = db.query(SaaSBillingSetup).one()
         assert setup.status == "ready"
+        assert setup.provider != "mercado_pago"
         assert setup.restaurante_id is None
         releases = db.query(SignupNotification).filter(
             SignupNotification.id.like(f"{protocol}:release-required:%")
         ).all()
         assert {item.id.rsplit(":", 1)[-1] for item in releases} == {"email"}
-
-
-def test_new_account_money_checkout_is_rejected_without_creating_mandate(client_and_session, monkeypatch):
-    client, Session = client_and_session
-    # Exercita o bloqueio de produção com as demais capabilities em mock.
-    monkeypatch.setattr(default_saas_mp_service, "mock_allowed", False)
-    protocol = client.post("/api/contracts/accept", json=_contract_payload("pro", "mensal")).json()["protocol"]
-    response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    assert response.status_code == 409, response.text
-    assert "novas contratações" in response.json()["detail"]
-    with Session() as db:
-        assert db.query(SaaSBillingSetup).count() == 0
-        assert db.query(Restaurante).count() == 0
-
-
-def test_card_network_timeout_recovers_without_creating_second_mandate(client_and_session, monkeypatch):
-    client, Session = client_and_session
-    protocol = client.post("/api/contracts/accept", json=_contract_payload()).json()["protocol"]
-    calls = []
-
-    def uncertain(**kwargs):
-        calls.append(kwargs)
-        raise SaasMercadoPagoError("connection lost after provider accepted")
-
-    monkeypatch.setattr(default_saas_mp_service, "create_preapproval", uncertain)
-    payload = {"payment_method_type": "credit_card", "card_token_id": "one-time-token"}
-    assert client.post(f"/api/contracts/{protocol}/billing/setup", json=payload).status_code == 402
-
-    monkeypatch.setattr(
-        default_saas_mp_service,
-        "find_preapproval",
-        lambda *_args: {
-            "id": "recovered-mandate",
-            "status": "authorized",
-            "external_reference": protocol,
-            "payer_id": "payer-recovered",
-            "auto_recurring": {
-                "transaction_amount": 179.90,
-                "currency_id": "BRL",
-                "frequency": 1,
-                "frequency_type": "months",
-                "free_trial": {"frequency": 7, "frequency_type": "days"},
-            },
-        },
-    )
-    recovered = client.post(f"/api/contracts/{protocol}/billing/setup", json=payload)
-    assert recovered.status_code == 200, recovered.text
-    assert len(calls) == 1
-    with Session() as db:
-        assert db.query(SaaSSubscription).count() == 1
-
-
-def test_card_network_recovery_rejects_legacy_amount_for_vnext_contract(
-    client_and_session,
-    monkeypatch,
-):
-    client, Session = client_and_session
-    protocol = client.post(
-        "/api/contracts/accept",
-        json=_contract_payload("pro", "mensal"),
-    ).json()["protocol"]
-
-    monkeypatch.setattr(
-        default_saas_mp_service,
-        "create_preapproval",
-        lambda **_kwargs: (_ for _ in ()).throw(
-            SaasMercadoPagoError("connection lost after provider accepted")
-        ),
-    )
-    payload = {
-        "payment_method_type": "credit_card",
-        "card_token_id": "one-time-token",
-    }
-    assert (
-        client.post(
-            f"/api/contracts/{protocol}/billing/setup",
-            json=payload,
-        ).status_code
-        == 402
-    )
-
-    monkeypatch.setattr(
-        default_saas_mp_service,
-        "find_preapproval",
-        lambda *_args: {
-            "id": "legacy-value-mandate",
-            "status": "authorized",
-            "external_reference": protocol,
-            "payer_id": "payer-legacy-value",
-            "auto_recurring": {
-                "transaction_amount": 209,
-                "currency_id": "BRL",
-                "free_trial": {"frequency": 7, "frequency_type": "days"},
-            },
-        },
-    )
-    recovered = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json=payload,
-    )
-    assert recovered.status_code == 409, recovered.text
-    assert "valor diferente do contrato" in recovered.text
-
-    with Session() as db:
-        assert db.query(SaaSSubscription).count() == 0
-        setup = db.query(SaaSBillingSetup).one()
-        assert setup.status == "pending"
 
 
 def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_client, monkeypatch):
@@ -393,10 +276,7 @@ def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_
     monkeypatch.setattr(settings, "KOMA_OWNER_EMAIL", "owner@example.com")
     protocol = client.post("/api/contracts/accept", json=_contract_payload()).json()["protocol"]
 
-    setup_res = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "test-token"},
-    )
+    setup_res = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert setup_res.status_code == 200
     assert setup_res.json()["status"] == "awaiting_release"
     with Session() as db:
@@ -405,7 +285,7 @@ def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_
     client.app.dependency_overrides[get_current_admin] = lambda: {"user": "super_operator"}
     release = client.post(
         f"/api/super-admin/signups/{protocol}/release",
-        json={"reason": "Homologação de liberação recorrente"},
+        json={"reason": "Homologação de liberação Asaas/Pix"},
     )
     assert release.status_code == 200, release.text
     released = release.json()
@@ -417,22 +297,12 @@ def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_
         sub = db.query(SaaSSubscription).one()
         tenant_id = sub.restaurante_id
         assert sub.status == "onboarding"
-        assert sub.payment_method_type == "credit_card"
+        assert sub.payment_method_type == "pix"
         assert sub.trial_started_at is None
         assert sub.trial_ends_at is None
         assert sub.current_period_start is None
         assert sub.current_period_end is None
 
-    sync_calls = []
-    monkeypatch.setattr(
-        default_saas_mp_service,
-        "update_preapproval_next_payment_date",
-        lambda sub_id, date: sync_calls.append((sub_id, date)) or {
-            "id": sub_id,
-            "next_payment_date": date.isoformat(),
-            "status": "authorized",
-        },
-    )
     with Session() as db:
         started = ensure_trial_started_after_onboarding(
             db,
@@ -448,8 +318,6 @@ def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_
         assert (sub.trial_ends_at - sub.trial_started_at).days in (6, 7)
         first_end = sub.trial_ends_at
 
-    assert len(sync_calls) == 1
-
     # Idempotência: recarregar o onboarding não renova nem empurra o trial.
     with Session() as db:
         repeated = ensure_trial_started_after_onboarding(
@@ -459,7 +327,6 @@ def test_superadmin_release_preserves_trial_until_onboarding_is_complete(signup_
         )
         assert repeated is not None
         assert repeated["trial_ends_at"] == first_end
-    assert len(sync_calls) == 1
 
 
 def test_expired_failed_delivery_erases_private_payload(signup_client, monkeypatch):
@@ -523,8 +390,7 @@ def test_event_attribution_counts_signup_contract_and_account_without_manual_crm
     assert accepted.status_code == 201, accepted.text
     with Session() as db:
         assert funnel_stats(db)['confirmed_plans'] == before['confirmed_plans']
-    activated = client.post(f"/api/contracts/{accepted.json()['protocol']}/billing/setup",
-        json={'payment_method_type': 'credit_card', 'card_token_id': 'test-token'})
+    activated = client.post(f"/api/contracts/{accepted.json()['protocol']}/billing/pix/select")
     assert activated.status_code == 200, activated.text
     with Session() as db:
         confirmed = funnel_stats(db)

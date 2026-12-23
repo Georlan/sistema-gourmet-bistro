@@ -28,10 +28,23 @@ from .super_admin_signup_recovery import router as _super_admin_signup_recovery_
 from .super_admin_catalog_assistance import router as _super_admin_catalog_assistance_router  # noqa: E402
 from .super_admin_fiscal_compliance import router as _super_admin_fiscal_compliance_router  # noqa: E402
 from .super_admin_integrations import router as _super_admin_integrations_router  # noqa: E402
+from .super_admin_lgpd import router as _super_admin_lgpd_router  # noqa: E402
 
 from .super_admin_capabilities import router as _super_admin_capabilities_router
+from .super_admin_devices import router as _super_admin_devices_router  # noqa: E402
+from .super_admin_founders import router as _super_admin_founders_router
+from .super_admin_billing_v5 import router as _super_admin_billing_v5_router
+from .super_admin_operators import router as _super_admin_operators_router  # noqa: E402
+from .super_admin_reports import router as _super_admin_reports_router  # noqa: E402
+from .super_admin_search import router as _super_admin_search_router  # noqa: E402
 
 _super_admin.router.include_router(_super_admin_capabilities_router)
+_super_admin.router.include_router(_super_admin_devices_router)
+_super_admin.router.include_router(_super_admin_founders_router)
+_super_admin.router.include_router(_super_admin_billing_v5_router)
+_super_admin.router.include_router(_super_admin_operators_router)
+_super_admin.router.include_router(_super_admin_reports_router)
+_super_admin.router.include_router(_super_admin_search_router)
 _super_admin.router.include_router(_super_admin_access_router)
 _super_admin.router.include_router(_super_admin_support_router)
 _super_admin.router.include_router(_super_admin_incidents_router)
@@ -43,6 +56,7 @@ _super_admin.router.include_router(_super_admin_signup_recovery_router)
 _super_admin.router.include_router(_super_admin_catalog_assistance_router)
 _super_admin.router.include_router(_super_admin_fiscal_compliance_router)
 _super_admin.router.include_router(_super_admin_integrations_router)
+_super_admin.router.include_router(_super_admin_lgpd_router)
 
 # `websocket.router` é um router raiz sem prefixo já incluído explicitamente pelo
 # main. Usamos esse ponto de composição para registrar rotas auxiliares e lifespans
@@ -59,6 +73,10 @@ from .saas_pix import (  # noqa: E402
     subscription_router as _saas_pix_subscription_router,
     webhook_router as _saas_pix_webhook_router,
 )
+from .saas_asaas_webhook import (  # noqa: E402
+    subscription_asaas_router as _saas_asaas_subscription_router,
+    webhook_router as _saas_asaas_webhook_router,
+)
 from .order_tracking import router as _order_tracking_router  # noqa: E402
 from .caixa_chat import router as _caixa_chat_router  # noqa: E402
 from .online_order_control import router as _online_order_control_router  # noqa: E402
@@ -73,6 +91,8 @@ _root_router.router.include_router(_saas_webhook_router)
 _root_router.router.include_router(_saas_pix_contract_router)
 _root_router.router.include_router(_saas_pix_subscription_router)
 _root_router.router.include_router(_saas_pix_webhook_router)
+_root_router.router.include_router(_saas_asaas_subscription_router)
+_root_router.router.include_router(_saas_asaas_webhook_router)
 _root_router.router.include_router(_order_tracking_router)
 _root_router.router.include_router(_caixa_chat_router)
 _root_router.router.include_router(_online_order_control_router)
@@ -104,3 +124,19 @@ from .customer_crm import router as _customer_crm_router  # noqa: E402
 
 _root_router.router.include_router(_subscription_account_router)
 _root_router.router.include_router(_customer_crm_router)
+
+from .ifood_cancellation import router as _ifood_cancellation_router
+_root_router.router.include_router(_ifood_cancellation_router)
+from .ifood_channel_settings import router as _ifood_channel_settings_router
+_root_router.router.include_router(_ifood_channel_settings_router)
+from .ifood_catalog_linking import router as _ifood_catalog_linking_router
+_root_router.router.include_router(_ifood_catalog_linking_router)
+
+from .ifood_onboarding import (
+    admin_router as _ifood_onboarding_admin_router,
+    public_router as _ifood_onboarding_public_router,
+    tenant_router as _ifood_onboarding_tenant_router,
+)
+_root_router.router.include_router(_ifood_onboarding_public_router)
+_root_router.router.include_router(_ifood_onboarding_tenant_router)
+_super_admin.router.include_router(_ifood_onboarding_admin_router)

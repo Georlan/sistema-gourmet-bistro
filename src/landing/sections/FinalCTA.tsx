@@ -35,7 +35,7 @@ export function FinalCTA() {
               <WhatsAppIcon /> PREFIRO FALAR DIRETO
             </a>
           </div>
-          <small>Contratação transparente, documentos públicos e sem taxa de implantação.</small>
+          <small>Contratação transparente, documentos públicos e implantação padrão gratuita.</small>
         </div>
 
         <aside className="koma-final-next" aria-label="O que acontece depois">

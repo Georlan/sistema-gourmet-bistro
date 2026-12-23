@@ -6,8 +6,20 @@ const panel = readFileSync(
   new URL('../src/super-admin/SuperAdminPanel.tsx', import.meta.url),
   'utf8',
 );
+const operationsHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminOperationsHub.tsx', import.meta.url),
+  'utf8',
+);
+const moreHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminMoreHub.tsx', import.meta.url),
+  'utf8',
+);
 const clientsHub = readFileSync(
   new URL('../src/super-admin/SuperAdminClientsHub.tsx', import.meta.url),
+  'utf8',
+);
+const commercialHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminCommercialHub.tsx', import.meta.url),
   'utf8',
 );
 const platformHub = readFileSync(
@@ -23,28 +35,30 @@ const restaurant360 = readFileSync(
   'utf8',
 );
 
-test('Super Admin reduz a navegação principal para quatro contextos operacionais', () => {
-  assert.match(panel, /label: "Início"/);
-  assert.match(panel, /label: "Clientes"/);
-  assert.match(panel, /label: "Incidentes"/);
-  assert.match(panel, /label: "Plataforma"/);
-
-  assert.doesNotMatch(panel, /label: "Inscrições"/);
-  assert.doesNotMatch(panel, /label: "Contratações"/);
-  assert.doesNotMatch(panel, /label: "Períodos grátis"/);
-  assert.doesNotMatch(panel, /label: "Pagamentos online"/);
-  assert.doesNotMatch(panel, /label: "Planos e cobrança"/);
-  assert.doesNotMatch(panel, /label: "Operações e manutenção"/);
+test('Super Admin organiza a navegação principal nas 5 áreas operacionais + Configurações secundária', () => {
+  assert.match(panel, /label: "Hoje"/);
+  assert.match(panel, /label: "Restaurantes"/);
+  assert.match(panel, /label: "Comercial"/);
+  assert.match(panel, /label: "Financeiro"/);
+  assert.match(panel, /label: "Operação"/);
+  assert.match(panel, /Configurações/);
+  assert.match(operationsHub, /<SuperAdminDevicesTab/);
+  assert.match(operationsHub, /<SuperAdminIncidentCenterTab/);
+  assert.match(panel, /<SuperAdminCommercialHub/);
+  assert.match(moreHub, /<SuperAdminReportsTab/);
+  assert.match(moreHub, /<SuperAdminPlatformHub/);
+  assert.match(moreHub, /Diagnóstico técnico/);
+  assert.doesNotMatch(panel, /data-testid="header-build-sha"/);
 });
 
-test('Clientes prioriza Novos clientes e a ficha Restaurante 360 sem espalhar ferramentas no menu', () => {
-  assert.match(clientsHub, /Novos clientes/);
-  assert.match(clientsHub, /Restaurantes/);
-  assert.match(clientsHub, /Inscrições/);
-  assert.match(clientsHub, /Contratações/);
+test('Restaurantes e Comercial preservam fluxos reais e a ficha Restaurante 360', () => {
   assert.match(clientsHub, /<SuperAdminSignupsTab/);
   assert.match(clientsHub, /<SuperAdminContractsTab/);
   assert.match(clientsHub, /<SuperAdminTenantsTab/);
+  assert.match(commercialHub, /<SuperAdminLeadsTab/);
+  assert.match(commercialHub, /<SuperAdminSignupsTab/);
+  assert.match(commercialHub, /<SuperAdminContractsTab/);
+  assert.match(commercialHub, /<SuperAdminTrialsTab/);
   assert.doesNotMatch(clientsHub, /const restaurantTools/);
   assert.match(tenantsTab, /Abrir 360°/);
   assert.match(tenantsTab, /<SuperAdminRestaurant360/);
@@ -53,13 +67,15 @@ test('Clientes prioriza Novos clientes e a ficha Restaurante 360 sem espalhar fe
   assert.match(restaurant360, /Plano & benefícios/);
   assert.match(restaurant360, /Equipe/);
   assert.match(restaurant360, /Pagamentos/);
+  assert.match(restaurant360, /Dispositivos/);
   assert.match(restaurant360, /Operação/);
   assert.match(restaurant360, /Histórico/);
 });
 
-test('Plataforma reúne saúde, integrações e auditoria preservando fontes reais', () => {
+test('Plataforma reúne saúde, integrações, operadores RBAC e auditoria preservando fontes reais', () => {
   assert.match(platformHub, /Saúde/);
   assert.match(platformHub, /Integrações/);
+  assert.match(platformHub, /Operadores & RBAC/);
   assert.match(platformHub, /Auditoria/);
   assert.match(platformHub, /<SuperAdminOperationsTab/);
   assert.match(platformHub, /<SuperAdminSettingsTab/);

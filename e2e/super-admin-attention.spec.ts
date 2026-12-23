@@ -22,17 +22,33 @@ test('restaurantes prioriza atenção real e distingue diagnóstico indisponíve
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
-  const table = page.getByRole('table').first();
-  await expect(table.getByRole('row').nth(1)).toContainText('Zulu crítico');
-  await expect(table.getByRole('row').nth(1)).toContainText('event-42');
-  await expect(table.getByRole('row').nth(1)).toContainText('Fonte indisponível: onboarding');
-  expect(reads).toBe(1);
-  await page.getByLabel('Filtrar atenção').selectOption('outbox');
-  await expect(table.getByRole('row')).toHaveCount(2);
-  await page.getByLabel('Filtrar atenção').selectOption('ALL');
-  failed = true;
-  await page.getByRole('button', { name: 'Atualizar prioridades' }).click();
-  await expect(page.getByText('Diagnóstico de prioridades indisponível.')).toBeVisible();
-  await expect(table.getByText('Sem atenção detectada')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
+  const isDesktop = (page.viewportSize()?.width ?? 1366) >= 768;
+  if (isDesktop) {
+    const table = page.getByRole('table').first();
+    await expect(table.getByRole('row').nth(1)).toContainText('Zulu crítico');
+    await expect(table.getByRole('row').nth(1)).toContainText('Mensageria falhou');
+    await page.getByLabel('Filtrar atenção').selectOption('unverified');
+    await expect(table.getByRole('row')).toHaveCount(2);
+    await expect(table.getByRole('row').nth(1)).toContainText('Zulu crítico');
+    expect(reads).toBe(1);
+    await page.getByLabel('Filtrar atenção').selectOption('outbox');
+    await expect(table.getByRole('row')).toHaveCount(2);
+    await page.getByLabel('Filtrar atenção').selectOption('ALL');
+    failed = true;
+    await page.getByRole('button', { name: 'Atualizar prioridades' }).click();
+    await expect(page.getByText('Diagnóstico de prioridades indisponível.')).toBeVisible();
+    await expect(table.getByText('Sem atenção detectada')).toHaveCount(0);
+  } else {
+    const mobileList = page.getByLabel('Lista de restaurantes mobile');
+    await expect(mobileList.locator('article').first()).toContainText('Zulu crítico');
+    await expect(mobileList.locator('article').first()).toContainText('Crítico');
+    expect(reads).toBe(1);
+    await page.getByLabel('Filtrar atenção').selectOption('outbox');
+    await expect(mobileList.locator('article')).toHaveCount(1);
+    await page.getByLabel('Filtrar atenção').selectOption('ALL');
+    failed = true;
+    await page.getByRole('button', { name: 'Atualizar prioridades' }).click();
+    await expect(page.getByText('Diagnóstico de prioridades indisponível.')).toBeVisible();
+  }
 });

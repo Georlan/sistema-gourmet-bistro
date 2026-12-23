@@ -99,7 +99,7 @@ class TestLancamentoMigrationAndCompatibility:
         from app.routes.orders import despachar_delivery
 
         db: Session = SessionLocal(restaurante_id=None)
-        other_rid = 888
+        other_rid = 888991
         foreign_token = current_restaurante_id.set(None)
         try:
             other_rest = db.query(Restaurante).filter(Restaurante.id == other_rid).first()
@@ -146,9 +146,14 @@ class TestLancamentoMigrationAndCompatibility:
             db.rollback()
             cleanup_token = current_restaurante_id.set(None)
             try:
+                from app.models import ConfiguracaoRestaurante
+
                 db.query(Motoboy).filter(
                     Motoboy.restaurante_id == other_rid,
                     Motoboy.id == 9988,
+                ).delete(synchronize_session=False)
+                db.query(ConfiguracaoRestaurante).filter(
+                    ConfiguracaoRestaurante.restaurante_id == other_rid,
                 ).delete(synchronize_session=False)
                 db.query(Restaurante).filter(Restaurante.id == other_rid).delete(
                     synchronize_session=False

@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import datetime
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import and_, false, or_, text
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..tax_ids import is_valid_cnpj, is_valid_cpf, normalize_cnpj, normalize_cpf
 from ..subscription import ONLINE_ORDER_COMMISSION_ENABLED
 from ..models import Restaurante
-from ..saas_billing_models import SaaSBillingSetup, SaaSSubscription
+from ..saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,11 @@ class TenantCommercialTerms:
     marketplace_rate: Decimal
     legal_version: str
     pricing_version: str | None = None
+    provider_tax_id: str | None = field(default=None, repr=False)
+    receipt_provider_name: str | None = field(default=None, repr=False)
+    receipt_effective_at: str | None = None
+    receipt_accepted_at: str | None = None
+    receipt_customer_name: str | None = field(default=None, repr=False)
 
 
 def _commercial_decimal(value: Any, *, field: str, allow_none: bool = False) -> Decimal | None:
@@ -155,6 +161,15 @@ def tenant_commercial_terms(
     if not protocol or not plan or not billing_cycle or not legal_version:
         raise RuntimeError("Comprovante contratual comercial está incompleto.")
 
+    provider = receipt.get("provider")
+    raw_tax_id = provider.get("taxId") if isinstance(provider, dict) else None
+    provider_tax_id = None
+    if isinstance(raw_tax_id, str):
+        if is_valid_cnpj(raw_tax_id):
+            provider_tax_id = normalize_cnpj(raw_tax_id)
+        elif is_valid_cpf(raw_tax_id):
+            provider_tax_id = normalize_cpf(raw_tax_id)
+
     return TenantCommercialTerms(
         protocol=protocol,
         plan=plan,
@@ -165,6 +180,14 @@ def tenant_commercial_terms(
         marketplace_rate=marketplace_rate,
         legal_version=legal_version,
         pricing_version=str(commercial.get("pricingVersion") or "").strip() or None,
+        provider_tax_id=provider_tax_id,
+        receipt_provider_name=provider.get("name") if isinstance(provider, dict) else None,
+        receipt_effective_at=provider.get("effectiveAt") if isinstance(provider, dict) else None,
+        receipt_accepted_at=receipt.get("acceptedAtUtc"),
+        receipt_customer_name=(
+            receipt["contractingParty"].get("name")
+            if isinstance(receipt.get("contractingParty"), dict) else None
+        ),
     )
 
 
@@ -387,13 +410,94 @@ def is_billing_ready(db: Session, protocol: str) -> bool:
         return False
 
 
-def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitlement:
+# Protected historical tenant remains out of automatic Asaas access changes.
+ASAAS_REFUND_ACCESS_PROTECTED_TENANTS = frozenset({6})
+
+
+def _billing_enforcement_tenant_ids() -> set[str]:
+    return {
+        value.strip()
+        for value in settings.KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS.split(",")
+    }
+
+
+def asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
+    # Refund bookkeeping does not depend on enforcement. This switch only
+    # controls operational restrictions and remains off outside the pilot.
+    return (
+        restaurant_id not in ASAAS_REFUND_ACCESS_PROTECTED_TENANTS
+        and is_billing_enforcement_enabled()
+        and str(restaurant_id) in _billing_enforcement_tenant_ids()
+    )
+
+
+def _asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
+    return asaas_refund_access_is_enforced(restaurant_id)
+
+
+def asaas_refund_restricts_sales(subscription: SaaSSubscription, now: datetime.datetime) -> bool:
+    def utc(value: datetime.datetime | None) -> datetime.datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=datetime.timezone.utc)
+        return value
+
+    start = utc(getattr(subscription, "asaas_refunded_period_start", None))
+    end = utc(getattr(subscription, "asaas_refunded_period_end", None))
+    current_start = utc(subscription.current_period_start)
+    current_end = utc(subscription.current_period_end)
+    return bool(
+        _asaas_refund_access_is_enforced(subscription.restaurante_id)
+        and subscription.status in {"active", "past_due", "canceled"}
+        and start is not None and end is not None and current_start is not None
+        and start <= now
+        and (
+            (end == current_end and start <= current_start)
+            # A prepaid renewal may have advanced the canonical period before
+            # its boundary. The previous refunded cycle is still not paid now.
+            or (end == current_start and now < end)
+        )
+    )
+
+
+def asaas_refund_sales_restriction_filter(restaurant_id: int, now: datetime.datetime):
+    if not _asaas_refund_access_is_enforced(restaurant_id):
+        return false()
+    sub = SaaSSubscription
+    return and_(
+        sub.restaurante_id == restaurant_id,
+        sub.status.in_(["active", "past_due", "canceled"]),
+        sub.asaas_refunded_period_start <= now,
+        or_(
+            (sub.asaas_refunded_period_end == sub.current_period_end)
+            & (sub.asaas_refunded_period_start <= sub.current_period_start),
+            (sub.asaas_refunded_period_end == sub.current_period_start)
+            & (sub.asaas_refunded_period_end > now),
+        ),
+    )
+
+
+def _delinquency_block_active(subscription: SaaSSubscription, now: datetime.datetime) -> bool:
+    if getattr(subscription, "delinquency_block_enabled", True) is False:
+        return False
+    block_after = getattr(subscription, "delinquency_block_after_at", None)
+    if block_after is not None:
+        if block_after.tzinfo is None:
+            block_after = block_after.replace(tzinfo=datetime.timezone.utc)
+        now_utc = now.replace(tzinfo=datetime.timezone.utc) if now.tzinfo is None else now
+        if now_utc < block_after:
+            return False
+    return True
+
+
+def resolve_tenant_entitlement(
+    db: Session, restaurante_id: int, *, now: datetime.datetime | None = None,
+) -> TenantEntitlement:
     """
     Fonte canônica de autoridade sobre o acesso do tenant às operações (Caixa/Salão).
-    Avalia a assinatura formal; caso não exista, diferencia estritamente entre
-    tenants legados (billing_mode='legacy') e novos tenants (billing_mode='subscription').
+    Avalia a assinatura formal e preserva acesso sem registro canônico durante
+    a migração, exceto para tenants explicitamente incluídos no enforcement.
     """
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
 
     # Suspensão administrativa do tenant tem precedência sobre qualquer estado
     # financeiro. Billing ativo/onboarding nunca pode reabrir um restaurante
@@ -424,11 +528,15 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
     )
     if sub is not None:
         sub_status = str(sub.status or "").strip().lower()
+        if getattr(restaurante, "billing_mode", None) == "subscription" and asaas_refund_restricts_sales(sub, now):
+            return TenantEntitlement(allowed=False, reason="asaas_paid_period_refunded", billing_status="past_due")
         if sub_status == "active":
             ends_at = sub.current_period_end
             if ends_at is not None and ends_at.tzinfo is None:
                 ends_at = ends_at.replace(tzinfo=datetime.timezone.utc)
             if ends_at is not None and now > ends_at:
+                if not _delinquency_block_active(sub, now):
+                    return TenantEntitlement(allowed=True, reason="delinquency_block_suppressed_by_admin", billing_status="past_due")
                 return TenantEntitlement(allowed=False, reason="paid_period_expired", billing_status="past_due")
             return TenantEntitlement(allowed=True, reason="subscription_active", billing_status="active")
 
@@ -438,6 +546,8 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
                 ends_at = ends_at.replace(tzinfo=datetime.timezone.utc)
             if ends_at is None or now <= ends_at:
                 return TenantEntitlement(allowed=True, reason="trial_active", billing_status="trialing")
+            if not _delinquency_block_active(sub, now):
+                return TenantEntitlement(allowed=True, reason="delinquency_block_suppressed_by_admin", billing_status="past_due")
             return TenantEntitlement(allowed=False, reason="trial_expired", billing_status="past_due")
 
         # Durante a implantação a autorização recorrente fica pausada no provedor.
@@ -467,6 +577,13 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
                     billing_status="past_due",
                     grace_until=grace,
                 )
+            if not _delinquency_block_active(sub, now):
+                return TenantEntitlement(
+                    allowed=True,
+                    reason="delinquency_block_suppressed_by_admin",
+                    billing_status="past_due",
+                    grace_until=grace,
+                )
             return TenantEntitlement(
                 allowed=False,
                 reason="past_due_grace_expired",
@@ -489,8 +606,13 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
     if billing_mode == "legacy":
         return TenantEntitlement(allowed=True, reason="legacy_grandfathered", billing_status="active")
 
-    # Para novos restaurantes (billing_mode='subscription') sem assinatura válida:
     if is_billing_enforcement_enabled():
+        if sub is None and str(restaurante_id) not in _billing_enforcement_tenant_ids():
+            return TenantEntitlement(
+                allowed=True,
+                reason="outside_billing_enforcement",
+                billing_status="pending",
+            )
         return TenantEntitlement(
             allowed=False,
             reason="subscription_required",
@@ -517,3 +639,191 @@ def contract_billing_terms(db, protocol):
         from fastapi import HTTPException
         raise HTTPException(409, "Comprovante contratual indisponível para cobrança.")
     return json.loads(decrypt_field(raw))
+
+
+def tenant_founders_benefit(db: Session, restaurante_id: int) -> SaaSCommercialGrant | None:
+    """Retorna o benefício KÔMA Founders ativo do restaurante, se houver."""
+    from ..subscription import FOUNDERS_COHORT_CODE
+
+    grant = (
+        db.query(SaaSCommercialGrant)
+        .filter(
+            SaaSCommercialGrant.restaurante_id == restaurante_id,
+            SaaSCommercialGrant.cohort_code == FOUNDERS_COHORT_CODE,
+            SaaSCommercialGrant.active.is_(True),
+        )
+        .one_or_none()
+    )
+    if grant is not None and not hasattr(grant, "fixed_monthly_price"):
+        return None
+    return grant
+
+
+def effective_catalog_monthly_price(db: Session, restaurante_id: int, plan: str) -> Decimal:
+    """Retorna a mensalidade efetiva para o tenant preservando benefício Founders."""
+    from ..subscription import subscription_monthly_price
+
+    grant = tenant_founders_benefit(db, restaurante_id)
+    if grant is not None:
+        return Decimal(str(grant.fixed_monthly_price)).quantize(Decimal("0.01"))
+    return subscription_monthly_price(plan)
+
+
+class FounderPriceConflictError(RuntimeError):
+    """Divergência entre grant KÔMA Founders ativo e snapshot contratual aceito."""
+
+
+@dataclass(frozen=True)
+class ResolvedSubscriptionPrice:
+    amount: Decimal
+    monthly_equivalent: Decimal
+    billing_cycle: str
+    source: str  # founders_grant | contract_terms | legacy_v25
+    plan_code: str
+    plan_label: str
+    is_founder: bool
+    grant_id: str | None = None
+    contract_protocol: str | None = None
+    components: tuple[dict[str, str], ...] = ()
+
+
+def resolve_tenant_subscription_price(
+    db: Session,
+    restaurante_id: int,
+    *,
+    billing_cycle: str | None = None,
+    subscription: SaaSSubscription | None = None,
+    terms_loader: Any = None,
+) -> ResolvedSubscriptionPrice:
+    """Resolve a mensalidade/anuidade autoritativa do tenant.
+
+    Ordem de precedência:
+    1. Grant Founders ativo (validado contra contrato aceito, falhando fechado se divergir).
+    2. Comprovante contratual aceito (snapshot congelado).
+    3. Fallback legado V2.5 apenas quando billing_mode == 'legacy'.
+    """
+    from decimal import ROUND_HALF_UP
+    from ..subscription import (
+        ANNUAL_DISCOUNT_RATE,
+        legacy_v25_annual_total,
+        legacy_v25_monthly_price,
+        normalize_subscription_plan,
+    )
+
+    restaurant = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurante_id)
+        .one_or_none()
+    )
+    if restaurant is None:
+        raise ValueError("Restaurante não encontrado.")
+
+    sub = subscription
+    if sub is None:
+        candidate = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurante_id)
+            .one_or_none()
+        )
+        if isinstance(candidate, SaaSSubscription):
+            sub = candidate
+    grant = tenant_founders_benefit(db, restaurante_id)
+    loader = terms_loader or tenant_commercial_terms
+    terms = loader(db, restaurante_id)
+
+    raw_cycle = (
+        billing_cycle
+        or (getattr(sub, "billing_cycle", None) if sub is not None else None)
+        or (getattr(terms, "billing_cycle", None) if terms is not None else None)
+        or "monthly"
+    )
+    canonical_cycle = "annual" if str(raw_cycle).strip().lower() in {"annual", "anual"} else "monthly"
+
+    plan_code = normalize_subscription_plan(
+        getattr(terms, "plan", None) if terms is not None else getattr(restaurant, "plano", "pocket")
+    )
+    plan_labels = {"pocket": "Kôma Pocket", "pro": "Kôma Pro", "premium": "Kôma Premium"}
+
+    if grant is not None:
+        monthly_price = Decimal(str(grant.fixed_monthly_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if canonical_cycle == "annual":
+            expected_amount = (
+                monthly_price * Decimal("12") * (Decimal("1") - ANNUAL_DISCOUNT_RATE)
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            monthly_eq = (expected_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            expected_amount = monthly_price
+            monthly_eq = monthly_price
+
+        if terms is not None:
+            contract_amount = Decimal(str(terms.billing_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if contract_amount != expected_amount:
+                raise FounderPriceConflictError(
+                    "Divergência entre benefício KÔMA Founders ativo e o contrato aceito; "
+                    "emissão automática interrompida até revisão administrativa."
+                )
+
+        return ResolvedSubscriptionPrice(
+            amount=expected_amount,
+            monthly_equivalent=monthly_eq,
+            billing_cycle=canonical_cycle,
+            source="founders_grant",
+            plan_code=plan_code,
+            plan_label="KÔMA Founders",
+            is_founder=True,
+            grant_id=str(grant.id),
+            contract_protocol=getattr(terms, "protocol", None) if terms is not None else None,
+            components=({"kind": "base_plan", "code": str(grant.cohort_code), "amount": f"{expected_amount:.2f}"},),
+        )
+
+    if terms is not None:
+        billing_amount = Decimal(str(terms.billing_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        fixed_monthly = getattr(terms, "fixed_monthly_price", None)
+        annual_eq = getattr(terms, "annual_monthly_equivalent", None)
+        if canonical_cycle == "annual":
+            monthly_eq = (
+                Decimal(str(annual_eq)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if annual_eq is not None
+                else (billing_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
+        else:
+            monthly_eq = (
+                Decimal(str(fixed_monthly)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if fixed_monthly is not None
+                else billing_amount
+            )
+        return ResolvedSubscriptionPrice(
+            amount=billing_amount,
+            monthly_equivalent=monthly_eq,
+            billing_cycle=canonical_cycle,
+            source="contract_terms",
+            plan_code=plan_code,
+            plan_label=plan_labels.get(plan_code, f"Kôma {plan_code.capitalize()}"),
+            is_founder=False,
+            contract_protocol=getattr(terms, "protocol", None),
+            components=({"kind": "base_plan", "code": plan_code, "amount": f"{billing_amount:.2f}"},),
+        )
+
+    if str(getattr(restaurant, "billing_mode", "") or "").strip().lower() != "legacy":
+        raise ValueError(
+            "Tenant de assinatura sem aceite comercial ou grant Founders vinculado; "
+            "a cobrança não pode usar preço de catálogo."
+        )
+
+    if canonical_cycle == "annual":
+        legacy_amount = legacy_v25_annual_total(restaurant.plano)
+        legacy_eq = (legacy_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        legacy_amount = legacy_v25_monthly_price(restaurant.plano)
+        legacy_eq = legacy_amount
+
+    return ResolvedSubscriptionPrice(
+        amount=legacy_amount,
+        monthly_equivalent=legacy_eq,
+        billing_cycle=canonical_cycle,
+        source="legacy_v25",
+        plan_code=plan_code,
+        plan_label=plan_labels.get(plan_code, f"Kôma {plan_code.capitalize()}"),
+        is_founder=False,
+        components=({"kind": "base_plan", "code": f"legacy_{plan_code}", "amount": f"{legacy_amount:.2f}"},),
+    )

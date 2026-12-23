@@ -43,6 +43,7 @@ export async function prerenderLanding(root: string, outDir: string) {
     const publicEntry = manifest['src/landing/publicMain.tsx'];
     const operationalEntry = manifest['index.html'];
     if (!publicEntry || !operationalEntry) throw new Error('Missing separate public and operational Vite entries');
+    const publicScript = `<script type="module" async crossorigin src="/${publicEntry.file}"></script>`;
     collectCss('src/landing/publicMain.tsx');
     const operationalCss = new Set(operationalEntry.css ?? []);
     for (const file of operationalCss) css.delete(file);
@@ -66,21 +67,22 @@ export async function prerenderLanding(root: string, outDir: string) {
       `<script type="application/ld+json" id="koma-software-schema">${structuredData}</script>`,
       // Included only in the public prerender (never the shared operational index.html).
       `<script defer src="/ga4-landing.js" data-measurement-id="${ga4MeasurementId}"></script>`,
+      `<link rel="modulepreload" crossorigin href="/${publicEntry.file}" />`,
       ...[...css].map(file => `<link rel="stylesheet" href="/${file}" />`),
     ].join('\n');
     let shell = await readFile(path.join(directory, 'index.html'), 'utf8');
     // Never hydrate the public pre-render with the operational main entry.
     // It would re-introduce the entire operational CSS and thousands of unused modules.
     const operationalScript = `<script type="module" crossorigin src="/${operationalEntry.file}"></script>`;
-    const publicScript = `<script type="module" crossorigin src="/${publicEntry.file}"></script>`;
     if (!shell.includes(operationalScript)) throw new Error('Missing operational entry script in shell');
-    shell = shell.replace(operationalScript, publicScript);
+    shell = shell.replace(operationalScript, '');
     for (const file of operationalCss) {
       shell = shell.replace(`<link rel="stylesheet" crossorigin href="/${file}">`, '');
     }
     const document = shell.replace(/<title>[^<]*<\/title>/, `<title>${escape(seo.title)}</title>`)
       .replace('</head>', `${head}\n</head>`)
-      .replace('<div id="root"></div>', `<div id="root">${markup}</div>`);
+      // Finish parsing the landing and its anchors even when startup JS is slow.
+      .replace('<div id="root"></div>', `<div id="root">${markup}</div>\n${publicScript}`);
     if (document === shell || /["']\/src\/assets\//.test(document)) throw new Error('Incomplete public prerender');
     // Fail the build if HTML references a missing production asset or loses
     // the actual page content/metadata. Unit tests run before build in CI.

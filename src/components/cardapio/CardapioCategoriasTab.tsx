@@ -135,7 +135,10 @@ export function CardapioCategoriasTab({
     });
   }, [apiCategorias, destinationFilter, search]);
 
+  const isFiltered = Boolean(search.trim()) || destinationFilter !== 'TODOS';
+
   const handleMoveCategory = async (categoryId: string | number, direction: 'up' | 'down') => {
+    if (isFiltered || reorderingId) return;
     const idStr = String(categoryId);
     const currentFilteredIndex = filteredCategories.findIndex((c) => String(c.id) === idStr);
     if (currentFilteredIndex < 0) return;
@@ -231,14 +234,12 @@ export function CardapioCategoriasTab({
   const filterCards: Array<{
     value: DestinationFilter;
     label: string;
-    description: string;
     icon: typeof Layers3;
   }> = [
-    { value: 'TODOS', label: 'Todas as categorias', description: 'Visão completa das rotas', icon: Layers3 },
+    { value: 'TODOS', label: 'Todas', icon: Layers3 },
     ...(['COZINHA', 'BAR', 'NENHUM'] as const).map((value) => ({
       value,
       label: value === 'NENHUM' && !hasPrinting ? 'Sem preparo' : destinationMeta[value].shortLabel,
-      description: destinationMeta[value].description,
       icon: destinationMeta[value].icon,
     })),
   ];
@@ -247,65 +248,21 @@ export function CardapioCategoriasTab({
     <div className="w-full space-y-4 pb-8 text-left animate-fade-in" aria-labelledby="catalog-categories-heading">
       <h1 id="catalog-categories-heading" className="sr-only">{hasPrinting ? 'Preparo e impressão do cardápio' : 'Preparo do cardápio'}</h1>
 
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4" aria-label={hasPrinting ? 'Rotas de impressão' : 'Rotas de preparo'}>
-        {filterCards.map((card) => {
-          const Icon = card.icon;
-          const active = destinationFilter === card.value;
-          const stats = routeStats[card.value];
+      <section className="grid grid-cols-2 gap-2 xl:grid-cols-4" aria-label={hasPrinting ? 'Rotas de impressão' : 'Rotas de preparo'}>
+        {filterCards.map(({ value, label, icon: Icon }) => {
+          const active = destinationFilter === value;
+          const count = routeStats[value].categories;
           return (
             <button
-              key={card.value}
+              key={value}
               type="button"
-              onClick={() => setDestinationFilter(card.value)}
+              onClick={() => setDestinationFilter(value)}
               aria-pressed={active}
-              className={clsx(
-                'flex min-h-24 items-start gap-3 rounded-2xl border p-4 text-left transition',
-                active
-                  ? 'border-transparent'
-                  : 'border-koma-border bg-koma-card hover:border-koma-border-strong hover:bg-koma-raised',
-              )}
-              style={
-                active
-                  ? {
-                      background: 'var(--koma-success-bg)',
-                      borderColor: 'var(--koma-success-border)',
-                    }
-                  : undefined
-              }
+              className="koma-catalog-button koma-prep-filter flex min-h-11 min-w-0 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 py-1.5 text-left font-semibold text-koma-foreground"
             >
-              <span
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
-                style={
-                  active
-                    ? {
-                        background: 'var(--koma-surface-card)',
-                        borderColor: 'var(--koma-success-border)',
-                        color: 'var(--koma-success-text)',
-                      }
-                    : {
-                        background: 'var(--koma-surface-raised)',
-                        borderColor: 'var(--koma-border-default)',
-                        color: 'var(--koma-text-secondary)',
-                      }
-                }
-              >
-                <Icon size={18} />
-              </span>
-              <span className="min-w-0">
-                <span
-                  className="block text-sm font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  {card.label}
-                </span>
-                <span className="mt-1 block text-xs leading-4 text-koma-secondary">{card.description}</span>
-                <span
-                  className="mt-2 block text-xs font-bold tabular-nums"
-                  style={{ color: 'var(--koma-success-text)' }}
-                >
-                  {stats.categories} categoria{stats.categories === 1 ? '' : 's'} · {stats.products} produto{stats.products === 1 ? '' : 's'}
-                </span>
-              </span>
+              <Icon size={16} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 text-xs sm:text-sm">{label}</span>
+              <span className="shrink-0 text-xs tabular-nums opacity-75" aria-label={`${count} categorias`}>{count}</span>
             </button>
           );
         })}
@@ -324,7 +281,7 @@ export function CardapioCategoriasTab({
               className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-10 text-sm text-koma-foreground placeholder:text-koma-muted outline-none transition focus:border-koma-border-strong"
             />
             {search && (
-              <button type="button" onClick={() => setSearch('')} aria-label="Limpar busca" className="absolute right-3 top-1/2 -translate-y-1/2 text-koma-muted hover:text-koma-foreground">
+              <button type="button" onClick={() => setSearch('')} aria-label="Limpar busca" className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-xl text-koma-muted hover:text-koma-foreground">
                 <X size={15} />
               </button>
             )}
@@ -332,11 +289,7 @@ export function CardapioCategoriasTab({
           <button
             type="button"
             onClick={handleOpenCreate}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold transition"
-            style={{
-              background: 'var(--koma-action-bg)',
-              color: 'var(--koma-action-text)',
-            }}
+            className="koma-catalog-button koma-catalog-primary inline-flex min-h-11 items-center justify-center gap-2 px-4 text-sm font-bold"
           >
             <Plus size={16} /> Nova categoria
           </button>
@@ -372,7 +325,11 @@ export function CardapioCategoriasTab({
             <p className="text-xs font-bold text-koma-secondary tabular-nums">
               {filteredCategories.length} de {apiCategorias.length} categorias
             </p>
-            <p className="text-xs text-koma-muted">Troque a impressão diretamente em cada cartão.</p>
+            {isFiltered && (
+              <button type="button" onClick={clearFilters} className="koma-catalog-button min-h-11 px-2 text-xs font-semibold underline underline-offset-2">
+                Limpar filtros para reordenar
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3" aria-label="Categorias e impressão">
             {filteredCategories.map((category, index) => {
@@ -382,8 +339,8 @@ export function CardapioCategoriasTab({
               const productCount = productCountByCategory.get(String(category.id)) || 0;
               const pending = pendingRouteCategoryId === String(category.id);
               return (
-                <article key={category.id} className="rounded-2xl border border-koma-border bg-koma-card p-4 transition hover:border-koma-border-strong">
-                  <div className="flex items-start gap-3">
+                <article key={category.id} className="koma-catalog-product-card min-w-0 border border-koma-border bg-koma-card p-3.5 transition hover:border-koma-border-strong">
+                  <div className="koma-prep-card-head flex items-start gap-3">
                     <span
                       className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border"
                       style={{
@@ -394,7 +351,7 @@ export function CardapioCategoriasTab({
                     >
                       <DestinationIcon size={18} />
                     </span>
-                    <div className="min-w-0 flex-1">
+                    <div className="koma-prep-card-name min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span
                           className="inline-block rounded-md border border-koma-border bg-koma-raised px-1.5 py-0.5 text-xs font-bold text-koma-secondary tabular-nums"
@@ -426,7 +383,7 @@ export function CardapioCategoriasTab({
                       <button
                         type="button"
                         onClick={() => void handleMoveCategory(category.id, 'up')}
-                        disabled={index === 0 || reorderingId !== null}
+                        disabled={isFiltered || index === 0 || reorderingId !== null}
                         aria-label={`Mover ${category.nome} para cima`}
                         title="Mover para cima"
                         className="grid min-h-11 min-w-11 place-items-center rounded-xl border border-koma-border bg-koma-panel text-koma-secondary transition hover:border-koma-border-strong hover:text-koma-foreground disabled:pointer-events-none disabled:opacity-30"
@@ -436,7 +393,7 @@ export function CardapioCategoriasTab({
                       <button
                         type="button"
                         onClick={() => void handleMoveCategory(category.id, 'down')}
-                        disabled={index === filteredCategories.length - 1 || reorderingId !== null}
+                        disabled={isFiltered || index === filteredCategories.length - 1 || reorderingId !== null}
                         aria-label={`Mover ${category.nome} para baixo`}
                         title="Mover para baixo"
                         className="grid min-h-11 min-w-11 place-items-center rounded-xl border border-koma-border bg-koma-panel text-koma-secondary transition hover:border-koma-border-strong hover:text-koma-foreground disabled:pointer-events-none disabled:opacity-30"
@@ -470,7 +427,7 @@ export function CardapioCategoriasTab({
 
                   <div className="mt-4 border-t border-koma-border pt-3">
                     <p className="text-xs font-bold uppercase tracking-wider text-koma-muted">
-                      Onde imprimir este grupo?
+                      {hasPrinting ? 'Destino da impressão' : 'Destino do preparo'}
                     </p>
                     <div
                       className="mt-2 grid grid-cols-3 gap-2"
@@ -492,7 +449,7 @@ export function CardapioCategoriasTab({
                             aria-label={`${route === 'NENHUM' && !hasPrinting ? 'Sem preparo' : routeMeta.label} para ${category.nome}`}
                             title={routeMeta.description}
                             className={clsx(
-                              'relative flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center text-xs font-bold leading-tight outline-none transition disabled:cursor-wait disabled:opacity-55',
+                              'relative flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center text-xs font-bold leading-tight koma-catalog-button transition disabled:cursor-wait disabled:opacity-55',
                               selected
                                 ? 'border-transparent'
                                 : 'border-koma-border bg-koma-panel text-koma-secondary hover:border-koma-border-strong hover:bg-koma-raised hover:text-koma-foreground',

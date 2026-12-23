@@ -24,6 +24,7 @@ export interface Product {
   ativo?: boolean;
   ordem_exibicao?: number | null;
   cardapio_id?: string | null;
+  cardapios_extras_ids?: string[];
   familia_id?: string | null;
   variacao_rotulo?: string | null;
 }
@@ -104,12 +105,15 @@ export interface Order {
   identificador?: string;
   statusComanda?: 'aguardando_pagamento' | null; // Adicionado para compatibilidade com o fluxo do caixa
   deliveryStatus?: 'pendente' | 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado' | 'recusado' | null;
+  ifoodPreparationStartsAt?: string | null;
   /** Dados de fulfillment preservados no snapshot compartilhado para hidratar o Caixa sem uma segunda leitura bloqueante. */
   deliveryTax?: number;
   discountTotal?: number;
   payableTotal?: number;
   deliveryAddress?: string | null;
+  deliveryNeighborhood?: string | null;
   paymentMethod?: string | null;
+  confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   changeFor?: number | null;
   motoboyId?: number | null;
@@ -217,6 +221,11 @@ export interface CaixaTurnoResumo {
   total_pedidos_pagos: number;
   atividades_recentes?: CaixaAtividadeRecente[];
   comandas_abertas_count?: number;
+  pendencias_financeiras_count?: number;
+  pendencias_financeiras_turno_atual_count?: number;
+  pendencias_financeiras_anteriores_count?: number;
+  pendencias_financeiras_total?: number;
+  pendencias_financeiras_turno_atual_total?: number;
   ultima_movimentacao?: {
     id: number;
     tipo: string;

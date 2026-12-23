@@ -31,6 +31,7 @@ from .pricing import (
     ItemPricingInput,
     ModifierPricingInput,
     PricingContext,
+    resolve_modifiers_pricing,
     to_money_decimal,
     to_quantity_decimal,
 )
@@ -47,9 +48,11 @@ class ValidationProduct:
     price: Decimal
     is_active: bool
     cardapio_id: str | None = None
+    cardapios_extras_ids: tuple[str, ...] = ()
     is_promotion_exclusive: bool = False
     allowed_modifier_group_ids: tuple[str, ...] = ()
     modifier_selection_limits: tuple[tuple[str, int, int, str], ...] = ()
+    checkout_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ class ValidationModifier:
     name: str
     price: Decimal
     is_active: bool
+    group_type: str = "opcional"
+    meio_a_meio_pricing_rule: str = "maior_preco"
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,7 @@ class ValidationCoupon:
     is_usage_limit_reached: bool = False
     is_first_purchase_only: bool = False
     customer_has_previous_orders: bool = False
+    cupom_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +113,7 @@ class ValidationContext:
     apply_cashback: bool = False
     active_cardapio_id: str | None = None
     additional_cardapio_ids: tuple[str, ...] = ()
+    require_delivery_phone: bool = True
 
 
 @dataclass(frozen=True)
@@ -116,6 +123,9 @@ class ValidatedModifier:
     id: str | int
     name: str
     price: Decimal
+    group_id: str | None = None
+    group_type: str = "opcional"
+    meio_a_meio_pricing_rule: str = "maior_preco"
 
 
 @dataclass(frozen=True)
@@ -172,6 +182,9 @@ class ValidatedOrderInput:
                     id=m.id,
                     name=m.name,
                     price=m.price,
+                    group_id=m.group_id,
+                    group_type=m.group_type,
+                    meio_a_meio_pricing_rule=m.meio_a_meio_pricing_rule,
                 )
                 for m in it.modifiers
             )
@@ -245,7 +258,8 @@ class OrderValidationService:
 
             if context.active_cardapio_id:
                 prod_menu = str(prod.cardapio_id).strip() if prod.cardapio_id else None
-                if not prod_menu or prod_menu not in (context.active_cardapio_id, *context.additional_cardapio_ids):
+                active_ids = (context.active_cardapio_id, *context.additional_cardapio_ids)
+                if prod_menu not in active_ids and not any(menu in active_ids for menu in prod.cardapios_extras_ids):
                     raise ProductMenuInactiveError(raw_item.product_id, prod.name)
 
             base_price = to_money_decimal(prod.price)
@@ -278,14 +292,30 @@ class OrderValidationService:
                     raise ModifierGroupMismatchError(mid, prod.id)
 
                 mod_price = to_money_decimal(mod.price)
-                item_modifiers_sum += mod_price
                 validated_modifiers.append(
                     ValidatedModifier(
                         id=mod.id,
                         name=mod.name,
                         price=mod_price,
+                        group_id=mod.group_id,
+                        group_type=mod.group_type,
+                        meio_a_meio_pricing_rule=mod.meio_a_meio_pricing_rule,
                     )
                 )
+
+            item_modifiers_sum, _ = resolve_modifiers_pricing(
+                tuple(
+                    ModifierPricingInput(
+                        id=m.id,
+                        name=m.name,
+                        price=m.price,
+                        group_id=m.group_id,
+                        group_type=m.group_type,
+                        meio_a_meio_pricing_rule=m.meio_a_meio_pricing_rule,
+                    )
+                    for m in validated_modifiers
+                )
+            )
 
             for group_id, minimum, maximum, mode in prod.modifier_selection_limits:
                 selected = [str(mid) for mid in raw_item.modifier_ids
@@ -316,7 +346,7 @@ class OrderValidationService:
         if context.fulfillment == FulfillmentType.DELIVERY:
             if not context.delivery_address or not str(context.delivery_address).strip():
                 raise InvalidFulfillmentDetailsError("Endereço de entrega é obrigatório para pedidos delivery.")
-            if not context.delivery_phone or not str(context.delivery_phone).strip():
+            if context.require_delivery_phone and (not context.delivery_phone or not str(context.delivery_phone).strip()):
                 raise InvalidFulfillmentDetailsError("Telefone de contato é obrigatório para pedidos delivery.")
 
         is_delivery = context.fulfillment == FulfillmentType.DELIVERY

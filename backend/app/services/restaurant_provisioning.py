@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
+import hmac
 import json
 import os
 import logging
 import re
+import secrets
 import unicodedata
 import uuid
 from typing import Any
@@ -14,17 +17,18 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
 from ..crypt import decrypt_field
 from ..database import tenant_session_scope
 from ..models import ConfiguracaoRestaurante, Restaurante, SuperAdminAuditLog, Usuario
 from ..restaurant_profile_models import RestauranteOperationProfile
 from ..signup_models import RestaurantSignup
-from ..routes.super_admin_onboarding import (
-    DEFAULT_TRIAL_DAYS,
-    _lock_onboarding_transaction,
-    _reserve_restaurant_id,
-    _slug_owner_id,
+from .universal_presets import DEFAULT_TRIAL_DAYS, INVITATION_TTL_HOURS
+from .universal_provisioning import (
+    lock_onboarding_transaction as _lock_onboarding_transaction,
+    reserve_restaurant_id as _reserve_restaurant_id,
+    slug_owner_id as _slug_owner_id,
 )
 from ..saas_billing_models import SaaSSubscription
 from ..services.billing_service import (
@@ -598,113 +602,377 @@ def provision_restaurant_for_contract(
 
 QA_OPERATION_START = "SUPERADMIN_QA_OPERATION_START"
 QA_OPERATION_END = "SUPERADMIN_QA_OPERATION_END"
+QA_OWNER_HANDOFF = "QA_OWNER_HANDOFF"
+
+
+def clear_operational_qa_cache(db: Session, restaurante_id: int) -> None:
+    """Invalida caches de QA e prontidão provisória vinculados à sessão ORM atual."""
+    db_info = getattr(db, "info", None)
+    if not isinstance(db_info, dict):
+        return
+    rid = int(restaurante_id)
+    for key in (
+        "_koma_qa_record_by_rid",
+        "_koma_qa_active_by_rid",
+        "_koma_base_provisional_by_rid",
+        "_koma_provisional_by_rid",
+    ):
+        bucket = db_info.get(key)
+        if isinstance(bucket, dict):
+            bucket.pop(rid, None)
+
+
+def start_operational_qa_session(
+    db: Session,
+    *,
+    restaurante_id: int,
+    actor: str,
+    reason: str,
+    hours: int = 24,
+    commit: bool = True,
+) -> dict[str, Any]:
+    """Abre uma janela temporária de homologação operacional QA em tenant provisório."""
+    tid = int(restaurante_id)
+    restaurante = db.query(Restaurante).filter(Restaurante.id == tid).one_or_none()
+    if restaurante is None:
+        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+    clear_operational_qa_cache(db, tid)
+    if get_active_operational_qa_record(db, tid) is not None:
+        raise HTTPException(status_code=409, detail="Janela de QA já ativa. Encerre antes de reiniciar.")
+    if not is_provisional_preparation(db, tid, allow_qa=False):
+        raise HTTPException(status_code=409, detail="Restaurante não está em implantação provisória.")
+
+    bounded_hours = max(1, min(int(hours), 72))
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expires_at = now + datetime.timedelta(hours=bounded_hours)
+    raw_qa_token = f"{tid}.{secrets.token_urlsafe(24)}"
+    qa_token_hash = hashlib.sha256(raw_qa_token.encode("utf-8")).hexdigest()
+    qa_menu_path = f"/c/{restaurante.slug}?qa_token={raw_qa_token}"
+    after = {
+        "mode": "operational_qa",
+        "started_at": now.isoformat(),
+        "expires_at": expires_at.isoformat(),
+        "hours": bounded_hours,
+        "qa_token_hash": qa_token_hash,
+        "commercial_contract_created": False,
+        "subscription_created": False,
+    }
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=tid,
+            actor=str(actor),
+            action=QA_OPERATION_START,
+            reason=reason,
+            before_data={"qa_active": False},
+            after_data=after,
+        )
+    )
+    if commit:
+        db.commit()
+    clear_operational_qa_cache(db, tid)
+    return {
+        "restaurantId": str(tid),
+        "qaActive": True,
+        "expiresAt": expires_at.isoformat(),
+        "commercialContractCreated": False,
+        "saasTrialStarted": False,
+        "qaAccessToken": raw_qa_token,
+        "qaMenuPath": qa_menu_path,
+    }
+
+
+def reissue_operational_qa_link(
+    db: Session,
+    restaurant: Restaurante,
+    *,
+    record: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    """Rotaciona o link dentro da janela atual, com a linha do tenant já bloqueada."""
+    tid = restaurant.id
+    if not is_provisional_preparation(db, tid, allow_qa=False):
+        raise HTTPException(409, "A loja já saiu da preparação provisória.")
+    token = f"{tid}.{secrets.token_urlsafe(24)}"
+    menu_path = f"/c/{restaurant.slug}?qa_token={token}"
+    db.add(SuperAdminAuditLog(
+        restaurante_id=tid,
+        actor=actor,
+        action=QA_OPERATION_START,
+        reason="Link privado de homologação reemitido pelo provisionamento.",
+        after_data={**record, "qa_token_hash": hashlib.sha256(token.encode()).hexdigest()},
+    ))
+    db.commit()
+    clear_operational_qa_cache(db, tid)
+    return {
+        "active": True,
+        "expiresAt": record["expires_at"],
+        "qaMenuPath": menu_path,
+    }
+
+
+def _load_provisioning_audit_snapshot(
+    db: Session,
+    rid: int,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Carrega em uma única consulta os marcos de onboarding e QA ativo do tenant."""
+    db_info = getattr(db, "info", None)
+    qa_cache = db_info.get("_koma_qa_record_by_rid") if isinstance(db_info, dict) else None
+    onboard_cache = db_info.get("_koma_onboard_after_data_by_rid") if isinstance(db_info, dict) else None
+    if (
+        isinstance(qa_cache, dict)
+        and rid in qa_cache
+        and isinstance(onboard_cache, dict)
+        and rid in onboard_cache
+    ):
+        return qa_cache[rid], onboard_cache[rid]
+
+    rows = (
+        db.query(
+            SuperAdminAuditLog.action,
+            SuperAdminAuditLog.after_data,
+        )
+        .filter(
+            SuperAdminAuditLog.restaurante_id == rid,
+            SuperAdminAuditLog.action.in_(
+                (
+                    "SUPERADMIN_TENANT_ONBOARD",
+                    "UNIVERSAL_TENANT_PROVISION",
+                    QA_OPERATION_START,
+                    QA_OPERATION_END,
+                )
+            ),
+        )
+        .order_by(SuperAdminAuditLog.id.desc())
+        .all()
+    )
+
+    latest_qa_action: str | None = None
+    latest_qa_data: Any = None
+    onboard_after_data: dict[str, Any] | None = None
+
+    for action, after_data in rows:
+        if latest_qa_action is None and action in (QA_OPERATION_START, QA_OPERATION_END):
+            latest_qa_action = action
+            latest_qa_data = after_data
+        if onboard_after_data is None and action in (
+            "SUPERADMIN_TENANT_ONBOARD",
+            "UNIVERSAL_TENANT_PROVISION",
+        ):
+            onboard_after_data = dict(after_data) if isinstance(after_data, dict) else None
+        if latest_qa_action is not None and onboard_after_data is not None:
+            break
+
+    active_data: dict[str, Any] | None = None
+    if latest_qa_action == QA_OPERATION_START and isinstance(latest_qa_data, dict):
+        raw_expiry = (
+            latest_qa_data.get("expires_at")
+            if latest_qa_data.get("mode") == "operational_qa"
+            else None
+        )
+        if isinstance(raw_expiry, str):
+            try:
+                expires_at = datetime.datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
+                if expires_at.tzinfo is not None and (
+                    datetime.datetime.now(datetime.timezone.utc) < expires_at.astimezone(datetime.timezone.utc)
+                ):
+                    active_data = dict(latest_qa_data)
+            except ValueError:
+                active_data = None
+
+    if isinstance(db_info, dict):
+        db_info.setdefault("_koma_qa_record_by_rid", {})[rid] = active_data
+        db_info.setdefault("_koma_qa_active_by_rid", {})[rid] = active_data is not None
+        db_info.setdefault("_koma_onboard_after_data_by_rid", {})[rid] = onboard_after_data
+    return active_data, onboard_after_data
+
+
+def get_active_operational_qa_record(
+    db: Session,
+    restaurante_id: int,
+) -> dict[str, Any] | None:
+    """Retorna os metadados da janela de QA operacional ativa, ou None se inativa/expirada."""
+    if restaurante_id is None or restaurante_id <= 0:
+        return None
+    rid = int(restaurante_id)
+    active_data, _ = _load_provisioning_audit_snapshot(db, rid)
+    return active_data
+
+
+def get_or_start_preparation_qa(
+    db: Session,
+    restaurant: Restaurante,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Reaproveita a janela do tenant já bloqueado ou abre uma janela vencida/de primeiro acesso."""
+    tid = restaurant.id
+    clear_operational_qa_cache(db, tid)
+    if not is_provisional_preparation(db, tid, allow_qa=False):
+        raise HTTPException(409, "O cardápio de teste é reservado a lojas em preparação.")
+    record = get_active_operational_qa_record(db, tid)
+    if record is not None:
+        return record
+    last_action = (
+        db.query(SuperAdminAuditLog.action)
+        .filter(
+            SuperAdminAuditLog.restaurante_id == tid,
+            SuperAdminAuditLog.action.in_((QA_OPERATION_START, QA_OPERATION_END, QA_OWNER_HANDOFF)),
+        )
+        .order_by(SuperAdminAuditLog.id.desc())
+        .limit(1)
+        .scalar()
+    )
+    if last_action == QA_OPERATION_END:
+        raise HTTPException(409, "A homologação deste restaurante foi encerrada.")
+    start_operational_qa_session(
+        db, restaurante_id=tid, actor=actor, reason="Homologação acessada pelo operador da loja.",
+        commit=False,
+    )
+    db.flush()
+    return get_active_operational_qa_record(db, tid)
+
+
+def _staff_qa_token(tenant_id: int, window_hash: str) -> str:
+    """Deriva a credencial compartilhável sem armazená-la nem substituir o link original."""
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(),
+        f"koma:qa-menu:v1:{tenant_id}:{window_hash}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{tenant_id}.{digest}"
+
+
+def preparation_qa_menu_path(restaurant: Restaurante, record: dict[str, Any]) -> str:
+    token = _staff_qa_token(restaurant.id, record["qa_token_hash"])
+    return f"/c/{restaurant.slug}#qa_token={token}"
 
 
 def is_superadmin_operational_qa_active(db: Session, restaurante_id: int) -> bool:
-    """Janela temporária autorizada pelo Super Admin para testes operacionais.
+    """Janela temporária de testes operacionais isolados.
 
     Esta janela é independente de contrato, assinatura, cobrança e trial SaaS.
     É revogável, possui validade curta e nunca concede acesso entre tenants.
     """
+    return get_active_operational_qa_record(db, restaurante_id) is not None
+
+
+def validate_operational_qa_token(
+    db: Session,
+    restaurante_id: int,
+    raw_token: str | None,
+) -> bool:
+    """Valida em tempo constante o token efêmero de acesso ao cardápio em modo QA."""
+    token = str(raw_token or "").strip()
+    if not token or "." not in token or restaurante_id is None or restaurante_id <= 0:
+        return False
+    tid_part, secret_part = token.split(".", 1)
+    if not tid_part.isdigit() or int(tid_part) != int(restaurante_id) or len(secret_part) < 16:
+        return False
+    record = get_active_operational_qa_record(db, int(restaurante_id))
+    if not record or not _is_base_provisional_preparation(db, restaurante_id):
+        return False
+    expected_hash = str(record.get("qa_token_hash") or "").strip().lower()
+    if len(expected_hash) != 64:
+        return False
+    actual_hash = hashlib.sha256(token.encode("utf-8")).hexdigest().lower()
+    return hmac.compare_digest(actual_hash, expected_hash) or hmac.compare_digest(
+        token, _staff_qa_token(int(restaurante_id), expected_hash),
+    )
+
+
+def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
+    rid = int(restaurante_id)
     db_info = getattr(db, "info", None)
-    qa_cache = db_info.get("_koma_qa_active_by_rid") if isinstance(db_info, dict) else None
-    if isinstance(qa_cache, dict) and int(restaurante_id) in qa_cache:
-        return bool(qa_cache[int(restaurante_id)])
+    base_cache = db_info.get("_koma_base_provisional_by_rid") if isinstance(db_info, dict) else None
+    if isinstance(base_cache, dict) and rid in base_cache:
+        base_provisional = bool(base_cache[rid])
+    else:
+        def _cache_base(value: bool) -> bool:
+            if isinstance(db_info, dict):
+                db_info.setdefault("_koma_base_provisional_by_rid", {})[rid] = value
+            return value
 
-    record = (
-        db.query(SuperAdminAuditLog)
-        .filter(
-            SuperAdminAuditLog.restaurante_id == restaurante_id,
-            SuperAdminAuditLog.action.in_((QA_OPERATION_START, QA_OPERATION_END)),
-        )
-        .order_by(SuperAdminAuditLog.id.desc())
-        .first()
-    )
-    active = False
-    if record is not None and record.action == QA_OPERATION_START:
-        data = record.after_data
-        raw_expiry = data.get("expires_at") if isinstance(data, dict) and data.get("mode") == "operational_qa" else None
-        if isinstance(raw_expiry, str):
-            try:
-                expires_at = datetime.datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
-                if expires_at.tzinfo is not None:
-                    active = datetime.datetime.now(datetime.timezone.utc) < expires_at.astimezone(datetime.timezone.utc)
-            except ValueError:
-                active = False
-    if isinstance(db_info, dict):
-        db_info.setdefault("_koma_qa_active_by_rid", {})[int(restaurante_id)] = active
-    return active
+        sub_cache = db_info.get("_koma_sub_exists_by_rid") if isinstance(db_info, dict) else None
+        if isinstance(sub_cache, dict) and sub_cache.get(rid):
+            base_provisional = _cache_base(False)
+        else:
+            _, after_data = _load_provisioning_audit_snapshot(db, rid)
+            if not isinstance(after_data, dict) or after_data.get("trial_status") != "pending_setup":
+                base_provisional = _cache_base(False)
+            else:
+                if isinstance(sub_cache, dict) and rid in sub_cache:
+                    sub_exists = True if sub_cache[rid] else None
+                else:
+                    sub_exists = (
+                        db.query(SaaSSubscription.id)
+                        .filter(SaaSSubscription.restaurante_id == rid)
+                        .first()
+                    )
+                if sub_exists is not None:
+                    base_provisional = _cache_base(False)
+                else:
+                    from ..contract_models import RestaurantContractAcceptance
+                    contract_exists = (
+                        db.query(RestaurantContractAcceptance.id)
+                        .filter(RestaurantContractAcceptance.restaurante_id == rid)
+                        .first()
+                    )
+                    base_provisional = _cache_base(contract_exists is None)
 
-
-def is_provisional_preparation(db: Session, restaurante_id: int) -> bool:
-    """Retorna True se o restaurante está em preparação provisória (onboarding deferido),
-    sem assinatura comercial vinculada e sem trial iniciado.
-    Durante este estado, a operação comercial (pedidos e abertura de caixa) permanece impedida.
-    """
-    if restaurante_id is None or restaurante_id <= 0:
+    if not base_provisional:
         return False
 
-    db_info = getattr(db, "info", None)
-    provisional_cache = (
-        db_info.get("_koma_provisional_by_rid")
-        if isinstance(db_info, dict)
-        else None
-    )
-    if isinstance(provisional_cache, dict) and int(restaurante_id) in provisional_cache:
-        return bool(provisional_cache[int(restaurante_id)])
-
-    audit = (
-        db.query(SuperAdminAuditLog)
-        .filter(
-            SuperAdminAuditLog.restaurante_id == restaurante_id,
-            SuperAdminAuditLog.action == "SUPERADMIN_TENANT_ONBOARD",
-        )
-        .order_by(SuperAdminAuditLog.id.desc())
-        .first()
-    )
-    if audit is None or not isinstance(audit.after_data, dict):
-        return False
-    if audit.after_data.get("trial_status") != "pending_setup":
-        return False
-
-    sub_exists = (
-        db.query(SaaSSubscription.id)
-        .filter(SaaSSubscription.restaurante_id == restaurante_id)
-        .first()
-    )
-    if sub_exists is not None:
-        return False
-
-    from ..contract_models import RestaurantContractAcceptance
-    contract_exists = (
-        db.query(RestaurantContractAcceptance.id)
-        .filter(RestaurantContractAcceptance.restaurante_id == restaurante_id)
-        .first()
-    )
-    if contract_exists is not None:
-        return False
-
-    # Exceção operacional explícita e reversível, configurada pelo responsável
-    # pela implantação no ambiente (ex.: "1"). Não cria assinatura, contrato,
-    # aceite ou trial e não substitui a posterior regularização comercial.
-    # Entrada inválida falha fechada; IDs de outros restaurantes não são afetados.
+    # Exceção operacional explícita e reversível configurada apenas quando autorizada.
     allowed_raw = os.getenv("KOMA_PROVISIONAL_OPERATION_ALLOWLIST", "").strip()
     allowed_ids = [value.strip() for value in allowed_raw.split(",")] if allowed_raw else []
     if (
         allowed_ids
         and all(re.fullmatch(r"[1-9][0-9]*", value) for value in allowed_ids)
-        and str(restaurante_id) in allowed_ids
+        and str(rid) in allowed_ids
     ):
         restaurant = (
             db.query(Restaurante)
-            .filter(Restaurante.id == restaurante_id)
+            .filter(Restaurante.id == rid)
             .one_or_none()
         )
         if restaurant is not None and str(restaurant.saas_status or "").lower() == "active":
-            logger.warning("PROVISIONAL_OPERATION_OVERRIDE tenant=%s", restaurante_id)
+            logger.warning("PROVISIONAL_OPERATION_OVERRIDE tenant=%s", rid)
             return False
 
-    # Somente QA autenticado ou a exceção explícita acima suspendem o bloqueio.
-    # Iniciar trial administrativo genérico não basta.
-    return not is_superadmin_operational_qa_active(db, restaurante_id)
+    return True
+
+
+def is_prepared_tenant_awaiting_commercial_release(db: Session, restaurante_id: int) -> bool:
+    """Mantém pedidos públicos fechados se o aceite já encerrou o QA, mas o trial aguarda liberação."""
+    _, provision = _load_provisioning_audit_snapshot(db, restaurante_id)
+    if not provision or provision.get("trial_status") != "pending_setup":
+        return False
+    return db.query(SaaSSubscription.restaurante_id).filter(
+        SaaSSubscription.restaurante_id == restaurante_id,
+        SaaSSubscription.status == ONBOARDING_SUBSCRIPTION_STATUS,
+        SaaSSubscription.trial_started_at.is_(None),
+    ).first() is not None
+
+
+def is_provisional_preparation(
+    db: Session,
+    restaurante_id: int,
+    *,
+    allow_qa: bool = True,
+    qa_token: str | None = None,
+) -> bool:
+    """Retorna True se o restaurante está em preparação provisória sem liberação para o canal.
+
+    Para canais públicos (`allow_qa=False`), uma janela de QA ativa só libera acesso
+    mediante ``qa_token`` criptográfico válido para este tenant.
+    """
+    if restaurante_id is None or restaurante_id <= 0:
+        return False
+
+    if not _is_base_provisional_preparation(db, restaurante_id):
+        return False
+
+    if allow_qa:
+        return not is_superadmin_operational_qa_active(db, restaurante_id)
+    return not validate_operational_qa_token(db, restaurante_id, qa_token)
 

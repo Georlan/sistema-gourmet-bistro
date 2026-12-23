@@ -56,11 +56,14 @@ class Restaurante(Base):
     longitude = Column(Float, nullable=True)
     status_override = Column(String, default="Automático")
     saas_status = Column(String(20), default="active", server_default="active", nullable=False)
+    account_type = Column(String(24), default="real", server_default="real", nullable=False)
+    print_destination_routing = Column(JSON, nullable=True)  # explicit opt-in; absent = legacy
     socials = Column(JSON, nullable=True)
     horarios_funcionamento = Column(JSON, nullable=True)
     formas_pagamento_aceitas = Column(JSON, nullable=True)
     cor_primaria = Column(String, default="#00b894")
     cor_fundo = Column(String, default="#090a0f")
+    tema_cardapio = Column(JSON, nullable=True)
 
 
 class Usuario(Base):
@@ -97,6 +100,7 @@ class Usuario(Base):
     removed_at = Column(DateTime(timezone=True), nullable=True)
     token_convite = Column(String, nullable=True)
     token_expira_em = Column(DateTime(timezone=True), nullable=True)
+    qa_access_expires_at = Column(DateTime(timezone=True), nullable=True)
     status = Column(String(20), default="pendente_ativacao")  # 'pendente_ativacao' | 'ativo' | 'inativo'
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc))
 
@@ -356,12 +360,41 @@ class Produto(Base):
     # Relationships
     categoria = relationship("Categoria", back_populates="produtos")
     cardapio = relationship("Cardapio", back_populates="produtos", foreign_keys=[restaurante_id, cardapio_id], overlaps="categoria,produtos")
+    vinculos_cardapios_extras = relationship(
+        "ProdutoCardapioExtra", cascade="all, delete-orphan", passive_deletes=True,
+    )
+
+    @property
+    def cardapios_extras_ids(self):
+        # The legacy primary menu remains the single-owner pointer for old clients.
+        return sorted(link.cardapio_id for link in self.vinculos_cardapios_extras if link.cardapio_id != self.cardapio_id)
+
     marmitaria_tamanho = Column(String(100), nullable=True)
     ficha_tecnica = relationship(
         "ProdutoInsumo",
         back_populates="produto",
         cascade="all, delete-orphan",
     )
+
+
+class ProdutoCardapioExtra(Base):
+    """Vínculo de catálogo; preço, escolhas e identidade continuam no produto."""
+
+    __tablename__ = "produto_cardapios_extras"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["restaurante_id", "produto_id"], ["produtos.restaurante_id", "produtos.id"],
+            name="fk_produto_cardapios_extras_produto", ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["restaurante_id", "cardapio_id"], ["cardapios.restaurante_id", "cardapios.id"],
+            name="fk_produto_cardapios_extras_cardapio", ondelete="CASCADE",
+        ),
+        Index("ix_produto_cardapios_extras_menu", "restaurante_id", "cardapio_id"),
+    )
+    restaurante_id = Column(Integer, primary_key=True)
+    produto_id = Column(String, primary_key=True)
+    cardapio_id = Column(String(36), primary_key=True)
 
 
 class ProdutoInsumo(Base):
@@ -1343,6 +1376,19 @@ class GrupoModificador(Base):
     preco_novo_adicional = Column(Numeric(14, 2, asdecimal=False), nullable=True)
     preco_novo_ovo = Column(Numeric(14, 2, asdecimal=False), nullable=True)
     tipo = Column(String, default="obrigatorio")  # "obrigatorio" | "opcional" | "meio_a_meio"
+    regra_preco_meio_a_meio = Column(String(24), nullable=False, default="maior_preco", server_default=text("'maior_preco'"))  # "maior_preco" | "media" | "soma"
+    validar_limites_no_pedido = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+
+
+class ModifierGroupCreationReceipt(Base):
+    __tablename__ = "modifier_group_creation_receipts"
+
+    restaurante_id = Column(
+        Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True,
+    )
+    intention_id = Column(String(36), primary_key=True)
+    payload_digest = Column(String(64), nullable=False)
+    response = Column(JSON, nullable=False)
 
 
 class OpcaoModificador(Base):
@@ -1429,9 +1475,9 @@ class SuperAdminAuditLog(Base):
     )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    # Sem FK para restaurantes.id (desacoplado na 20261128scale1) para preservar trilha de auditoria após qa_purge.
     restaurante_id = Column(
         Integer,
-        ForeignKey("restaurantes.id", ondelete="CASCADE"),
         default=lambda: current_restaurante_id.get(),
         nullable=False,
         index=True,
@@ -2147,6 +2193,8 @@ class PrintJob(Base):
     idempotency_key = Column(String, nullable=False, index=True)
     agent_id = Column(String, nullable=True)
     printer_name = Column(String, nullable=True)
+    printer_route_agent_id = Column(String(200), nullable=True)
+    printer_endpoint_id = Column(String(120), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc))
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     printed_at = Column(DateTime(timezone=True), nullable=True)
@@ -2309,6 +2357,282 @@ class IntegrationOutbox(Base):
     )
 
 
+class MarketplaceMerchantBinding(Base):
+    """Vínculo autorizado entre um merchant externo e um restaurante KÔMA."""
+
+    __tablename__ = "marketplace_merchant_bindings"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False)
+    merchant_id = Column(String(128), nullable=False)
+    active = Column(Boolean, nullable=False, default=True)
+    auto_accept = Column(Boolean, nullable=False, default=False)
+    environment = Column(String(16), nullable=False, default="test", server_default="test")
+    merchant_name = Column(String(160), nullable=True)
+    authorization_status = Column(String(32), nullable=False, default="pending", server_default="pending")
+    authorized_modules = Column(JSON, nullable=True)
+    last_event_at = Column(DateTime(timezone=True), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_marketplace_bindings_tenant_provider", "restaurante_id", "provider", "active"),
+        Index(
+            "uq_marketplace_bindings_active_merchant",
+            "provider",
+            "merchant_id",
+            unique=True,
+            sqlite_where=text("active = 1"),
+            postgresql_where=text("active IS TRUE"),
+        ),
+    )
+
+
+
+class IfoodOnboardingRequest(Base):
+    """Solicitação de onboarding iFood (pré-tenant ou restaurante existente).
+
+    Pré-cadastro não reserva CNPJ nem merchant: várias solicitações pendentes
+    podem coexistir com o mesmo CNPJ/merchant (unidades diferentes da mesma
+    rede, por exemplo). A exclusividade só nasce no binding ATIVO
+    (``uq_marketplace_bindings_active_merchant``). CNPJ é o documento da loja
+    (só dígitos, sem formatação) e não se confunde com ``merchant_id`` (UUID
+    da loja no iFood). Nunca guardar senha do iFood aqui; o token de
+    retomada pré-tenant é guardado apenas como hash SHA-256 e a senha do
+    admin KÔMA (definida pelo dono) apenas como hash bcrypt em
+    ``admin_password_hash``, limpo após o provisionamento.
+    """
+
+    __tablename__ = "ifood_onboarding_requests"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    # NULL no pré-cadastro (source="new") até o provisionamento; preenchido no
+    # caminho de restaurante existente e após provisionar/vincular.
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    resume_token_hash = Column(String(64), nullable=True)
+    # Hash bcrypt da senha do admin KÔMA definida no pré-cadastro.
+    # Nunca texto puro, nunca exposto na API; limpo após
+    # provisionar (ou em status terminal).
+    admin_password_hash = Column(String(255), nullable=True)
+    source = Column(String(16), nullable=False, default="new", server_default="new")
+    contact_name = Column(String(160), nullable=False)
+    contact_email = Column(String(160), nullable=False)
+    contact_phone = Column(String(32), nullable=False)
+    restaurant_name = Column(String(200), nullable=False)
+    cnpj = Column(String(14), nullable=False)
+    merchant_id = Column(String(128), nullable=True)
+    merchant_name = Column(String(160), nullable=True)
+    status = Column(String(32), nullable=False, default="received", server_default="received")
+    # Trilha de evidências do operador: lista JSON de
+    # {action, actor, evidence, at, from_status, to_status}.
+    evidence = Column(JSON, nullable=True)
+    operator_actor = Column(String(160), nullable=True)
+    requested_at = Column(DateTime(timezone=True), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    provisioned_restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    binding_id = Column(
+        String(64),
+        ForeignKey("marketplace_merchant_bindings.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('existing', 'new')",
+            name="ck_ifood_onboarding_source",
+        ),
+        CheckConstraint(
+            "status IN ('received', 'awaiting_store_approval', 'verifying', "
+            "'verified_ready_for_test', 'operational_released', 'rejected', "
+            "'expired', 'conflict', 'cancelled')",
+            name="ck_ifood_onboarding_status",
+        ),
+        Index(
+            "uq_ifood_onboarding_resume_token_hash",
+            "resume_token_hash",
+            unique=True,
+        ),
+        Index("ix_ifood_onboarding_status_created", "status", "created_at"),
+        Index("ix_ifood_onboarding_restaurante", "restaurante_id", "status"),
+        Index("ix_ifood_onboarding_merchant", "merchant_id", "status"),
+        Index("ix_ifood_onboarding_cnpj", "cnpj"),
+        Index("ix_ifood_onboarding_expires", "expires_at"),
+    )
+
+class MarketplacePaymentMapping(Base):
+    """De-para por loja e canal de formas de recebimento externas para internas."""
+
+    __tablename__ = "marketplace_payment_mappings"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    bucket = Column(String(24), nullable=False)  # "prepaid" | "collect_on_delivery" | "review"
+    external_method = Column(String(64), nullable=False)
+    external_brand = Column(String(64), nullable=False, default="")
+    internal_method = Column(String(64), nullable=True)
+    internal_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_marketplace_payment_mappings_tenant_provider", "restaurante_id", "provider", "bucket"),
+        Index(
+            "uq_marketplace_payment_mapping_key",
+            "restaurante_id",
+            "provider",
+            "bucket",
+            "external_method",
+            "external_brand",
+            unique=True,
+        ),
+    )
+
+
+class MarketplaceCatalogLink(Base):
+    """Vínculo explícito por loja/canal entre path externo e item local do KÔMA."""
+
+    __tablename__ = "marketplace_catalog_links"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    merchant_id = Column(String(128), nullable=False)
+    external_path_key = Column(String(256), nullable=False)
+    item_kind = Column(String(24), nullable=False, default="product")
+    local_id = Column(String(64), nullable=False)
+    external_name = Column(String(200), nullable=True)
+    external_code = Column(String(128), nullable=True)
+    confirmed_by_operator_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_marketplace_catalog_link_path",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_path_key",
+            unique=True,
+        ),
+    )
+
+
+class MarketplaceCatalogPendingItem(Base):
+    """Fila de itens/opções/complementos externos aguardando vínculo manual."""
+
+    __tablename__ = "marketplace_catalog_pending_items"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    merchant_id = Column(String(128), nullable=False)
+    external_path_key = Column(String(256), nullable=False)
+    item_kind = Column(String(24), nullable=False, default="product")
+    external_order_id = Column(String(128), nullable=True)
+    external_name = Column(String(200), nullable=False)
+    external_code = Column(String(128), nullable=True)
+    error_code = Column(String(32), nullable=False, default="missing_link")
+    status = Column(String(24), nullable=False, default="pending")
+    occurrences = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_marketplace_catalog_pending_path",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_path_key",
+            unique=True,
+        ),
+    )
+
+
+class IfoodOrderRecovery(Base):
+    """Reserva de leitura única e projeção cifrada transitória, fora do envelope."""
+
+    __tablename__ = "ifood_order_recovery"
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True)
+    merchant_id = Column(String(128), primary_key=True)
+    order_id = Column(String(128), primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    ciphertext = Column(Text, nullable=True)
+
+
+class IfoodInboxEvent(Base):
+    """Envelope durável de pedido iFood sem payload ou dados de consumidor."""
+
+    __tablename__ = "ifood_inbox_events"
+
+    restaurante_id = Column(
+        Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True,
+        default=lambda: current_restaurante_id.get(),
+    )
+    merchant_id = Column(String(128), primary_key=True)
+    event_id = Column(String(128), primary_key=True)
+    order_id = Column(String(128), nullable=False)
+    code = Column(String(128), nullable=False)
+    full_code = Column(String(128), nullable=False)
+    occurred_at = Column(DateTime(timezone=True), nullable=False)
+    received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    processing_status = Column(String(24), nullable=False, default="pending", server_default="pending")
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(128), nullable=True)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_ifood_inbox_events_order", "restaurante_id", "merchant_id", "order_id", "occurred_at"),
+        Index("ix_ifood_inbox_events_due", "restaurante_id", "processing_status", "next_attempt_at", "occurred_at"),
+    )
+
+
 class ExternalOrderReference(Base):
     """Mapeamento canônico de referências e IDs de pedidos de marketplaces externos."""
     __tablename__ = "external_order_references"
@@ -2316,13 +2640,32 @@ class ExternalOrderReference(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     provider = Column(String(32), nullable=False)  # "ifood", "99food", "keeta", "whatsapp", "api"
+    merchant_id = Column(String(128), nullable=True)
     external_order_id = Column(String(128), nullable=False)
     internal_order_id = Column(String(64), nullable=False)
     raw_payload = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("restaurante_id", "provider", "external_order_id", name="uq_external_order_ref_provider_order"),
+        Index(
+            "uq_external_order_ref_scoped",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_order_id",
+            unique=True,
+            sqlite_where=text("merchant_id IS NOT NULL"),
+            postgresql_where=text("merchant_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_external_order_ref_legacy",
+            "restaurante_id",
+            "provider",
+            "external_order_id",
+            unique=True,
+            sqlite_where=text("merchant_id IS NULL"),
+            postgresql_where=text("merchant_id IS NULL"),
+        ),
         Index("ix_external_order_ref_internal_lookup", "restaurante_id", "internal_order_id"),
     )
 
@@ -2354,18 +2697,48 @@ class DirectPixFeeInvoice(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False, default=lambda: current_restaurante_id.get())
     period = Column(String(7), nullable=False)
+    provider = Column(String(32), nullable=True)
+    provider_customer_id = Column(String(100), nullable=True)
     provider_payment_id = Column(String(128), nullable=True)
+    external_reference = Column(String(128), nullable=True)
+    hosted_invoice_url = Column(String(512), nullable=True)
+    provider_status = Column(String(32), nullable=True)
     payment_payload = Column(JSON, nullable=True)
     payment_attempt = Column(Integer, nullable=False, default=0)
     previous_payment_ids = Column(JSON, nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
     paid_at = Column(DateTime(timezone=True), nullable=True)
     subscription_due_at = Column(DateTime(timezone=True), nullable=True)
     due_at = Column(DateTime(timezone=True), nullable=True)
     fees = Column(Numeric(14,2), nullable=False)
     subscription_amount = Column(Numeric(14,2), nullable=False)
+    gross_amount = Column(Numeric(14,2), nullable=True)
+    provider_fee_amount = Column(Numeric(14,2), nullable=True)
+    net_amount = Column(Numeric(14,2), nullable=True)
     status = Column(String(16), nullable=False, default="open")
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
-    __table_args__ = (UniqueConstraint("restaurante_id","period", name="uq_direct_pix_invoice_period"),)
+    __table_args__ = (
+        UniqueConstraint("restaurante_id","period", name="uq_direct_pix_invoice_period"),
+        CheckConstraint(
+            "provider IS NULL OR provider IN ('mercado_pago', 'asaas', 'manual_pix')",
+            name="ck_direct_pix_fee_invoices_provider",
+        ),
+        Index(
+            "uq_direct_pix_invoices_provider_payment",
+            "provider",
+            "provider_payment_id",
+            unique=True,
+            postgresql_where=text("provider IS NOT NULL AND provider_payment_id IS NOT NULL"),
+            sqlite_where=text("provider IS NOT NULL AND provider_payment_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_direct_pix_invoices_external_ref",
+            "external_reference",
+            unique=True,
+            postgresql_where=text("external_reference IS NOT NULL"),
+            sqlite_where=text("external_reference IS NOT NULL"),
+        ),
+    )
 
 
 class DirectPixReceipt(Base):
@@ -2477,3 +2850,8 @@ class KomaEventAttribution(Base):
     signup_id = Column(String(36), primary_key=True)
     lead_id = Column(Integer, ForeignKey("koma_event_leads.id"), nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+# Registra modelos modulares B8 no Base.metadata para create_all e testes de infraestrutura.
+from . import b8_finance_models as _b8_finance_models  # noqa: E402, F401
+from . import b8_supply_models as _b8_supply_models  # noqa: E402, F401

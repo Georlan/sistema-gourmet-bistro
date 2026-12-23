@@ -5,8 +5,18 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 from typing import Any, Dict, Iterable, List
 
+from adapters.transports import BluetoothRfcommTransport
 
-def _target_printer(job: Dict[str, Any], printers: Any) -> Any:
+
+def _target_printer(job: Dict[str, Any], printers: Any, explicit_targets=None) -> Any:
+    if "printer_endpoint_id" in job:
+        endpoint_id = job["printer_endpoint_id"]
+        if not isinstance(endpoint_id, str) or not endpoint_id.strip():
+            return None
+        candidates = explicit_targets if explicit_targets is not None else getattr(printers, "endpoints", ())
+        matches = [endpoint for endpoint in candidates if endpoint.id == endpoint_id]
+        return matches[0] if len(matches) == 1 else None
+
     destination = str(job.get("destination") or "COZINHA").upper()
     if hasattr(printers, "resolve_destination"):
         resolved = printers.resolve_destination(destination)
@@ -19,6 +29,20 @@ def _target_printer(job: Dict[str, Any], printers: Any) -> Any:
             or "Padrão"
         )
     return "Padrão"
+
+
+def _printer_lane_key(target):
+    # Two config IDs can point at the same queue. Keep FIFO for that queue
+    # while still allowing distinct Spooler/USB and RFCOMM destinations.
+    transport = getattr(target, "transport", None)
+    address = getattr(target, "address", "")
+    if transport and address:
+        if transport == "windows_spooler":
+            address = address.casefold()
+        elif transport == "bluetooth_rfcomm":
+            address = BluetoothRfcommTransport.normalize_address(address)
+        return (transport, address)
+    return ("legacy", str(getattr(target, "id", None) or getattr(target, "name", None) or target))
 
 
 def _dispatch_lane(adapter, journal, lane: List[Dict[str, Any]]):
@@ -72,6 +96,8 @@ def dispatch_claimed_jobs(
     claimed_jobs: Iterable[Dict[str, Any]],
     printers: Dict[str, str],
     max_parallel_printers: int = 2,
+    *,
+    explicit_targets=None,
 ) -> List[Dict[str, Any]]:
     """
     Envia destinos diferentes em paralelo, mantendo FIFO por impressora.
@@ -80,10 +106,23 @@ def dispatch_claimed_jobs(
     a cozinha para começar a submeter o bar. Em uma única térmica, todos os
     trabalhos permanecem na mesma lane e chegam rapidamente ao spooler.
     """
-    lanes: "OrderedDict[str, list[dict[str, Any]]]" = OrderedDict()
+    lanes = OrderedDict()
+    results = []
     for position, job in enumerate(claimed_jobs):
-        target = _target_printer(job, printers)
-        lane_key = getattr(target, "id", None) or str(getattr(target, "name", None) or target)
+        target = _target_printer(job, printers, explicit_targets)
+        if "printer_endpoint_id" in job and target is None:
+            # A lost binding must not rewrite the history of a previously
+            # submitted job or send a second copy to the default printer.
+            job_id = str(job["id"])
+            key = str(job.get("idempotency_key") or job_id)
+            name = journal.get_printed_printer_name(job_id, key)
+            results.append({
+                "position": position, "job": job, "printer_name": name,
+                "state": "accepted" if name is not None else "release", "submit_ms": 0,
+                "routing_unavailable": name is None,
+            })
+            continue
+        lane_key = _printer_lane_key(target)
         display_name = getattr(target, "name", None) or str(target)
         lanes.setdefault(lane_key, []).append(
             {
@@ -94,15 +133,11 @@ def dispatch_claimed_jobs(
             }
         )
 
-    if not lanes:
-        return []
-    if len(lanes) == 1 or max_parallel_printers <= 1:
-        results = []
+    if len(lanes) <= 1 or max_parallel_printers <= 1:
         for lane in lanes.values():
             results.extend(_dispatch_lane(adapter, journal, lane))
         return sorted(results, key=lambda item: item["position"])
 
-    results = []
     workers = min(max(1, max_parallel_printers), len(lanes), 4)
     with ThreadPoolExecutor(
         max_workers=workers,

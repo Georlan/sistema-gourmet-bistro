@@ -1,5 +1,7 @@
 from ..services.online_payments.service import OnlinePaymentService
 from contextlib import contextmanager
+import hashlib
+import json
 import logging
 from typing import Optional, Literal
 from urllib.parse import quote
@@ -10,9 +12,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, ConfigDict, StrictInt
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session, load_only, raiseload, lazyload
 
 from ..promotions import (
@@ -25,9 +27,12 @@ from ..promotions import (
     normalize_promotion_type,
     promotion_status,
 )
+from ..application.orders.checkout_review import modifier_group_terms, product_review, promotion_review
+from ..application.orders.pricing_loader import effective_product_price
 from ..catalog_addons import effective_modifier_payloads_by_product
 from ..services.catalog_family_metadata import family_metadata_for_products
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category
+from ..catalog_menu_membership import matches_any_menu
 from ..restaurant_profile_models import RestauranteOperationProfile
 from ..services.customer_whatsapp_dispatch import customer_notices_enabled, customer_notice_transport_config
 from ..config import settings
@@ -42,6 +47,7 @@ from ..models import (
     Cardapio,
     Categoria,
     ConfiguracaoRestaurante,
+    Cupom,
     Produto,
     Restaurante,
     Usuario,
@@ -58,6 +64,8 @@ from ..schemas import (
 from ..websocket_manager import manager
 from ..services.plan_entitlements import ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY, resolve_plan_entitlements
 from ..services.restaurant_profile import apply_restaurant_profile_update
+from ..services.store_appearance import StoreAppearanceUpdate, assert_appearance_original
+from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
 from ..services.online_order_policy import (
@@ -65,7 +73,7 @@ from ..services.online_order_policy import (
     next_schedule_opening,
     next_schedule_opening_label,
 )
-from ..services.delivery_fee_policy import resolve_distance_delivery_fee
+from ..services.delivery_fee_policy import public_delivery_areas, resolve_distance_delivery_fee
 from ..catalog_ordering import (
     ordered_categories as _ordered_categories,
     ordered_products as _ordered_products,
@@ -302,15 +310,27 @@ def public_tenant_scope(
     slug: Optional[str],
     db: Session,
     current_user: Optional[Usuario] = None,
+    *,
+    fast_numeric_id: bool = False,
 ):
     """Mantém ORM e RLS vinculados ao mesmo tenant e restaura a sessão ao sair."""
-    rest_id = resolve_restaurant_id(
-        restaurante_id,
-        slug,
-        db,
-        current_user,
-        bind_session=False,
-    )
+    raw_id = str(restaurante_id).strip() if restaurante_id is not None else ""
+    raw_slug = str(slug).strip() if slug is not None else ""
+    if (
+        fast_numeric_id
+        and not raw_slug
+        and raw_id.isdigit()
+        and 1 <= int(raw_id) <= 2_147_483_647
+    ):
+        rest_id = int(raw_id)
+    else:
+        rest_id = resolve_restaurant_id(
+            restaurante_id,
+            slug,
+            db,
+            current_user,
+            bind_session=False,
+        )
     with tenant_session_scope(db, rest_id):
         yield rest_id
 
@@ -321,7 +341,18 @@ def _public_benefit_capabilities(db: Session, restaurante_id: int, stored_plan: 
         db, restaurante_id, stored_plan=stored_plan,
         entitlements=(ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY),
     )
-    coupons = capabilities[ENTITLEMENT_COUPONS]
+    coupons = False
+    if capabilities[ENTITLEMENT_COUPONS]:
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        # A private coupon can be entered by its recipient, but its code and
+        # recipient are never part of this public snapshot.
+        usable_coupon = db.query(Cupom.id).filter(
+            Cupom.restaurante_id == restaurante_id,
+            Cupom.ativo.is_(True),
+            or_(Cupom.valido_ate.is_(None), Cupom.valido_ate >= now_utc),
+            or_(Cupom.limite_usos.is_(None), Cupom.usos_atuais < Cupom.limite_usos),
+        ).exists()
+        coupons = bool(db.query(usable_coupon).scalar())
     loyalty = capabilities[ENTITLEMENT_LOYALTY]
     # Pausar ou trocar a modalidade de acúmulo preserva saldos já conquistados.
     return {"coupons": coupons, "loyalty": loyalty, "cashback": loyalty}
@@ -373,8 +404,11 @@ def _public_restaurant_payload(
     pix_proprio: bool = False,
     cardapio_ativo_id: Optional[str] = None,
     cardapio_ativo_nome: Optional[str] = None,
+    qa_token: Optional[str] = None,
+    *,
+    display_name: Optional[str] = None,
 ) -> dict:
-    policy = evaluate_online_order_policy(restaurante, configuracao)
+    policy = evaluate_online_order_policy(restaurante, configuracao, qa_token=qa_token)
     next_opening = (
         next_schedule_opening(restaurante.horarios_funcionamento)
         if not policy.accepting_orders and policy.source == "schedule"
@@ -387,7 +421,7 @@ def _public_restaurant_payload(
     )
     return {
         "id": restaurante.id,
-        "nome": restaurante.nome,
+        "nome": display_name if display_name is not None else restaurante.nome,
         "slug": restaurante.slug,
         "logo_url": restaurante.logo_url or restaurante.cardapio_logo_path,
         "banner_url": restaurante.banner_url or restaurante.cardapio_banner_path,
@@ -414,12 +448,15 @@ def _public_restaurant_payload(
         "delivery_ativo": configuracao.delivery_ativo is not False if configuracao else True,
         "cor_primaria": restaurante.cor_primaria,
         "cor_fundo": restaurante.cor_fundo,
+        "tema_cardapio": restaurante.tema_cardapio,
         "pedido_minimo": float(configuracao.pedido_minimo or 0.0) if configuracao and configuracao.pedido_minimo is not None else 0.0,
         "pedido_minimo_retirada": bool(getattr(configuracao, "pedido_minimo_retirada", False)) if configuracao else False,
         "frete_gratis_valor": float(configuracao.frete_gratis_valor or 0.0) if configuracao and configuracao.frete_gratis_valor is not None else 0.0,
         "tipo_taxa_entrega": configuracao.tipo_taxa_entrega if configuracao and configuracao.tipo_taxa_entrega else "fixa",
         "taxa_entrega_fixa": float(configuracao.taxa_entrega_fixa) if configuracao and configuracao.taxa_entrega_fixa is not None else None,
-        "tabela_taxas_bairros": configuracao.tabela_taxas_bairros if configuracao and configuracao.tabela_taxas_bairros else [],
+        "tabela_taxas_bairros": public_delivery_areas(
+            restaurante.id, configuracao.tabela_taxas_bairros if configuracao else []
+        ),
         "tabela_taxas_km": configuracao.tabela_taxas_km if configuracao and configuracao.tabela_taxas_km else [],
         "taxa_entrega_padrao": float(configuracao.taxa_entrega_fixa) if configuracao and configuracao.taxa_entrega_fixa is not None else None,
         "cardapio_ativo_id": cardapio_ativo_id or (getattr(configuracao, "cardapio_ativo_id", None) if configuracao else None),
@@ -442,6 +479,13 @@ def _public_product_payload(
     *, marmitaria: bool = False, family_metadata: dict | None = None,
 ) -> dict:
     promo_price = getattr(product, "preco_promocional", None)
+    group_terms = [
+        modifier_group_terms(
+            group["id"], group["tipo"], group["min_selecoes"], group["max_selecoes"],
+            group.get("modo_selecao"), group.get("regra_preco_meio_a_meio"),
+        )
+        for group in modifier_groups or ()
+    ]
     return {
         "id": product.id,
         "nome": product.nome,
@@ -455,6 +499,9 @@ def _public_product_payload(
         "categoria_id": product.categoria_id,
         "cardapio_id": product.cardapio_id,
         "grupos_modificadores": modifier_groups or [],
+        "revisao_checkout": product_review(
+            product.restaurante_id, product.id, effective_product_price(product), group_terms,
+        ),
         "marmitaria": marmitaria,
         "ordem_exibicao": product.ordem_exibicao,
         "familia_id": product.familia_id,
@@ -466,13 +513,21 @@ def _public_product_payload(
 @router.get("/config", response_model=CardapioPublicRestaurantResponse)
 @router.get("/", response_model=CardapioPublicRestaurantResponse)
 def obter_config_cardapio_digital(
+    request: Request,
     restaurante_id: Optional[str] = None,
     slug: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Optional[Usuario] = Depends(get_current_garcom_optional)
 ):
     """Retorna as configurações whitelabel do restaurante resolvido."""
-    with public_tenant_scope(restaurante_id, slug, db, current_user) as rest_id:
+    qa_token = (
+        request.headers.get("X-Koma-QA-Token")
+        or request.query_params.get("qa_token")
+        or ""
+    ).strip() or None
+    with public_tenant_scope(
+        restaurante_id, slug, db, current_user, fast_numeric_id=True
+    ) as rest_id:
         restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
         if not restaurante:
             raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
@@ -492,6 +547,7 @@ def obter_config_cardapio_digital(
             pix_proprio=pix_proprio,
             cardapio_ativo_id=cardapio_ativo_id,
             cardapio_ativo_nome=cardapio_ativo_nome,
+            qa_token=qa_token,
         )
 
 
@@ -510,7 +566,7 @@ def obter_categorias_cardapio_digital(
             Produto.somente_promocao.is_(False),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            cat_query = cat_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            cat_query = cat_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
         active_category_ids = {row[0] for row in cat_query.distinct().all()}
         categorias = db.query(Categoria).filter(Categoria.restaurante_id == rest_id).all()
         categorias_com_produtos = [category for category in categorias if category.id in active_category_ids]
@@ -533,7 +589,7 @@ def obter_produtos_cardapio_digital(
             Produto.somente_promocao.is_(False),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            prod_query = prod_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            prod_query = prod_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
         produtos = prod_query.all()
         produtos = _ordered_products(produtos)
         modifier_payloads = effective_modifier_payloads_by_product(db, rest_id, produtos)
@@ -566,13 +622,17 @@ def obter_produtos_cardapio_digital(
 
 @router.get("/public", response_model=CardapioPublicResponse)
 def obter_cardapio_publico(
+    request: Request,
+    response: Response,
     restaurante_id: Optional[str] = None,
     slug: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Optional[Usuario] = Depends(get_current_garcom_optional),
 ):
     """Snapshot público único: restaurante, categorias, produtos e complementos efetivos."""
-    with public_tenant_scope(restaurante_id, slug, db, current_user) as rest_id:
+    with public_tenant_scope(
+        restaurante_id, slug, db, current_user, fast_numeric_id=True
+    ) as rest_id:
         restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
         if not restaurante:
             raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
@@ -594,7 +654,7 @@ def obter_cardapio_publico(
             Produto.ativo.is_(True),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            prod_query = prod_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            prod_query = prod_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
 
         produtos = prod_query.all()
         produtos = _ordered_products(produtos)
@@ -632,7 +692,15 @@ def obter_cardapio_publico(
         )
         categorias_ordenadas = _ordered_categories(categorias_com_produtos, niche=niche)
 
-        return {
+        qa_token = (
+            request.headers.get("X-Koma-QA-Token")
+            or request.query_params.get("qa_token")
+            or ""
+        ).strip() or None
+        from ..services.restaurant_provisioning import validate_operational_qa_token
+        qa_mode_active = bool(qa_token and validate_operational_qa_token(db, rest_id, qa_token))
+
+        payload = {
             "restaurante": _public_restaurant_payload(
                 restaurante,
                 configuracao,
@@ -642,6 +710,8 @@ def obter_cardapio_publico(
                 pix_proprio=pix_proprio,
                 cardapio_ativo_id=cardapio_ativo_id,
                 cardapio_ativo_nome=cardapio_ativo_nome,
+                qa_token=qa_token,
+                display_name=restaurant_display_name(restaurante),
             ),
             "categorias": [
                 _public_category_payload(category)
@@ -664,9 +734,54 @@ def obter_cardapio_publico(
                     family_metadata=family_metadata.get(str(product.id)),
                 ) for product in exclusive_parts
             ],
-            "promocoes": active_offers,
+            "promocoes": [
+                {**offer, "revisao_checkout": promotion_review(rest_id, offer)} for offer in active_offers
+            ],
+            "revisao_checkout_versao": 1,
             "promocao_composicao_explicita": True,
+            "modo_homologacao_qa": qa_mode_active,
         }
+        if qa_mode_active:
+            payload["restaurante"].update({
+                "conta_cliente_obrigatoria": False,
+                "pagamento_online_ativo": False,
+                "pix_proprio": False,
+                "avisos_whatsapp_disponiveis": False,
+            })
+        elif qa_token and qa_token.partition(".")[0] == str(rest_id):
+            payload["restaurante"].update({
+                "aceitando_pedidos": False,
+                "origem_disponibilidade": "qa_expired",
+                "motivo_indisponibilidade": "Este link de teste expirou. Abra um novo link no Caixa.",
+            })
+        canonical_bytes = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+            ensure_ascii=False,
+        ).encode("utf-8")
+        etag = f'W/"{hashlib.sha256(canonical_bytes).hexdigest()[:16]}"'
+        if qa_token or qa_mode_active:
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Vary"] = "X-Koma-QA-Token"
+            return payload
+
+        cache_control = "public, max-age=15, stale-while-revalidate=60"
+        if_none_match = (request.headers.get("if-none-match") or "").strip()
+        if if_none_match and (
+            if_none_match == etag
+            or if_none_match == etag[2:]
+            or etag in {tag.strip() for tag in if_none_match.split(",")}
+        ):
+            return Response(
+                status_code=status.HTTP_304_NOT_MODIFIED,
+                headers={"ETag": etag, "Cache-Control": cache_control},
+            )
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = cache_control
+        response.headers["Vary"] = "X-Koma-QA-Token"
+        return payload
 
 
 @router.post("/delivery/quote", response_model=DeliveryFeeQuoteResponse)
@@ -920,22 +1035,7 @@ async def delete_product_asset(
     }
 
 
-@router.post(
-    "/assets/{asset_type}",
-    response_model=RestauranteConfigResponse,
-)
-async def upload_cardapio_asset(
-    asset_type: str,
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
-):
-    """Envia logo/banner validado ao bucket e salva somente no tenant autenticado."""
-    del current_user
-    if asset_type not in {"logo", "banner"}:
-        raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
-
+async def _store_cardapio_image(file: UploadFile, rest_id: int, asset_type: str) -> tuple[str, str]:
     content_type = file.content_type or ""
     try:
         content = await file.read(MAX_ASSET_SIZE + 1)
@@ -946,14 +1046,8 @@ async def upload_cardapio_asset(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="O arquivo excede o limite máximo de 5 MB.",
         )
-    extension = _validate_asset_content(content_type, content)
+    _validate_asset_content(content_type, content)
 
-    rest_id = require_tenant_id()
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-    db.rollback()
     optimized = await _prepare_public_image(content, asset_type)
     content, content_type, extension = optimized.content, optimized.content_type, optimized.extension
 
@@ -998,28 +1092,68 @@ async def upload_cardapio_asset(
         f"{storage_url}/storage/v1/object/public/cardapio-assets/"
         f"{quote(object_path, safe='/')}"
     )
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-    previous_url = (
-        (restaurante.logo_url or restaurante.cardapio_logo_path)
-        if asset_type == "logo"
-        else (restaurante.banner_url or restaurante.cardapio_banner_path)
-    )
-    previous_object_path = _storage_object_path(previous_url, rest_id, asset_type)
-    if asset_type == "logo":
-        restaurante.logo_url = public_url
-        restaurante.cardapio_logo_path = object_path
-    else:
-        restaurante.banner_url = public_url
-        restaurante.cardapio_banner_path = object_path
+    return object_path, public_url
 
-    db.commit()
-    db.refresh(restaurante)
+
+def _appearance_asset_refs(restaurant: Restaurante, kind: str) -> tuple[str | None, str | None]:
+    return getattr(restaurant, f"{kind}_url"), getattr(restaurant, f"cardapio_{kind}_path")
+
+
+def _set_appearance_asset(restaurant: Restaurante, kind: str, path: str | None, url: str | None) -> None:
+    setattr(restaurant, f"{kind}_url", url)
+    setattr(restaurant, f"cardapio_{kind}_path", path)
+
+
+def _appearance_asset_conflict() -> HTTPException:
+    return HTTPException(409, "A imagem mudou em outro acesso. Recarregue antes de continuar.")
+
+
+@router.post(
+    "/assets/{asset_type}",
+    response_model=RestauranteConfigResponse,
+)
+async def upload_cardapio_asset(
+    asset_type: str,
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Alias legado para aplicar uma imagem, sem sobrescrever troca concorrente."""
+    del current_user
+    if asset_type not in {"logo", "banner"}:
+        raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
+
+    rest_id = require_tenant_id()
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    previous = _appearance_asset_refs(restaurant, asset_type)
+    db.rollback()
+    object_path, public_url = await _store_cardapio_image(file, rest_id, asset_type)
+    committing = False
+    try:
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+        if restaurant is None:
+            raise HTTPException(404, "Restaurante não encontrado.")
+        if previous != _appearance_asset_refs(restaurant, asset_type):
+            raise _appearance_asset_conflict()
+        _set_appearance_asset(restaurant, asset_type, object_path, public_url)
+        db.flush()
+        result = RestauranteConfigResponse.model_validate(restaurant)
+        committing = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        if not committing:
+            await _delete_storage_object_best_effort(object_path, rest_id, asset_type)
+        raise
+    old_url, old_path = previous
+    previous_object_path = _storage_object_path(old_url or old_path, rest_id, asset_type)
     if previous_object_path and previous_object_path != object_path:
         await _delete_storage_object_best_effort(previous_object_path, rest_id, asset_type)
     notify_cardapio_config_update(background_tasks, rest_id)
-    return restaurante
+    return result
 
 
 @router.delete(
@@ -1032,22 +1166,19 @@ async def delete_cardapio_asset(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
-    """Remove logo/banner apenas do tenant autenticado."""
+    """Alias legado de remoção explícita; não apaga nova referência concorrente."""
     del current_user
     if asset_type not in {"logo", "banner"}:
         raise HTTPException(status_code=404, detail="Tipo de imagem não encontrado.")
 
     rest_id = require_tenant_id()
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
-    if not restaurante:
-        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-    current_url = (
-        (restaurante.logo_url or restaurante.cardapio_logo_path)
-        if asset_type == "logo"
-        else (restaurante.banner_url or restaurante.cardapio_banner_path)
-    )
-    object_path = _storage_object_path(current_url, rest_id, asset_type)
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    previous = _appearance_asset_refs(restaurant, asset_type)
+    old_url, old_path = previous
+    object_path = _storage_object_path(old_url or old_path, rest_id, asset_type)
+    db.rollback()
     if object_path:
         delete_url = f"{_supabase_storage_url()}/storage/v1/object/cardapio-assets"
         try:
@@ -1061,41 +1192,92 @@ async def delete_cardapio_asset(
         except httpx.HTTPError as exc:
             logger.warning(
                 "Falha de rede ao remover %s do restaurante %s: %s.",
-                asset_type,
-                rest_id,
-                type(exc).__name__,
+                asset_type, rest_id, type(exc).__name__,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível remover a imagem.",
-            ) from exc
-
-        if response.status_code not in {
-            status.HTTP_200_OK,
-            status.HTTP_204_NO_CONTENT,
-            status.HTTP_404_NOT_FOUND,
-        }:
+            raise HTTPException(502, "Não foi possível remover a imagem.") from exc
+        if response.status_code not in {200, 204, 404}:
             logger.warning(
                 "Storage rejeitou remoção de %s do restaurante %s com HTTP %s.",
-                asset_type,
-                rest_id,
-                response.status_code,
+                asset_type, rest_id, response.status_code,
             )
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível remover a imagem.",
-            )
+            raise HTTPException(502, "Não foi possível remover a imagem.")
 
-    if asset_type == "logo":
-        restaurante.logo_url = None
-        restaurante.cardapio_logo_path = None
-    else:
-        restaurante.banner_url = None
-        restaurante.cardapio_banner_path = None
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    if previous != _appearance_asset_refs(restaurant, asset_type):
+        raise _appearance_asset_conflict()
+    _set_appearance_asset(restaurant, asset_type, None, None)
+    db.flush()
+    result = RestauranteConfigResponse.model_validate(restaurant)
     db.commit()
-    db.refresh(restaurante)
     notify_cardapio_config_update(background_tasks, rest_id)
-    return restaurante
+    return result
+
+
+@router.post("/publish", response_model=RestauranteConfigResponse)
+async def publish_store_appearance(
+    background_tasks: BackgroundTasks,
+    config: str = Form(...),
+    logo: UploadFile | None = File(None),
+    banner: UploadFile | None = File(None),
+    remove_logo: bool = Form(False),
+    remove_banner: bool = Form(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Stage new objects, then publish their references and profile in one transaction."""
+    del current_user
+    from pydantic import ValidationError
+    try:
+        update = StoreAppearanceUpdate.model_validate_json(config)
+    except ValidationError as exc:
+        raise HTTPException(422, "Configuração de publicação inválida.") from exc
+    allowed = {"original", "nome", "subtitulo", "sobre_nos", "endereco", "google_maps_url", "socials", "cor_primaria", "cor_fundo", "tema_cardapio"}
+    if update.original is None or update.model_fields_set - allowed:
+        raise HTTPException(422, "Confira os dados originais de Loja e aparência antes de publicar.")
+    if (logo is not None and remove_logo) or (banner is not None and remove_banner):
+        raise HTTPException(422, "Escolha trocar ou remover cada imagem.")
+    rest_id = require_tenant_id()
+    restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().first()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    assert_appearance_original(restaurant, update.original)
+    # Check the profile before Storage I/O, then release the read transaction.
+    apply_restaurant_profile_update(restaurant, update)
+    db.rollback()
+    staged: dict[str, tuple[str, str]] = {}
+    committing = False
+    try:
+        for kind, file in (("logo", logo), ("banner", banner)):
+            if file is not None:
+                staged[kind] = await _store_cardapio_image(file, rest_id, kind)
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).populate_existing().with_for_update().first()
+        if restaurant is None:
+            raise HTTPException(404, "Restaurante não encontrado.")
+        assert_appearance_original(restaurant, update.original)
+        apply_restaurant_profile_update(restaurant, update)
+        for kind, remove in (("logo", remove_logo), ("banner", remove_banner)):
+            if kind not in staged and not remove:
+                continue
+            path, url = staged[kind] if kind in staged else (None, None)
+            _set_appearance_asset(restaurant, kind, path, url)
+        db.flush()
+        result = RestauranteConfigResponse.model_validate(restaurant)
+        committing = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        # A failed COMMIT may have reached the server. Never delete a possibly active object.
+        if not committing:
+            for kind, (path, _url) in staged.items():
+                await _delete_storage_object_best_effort(path, rest_id, kind)
+        raise
+    notify_cardapio_config_update(background_tasks, rest_id)
+    # A versão anterior ainda pode ser lida do cache público. Só limpe objetos
+    # nunca publicados neste fluxo; a retirada física precisa respeitar a janela
+    # de cache e referências históricas.
+    return result
 
 
 @router.put("/config", response_model=RestauranteConfigResponse)
@@ -1103,7 +1285,7 @@ async def delete_cardapio_asset(
 @router.put("/", response_model=RestauranteConfigResponse)
 @router.post("/", response_model=RestauranteConfigResponse)
 def atualizar_config_cardapio_digital(
-    config_in: RestauranteConfigUpdate,
+    config_in: StoreAppearanceUpdate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
@@ -1120,13 +1302,14 @@ def atualizar_config_cardapio_digital(
             detail="Restaurante não identificado na sessão do usuário.",
         )
 
-    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
+    restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).populate_existing().with_for_update().first()
     if not restaurante:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Restaurante não encontrado para atualização.",
         )
 
+    assert_appearance_original(restaurante, config_in.original)
     apply_restaurant_profile_update(restaurante, config_in)
     db.commit()
     db.refresh(restaurante)
@@ -1355,4 +1538,46 @@ def atualizar_promocao(
     db.commit()
     notify_cardapio_config_update(background_tasks, rest_id)
     return saved
+
+
+@router.get("/cep/{cep}")
+def consultar_cep_publico(cep: str, request: Request):
+    """Consulta CEP com rate limit por IP, cache positivo/negativo e fallback ViaCEP -> BrasilAPI."""
+    from ..services.client_ip import resolve_client_ip
+    from ..services.public_geo_cache import check_public_geo_rate_limit, lookup_postal_code_cached
+
+    client_ip = resolve_client_ip(request)
+    allowed, retry_after = check_public_geo_rate_limit("cep", client_ip, limit=30, window_seconds=60.0)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas consultas de CEP. Aguarde alguns segundos e tente novamente.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    result = lookup_postal_code_cached(cep)
+    if not result:
+        raise HTTPException(status_code=404, detail="CEP não encontrado ou indisponível no momento.")
+    return result
+
+
+@router.get("/localizacao")
+def sugerir_localizacao_publica(lat: float, lon: float, request: Request):
+    """Geocodificação reversa aproximada (~110 m) com rate limit por IP e cache positivo/negativo."""
+    from ..services.client_ip import resolve_client_ip
+    from ..services.public_geo_cache import check_public_geo_rate_limit, reverse_geocode_cached
+
+    client_ip = resolve_client_ip(request)
+    allowed, retry_after = check_public_geo_rate_limit("geo", client_ip, limit=20, window_seconds=60.0)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas consultas de localização. Aguarde alguns segundos e escolha o bairro manualmente.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    result = reverse_geocode_cached(lat, lon)
+    if not result:
+        raise HTTPException(status_code=404, detail="Não foi possível identificar a região para estas coordenadas.")
+    return result
 

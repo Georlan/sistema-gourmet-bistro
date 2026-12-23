@@ -7,7 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..application.printing import (
     PrintAction,
@@ -63,24 +63,32 @@ def _raise_domain(exc: AtendimentoError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-def _item_already_at_table(
+def _items_already_at_table(
     db: Session,
     restaurante_id: int,
-    item_id: str,
+    item_ids: List[str],
     mesa_id: int,
-) -> Item | None:
-    return (
+) -> dict[str, Item]:
+    items = (
         db.query(Item)
+        .options(selectinload(Item.produto))
         .join(Comanda, Comanda.id == Item.comanda_id)
         .filter(
             Item.restaurante_id == restaurante_id,
-            Item.id == item_id,
+            Item.id.in_(item_ids),
             Comanda.restaurante_id == restaurante_id,
             Comanda.mesa_id == mesa_id,
             Comanda.fechada == False,
         )
-        .first()
+        .all()
     )
+    return {item.id: item for item in items}
+
+
+def _item_already_at_table(
+    db: Session, restaurante_id: int, item_id: str, mesa_id: int,
+) -> Item | None:
+    return _items_already_at_table(db, restaurante_id, [item_id], mesa_id).get(item_id)
 
 
 @router.get("/atendimentos/mesas/{mesa_id}")
@@ -429,21 +437,17 @@ def transferir_itens_em_lote(
     rid = require_tenant_id()
     try:
         materialize_table_accounts_for_write(db, rid, nova_mesa_id, actor_id=current_user.id)
-        already = [
-            _item_already_at_table(db, rid, item_id, nova_mesa_id)
-            for item_id in payload.item_ids
-        ]
-        if all(item is not None for item in already):
-            return [item for item in already if item is not None]
-        if any(item is not None for item in already):
+        already = _items_already_at_table(db, rid, payload.item_ids, nova_mesa_id)
+        if all(item_id in already for item_id in payload.item_ids):
+            return [already[item_id] for item_id in payload.item_ids]
+        if already:
             raise AtendimentoError(
                 "O lote mistura itens já transferidos com itens ainda na origem; atualize a mesa e tente novamente.",
                 status_code=409,
             )
         items = transfer_items_batch(db, rid, payload.item_ids, nova_mesa_id, actor_id=current_user.id)
+        response = [ItemResponse.model_validate(item) for item in items]
         db.commit()
-        for item in items:
-            db.refresh(item)
     except AtendimentoError as exc:
         db.rollback()
         _raise_domain(exc)
@@ -454,7 +458,7 @@ def transferir_itens_em_lote(
             raise HTTPException(status_code=409, detail="Outra operação alterou as mesas. Atualize e selecione novamente.") from None
         raise
     background_tasks.add_task(manager.broadcast, {"event": "tables_updated"}, rid)
-    return items
+    return response
 
 
 @router.post(

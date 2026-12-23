@@ -1,8 +1,18 @@
+import { useActionDialog } from '../shared/useActionDialog';
+import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { ONBOARDING_SETUP_MODE_KEY, useUnsavedSetupChanges } from './setupNavigation';
 import { CardapioDigitalSettingsPanel } from '../cardapio/CardapioDigitalSettingsPanel';
 import { OnlineMenuOrdersSettings } from '../caixa/online-menu/OnlineMenuOrdersSettings';
 import { SubscriptionControl } from '../assinatura/SubscriptionControl';
 import { CatalogAssistanceUpload, type CatalogAssistanceSnapshot } from './CatalogAssistanceUpload';
+import { QuickMenuImportModal } from '../cardapio/QuickMenuImportModal';
+import {
+  defaultPresetForOperationProfile,
+  RESTAURANT_SEGMENT_PRESETS,
+  type RestaurantSegmentPresetId,
+} from '../../domain/segmentCategoryPresets';
+import { inferCategoryPrintDestination, parsePositiveBrlPrice, slugifyCategoryId } from '../../domain/menuImportParser';
+import type { CatalogCategory } from '../../catalog/catalog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -10,10 +20,14 @@ import {
   CheckCircle2,
   Circle,
   ChevronDown,
+  Copy,
+  FileSpreadsheet,
+  FolderPlus,
   LockKeyhole,
   CreditCard,
   Eye,
   Percent,
+  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -214,6 +228,7 @@ function SetupDisclosure({ id, title, summary, complete, error, children }: {
 }
 
 export function FirstAccessOnboarding({ accessToken, user }: Props) {
+  const actionDialog = useActionDialog(accessToken);
   const [guidedFocusTarget, setGuidedFocusTarget] = useState<string | null>(null);
   useEffect(() => {
     if (!guidedFocusTarget) return;
@@ -243,6 +258,20 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   const [savingTables, setSavingTables] = useState(false);
   const [tableSetupError, setTableSetupError] = useState('');
   const [tableSetupNotice, setTableSetupNotice] = useState('');
+  const [quickImportOpen, setQuickImportOpen] = useState(false);
+  const [existingCategories, setExistingCategories] = useState<CatalogCategory[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<RestaurantSegmentPresetId>('hamburgueria');
+  const [applyingPreset, setApplyingPreset] = useState(false);
+  const [presetNotice, setPresetNotice] = useState('');
+  const [presetError, setPresetError] = useState('');
+  const [quickItemName, setQuickItemName] = useState('');
+  const [quickItemPrice, setQuickItemPrice] = useState('');
+  const [quickItemCategory, setQuickItemCategory] = useState('');
+  const [publishingQuickItem, setPublishingQuickItem] = useState(false);
+  const [quickItemNotice, setQuickItemNotice] = useState('');
+  const [quickItemError, setQuickItemError] = useState('');
+  const [copiedMenuLink, setCopiedMenuLink] = useState(false);
+  const [copyMenuError, setCopyMenuError] = useState('');
 
   const headers = useMemo(() => ({
     Authorization: `Bearer ${accessToken}`,
@@ -260,6 +289,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     cancelSnapshotLoad();
     setSnapshot(next);
     setOperationProfile(next.restaurant.operationProfile || 'generic');
+    setSelectedPresetId(defaultPresetForOperationProfile(next.restaurant.operationProfile));
     setTableCountInput((current) => current || (next.counts.tables > 0 ? String(next.counts.tables) : ''));
     if (next.operations.orderTypes.length > 0) {
       setOrderTypes(next.operations.orderTypes);
@@ -300,6 +330,11 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     clearOperatorSession('caixa');
     window.location.replace('/?view=caixa');
   }, [accessToken]);
+
+  const explicitSignOut = useCallback(() => {
+    if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(returnToLogin);
+    else returnToLogin();
+  }, [returnToLogin]);
 
   const loadSnapshot = useCallback(async () => {
     if (snapshotRequest.current) return;
@@ -342,6 +377,173 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
       if (snapshotRequest.current === controller) snapshotRequest.current = null;
     }
   }, [applySnapshot, headers, returnToLogin]);
+
+  const loadExistingCategories = useCallback(async (): Promise<{ ok: boolean; categories: CatalogCategory[] }> => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/produtos/categorias`, { headers, cache: 'no-store' });
+      if (!response.ok) return { ok: false, categories: [] };
+      const data = await response.json();
+      const list = Array.isArray(data) ? (data as CatalogCategory[]) : [];
+      setExistingCategories(list);
+      return { ok: true, categories: list };
+    } catch {
+      return { ok: false, categories: [] };
+    }
+  }, [headers]);
+
+  const categoriesPreloadedRef = useRef(false);
+  useEffect(() => {
+    if (state !== 'ready' || categoriesPreloadedRef.current) return;
+    categoriesPreloadedRef.current = true;
+    void loadExistingCategories();
+  }, [state, loadExistingCategories]);
+
+  const openQuickImport = async () => {
+    await loadExistingCategories();
+    setQuickImportOpen(true);
+  };
+
+  const applyCategoryPreset = async () => {
+    if (applyingPreset) return;
+    const preset = RESTAURANT_SEGMENT_PRESETS.find((item) => item.id === selectedPresetId);
+    if (!preset) return;
+    setApplyingPreset(true);
+    setPresetNotice('');
+    setPresetError('');
+    try {
+      const currentResult = await loadExistingCategories();
+      if (!currentResult.ok) {
+        setPresetError('Não foi possível conferir as categorias existentes antes de criar novas. Tente novamente.');
+        return;
+      }
+      const current = currentResult.categories;
+      const existingNames = new Set(current.map((c) => c.nome.trim().toLowerCase()));
+      const existingIds = new Set(current.map((c) => c.id));
+      const toCreate = preset.categories.filter(
+        (cat) => !existingIds.has(cat.id) && !existingNames.has(cat.nome.trim().toLowerCase()),
+      );
+      let createdCount = 0;
+      for (const cat of toCreate) {
+        const res = await fetch(`${API_BASE_URL}/produtos/categorias`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(cat),
+        });
+        if (res.ok) createdCount += 1;
+      }
+      await loadExistingCategories();
+      setPresetNotice(
+        createdCount > 0
+          ? `${createdCount} categoria(s) de ${preset.label} criadas. Agora cole ou cadastre seus produtos.`
+          : `Todas as categorias de ${preset.label} já estão prontas.`,
+      );
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : 'Não foi possível criar as categorias iniciais.');
+    } finally {
+      setApplyingPreset(false);
+    }
+  };
+
+  const defaultQuickCategoryName = useMemo(() => {
+    if (existingCategories.length > 0 && existingCategories[0]?.nome?.trim()) {
+      return existingCategories[0].nome.trim();
+    }
+    const preset = RESTAURANT_SEGMENT_PRESETS.find((item) => item.id === selectedPresetId);
+    return preset?.categories[0]?.nome || 'Principais';
+  }, [existingCategories, selectedPresetId]);
+
+  const publishQuickFirstItem = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (publishingQuickItem) return;
+    setQuickItemError('');
+    setQuickItemNotice('');
+
+    const nome = quickItemName.trim();
+    if (nome.length < 2) {
+      setQuickItemError('Informe o nome do produto (pelo menos 2 letras).');
+      return;
+    }
+
+    const preco = parsePositiveBrlPrice(quickItemPrice);
+    if (preco === null) {
+      setQuickItemError('Informe um preço válido maior que zero (ex.: 24,90 ou 1.299,90).');
+      return;
+    }
+
+    setPublishingQuickItem(true);
+    try {
+      const catLoad = await loadExistingCategories();
+      if (!catLoad.ok) {
+        setQuickItemError('Não foi possível confirmar as categorias existentes antes de publicar. Confira sua conexão e tente novamente.');
+        return;
+      }
+
+      const fallbackCategoryName = catLoad.categories[0]?.nome?.trim() || defaultQuickCategoryName;
+      const categoryName = quickItemCategory.trim() || fallbackCategoryName;
+      const candidateSlugId = slugifyCategoryId(categoryName);
+      const matchedCategory = catLoad.categories.find(
+        (cat) => cat.nome.trim().toLowerCase() === categoryName.toLowerCase() || cat.id === candidateSlugId,
+      );
+      const categoryId = matchedCategory?.id || candidateSlugId;
+      const destinoImpressao = matchedCategory?.destino_impressao
+        || inferCategoryPrintDestination(categoryName);
+      const itemId = `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const response = await fetch(`${API_BASE_URL}/produtos/importar`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'merge',
+          ...(matchedCategory ? {} : { categories: [{ id: categoryId, nome: categoryName, destino_impressao: destinoImpressao }] }),
+          products: [{
+            id: itemId,
+            nome,
+            preco,
+            categoria_id: categoryId,
+            descricao: '',
+            ativo: true,
+          }],
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await responseDetail(response, 'Não foi possível publicar o produto agora.'));
+      }
+      setQuickItemName('');
+      setQuickItemPrice('');
+      setQuickItemNotice(`Produto "${nome}" publicado ✓ Seu cardápio já tem um item disponível.`);
+      await loadExistingCategories();
+      await loadSnapshot();
+    } catch (error) {
+      setQuickItemError(error instanceof Error ? error.message : 'Não foi possível publicar o produto agora.');
+    } finally {
+      setPublishingQuickItem(false);
+    }
+  };
+
+  const copyPublicMenuUrl = async (slug: string) => {
+    setCopyMenuError('');
+    const url = `${window.location.origin}/c/${encodeURIComponent(slug)}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = url;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        const ok = document.execCommand('copy');
+        helper.remove();
+        if (!ok) throw new Error('copy_failed');
+      }
+      setCopiedMenuLink(true);
+      window.setTimeout(() => setCopiedMenuLink(false), 2000);
+    } catch {
+      setCopyMenuError('Não foi possível copiar o link automaticamente. Use "Ver meu cardápio".');
+    }
+  };
 
   useEffect(() => {
     void loadSnapshot();
@@ -619,6 +821,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   if (state === 'loading') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-koma-page px-6 text-koma-foreground">
+        {actionDialog.dialog}
         <div className="text-center">
           <RefreshCw size={22} className="mx-auto animate-spin text-emerald-400" />
           <p className="mt-3 text-xs font-bold uppercase tracking-[0.16em] text-koma-muted">Preparando sua implantação…</p>
@@ -630,10 +833,11 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   if (state === 'error' || !snapshot) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-koma-page px-6 text-koma-foreground">
+        {actionDialog.dialog}
         <section className="w-full max-w-lg rounded-3xl border border-koma-border bg-koma-card p-7 text-center shadow-2xl">
           <h1 className="text-xl font-black">Não foi possível validar a implantação inicial.</h1>
           <p className="mt-2 text-sm text-koma-muted">{errorMessage || 'A implantação não pôde ser carregada agora.'}</p>
-          <button type="button" disabled={guidedSaving} onClick={() => { if (!guidedDirty || window.confirm('Há alterações não salvas. Descartar e atualizar a implantação?')) void loadSnapshot(); }} className="mt-6 rounded-xl border border-koma-border px-4 py-3 text-xs font-black text-koma-foreground hover:border-emerald-500/40">
+          <button type="button" disabled={guidedSaving} onClick={async () => { if (!guidedDirty || await actionDialog.ask('Há alterações não salvas. Descartar e atualizar a implantação?')) void loadSnapshot(); }} className="mt-6 rounded-xl border border-koma-border px-4 py-3 text-xs font-black text-koma-foreground hover:border-emerald-500/40">
             Tentar novamente
           </button>
           <button type="button" onClick={returnToLogin} className="mt-3 block w-full text-xs font-bold text-koma-muted">Ir para o login</button>
@@ -667,8 +871,8 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   const guidedMode = isCommercial && !operationReleased;
   const guidedStep = guidedMode ? editingEssential || nextStep?.id : null;
   const guidedBusy = guidedSaving || savingOperations;
-  const selectGuidedStep = (id: EssentialId) => {
-    if (id === guidedStep || guidedBusy || (guidedDirty && !window.confirm('Há alterações não salvas. Descartar e abrir outra etapa?'))) return;
+  const selectGuidedStep = async (id: EssentialId) => {
+    if (id === guidedStep || guidedBusy || (guidedDirty && !await actionDialog.ask('Há alterações não salvas. Descartar e abrir outra etapa?'))) return;
     setGuidedDirty(false);
     setOrderTypes(snapshot.operations.orderTypes);
     setEditingEssential(id);
@@ -707,13 +911,18 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
       })}
     </div>
 
-    {snapshot.operations.blockers.length > 0 && (
-      <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3">
-        {snapshot.operations.blockers.map((blocker) => (
-          <p key={blocker} className="text-[10px] text-amber-700 dark:text-amber-300">• {blockerLabel(blocker)}</p>
-        ))}
-      </div>
-    )}
+    {(() => {
+      const visibleOperationBlockers = orderTypes.length > 0
+        ? snapshot.operations.blockers.filter((b) => !b.includes('order_type'))
+        : snapshot.operations.blockers;
+      return visibleOperationBlockers.length > 0 ? (
+        <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3">
+          {visibleOperationBlockers.map((blocker) => (
+            <p key={blocker} className="text-[10px] text-amber-700 dark:text-amber-300">• {blockerLabel(blocker)}</p>
+          ))}
+        </div>
+      ) : null;
+    })()}
     {operationNotice && (
       <p role="status" className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-[10px] font-bold text-emerald-300">
         {operationNotice}
@@ -733,9 +942,163 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     </div>
   </>);
   const remainingEssentials = snapshot.progress.total - snapshot.progress.completed;
+  const catalogQuickStart = (
+    <div className="mb-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 space-y-4">
+      <div className="rounded-xl border border-koma-border bg-koma-page/70 px-3 py-2.5 text-[11px] leading-relaxed text-koma-muted">
+        <strong className="text-koma-foreground">3 caminhos diretos para começar:</strong> (1) publique 1 item agora, (2) importe lista por texto/planilha ou (3) envie foto/PDF abaixo para migração assistida pela equipe KÔMA.
+      </div>
+      <form onSubmit={(e) => void publishQuickFirstItem(e)} className="space-y-3" aria-label="Publicar primeiro item rápido">
+        <div>
+          <strong className="block text-xs font-black text-koma-foreground">
+            {snapshot?.steps.catalog
+              ? 'Adicionar mais um item rápido pelo celular'
+              : 'Publicar 1º item agora (sem sair desta tela)'}
+          </strong>
+          <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
+            {snapshot?.steps.catalog
+              ? 'Você já tem produto ativo. Se quiser, adicione outro item agora ou abra a lista completa abaixo.'
+              : 'Cadastre nome e preço do seu primeiro prato para liberar a etapa Cardápio em segundos.'}
+          </p>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-[1.5fr_0.85fr_1fr_auto] sm:items-end">
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Nome do produto</span>
+            <input
+              type="text"
+              value={quickItemName}
+              onChange={(e) => {
+                setQuickItemName(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder="Ex.: X-Salada Artesanal"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Preço (R$)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={quickItemPrice}
+              onChange={(e) => {
+                setQuickItemPrice(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder="24,90"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold tabular-nums text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Categoria</span>
+            <input
+              type="text"
+              value={quickItemCategory}
+              onChange={(e) => {
+                setQuickItemCategory(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder={defaultQuickCategoryName}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={publishingQuickItem}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-black text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+          >
+            <Plus size={15} /> {publishingQuickItem ? 'Publicando…' : 'Publicar 1º item'}
+          </button>
+        </div>
+        {quickItemNotice && (
+          <p
+            role="status"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-success-bg)',
+              borderColor: 'var(--koma-success-border)',
+              color: 'var(--koma-success-text)',
+            }}
+          >
+            {quickItemNotice}
+          </p>
+        )}
+        {quickItemError && (
+          <p
+            role="alert"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-danger-bg)',
+              borderColor: 'var(--koma-danger-border)',
+              color: 'var(--koma-danger-text)',
+            }}
+          >
+            {quickItemError}
+          </p>
+        )}
+      </form>
+
+      <div className="flex flex-col gap-3 border-t border-emerald-500/20 pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <strong className="block text-xs font-black text-koma-foreground">
+            Caminho rápido: publique seu cardápio agora no celular
+          </strong>
+          <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
+            Ou cole a lista completa do WhatsApp, planilha ou CSV e revise os preços antes de publicar — sem esperar atendimento manual.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void openQuickImport()}
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-black text-koma-foreground hover:bg-koma-raised cursor-pointer"
+        >
+          <FileSpreadsheet size={16} /> Importar texto / planilha
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-emerald-500/20 pt-3 sm:flex-row sm:items-center">
+        <label className="flex flex-1 items-center gap-2 text-xs">
+          <FolderPlus size={15} className="shrink-0 text-emerald-400" />
+          <span className="sr-only">Modelo de categorias por segmento</span>
+          <select
+            value={selectedPresetId}
+            onChange={(e) => {
+              setSelectedPresetId(e.target.value as RestaurantSegmentPresetId);
+              setPresetNotice('');
+              setPresetError('');
+            }}
+            aria-label="Modelo de categorias iniciais"
+            className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold text-koma-foreground"
+          >
+            {RESTAURANT_SEGMENT_PRESETS.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                Categorias iniciais: {preset.label} ({preset.categories.length} pastas)
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={applyingPreset}
+          onClick={() => void applyCategoryPreset()}
+          className="min-h-10 shrink-0 rounded-xl border border-koma-border bg-koma-card px-3.5 text-xs font-bold text-koma-foreground hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
+        >
+          {applyingPreset ? 'Criando…' : 'Criar categorias do segmento'}
+        </button>
+      </div>
+
+      {presetNotice && <p role="status" className="text-[11px] font-bold text-emerald-300">{presetNotice}</p>}
+      {presetError && <p role="alert" className="text-[11px] font-bold text-rose-400">{presetError}</p>}
+    </div>
+  );
   const catalogUpload = <CatalogAssistanceUpload accessToken={accessToken} assistance={snapshot.catalogAssistance} onSubmitted={() => void loadSnapshot()} onSavingChange={guidedMode ? setGuidedSaving : undefined} onDirtyChange={guidedMode ? setGuidedDirty : undefined} />;
-  const refreshSetup = () => {
-    if (guidedBusy || (guidedDirty && !window.confirm('Há alterações não salvas. Descartar e atualizar a implantação?'))) return;
+  const refreshSetup = async () => {
+    if (guidedBusy || (guidedDirty && !await actionDialog.ask('Há alterações não salvas. Descartar e atualizar a implantação?'))) return;
     setGuidedDirty(false);
     setEditingEssential(null);
     setFormRevision(value => value + 1);
@@ -744,8 +1107,9 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
   return (
     <main className="min-h-screen bg-koma-page px-4 py-6 text-koma-foreground sm:px-6 lg:px-8">
+      {actionDialog.dialog}
       <div className="mx-auto max-w-5xl space-y-5">
-        <button type="button" onClick={returnToLogin} className="block ml-auto text-xs font-bold text-koma-muted">Sair e ir para o login</button>
+        <button type="button" onClick={explicitSignOut} className="block ml-auto text-xs font-bold text-koma-muted">Sair e ir para o login</button>
         <section className="overflow-hidden rounded-3xl border border-emerald-500/20 bg-koma-card shadow-2xl">
           <div className="border-b border-koma-border bg-emerald-500/[0.06] p-4 sm:p-8">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -768,12 +1132,34 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                         ? 'Tudo pronto. Sua operação foi liberada e o período grátis comercial já está em andamento.'
                         : 'Vamos deixar seu restaurante pronto. Complete os quatro itens essenciais; depois a equipe KÔMA faz a liberação e inicia seus 7 dias grátis.'}
                 </p>
-                {guidedMode && snapshot.restaurant.slug && (
-                  <a href={`/c/${encodeURIComponent(snapshot.restaurant.slug)}`} target="_blank" rel="noreferrer"
-                    className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-accent/40 bg-koma-card px-4 text-sm font-bold text-koma-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-koma-accent">
-                    <Eye size={17} aria-hidden="true" /> Ver meu cardápio<span className="sr-only"> (abre em outra aba)</span>
-                  </a>
+                {(guidedMode || snapshot.steps.catalog) && snapshot.restaurant.slug && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <a href={`/c/${encodeURIComponent(snapshot.restaurant.slug)}`} target="_blank" rel="noreferrer"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-accent/40 bg-koma-card px-4 text-sm font-bold text-koma-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-koma-accent">
+                      <Eye size={17} aria-hidden="true" /> Ver meu cardápio<span className="sr-only"> (abre em outra aba)</span>
+                    </a>
+                    {snapshot.steps.catalog && (
+                      <button
+                        type="button"
+                        onClick={() => void copyPublicMenuUrl(snapshot.restaurant.slug)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 text-xs font-bold text-koma-foreground hover:bg-koma-raised"
+                      >
+                        <Copy size={15} aria-hidden="true" />
+                        <span>{copiedMenuLink ? 'Link copiado ✓' : 'Copiar link do cardápio'}</span>
+                      </button>
+                    )}
+                    {snapshot.steps.catalog && operationReleased && (
+                      <button
+                        type="button"
+                        onClick={() => openCashierAt('cardapio_digital', 'cardapio_qr_links', false)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 text-xs font-bold text-koma-foreground hover:bg-koma-raised"
+                      >
+                        QR Code e divulgação <ArrowRight size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 )}
+                {copyMenuError && <p role="alert" className="mt-2 text-xs font-bold text-rose-400">{copyMenuError}</p>}
               </div>
               <div className="grid min-w-[250px] grid-cols-2 gap-2">
                 <div className="rounded-2xl border border-koma-border bg-koma-page p-3">
@@ -835,7 +1221,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                   </p>
                   {isProvisionalPrep && !contractLinked && (
                     <a
-                      href={`/contratar/${encodeURIComponent(planId)}`}
+                      href={`/contratar/${encodeURIComponent(planId)}?vincular=1`}
                       className="mt-2 inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-black text-zinc-950"
                     >
                       Aceitar termos para o teste de 7 dias <ArrowRight size={11} />
@@ -882,8 +1268,9 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                           {step.id === 'operations' && operationsForm}
                           {step.id === 'catalog' && (
                             <section aria-label="Cardápio do cadastro">
+                              {catalogQuickStart}
                               {catalogUpload}
-                              <p className="mt-3 text-xs text-koma-muted">Envie seu cardápio para a equipe preparar ou cadastre os produtos. Esta etapa conclui quando houver um produto ativo.</p>
+                              <p className="mt-3 text-xs text-koma-muted">Você também pode enviar uma foto/PDF para a equipe preparar ou cadastrar os produtos no Caixa. Esta etapa conclui quando houver um produto ativo.</p>
                               <button type="button" onClick={() => openCashierAt('cardapio', 'produtos', true)} className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-4 py-2 text-sm font-bold">
                                 {step.done ? 'Conferir produtos' : 'Cadastrar produtos manualmente'} <ArrowRight size={16} />
                               </button>
@@ -967,6 +1354,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
               snapshot.counts.tables > 0 && `${snapshot.counts.tables} mesas`,
               snapshot.catalogAssistance && !['cancelled', 'superseded'].includes(snapshot.catalogAssistance.status) && 'cardápio recebido',
             ].filter(Boolean).join(' · ') || 'Comece pelos essenciais acima.'}</p>
+            {!guidedMode && catalogQuickStart}
             {!guidedMode && catalogUpload}
 
 
@@ -1018,7 +1406,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
             </SetupDisclosure>
 
             {!guidedMode && (
-            <SetupDisclosure id="setup-modalities" title={snapshot.steps.operations ? 'Modalidades' : 'Pendente · escolha as modalidades'} summary={ORDER_TYPE_OPTIONS.filter(option => snapshot.operations.orderTypes.includes(option.value)).map(option => option.label).join(' · ') || 'Escolha como receber pedidos'} complete={snapshot.steps.operations} error={operationError || snapshot.operations.blockers.map(blockerLabel).join(' ')}>
+            <SetupDisclosure id="setup-modalities" title={snapshot.steps.operations ? 'Modalidades' : 'Pendente · escolha as modalidades'} summary={ORDER_TYPE_OPTIONS.filter(option => snapshot.operations.orderTypes.includes(option.value)).map(option => option.label).join(' · ') || 'Escolha como receber pedidos'} complete={snapshot.steps.operations} error={operationError || (orderTypes.length > 0 ? snapshot.operations.blockers.filter(b => b !== 'order_types') : snapshot.operations.blockers).map(blockerLabel).join(' ')}>
               {operationsForm}
             </SetupDisclosure>
             )}
@@ -1186,7 +1574,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
             </details>
 
-            {configurationComplete && operationReleased && (
+            {(configurationComplete || snapshot.steps.catalog) && (
               <section className="mt-4 rounded-2xl border border-koma-border bg-koma-raised/20 p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-start gap-3">
@@ -1274,6 +1662,17 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
           </div>
         </section>
       </div>
+      <QuickMenuImportModal
+        open={quickImportOpen}
+        onClose={() => setQuickImportOpen(false)}
+        apiBaseUrl={API_BASE_URL}
+        authHeaders={headers}
+        existingCategories={existingCategories}
+        onImported={async () => {
+          await loadExistingCategories();
+          await loadSnapshot();
+        }}
+      />
     </main>
   );
 }

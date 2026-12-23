@@ -214,7 +214,7 @@ export function CustomerResultsWorkspace({
                 <div className="bg-emerald-500" style={{width: (totalEvidence ? Number(pedidos?.comprovados_por_cupom || 0) / totalEvidence * 100 : 0) + '%'}} />
                 <div className="bg-sky-500" style={{width: (totalEvidence ? Number(pedidos?.estimados_por_janela_temporal || 0) / totalEvidence * 100 : 0) + '%'}} />
               </div>
-              <dl className="grid grid-cols-2 gap-3 pt-2">
+              <dl className="grid grid-cols-2 gap-3 pt-2 tabular-nums">
                 <div><dt className="flex items-center gap-2 text-xs text-koma-muted"><span className="h-2 w-2 rounded-full bg-emerald-500"/>Cupom vinculado</dt><dd className="mt-2 text-xl font-bold">{count(pedidos?.comprovados_por_cupom)}</dd><dd className="mt-1 text-xs text-koma-muted">{count(pedidos?.cupons_sem_contato_confirmado)} sem contato confirmado</dd></div>
                 <div><dt className="flex items-center gap-2 text-xs text-koma-muted"><span className="h-2 w-2 rounded-full bg-sky-500"/>Após contato</dt><dd className="mt-2 text-xl font-bold">{count(pedidos?.estimados_por_janela_temporal)}</dd><dd className="mt-1 text-xs text-koma-muted">Associação por data</dd></div>
               </dl><p className="text-xs text-koma-muted">Nenhuma compra é contada duas vezes.</p>

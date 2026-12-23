@@ -16,10 +16,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ...database import TenantSession, engine, tenant_session_scope
 from ..scheduled_orders import release_due_scheduled_orders_in_session
+from ..operator_browser_registry import purge_expired_operator_browser_grants
 from ..order_chat_retention import purge_expired_order_chat_content
+from ..worker_telemetry import record_worker_cycle_async
 from .dispatcher import DEFAULT_STALE_TIMEOUT_SECONDS, dispatch_pending_outbox_events
 
 logger = logging.getLogger("koma.outbox.worker")
+OPERATOR_BROWSER_RETENTION_INTERVAL_SECONDS = 6 * 3600
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=TenantSession)
 
@@ -96,6 +99,7 @@ class OutboxWorker:
         self._wake_event: Optional[asyncio.Event] = None
         self._loop = None
         self._last_chat_retention_at = 0.0
+        self._next_operator_browser_retention_at = 0.0
         self._cached_restaurant_ids: Optional[list[int]] = None
         self._restaurant_cache_expires_at = 0.0
 
@@ -126,7 +130,7 @@ class OutboxWorker:
     ) -> dict[str, int]:
         """Executa um ciclo único de despacho de forma síncrona sob isolamento RLS para cada tenant."""
         db: TenantSession = SessionLocal()
-        aggregated_stats = {
+        aggregated_stats: dict[str, object] = {
             "claimed": 0,
             "delivered": 0,
             "failed": 0,
@@ -135,6 +139,8 @@ class OutboxWorker:
             "total": 0,
             "scheduled_released": 0,
             "chat_conversations_purged": 0,
+            "tenant_errors": 0,
+            "handled_error_codes": [],
         }
         # Cleanup requires an explicit operational opt-in after a restore drill.
         # Normal dispatch stays non-destructive and does not fan out to idle tenants.
@@ -208,9 +214,22 @@ class OutboxWorker:
                             "recovered_stale",
                             "total",
                         ):
-                            aggregated_stats[key] += stats.get(key, 0)
+                            aggregated_stats[key] = int(aggregated_stats[key]) + int(stats.get(key, 0) or 0)
+                        if int(stats.get("dead_letter", 0) or 0) > 0:
+                            codes = aggregated_stats["handled_error_codes"]
+                            if isinstance(codes, list) and "outbox_dead_letter" not in codes and len(codes) < 5:
+                                codes.append("outbox_dead_letter")
+                        elif int(stats.get("failed", 0) or 0) > 0:
+                            codes = aggregated_stats["handled_error_codes"]
+                            if isinstance(codes, list) and "outbox_dispatch_failed" not in codes and len(codes) < 5:
+                                codes.append("outbox_dispatch_failed")
                 except Exception as tenant_exc:
                     maintenance_failed = True
+                    aggregated_stats["tenant_errors"] = int(aggregated_stats["tenant_errors"]) + 1
+                    codes = aggregated_stats["handled_error_codes"]
+                    err_code = type(tenant_exc).__name__
+                    if isinstance(codes, list) and err_code not in codes and len(codes) < 5:
+                        codes.append(err_code)
                     db.rollback()
                     logger.error(
                         "[OUTBOX WORKER] Erro ao processar outbox do tenant %s: %s",
@@ -228,6 +247,16 @@ class OutboxWorker:
         finally:
             db.close()
 
+    @staticmethod
+    def _purge_operator_browser_grants() -> None:
+        try:
+            purged = purge_expired_operator_browser_grants(engine)
+            if purged:
+                logger.info("[OUTBOX WORKER] Grants de navegador expirados removidos: %d.", purged)
+        except Exception:
+            # Não vincular a retenção ao despacho, nem logar identificadores.
+            logger.warning("[OUTBOX WORKER] Limpeza de grants de navegador falhou; despacho preservado.")
+
     async def run_loop(self) -> None:
         """Loop contínuo de varredura assíncrona com tratamento de paradas graciosas."""
         logger.info("[OUTBOX WORKER] Iniciando worker %s (intervalo=%0.1fs, lote=%d)", self.worker_id, self.poll_interval_seconds, self.batch_size)
@@ -239,10 +268,38 @@ class OutboxWorker:
         idle_delay = self.poll_interval_seconds
 
         while self.is_running and not self._stop_event.is_set():
+            cycle_started = time.monotonic()
             try:
                 loop = asyncio.get_running_loop()
                 self._wake_event.clear()
                 stats = await loop.run_in_executor(None, self.run_once)
+                handled_failures = (
+                    int(stats.get("tenant_errors", 0) or 0)
+                    + int(stats.get("failed", 0) or 0)
+                    + int(stats.get("dead_letter", 0) or 0)
+                )
+                error_codes = stats.get("handled_error_codes") or []
+                cycle_error = (
+                    str(error_codes[0])
+                    if error_codes
+                    else ("outbox_dead_letter" if int(stats.get("dead_letter", 0) or 0) > 0 else "outbox_dispatch_failed")
+                )
+                await record_worker_cycle_async(
+                    "outbox_worker",
+                    ok=handled_failures == 0,
+                    duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                    error_code=cycle_error if handled_failures > 0 else None,
+                )
+                now = time.monotonic()
+                if (
+                    now >= self._next_operator_browser_retention_at
+                    and os.getenv("KOMA_BROWSER_SESSION_ENABLED") == "true"
+                    and engine.dialect.name == "postgresql"
+                ):
+                    # Independent, bounded maintenance must not delay dispatch
+                    # even if the database pool is temporarily exhausted.
+                    self._next_operator_browser_retention_at = now + OPERATOR_BROWSER_RETENTION_INTERVAL_SECONDS
+                    loop.run_in_executor(None, self._purge_operator_browser_grants)
 
                 if stats["total"] > 0 or stats["recovered_stale"] > 0 or stats["scheduled_released"] > 0:
                     logger.debug("[OUTBOX WORKER] Ciclo concluído: %s", stats)
@@ -259,6 +316,12 @@ class OutboxWorker:
                 logger.info("[OUTBOX WORKER] Recebido cancelamento no worker %s.", self.worker_id)
                 break
             except Exception as exc:
+                await record_worker_cycle_async(
+                    "outbox_worker",
+                    ok=False,
+                    duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                    error_code=type(exc).__name__,
+                )
                 logger.error("[OUTBOX WORKER] Erro não tratado no ciclo do worker %s: %s", self.worker_id, exc, exc_info=True)
                 await asyncio.sleep(2.0)
 

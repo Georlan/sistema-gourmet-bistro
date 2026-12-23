@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ...domain.printing import (
@@ -25,6 +26,7 @@ from ...services.printing import (
     enqueue_print_job,
     enqueue_table_receipt,
     get_print_preferences,
+    lock_explicit_reprint_request,
 )
 from .comanda_renderer import (
     ComandaVariant,
@@ -51,6 +53,26 @@ class PrintingApplicationService:
     @classmethod
     def request_print(cls, db: Session, intent: PrintIntent) -> list[PrintJob]:
         try:
+            action_key = intent.idempotency_key
+            if (
+                intent.action == PrintAction.REPRINT and action_key
+                and intent.explicit_reprint
+            ):
+                lock_explicit_reprint_request(db, intent.restaurant_id, action_key)
+                existing = (
+                    db.query(PrintJob)
+                    .filter(
+                        PrintJob.restaurante_id == intent.restaurant_id,
+                        or_(
+                            PrintJob.idempotency_key == action_key,
+                            PrintJob.idempotency_key.startswith(f"{action_key}:", autoescape=True),
+                        ),
+                    )
+                    .order_by(PrintJob.created_at.asc(), PrintJob.id.asc())
+                    .all()
+                )
+                if existing:
+                    return existing
             if intent.source_type == PrintSourceType.ITEM:
                 # Import local evita ciclo: o documento delta reutiliza o erro
                 # público deste módulo, mas continua atrás desta entrada única.
@@ -313,6 +335,7 @@ class PrintingApplicationService:
                 event_at=source_time,
                 table_id=mesa_id,
                 preserve_item_customers=True,
+                is_test_order=bool(getattr(comanda, "onboarding_test", False)),
             ),
             paper_width=paper_profile.width,
             compact_58=paper_profile.compact_58,
@@ -336,6 +359,7 @@ class PrintingApplicationService:
             source_id=source_id,
             payload_text=payload,
             idempotency_key=idempotency_key,
+            explicit_reprint=intent.explicit_reprint,
         )
         jobs = [job] if job is not None else []
         if jobs:
@@ -357,6 +381,11 @@ class PrintingApplicationService:
         adicionais (BAR etc.) continuam recebendo suas vias setoriais, mas todos
         os papéis passam pelo mesmo modelo canônico de comanda.
         """
+        # Sem direito à impressão física, o Core não deve depender de
+        # preferências, perfil de papel ou renderer para cumprir a política.
+        if not _printing_allowed(db, intent.restaurant_id):
+            return []
+
         requested_source_id = str(intent.source_id or "").strip()
         requested_is_launch = requested_source_id.startswith("l-")
         active_items = cls._active_items(source_items)
@@ -389,6 +418,18 @@ class PrintingApplicationService:
 
         origin_label = cls._origin_label(lancamento)
         is_online_order = origin_label == "CARDÁPIO ONLINE"
+        prepaid_platform_fee = 0.0
+        if is_online_order:
+            from ...services.courier_order_projection import load_external_order_sources
+            sources = load_external_order_sources(db, intent.restaurant_id, [comanda.id])
+            source = sources.get(comanda.id, {})
+            if source.get("channel") == "ifood":
+                origin_label = "iFood"
+                prepaid_platform_fee = source.get("prepaid_platform_fee", 0.0)
+        is_ifood_prepaid = (
+            origin_label == "iFood"
+            and str(comanda.online_payment_status or "").strip().casefold() == "approved"
+        )
         customer_name = str(comanda.identificador or "").strip() or None
         is_delivery = cls._is_delivery_type(comanda.tipo)
         is_pickup = cls._is_pickup_type(comanda.tipo)
@@ -422,10 +463,19 @@ class PrintingApplicationService:
             if relationship is not None:
                 loyalty_previous_orders = relationship.pedidos_concluidos
 
-        from ...services.scheduled_orders import scheduled_for_order
-        schedule = scheduled_for_order(
-            db, restaurante_id=intent.restaurant_id, comanda_id=comanda.id,
+        db_info = getattr(db, "info", None)
+        fresh_unscheduled = (
+            db_info.get("_koma_fresh_unscheduled_comanda_ids")
+            if isinstance(db_info, dict)
+            else None
         )
+        if isinstance(fresh_unscheduled, set) and str(comanda.id) in fresh_unscheduled:
+            schedule = None
+        else:
+            from ...services.scheduled_orders import scheduled_for_order
+            schedule = scheduled_for_order(
+                db, restaurante_id=intent.restaurant_id, comanda_id=comanda.id,
+            )
         jobs: list[PrintJob] = []
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y%m%d%H%M%S%f"
@@ -465,6 +515,7 @@ class PrintingApplicationService:
                     if is_delivery and is_primary
                     else 0.0
                 ),
+                prepaid_platform_fee=prepaid_platform_fee if is_primary else 0.0,
                 coupon_discount=(
                     float(comanda.valor_desconto_cupom or 0.0)
                     if is_primary
@@ -486,12 +537,13 @@ class PrintingApplicationService:
                     else 0.0
                 ),
                 amount_due=(
-                    float(open_balance(comanda))
-                    if payment_required
-                    else 0.0
+                    0.0
+                    if is_ifood_prepaid
+                    else (float(open_balance(comanda)) if payment_required else 0.0)
                 ),
                 payment_required=payment_required,
                 show_financial_breakdown=is_primary,
+                is_test_order=bool(getattr(comanda, "onboarding_test", False)),
             )
             paper_profile = resolve_printer_paper_profile(
                 db,
@@ -533,6 +585,8 @@ class PrintingApplicationService:
                 source_id=requested_source_id,
                 payload_text=payload,
                 idempotency_key=idempotency_key,
+                printing_allowed=True,
+                explicit_reprint=intent.explicit_reprint,
             )
             if job is not None:
                 jobs.append(job)
@@ -607,8 +661,11 @@ class PrintingApplicationService:
                 ),
             ]
 
+        is_test_order = bool(getattr(comanda, "onboarding_test", False))
         jobs: list[PrintJob] = []
         for part, payload in payloads:
+            if is_test_order:
+                payload = "*** TESTE HOMOLOGACAO (SEM VALOR) ***\n" + payload
             if paper_profile.compact_58:
                 payload = apply_compact_58_projection(
                     payload,
@@ -654,6 +711,13 @@ class PrintingApplicationService:
         source_id: str,
     ) -> tuple[Optional[Lancamento], Comanda, list[Item]]:
         source_id = str(source_id or "").strip()
+        db_info = getattr(db, "info", None)
+        preloaded_map = db_info.get("_koma_created_order_ctx") if isinstance(db_info, dict) else None
+        if isinstance(preloaded_map, dict) and source_id in preloaded_map:
+            pre_launch, pre_check, pre_items = preloaded_map[source_id]
+            if pre_check is not None and int(pre_check.restaurante_id) == int(restaurant_id):
+                return pre_launch, pre_check, list(pre_items)
+
         lancamento: Optional[Lancamento] = None
         comanda: Optional[Comanda] = None
 
@@ -800,8 +864,14 @@ class PrintingApplicationService:
 
     @classmethod
     def _to_print_items(cls, db: Session, restaurant_id: int, items: list[Item]) -> list[PrintItem]:
-        by_item = load_item_modifiers(db, restaurant_id, [str(item.id) for item in items])
-        grouped = uses_grouped_composition(db, restaurant_id)
+        item_ids = [str(item.id) for item in items]
+        db_info = getattr(db, "info", None)
+        empty_mod_ids = db_info.get("_koma_empty_modifier_item_ids") if isinstance(db_info, dict) else None
+        if item_ids and isinstance(empty_mod_ids, set) and all(iid in empty_mod_ids for iid in item_ids):
+            by_item = {}
+        else:
+            by_item = load_item_modifiers(db, restaurant_id, item_ids)
+        grouped = uses_grouped_composition(db, restaurant_id) if by_item else False
         result = []
         for item in items:
             print_item = cls._to_print_item(item)

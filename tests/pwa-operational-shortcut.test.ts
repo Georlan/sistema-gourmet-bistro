@@ -86,6 +86,17 @@ test("domínio público do restaurante mantém manifesto e identidade de cardáp
   });
 });
 
+test("endereços IP literais não são tratados como subdomínio de cardápio público", () => {
+  for (const host of ["127.0.0.1", "192.168.1.25", "[::1]"]) {
+    assert.deepEqual(resolvePwaEntry(host), {
+      pathname: "/",
+      manifest: "/manifest-operational.webmanifest",
+      replacedTo: null,
+      theme: "light",
+    });
+  }
+});
+
 test("manifesto operacional abre na raiz, sem alterar dados de tenant na URL", () => {
   const operational = JSON.parse(readFileSync("public/manifest-operational.webmanifest", "utf8")) as {
     id: string;

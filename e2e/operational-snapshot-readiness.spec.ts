@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
+import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 const API_ORIGIN = 'http://127.0.0.1:8000';
 const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
@@ -6,8 +7,11 @@ const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
 test('bootstrap nunca projeta mesas livres antes do snapshot completo de comandas', async ({ page }) => {
   let releaseOrders!: () => void;
   const ordersGate = new Promise<void>(resolve => { releaseOrders = resolve; });
-  let tableReads = 0;
-  let orderReads = 0;
+  const tableReads: Request[] = [];
+  const orderReads: Request[] = [];
+  // StrictMode cancela a primeira montagem em desenvolvimento.
+  const readsNotAborted = (reads: Request[]) =>
+    reads.filter(request => request.failure()?.errorText !== 'net::ERR_ABORTED').length;
 
   await page.addInitScript(() => {
     sessionStorage.setItem('koma_waiter_token', 'snapshot-readiness-token');
@@ -40,7 +44,7 @@ test('bootstrap nunca projeta mesas livres antes do snapshot completo de comanda
     }
 
     if (url.pathname === '/mesas/') {
-      tableReads += 1;
+      tableReads.push(request);
       // Reproduz o caso real: o catálogo de mesas chega primeiro e, isoladamente,
       // não pode ser interpretado como a verdade operacional do salão.
       await route.fulfill({
@@ -55,7 +59,7 @@ test('bootstrap nunca projeta mesas livres antes do snapshot completo de comanda
     }
 
     if (url.pathname === '/comandas/detalhes/todos') {
-      orderReads += 1;
+      orderReads.push(request);
       await ordersGate;
       await route.fulfill({
         status: 200,
@@ -148,26 +152,54 @@ test('bootstrap nunca projeta mesas livres antes do snapshot completo de comanda
 
   await page.goto('/?view=garcom', { waitUntil: 'domcontentloaded' });
 
-  await expect(page.getByTestId('operational-snapshot-loading')).toBeVisible();
-  await expect(page.locator('[id^="mesa-card-"]')).toHaveCount(0);
-  await expect(page.getByText('Nenhuma mesa encontrada neste status.')).toHaveCount(0);
+  try {
+    await expect(page.getByTestId('operational-snapshot-loading')).toBeVisible();
+    await expect(page.getByRole('region', { name: /^Mesa [78]:/ })).toHaveCount(0);
+    await expect(page.getByText('Nenhuma mesa encontrada.', { exact: true })).toHaveCount(0);
 
-  // O primeiro open do WebSocket não pode disparar uma segunda rodada de snapshot.
-  await expect.poll(() => tableReads).toBe(1);
-  await expect.poll(() => orderReads).toBe(1);
-
-  releaseOrders();
+    // O primeiro open do WebSocket não pode disparar outra leitura útil.
+    await expect.poll(() => readsNotAborted(tableReads)).toBe(1);
+    await expect.poll(() => readsNotAborted(orderReads)).toBe(1);
+  } finally {
+    releaseOrders();
+  }
 
   await expect(page.getByTestId('operational-snapshot-loading')).toHaveCount(0);
-  await expect(page.locator('#mesa-card-7')).toBeVisible();
-  await expect(page.locator('#mesa-card-7')).toContainText('Em preparo');
-  await expect(page.locator('#mesa-card-8')).toContainText('Livre');
+  const occupiedTable = page.getByRole('region', { name: /^Mesa 7: Em preparo/ });
+  await expect(occupiedTable).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Mesa 8: Livre', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Livres 1$/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Ocupadas 1$/ })).toBeVisible();
 
-  await page.locator('#mesa-card-7').click();
+  await occupiedTable.click();
   await expect(page.getByText('Pedido real da Mesa 7')).toBeVisible();
 
-  expect(tableReads).toBe(1);
-  expect(orderReads).toBe(1);
+  expect(readsNotAborted(tableReads)).toBe(1);
+  expect(readsNotAborted(orderReads)).toBe(1);
+});
+
+test('Caixa recupera catálogo inicial mesmo com WebSocket conectado', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.clock.install();
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+
+  let recovered = false;
+  await page.route(`${API_ORIGIN}/produtos/catalogo`, route =>
+    recovered ? route.fallback() : route.abort('connectionreset'),
+  );
+
+  await page.goto('/?view=caixa', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.orders-board')).toBeVisible();
+  await page.locator('.cashier-subnav').getByRole('button', { name: 'Novo pedido', exact: true }).click();
+  await expect(page.getByText('Carregando cardápio…', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nenhum item encontrado', { exact: true })).toHaveCount(0);
+
+  // O canal de eventos segue aberto, sem emitir atualizações nem reconectar.
+  // A recuperação deve vir da própria leitura de catálogo na aba visível.
+  await page.clock.runFor(1_000);
+  recovered = true;
+  await page.clock.fastForward(8_100);
+  await expect(page.getByText('Risoto da casa', { exact: true })).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByTestId('operational-snapshot-loading')).toHaveCount(0);
 });

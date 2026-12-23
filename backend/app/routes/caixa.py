@@ -10,7 +10,8 @@ import logging
 import re
 from ..database import get_db, require_tenant_id
 from ..services.restaurant_profile import apply_restaurant_profile_update
-from ..services.cash_reconciliation import cash_shift_totals, count_open_commands as _comandas_abertas_count
+from ..services.cash_reconciliation import cash_shift_totals, count_operational_open_commands as _comandas_abertas_count
+from ..services.online_payments.pending_review import shift_financial_pending_metrics
 from ..services.cash_activity import recent_cash_activities as _atividades_recentes_turno
 from ..services.order_financials import has_operational_fulfillment, open_balance, payable_total
 from ..models import (
@@ -251,12 +252,12 @@ def abrir_turno(
     
     rest_id = require_tenant_id()
 
-    from ..services.restaurant_provisioning import is_provisional_preparation
+    from ..services.restaurant_provisioning import get_or_start_preparation_qa, is_provisional_preparation
     if is_provisional_preparation(db, rest_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Restaurante em fase de preparação. Operação comercial não liberada.",
-        )
+        if getattr(current_user, "is_support_mode", False):
+            raise HTTPException(403, "Inicie a homologação com uma conta do restaurante.")
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).with_for_update().one()
+        get_or_start_preparation_qa(db, restaurant, actor=str(current_user.id))
 
     # A restrição parcial no banco também protege contra duas aberturas simultâneas.
     turno_ativo = db.query(CaixaTurno).filter(
@@ -330,6 +331,11 @@ def obter_resumo_turno_atual(
         .first()
     )
     if not turno_row:
+        pending_metrics = shift_financial_pending_metrics(
+            db,
+            restaurant_id=rest_id,
+            current_shift_id=None,
+        )
         return CaixaTurnoResumoResponse(
             turno_id=None,
             status="sem_turno",
@@ -347,6 +353,11 @@ def obter_resumo_turno_atual(
             saldo_esperado_dinheiro=0.0,
             total_pedidos_pagos=0,
             comandas_abertas_count=_comandas_abertas_count(db, rest_id),
+            pendencias_financeiras_count=pending_metrics["pendencias_financeiras_count"],
+            pendencias_financeiras_turno_atual_count=pending_metrics["pendencias_financeiras_turno_atual_count"],
+            pendencias_financeiras_anteriores_count=pending_metrics["pendencias_financeiras_anteriores_count"],
+            pendencias_financeiras_total=float(pending_metrics["pendencias_financeiras_total"]),
+            pendencias_financeiras_turno_atual_total=float(pending_metrics["pendencias_financeiras_turno_atual_total"]),
             atividades_recentes=[],
             ultima_movimentacao=None,
             resumo_dia=None
@@ -375,6 +386,11 @@ def obter_resumo_turno_atual(
             "operador_nome": ultima_atividade_caixa["operador_nome"] or operador_nome,
         }
 
+    pending_metrics = shift_financial_pending_metrics(
+        db,
+        restaurant_id=rest_id,
+        current_shift_id=turno.id,
+    )
     return CaixaTurnoResumoResponse(
         turno_id=turno.id,
         status="aberto",
@@ -393,6 +409,11 @@ def obter_resumo_turno_atual(
         saldo_esperado_dinheiro=totals["saldo_esperado_dinheiro"],
         total_pedidos_pagos=totals["total_pedidos_pagos"],
         comandas_abertas_count=_comandas_abertas_count(db, rest_id),
+        pendencias_financeiras_count=pending_metrics["pendencias_financeiras_count"],
+        pendencias_financeiras_turno_atual_count=pending_metrics["pendencias_financeiras_turno_atual_count"],
+        pendencias_financeiras_anteriores_count=pending_metrics["pendencias_financeiras_anteriores_count"],
+        pendencias_financeiras_total=float(pending_metrics["pendencias_financeiras_total"]),
+        pendencias_financeiras_turno_atual_total=float(pending_metrics["pendencias_financeiras_turno_atual_total"]),
         atividades_recentes=atividades_recentes,
         ultima_movimentacao=ult_mov,
         resumo_dia={
@@ -695,10 +716,19 @@ def _apply_fully_paid_state(comanda: Comanda) -> tuple[bool, bool]:
         if item.status != "cancelado":
             item.pago = True
 
-    from ..domain.orders.types import OrderStatus, normalize_to_order_status
+    from ..domain.orders.types import OrderStatus, normalize_to_order_status, requires_manual_pix_order_acceptance
+    current_status = normalize_to_order_status(comanda.delivery_status)
+    # Venda rápida normalmente encerra ao receber. Um Pix aguardando aceite é
+    # uma exceção: quitação não pode arquivar o pedido antes de o Caixa decidir.
+    if (
+        comanda.delivery_status is not None
+        and current_status == OrderStatus.PENDING
+        and requires_manual_pix_order_acceptance(comanda.delivery_forma_pagamento)
+    ):
+        return True, False
     delivery_completed = (
         str(comanda.tipo or "").strip().casefold() in {"delivery", "entrega"}
-        and normalize_to_order_status(comanda.delivery_status) == OrderStatus.COMPLETED
+        and current_status == OrderStatus.COMPLETED
     )
     if has_operational_fulfillment(comanda) and not delivery_completed:
         return True, False
@@ -778,6 +808,8 @@ def _registrar_fidelidade_quitacao(
     cliente_fallback: Optional[Cliente] = None,
 ) -> bool:
     """Registra fidelidade uma única vez quando uma comanda é quitada."""
+    if getattr(comanda, "onboarding_test", False):
+        return False
     cliente = None
     if comanda.cliente_id:
         cliente = buscar_cliente_por_id(
@@ -1310,6 +1342,11 @@ def registrar_pagamento_comanda(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="SmartPOS não habilitado para este restaurante.",
             )
+    elif not (
+        (current_user.role or "").lower().strip() == "garcom"
+        and pag_in.metodo == "dinheiro"
+    ):
+        check_caixa_permission(current_user)
     # Idempotency Check
     existing = db.query(Pagamento).filter(
         Pagamento.restaurante_id == rest_id,
@@ -1794,7 +1831,14 @@ def obter_configuracoes(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Configurações do restaurante ainda não foram provisionadas.",
         )
-    return _serializar_configuracoes(db, config)
+    payload = _serializar_configuracoes(db, config)
+    role = (current_user.cargo or current_user.role or "").strip().lower()
+    if role in {"admin", "gerente"} and not getattr(current_user, "is_support_mode", False):
+        from ..services.restaurant_provisioning import is_provisional_preparation
+        payload["cardapio_teste_disponivel"] = is_provisional_preparation(
+            db, current_user.restaurante_id, allow_qa=False,
+        )
+    return payload
 
 
 @router.get("/configuracoes/delivery-suggestion")
@@ -1869,10 +1913,19 @@ def atualizar_configuracoes(
     normalized_distance_config = None
     if effective_fee_mode == "bairro":
         try:
+            # Clientes sem suporte a cidade/UF não podem apagar silenciosamente
+            # vínculos de cobertura já gravados. Uma remoção explícita é permitida.
+            incoming = config_in.tabela_taxas_bairros
+            if (
+                incoming and any(isinstance(row, dict) and row.get("cidade") for row in (config.tabela_taxas_bairros or []))
+                and any(isinstance(row, dict) and "cidade" not in row and "uf" not in row for row in incoming)
+            ):
+                raise ValueError("Confira a cidade e a UF de cada bairro antes de salvar a entrega.")
             normalized_neighborhoods = normalize_neighborhood_fee_table(
                 config_in.tabela_taxas_bairros
                 if config_in.tabela_taxas_bairros is not None
-                else (config.tabela_taxas_bairros or [])
+                else (config.tabela_taxas_bairros or []),
+                existing_table=incoming is None or incoming == config.tabela_taxas_bairros,
             )
         except ValueError as exc:
             raise HTTPException(

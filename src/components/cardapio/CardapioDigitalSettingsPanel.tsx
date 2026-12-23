@@ -1,268 +1,50 @@
-import { isInitialSetup, returnToInitialSetup, useUnsavedSetupChanges } from '../onboarding/setupNavigation';
-import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from '../caixa/online-menu/cardapioDigitalConfigClient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
-  ChevronDown,
-  Clock3,
   ExternalLink,
-  Instagram,
   Loader2,
-  MapPin,
-  MessageCircle,
   RefreshCw,
   Save,
-  ShoppingBag,
-  Store,
 } from 'lucide-react';
-import clsx from 'clsx';
+import { useActionDialog } from '../shared/useActionDialog';
+import { buildMultipartUploadHeaders } from '../../utils/multipartUpload';
+import { isInitialSetup, returnToInitialSetup, useUnsavedSetupChanges } from '../onboarding/setupNavigation';
+import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from '../caixa/online-menu/cardapioDigitalConfigClient';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
-import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
-
-export type CardapioDigitalSettingsSection = 'perfil' | 'pedidos' | 'marca';
-
-type HourRow = {
-  id: string;
-  days: string;
-  hours: string;
-};
-
-type SocialConfig = Record<string, unknown> & {
-  whatsapp?: string;
-  instagram?: string;
-};
-
-type BairroTaxaRow = {
-  id: string;
-  bairro: string;
-  taxa: number;
-};
-
-export type RestaurantConfigSnapshot = {
-  id?: number;
-  nome: string;
-  subtitulo: string;
-  sobre_nos: string;
-  endereco: string;
-  google_maps_url: string;
-  status_override: string;
-  logo_url: string;
-  banner_url: string;
-  socials: SocialConfig;
-  horarios_funcionamento: HourRow[];
-  formas_pagamento_aceitas?: string[];
-  pedido_minimo?: number;
-  pedido_minimo_retirada?: boolean;
-  frete_gratis_valor?: number;
-  tipo_taxa_entrega?: 'fixa' | 'bairro';
-  tabela_taxas_bairros?: BairroTaxaRow[];
-  cor_primaria?: string;
-};
-
-type StoreAppearanceConfig = {
-  id?: number;
-  nome: string;
-  subtitulo: string;
-  sobre_nos: string;
-  endereco: string;
-  google_maps_url: string;
-  status_override: string;
-  logo_url: string;
-  banner_url: string;
-  cor_primaria: string;
-  socials: SocialConfig;
-  horarios_funcionamento: HourRow[];
-};
-
-export const BRAND_COLOR_PRESETS = [
-  { label: 'Verde KÔMA', hex: '#00b894' },
-  { label: 'Menta', hex: '#34d399' },
-  { label: 'Verde-sálvia', hex: '#6b9080' },
-  { label: 'Verde-escuro', hex: '#15803d' },
-  { label: 'Rosa-bebê', hex: '#f4a7c1' },
-  { label: 'Rosa antigo', hex: '#c47c8e' },
-  { label: 'Rosa vibrante', hex: '#ec4899' },
-  { label: 'Lavanda', hex: '#c4b5fd' },
-  { label: 'Lilás', hex: '#a855f7' },
-  { label: 'Roxo', hex: '#7c3aed' },
-  { label: 'Azul-claro', hex: '#38bdf8' },
-  { label: 'Azul', hex: '#2563eb' },
-  { label: 'Azul-petróleo', hex: '#0f766e' },
-  { label: 'Coral', hex: '#fb7185' },
-  { label: 'Terracota', hex: '#c26d4a' },
-  { label: 'Laranja', hex: '#ea580c' },
-  { label: 'Vermelho', hex: '#e11d48' },
-  { label: 'Amarelo suave', hex: '#eab308' },
-  { label: 'Grafite neutro', hex: '#475569' },
-] as const;
-
-function normalizeConfigBrandColor(value: unknown, fallback = '#00b894'): string {
-  const raw = String(value || '').trim().replace(/^#/, '');
-  if (/^[0-9a-f]{3}$/i.test(raw)) {
-    return `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`.toLowerCase();
-  }
-  if (/^[0-9a-f]{6}$/i.test(raw)) {
-    return `#${raw.toLowerCase()}`;
-  }
-  return fallback;
-}
+import { MenuBrandColor } from './MenuBrandColor';
+import {
+  appearanceOriginal,
+  buildSectionPersistedPayload,
+  emptyConfig,
+  normalizeConfig,
+  type CardapioDigitalSettingsSection,
+  type StoreAppearanceConfig,
+} from './storeAppearanceConfig';
+import {
+  applyWhatsAppBackspaceAt,
+  applyWhatsAppInputChange,
+  formatInstagramForDisplay,
+  formatWhatsAppForDisplay,
+  getValidInstagramProfileUrl,
+  normalizeWhatsAppForSave,
+  parseInstagramInput,
+} from './storeContactUtils';
+import styles from './CardapioAppearance.module.css';
 
 interface CardapioDigitalSettingsPanelProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
-  publicMenuUrl: string | null;
+  publicMenuUrl?: string | null;
+  publicMenuUrlPending?: boolean;
   activeSection: CardapioDigitalSettingsSection;
+  visible?: boolean;
   onSectionChange: (section: CardapioDigitalSettingsSection) => void;
+  onOpenSharing?: () => void;
   onSetupComplete?: () => Promise<void>;
   onSetupDirtyChange?: (dirty: boolean) => void;
   onSetupSavingChange?: (saving: boolean) => void;
-}
-
-const KOMA_MENU_PRIMARY = '#00b894';
-
-const keyToDays: Record<string, string> = {
-  segunda_a_sexta: 'Segunda a Sexta',
-  segunda_a_quinta: 'Segunda a Quinta',
-  sexta_e_sabado: 'Sexta e Sábado',
-  segunda: 'Segunda-feira',
-  terca: 'Terça-feira',
-  quarta: 'Quarta-feira',
-  quinta: 'Quinta-feira',
-  sexta: 'Sexta-feira',
-  sabado: 'Sábado',
-  domingo: 'Domingo',
-  domingo_e_feriados: 'Domingos e Feriados',
-};
-
-function parseStructuredValue(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-function normalizeSocials(value: unknown): SocialConfig {
-  const parsed = parseStructuredValue(value);
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    return { ...(parsed as Record<string, unknown>) };
-  }
-  if (Array.isArray(parsed)) {
-    const result: SocialConfig = {};
-    parsed.forEach((entry) => {
-      if (!entry || typeof entry !== 'object') return;
-      const item = entry as Record<string, unknown>;
-      const platform = String(item.platform || '').trim().toLowerCase();
-      const url = String(item.url || '').trim();
-      if (!platform || !url) return;
-      result[platform] = url;
-    });
-    return result;
-  }
-  return {};
-}
-
-function normalizeHours(value: unknown): HourRow[] {
-  const parsed = parseStructuredValue(value);
-  if (Array.isArray(parsed)) {
-    return parsed
-      .filter((entry) => entry && typeof entry === 'object')
-      .map((entry, index) => {
-        const item = entry as Record<string, unknown>;
-        return {
-          id: `existing-${index}`,
-          days: String(item.days || '').trim(),
-          hours: String(item.hours || '').trim(),
-        };
-      })
-      .filter((row) => row.days || row.hours);
-  }
-  if (parsed && typeof parsed === 'object') {
-    return Object.entries(parsed as Record<string, unknown>)
-      .map(([key, value], index) => ({
-        id: `existing-${index}`,
-        days: keyToDays[key] || key,
-        hours: String(value || '').trim(),
-      }))
-      .filter((row) => row.days || row.hours);
-  }
-  return [];
-}
-
-function normalizeConfig(data: Record<string, any>): StoreAppearanceConfig {
-  return {
-    id: Number.isFinite(Number(data?.id)) ? Number(data.id) : undefined,
-    nome: String(data?.nome || ''),
-    subtitulo: String(data?.subtitulo || ''),
-    sobre_nos: String(data?.sobre_nos || ''),
-    endereco: String(data?.endereco || ''),
-    google_maps_url: String(data?.google_maps_url || ''),
-    status_override: String(data?.status_override || 'Automático'),
-    logo_url: String(data?.logo_url || ''),
-    banner_url: String(data?.banner_url || ''),
-    cor_primaria: normalizeConfigBrandColor(data?.cor_primaria, KOMA_MENU_PRIMARY),
-    socials: normalizeSocials(data?.socials),
-    horarios_funcionamento: normalizeHours(data?.horarios_funcionamento),
-  };
-}
-
-const emptyConfig: StoreAppearanceConfig = {
-  nome: '',
-  subtitulo: '',
-  sobre_nos: '',
-  endereco: '',
-  google_maps_url: '',
-  status_override: 'Automático',
-  logo_url: '',
-  banner_url: '',
-  cor_primaria: KOMA_MENU_PRIMARY,
-  socials: {},
-  horarios_funcionamento: [],
-};
-
-/**
- * Isola o payload enviado no PUT /api/cardapio-digital/config por seção ativa,
- * evitando que salvar Perfil ou Marca sobrescreva silenciosamente horários,
- * entrega ou formas de pagamento editados em outras abas.
- */
-export function buildSectionPersistedPayload(
-  config: RestaurantConfigSnapshot,
-  section: CardapioDigitalSettingsSection,
-): Record<string, unknown> {
-  if (section === 'perfil') {
-    const payload: Record<string, unknown> = {
-      nome: config.nome.trim(),
-      subtitulo: config.subtitulo.trim(),
-      sobre_nos: config.sobre_nos.trim(),
-      endereco: config.endereco.trim(),
-      google_maps_url: config.google_maps_url.trim(),
-      socials: config.socials,
-    };
-    if (typeof config.cor_primaria === 'string' && config.cor_primaria.trim()) {
-      payload.cor_primaria = normalizeConfigBrandColor(config.cor_primaria, KOMA_MENU_PRIMARY);
-    }
-    return payload;
-  }
-
-  if (section === 'marca') {
-    const payload: Record<string, unknown> = {
-      logo_url: config.logo_url.trim(),
-      banner_url: config.banner_url.trim(),
-    };
-    if (typeof config.cor_primaria === 'string' && config.cor_primaria.trim()) {
-      payload.cor_primaria = normalizeConfigBrandColor(config.cor_primaria, KOMA_MENU_PRIMARY);
-    }
-    return payload;
-  }
-
-  return {
-    status_override: config.status_override,
-    horarios_funcionamento: config.horarios_funcionamento
-      .map(({ days, hours }) => ({ days: days.trim(), hours: hours.trim() }))
-      .filter((row) => row.days && row.hours),
-  };
 }
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
@@ -273,225 +55,95 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function PhonePreview({
-  config,
-  publicMenuUrl,
-  compact = false,
-}: {
-  config: StoreAppearanceConfig;
-  publicMenuUrl: string | null;
-  compact?: boolean;
-}) {
-  const isPaused = config.status_override === 'Forçado Fechado';
-  const statusText = isPaused
-    ? 'Pausado'
-    : config.status_override === 'Forçado Aberto'
-      ? 'Aberto agora'
-      : 'Horário automático';
-  const firstHours = config.horarios_funcionamento[0];
-  const storeName = config.nome.trim() || 'Seu restaurante';
-  const whatsapp = String(config.socials.whatsapp || '').trim();
-  const instagram = String(config.socials.instagram || '').trim();
-  const initials = storeName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('') || 'KM';
-  const previewTheme = buildMenuThemeTokens(config.cor_primaria, 'light');
-
-  return (
-    <aside aria-label="Prévia da identidade do cardápio" className={clsx('xl:sticky xl:top-4', compact && 'order-first xl:order-last')}>
-      <div
-        className={clsx(
-          'mx-auto w-full border border-koma-border bg-koma-panel',
-          compact ? 'overflow-hidden rounded-2xl' : 'max-w-[340px] rounded-[2rem] p-3',
-        )}
-      >
-        {!compact && (
-          <div className="mb-2.5 flex items-center justify-between px-2 py-0.5">
-            <span className="text-xs font-semibold text-koma-muted">
-              Prévia mobile
-            </span>
-            <div className="flex items-center gap-1.5" aria-hidden="true">
-              <span className="h-1 w-8 rounded-full bg-koma-border" />
-              <span className="h-1.5 w-1.5 rounded-full bg-koma-border" />
-            </div>
-          </div>
-        )}
-        <div
-          className={clsx(
-            'overflow-hidden bg-koma-canvas text-koma-foreground',
-            !compact && 'rounded-[1.35rem] border border-koma-border',
-          )}
-        >
-          <div className={clsx('relative overflow-hidden border-b border-koma-border bg-koma-raised', compact ? 'h-20' : 'h-28')}>
-            {config.banner_url ? (
-              <img src={config.banner_url} alt="Capa do restaurante" className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-koma-muted">
-                <Store size={20} aria-hidden="true" />
-                <span className="text-xs font-medium">Sem capa configurada</span>
-              </div>
-            )}
-          </div>
-
-          <div className="p-3.5">
-            <div className="flex items-start gap-3">
-              <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-card text-xs font-bold text-koma-foreground">
-                {config.logo_url ? (
-                  <img src={config.logo_url} alt="Logo do restaurante" className="h-full w-full object-contain p-1" />
-                ) : (
-                  <span style={{ fontFamily: 'var(--koma-font-display)' }}>{initials}</span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <strong
-                  className="block truncate text-sm font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  {storeName}
-                </strong>
-                <span className="mt-0.5 block truncate text-xs text-koma-muted">
-                  {config.subtitulo.trim() || 'Seu slogan aparece aqui'}
-                </span>
-                <span
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                  style={
-                    isPaused
-                      ? {
-                          background: 'var(--koma-danger-bg)',
-                          borderColor: 'var(--koma-danger-border)',
-                          color: 'var(--koma-danger-text)',
-                        }
-                      : {
-                          background: 'var(--koma-success-bg)',
-                          borderColor: 'var(--koma-success-border)',
-                          color: 'var(--koma-success-text)',
-                        }
-                  }
-                >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ background: isPaused ? 'var(--koma-danger-text)' : 'var(--koma-success-text)' }}
-                  />
-                  {statusText}
-                </span>
-              </div>
-            </div>
-
-            {!compact && (whatsapp || instagram) && (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {whatsapp && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2 py-1 text-xs font-medium text-koma-secondary">
-                    <MessageCircle size={12} aria-hidden="true" className="shrink-0" />
-                    <span className="max-w-[130px] truncate tabular-nums">{whatsapp}</span>
-                  </span>
-                )}
-                {instagram && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2 py-1 text-xs font-medium text-koma-secondary">
-                    <Instagram size={12} aria-hidden="true" className="shrink-0" />
-                    <span className="max-w-[130px] truncate">{instagram}</span>
-                  </span>
-                )}
-              </div>
-            )}
-
-            {!compact && (
-              <>
-                <div className="mt-3.5 flex gap-1.5 overflow-hidden border-t border-koma-border pt-3">
-                  <span
-                    className="rounded-lg px-2.5 py-1 text-xs font-semibold"
-                    style={{
-                      background: previewTheme.vars['--km-accent'],
-                      color: previewTheme.vars['--km-on-accent'],
-                    }}
-                  >
-                    Destaques
-                  </span>
-                  <span className="rounded-lg border border-koma-border bg-koma-card px-2.5 py-1 text-xs font-medium text-koma-muted">
-                    Cardápio
-                  </span>
-                </div>
-
-                <div className="mt-3 rounded-xl border border-dashed border-koma-border bg-koma-card p-3.5 text-center">
-                  <ShoppingBag size={18} className="mx-auto mb-1.5 text-koma-muted" aria-hidden="true" />
-                  <p className="text-xs leading-relaxed text-koma-muted">
-                    Produtos, fotos e preços são gerenciados em Cardápio → Produtos.
-                  </p>
-                </div>
-
-                {(config.endereco.trim() || firstHours) && (
-                  <div className="mt-3 space-y-1.5 rounded-xl border border-koma-border bg-koma-card p-2.5 text-xs text-koma-secondary">
-                    {config.endereco.trim() && (
-                      <div className="flex items-center gap-1.5">
-                        <MapPin size={13} className="shrink-0 text-koma-muted" aria-hidden="true" />
-                        <span className="truncate">{config.endereco.trim()}</span>
-                      </div>
-                    )}
-                    {firstHours && (
-                      <div className="flex items-center gap-1.5 tabular-nums">
-                        <Clock3 size={13} className="shrink-0 text-koma-muted" aria-hidden="true" />
-                        <span className="truncate">{firstHours.days}: {firstHours.hours}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-2.5 space-y-2 px-1">
-          {publicMenuUrl && !compact && (
-            <a
-              href={publicMenuUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-            >
-              <ExternalLink size={14} aria-hidden="true" />
-              <span>Abrir cardápio</span>
-            </a>
-          )}
-          <p className="text-center text-xs text-koma-muted">
-            {compact
-              ? 'Prévia da identidade · não publica nem libera pedidos'
-              : 'Prévia ao vivo · alterações de texto exigem salvar'}
-          </p>
-        </div>
-      </div>
-    </aside>
-  );
-}
+const StoreMenuPreview = React.lazy(() => import('./StoreMenuPreview'));
 
 export function CardapioDigitalSettingsPanel({
   apiBaseUrl,
   authHeaders,
-  publicMenuUrl,
   activeSection,
   onSectionChange,
+  onOpenSharing,
   onSetupComplete,
   onSetupDirtyChange,
   onSetupSavingChange,
 }: CardapioDigitalSettingsPanelProps) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const activeTab = activeSection;
   const payloadSection: CardapioDigitalSettingsSection = 'perfil';
   const brandSectionRef = useRef<HTMLElement | null>(null);
   const setupMode = Boolean(onSetupComplete) || isInitialSetup();
+
   const [config, setConfig] = useState<StoreAppearanceConfig>(emptyConfig);
   const [savedConfig, setSavedConfig] = useState<StoreAppearanceConfig | null>(null);
+  const [originalConfig, setOriginalConfig] = useState<Record<string, unknown> | null>(null);
+  const [assetDrafts, setAssetDrafts] = useState<Partial<Record<'logo' | 'banner', File | null>>>({});
+  const [preparingAssets, setPreparingAssets] = useState<Record<string, boolean>>({});
+  const draftUrls = useRef<Partial<Record<'logo' | 'banner', string>>>({});
+  const mounted = useRef(true);
+
+  // Contact input state (display formatting & untouched-legacy preservation)
+  const [whatsappDisplay, setWhatsappDisplay] = useState('');
+  const [whatsappTouched, setWhatsappTouched] = useState(false);
+  const [whatsappError, setWhatsappError] = useState<string | null>(null);
+  const whatsappInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingWhatsappCaretRef = useRef<number | null>(null);
+
+  const [instagramDisplay, setInstagramDisplay] = useState('');
+  const [instagramTouched, setInstagramTouched] = useState(false);
+  const [instagramError, setInstagramError] = useState<string | null>(null);
+
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadedConfig, setHasLoadedConfig] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  useEffect(() => { onSetupSavingChange?.(isSaving); }, [isSaving, onSetupSavingChange]);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const clearAssetDrafts = () => {
+    Object.values(draftUrls.current).forEach((url) => {
+      if (url) URL.revokeObjectURL(url);
+    });
+    draftUrls.current = {};
+    setAssetDrafts({});
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      Object.values(draftUrls.current).forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    onSetupSavingChange?.(isSaving);
+  }, [isSaving, onSetupSavingChange]);
 
   useEffect(() => {
     if (activeTab !== 'marca' || isLoading) return;
     brandSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [activeTab, isLoading]);
+
+  useLayoutEffect(() => {
+    if (pendingWhatsappCaretRef.current === null || !whatsappInputRef.current) return;
+    const pos = pendingWhatsappCaretRef.current;
+    pendingWhatsappCaretRef.current = null;
+    try {
+      whatsappInputRef.current.setSelectionRange(pos, pos);
+    } catch {
+      // Ignore selection errors on unsupported input types
+    }
+  }, [whatsappDisplay]);
+
+  const syncContactDisplaysFromConfig = useCallback((next: StoreAppearanceConfig) => {
+    setWhatsappDisplay(formatWhatsAppForDisplay(next.socials.whatsapp));
+    setWhatsappTouched(false);
+    setWhatsappError(null);
+    setInstagramDisplay(formatInstagramForDisplay(next.socials.instagram));
+    setInstagramTouched(false);
+    setInstagramError(null);
+  }, []);
 
   const loadConfig = useCallback(async (force = false) => {
     setIsLoading(true);
@@ -502,6 +154,9 @@ export function CardapioDigitalSettingsPanel({
       const next = normalizeConfig(data);
       setConfig(next);
       setSavedConfig(next);
+      setOriginalConfig(appearanceOriginal(data));
+      syncContactDisplaysFromConfig(next);
+      clearAssetDrafts();
       setHasLoadedConfig(true);
     } catch (error) {
       console.error('Falha ao carregar configurações do cardápio online:', error);
@@ -509,7 +164,7 @@ export function CardapioDigitalSettingsPanel({
     } finally {
       setIsLoading(false);
     }
-  }, [apiBaseUrl, authHeaders]);
+  }, [apiBaseUrl, authHeaders, syncContactDisplaysFromConfig]);
 
   useEffect(() => {
     void loadConfig(false);
@@ -521,36 +176,129 @@ export function CardapioDigitalSettingsPanel({
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
+  const assetsChanged = Object.keys(assetDrafts).length > 0;
+  const preparing = Object.values(preparingAssets).some(Boolean);
+
   const updateConfig = <K extends keyof StoreAppearanceConfig>(key: K, value: StoreAppearanceConfig[K]) => {
     setConfig((current) => ({ ...current, [key]: value }));
   };
 
-  const updateSocial = (key: 'whatsapp' | 'instagram', value: string) => {
+  const handleWhatsAppChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const next = applyWhatsAppInputChange(event.target.value, event.target.selectionStart);
+    pendingWhatsappCaretRef.current = next.caret;
+    setWhatsappDisplay(next.formatted);
+    setWhatsappTouched(true);
+    setWhatsappError(null);
     setConfig((current) => ({
       ...current,
-      socials: { ...current.socials, [key]: value },
+      socials: { ...current.socials, whatsapp: next.digits },
     }));
   };
 
-  const updateAssetUrl = (key: 'logo_url' | 'banner_url', url: string) => {
-    const authorization = authHeaders.Authorization || authHeaders.authorization || '';
-    setConfig((current) => ({ ...current, [key]: url }));
-    setSavedConfig((current) => (current ? { ...current, [key]: url } : current));
-    updateCardapioDigitalConfigCache(apiBaseUrl, authorization, { [key]: url });
+  const handleWhatsAppKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Backspace') return;
+    const input = event.currentTarget;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (start === null || end === null) return;
+    const next = applyWhatsAppBackspaceAt(whatsappDisplay, start, end);
+    if (!next) return;
+    event.preventDefault();
+    pendingWhatsappCaretRef.current = next.caret;
+    setWhatsappDisplay(next.formatted);
+    setWhatsappTouched(true);
+    setWhatsappError(null);
+    setConfig((current) => ({
+      ...current,
+      socials: { ...current.socials, whatsapp: next.digits },
+    }));
+  };
+
+  const handleWhatsAppBlur = () => {
+    if (!whatsappTouched) return;
+    const check = normalizeWhatsAppForSave(whatsappDisplay, {
+      originalSaved: String(savedConfig?.socials.whatsapp || ''),
+      touched: true,
+    });
+    setWhatsappError(check.error);
+  };
+
+  const handleInstagramChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = event.target.value;
+    setInstagramDisplay(raw);
+    setInstagramTouched(true);
+    setInstagramError(null);
+    const parsed = parseInstagramInput(raw);
+    setConfig((current) => ({
+      ...current,
+      socials: {
+        ...current.socials,
+        instagram: raw.trim() ? (parsed.url ?? raw.trim()) : '',
+      },
+    }));
+  };
+
+  const handleInstagramBlur = () => {
+    if (!instagramTouched) return;
+    const trimmed = instagramDisplay.trim();
+    if (!trimmed) {
+      setInstagramError(null);
+      setInstagramDisplay('');
+      return;
+    }
+    const parsed = parseInstagramInput(trimmed);
+    if (parsed.error) {
+      setInstagramError(parsed.error);
+      return;
+    }
+    setInstagramError(null);
+    setInstagramDisplay(parsed.display);
+    setConfig((current) => ({
+      ...current,
+      socials: { ...current.socials, instagram: parsed.url ?? '' },
+    }));
+  };
+
+  const selectAssetDraft = async (kind: 'logo' | 'banner', file: File | null) => {
+    if (!mounted.current) return;
+    if (
+      file === null &&
+      !(await actionDialog.ask(
+        `Remover ${kind === 'logo' ? 'o logotipo' : 'a capa'} ao publicar? A imagem atual continua no ar até você salvar.`,
+        'Remover imagem do cardápio?',
+        'Remover do rascunho',
+      ))
+    ) {
+      return;
+    }
+    if (!mounted.current) return;
+    const previous = draftUrls.current[kind];
+    if (previous) URL.revokeObjectURL(previous);
+    const url = file ? URL.createObjectURL(file) : '';
+    draftUrls.current[kind] = url;
+    setAssetDrafts((current) => ({ ...current, [kind]: file }));
+    setConfig((current) => ({ ...current, [kind === 'logo' ? 'logo_url' : 'banner_url']: url }));
   };
 
   const currentPayload = useMemo(
     () => buildSectionPersistedPayload(config, payloadSection),
     [config, payloadSection],
   );
-  const savedSectionSnapshot = useMemo(
-    () => (savedConfig ? JSON.stringify(buildSectionPersistedPayload(savedConfig, payloadSection)) : ''),
+  const savedPayload = useMemo(
+    () => (savedConfig ? buildSectionPersistedPayload(savedConfig, payloadSection) : {}),
     [savedConfig, payloadSection],
   );
-  const hasUnsavedChanges = hasLoadedConfig && JSON.stringify(currentPayload) !== savedSectionSnapshot;
+  const changedProfile = Object.fromEntries(
+    Object.entries(currentPayload).filter(
+      ([field, value]) => JSON.stringify(savedPayload[field]) !== JSON.stringify(value),
+    ),
+  );
+  const hasUnsavedChanges = hasLoadedConfig && (assetsChanged || Object.keys(changedProfile).length > 0);
 
   const markSaved = useUnsavedSetupChanges(setupMode && hasUnsavedChanges);
-  useEffect(() => { onSetupDirtyChange?.(hasLoadedConfig && hasUnsavedChanges); }, [hasLoadedConfig, hasUnsavedChanges, onSetupDirtyChange]);
+  useEffect(() => {
+    onSetupDirtyChange?.(hasLoadedConfig && hasUnsavedChanges);
+  }, [hasLoadedConfig, hasUnsavedChanges, onSetupDirtyChange]);
 
   const readiness = useMemo(() => {
     const checks = [
@@ -567,7 +315,14 @@ export function CardapioDigitalSettingsPanel({
     };
   }, [config]);
 
+  const isNewStore = !savedConfig?.nome?.trim();
+  const savedInstagramUrl = useMemo(
+    () => getValidInstagramProfileUrl(savedConfig?.socials.instagram),
+    [savedConfig],
+  );
+
   const saveConfig = async () => {
+    if (isSaving || preparing) return;
     if (!hasLoadedConfig || loadError) {
       setFeedback({ type: 'error', text: 'Recarregue as configurações antes de publicar alterações.' });
       return;
@@ -578,12 +333,63 @@ export function CardapioDigitalSettingsPanel({
       return;
     }
 
+    // Validate edited contacts before sending any request
+    const waCheck = normalizeWhatsAppForSave(whatsappDisplay, {
+      originalSaved: String(savedConfig?.socials.whatsapp || ''),
+      touched: whatsappTouched,
+    });
+    if (waCheck.error) {
+      setWhatsappError(waCheck.error);
+      setFeedback({ type: 'error', text: waCheck.error });
+      return;
+    }
+
+    let nextSocials = config.socials;
+    let socialsAdjusted = false;
+    if (instagramTouched && instagramDisplay.trim()) {
+      const igParsed = parseInstagramInput(instagramDisplay);
+      if (igParsed.error) {
+        setInstagramError(igParsed.error);
+        setFeedback({ type: 'error', text: igParsed.error });
+        return;
+      }
+      setInstagramDisplay(igParsed.display);
+      nextSocials = { ...nextSocials, instagram: igParsed.url ?? '' };
+      socialsAdjusted = true;
+    }
+    if (whatsappTouched && waCheck.value !== nextSocials.whatsapp) {
+      nextSocials = { ...nextSocials, whatsapp: waCheck.value };
+      socialsAdjusted = true;
+    }
+
+    const effectiveChangedProfile = socialsAdjusted
+      ? Object.fromEntries(
+          Object.entries(
+            buildSectionPersistedPayload({ ...config, socials: nextSocials }, payloadSection),
+          ).filter(([field, value]) => JSON.stringify(savedPayload[field]) !== JSON.stringify(value)),
+        )
+      : changedProfile;
+
     setIsSaving(true);
+    setFeedback(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/config`, {
-        method: 'PUT',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentPayload),
+      // Do not normalize and overwrite unchanged legacy fields on an appearance edit.
+      const payload = { ...effectiveChangedProfile, original: originalConfig };
+      const form = new FormData();
+      if (assetsChanged) {
+        form.append('config', JSON.stringify(payload));
+        for (const kind of ['logo', 'banner'] as const) {
+          const file = assetDrafts[kind];
+          if (file === null) form.append(`remove_${kind}`, 'true');
+          else if (file) form.append(kind, file);
+        }
+      }
+      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/${assetsChanged ? 'publish' : 'config'}`, {
+        method: assetsChanged ? 'POST' : 'PUT',
+        headers: assetsChanged
+          ? buildMultipartUploadHeaders(authHeaders)
+          : { ...authHeaders, 'Content-Type': 'application/json' },
+        body: assetsChanged ? form : JSON.stringify(payload),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || 'Não foi possível salvar as configurações.');
@@ -592,6 +398,9 @@ export function CardapioDigitalSettingsPanel({
       const next = normalizeConfig(data);
       setConfig(next);
       setSavedConfig(next);
+      setOriginalConfig(appearanceOriginal(data));
+      syncContactDisplaysFromConfig(next);
+      clearAssetDrafts();
       setFeedback({ type: 'success', text: 'Cardápio atualizado e publicado.' });
       if (setupMode) {
         if (onSetupComplete) {
@@ -599,7 +408,10 @@ export function CardapioDigitalSettingsPanel({
           markSaved();
           return;
         }
-        const statusResponse = await fetch(`${apiBaseUrl}/api/onboarding/status`, { headers: authHeaders, cache: 'no-store' });
+        const statusResponse = await fetch(`${apiBaseUrl}/api/onboarding/status`, {
+          headers: authHeaders,
+          cache: 'no-store',
+        });
         const status = await statusResponse.json().catch(() => null);
         if (!statusResponse.ok || typeof status?.steps?.profile !== 'boolean') {
           throw new Error('Dados salvos, mas não foi possível validar a etapa. Tente novamente na implantação.');
@@ -662,32 +474,23 @@ export function CardapioDigitalSettingsPanel({
   }
 
   return (
-    <div className="online-menu-editor space-y-4 text-left animate-fade-in" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
-      {!onSetupComplete && (
-        <header className="online-menu-editor__header flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+    <div
+      className="online-menu-editor space-y-4 text-left"
+      style={onSetupComplete ? { paddingBottom: 0 } : undefined}
+    >
+      {setupMode && !onSetupComplete && (
+        <header className="online-menu-editor__header rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
           <div className="min-w-0">
             <h2
               className="text-base font-bold text-koma-foreground"
               style={{ fontFamily: 'var(--koma-font-display)' }}
             >
-              {setupMode ? 'Dados do restaurante' : 'Loja e aparência'}
+              Dados do restaurante
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-              {setupMode
-                ? 'Informe nome público, WhatsApp e endereço. Essas informações também serão exibidas no cardápio online.'
-                : 'Configure nome, contato, endereço, logotipo e capa exibidos no cardápio público.'}
+              Informe nome público, WhatsApp e endereço. Essas informações aparecem no cardápio online.
             </p>
           </div>
-          {publicMenuUrl && (
-            <a
-              href={publicMenuUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
-            >
-              <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
-            </a>
-          )}
         </header>
       )}
 
@@ -701,7 +504,7 @@ export function CardapioDigitalSettingsPanel({
           }}
           role="alert"
         >
-          <AlertCircle size={16} className="shrink-0" />
+          <AlertCircle size={16} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1">{loadError} Os dados já carregados foram preservados.</span>
           <button
             type="button"
@@ -709,302 +512,440 @@ export function CardapioDigitalSettingsPanel({
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-semibold"
             style={{ borderColor: 'var(--koma-danger-border)' }}
           >
-            <RefreshCw size={13} /> Tentar novamente
+            <RefreshCw size={13} aria-hidden="true" /> Tentar novamente
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
-        <div className="min-w-0 space-y-4">
-          {!readiness.ready && (
-            <div
-              className="flex items-start gap-2.5 rounded-xl border p-3.5 text-xs"
-              style={{
-                background: 'var(--koma-warning-bg)',
-                borderColor: 'var(--koma-warning-border)',
-                color: 'var(--koma-warning-text)',
-              }}
-            >
-              <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-              <div>
-                <strong>Recomendado preencher:</strong> complete {readiness.missing.join(', ')} para que seus clientes identifiquem a loja.
-              </div>
+      <fieldset disabled={isSaving} className="min-w-0 space-y-4">
+        {(isNewStore || !readiness.ready) && !readiness.ready && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-xl border p-3.5 text-xs"
+            style={{
+              background: 'var(--koma-warning-bg)',
+              borderColor: 'var(--koma-warning-border)',
+              color: 'var(--koma-warning-text)',
+            }}
+          >
+            <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div>
+              <strong>Falta preencher para concluir:</strong> {readiness.missing.join(', ')}.
             </div>
-          )}
+          </div>
+        )}
 
-          <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+        {/* 1. Dados da loja */}
+        <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+          <div className="mb-4">
+            <h3
+              className="text-sm font-bold text-koma-foreground"
+              style={{ fontFamily: 'var(--koma-font-display)' }}
+            >
+              1. Dados da loja
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+              Cadastro único da loja (atualiza o cardápio público, Minhas lojas e o painel).
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="sm:col-span-2">
+              <FieldLabel>Nome público do restaurante</FieldLabel>
+              <input
+                disabled={Boolean(onSetupComplete) && isSaving}
+                value={config.nome}
+                onChange={(event) => updateConfig('nome', event.target.value)}
+                maxLength={120}
+                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm font-semibold text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                placeholder="Ex.: Pizzeria Bella Italia"
+              />
+            </label>
+
+            {!onSetupComplete && (
+              <div className="sm:col-span-2">
+                <label htmlFor="store-profile-slogan">
+                  <FieldLabel>Slogan</FieldLabel>
+                </label>
+                <input
+                  id="store-profile-slogan"
+                  aria-describedby="store-profile-slogan-hint"
+                  value={config.subtitulo}
+                  onChange={(event) => updateConfig('subtitulo', event.target.value)}
+                  maxLength={180}
+                  className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                  placeholder="Ex.: Pizza artesanal no forno a lenha"
+                />
+                <p id="store-profile-slogan-hint" className="mt-1.5 text-xs text-koma-muted">
+                  Frase curta exibida logo abaixo do nome no topo do cardápio.
+                </p>
+              </div>
+            )}
+
+            <label className={onSetupComplete ? 'sm:col-span-2' : undefined}>
+              <FieldLabel>Endereço físico</FieldLabel>
+              <input
+                disabled={Boolean(onSetupComplete) && isSaving}
+                autoComplete="street-address"
+                value={config.endereco}
+                onChange={(event) => updateConfig('endereco', event.target.value)}
+                maxLength={240}
+                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                placeholder="Av. Principal, 100 - Centro"
+              />
+            </label>
+
+            {!onSetupComplete && (
+              <label>
+                <FieldLabel>Localização no Google Maps</FieldLabel>
+                <input
+                  value={config.google_maps_url}
+                  onChange={(event) => updateConfig('google_maps_url', event.target.value)}
+                  className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                  placeholder="Link do Google Maps ou Plus Code"
+                />
+              </label>
+            )}
+
+            {!onSetupComplete && (
+              <div className="sm:col-span-2">
+                <label htmlFor="store-profile-description">
+                  <FieldLabel>Descrição</FieldLabel>
+                </label>
+                <textarea
+                  id="store-profile-description"
+                  aria-describedby="store-profile-description-hint"
+                  value={config.sobre_nos}
+                  onChange={(event) => updateConfig('sobre_nos', event.target.value)}
+                  maxLength={900}
+                  rows={3}
+                  className="w-full resize-y rounded-xl border border-koma-border bg-koma-input px-3.5 py-2.5 text-sm leading-relaxed text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                  placeholder="Conte brevemente a história, especialidades ou diferenciais da casa."
+                />
+                <div className="mt-1.5 flex items-center justify-between gap-3">
+                  <p id="store-profile-description-hint" className="text-xs text-koma-muted">
+                    Texto institucional exibido na aba &ldquo;Sobre a loja&rdquo; do cardápio.
+                  </p>
+                  <span className="shrink-0 text-xs tabular-nums text-koma-muted">
+                    {config.sobre_nos.length}/900
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 2. Contato */}
+        <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+          <div className="mb-4">
+            <h3
+              className="text-sm font-bold text-koma-foreground"
+              style={{ fontFamily: 'var(--koma-font-display)' }}
+            >
+              2. Contato
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+              Canais visíveis no cardápio público para clientes tirarem dúvidas ou conhecerem o restaurante.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="store-contact-whatsapp">
+                <FieldLabel>WhatsApp</FieldLabel>
+              </label>
+              <input
+                id="store-contact-whatsapp"
+                ref={whatsappInputRef}
+                disabled={Boolean(onSetupComplete) && isSaving}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                aria-invalid={Boolean(whatsappError)}
+                aria-describedby={whatsappError ? 'store-contact-whatsapp-error' : 'store-contact-whatsapp-hint'}
+                value={whatsappDisplay}
+                onChange={handleWhatsAppChange}
+                onKeyDown={handleWhatsAppKeyDown}
+                onBlur={handleWhatsAppBlur}
+                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm tabular-nums text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] aria-invalid:border-koma-danger-text"
+                placeholder="(85) 99999-9999"
+              />
+              {whatsappError ? (
+                <p id="store-contact-whatsapp-error" role="alert" className="mt-1.5 text-xs font-medium text-koma-danger-text">
+                  {whatsappError}
+                </p>
+              ) : (
+                <p id="store-contact-whatsapp-hint" className="mt-1.5 text-xs text-koma-muted">
+                  Aceita celular ou fixo com DDD. Colar com +55 é ajustado automaticamente.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label htmlFor="store-contact-instagram" className="text-xs font-semibold text-koma-secondary">
+                  Instagram
+                </label>
+                {savedInstagramUrl && (
+                  <a
+                    href={savedInstagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-koma-foreground underline underline-offset-4 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                  >
+                    <span>Abrir perfil</span>
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+              <input
+                id="store-contact-instagram"
+                type="text"
+                spellCheck={false}
+                autoComplete="off"
+                aria-invalid={Boolean(instagramError)}
+                aria-describedby={instagramError ? 'store-contact-instagram-error' : 'store-contact-instagram-hint'}
+                value={instagramDisplay}
+                onChange={handleInstagramChange}
+                onBlur={handleInstagramBlur}
+                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] aria-invalid:border-koma-danger-text"
+                placeholder="@seurestaurante"
+              />
+              {instagramError ? (
+                <p id="store-contact-instagram-error" role="alert" className="mt-1.5 text-xs font-medium text-koma-danger-text">
+                  {instagramError}
+                </p>
+              ) : (
+                <p id="store-contact-instagram-hint" className="mt-1.5 text-xs text-koma-muted">
+                  Informe perfil, @perfil ou link do perfil no instagram.com.
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Identidade */}
+        {!onSetupComplete && (
+          <section
+            id="online-menu-brand-section"
+            title="Logo e capa"
+            ref={brandSectionRef}
+            className="scroll-mt-4 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
+          >
             <div className="mb-4">
               <h3
                 className="text-sm font-bold text-koma-foreground"
                 style={{ fontFamily: 'var(--koma-font-display)' }}
               >
-                Informações principais
+                3. Identidade
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                Identidade da loja, contato e endereço exibidos para seus clientes.
+                Logotipo, capa e cor principal. Nada entra no ar até você publicar na seção abaixo.
               </p>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="sm:col-span-2">
-                <FieldLabel>Nome público do restaurante</FieldLabel>
-                <input
-                  disabled={Boolean(onSetupComplete) && isSaving}
-                  value={config.nome}
-                  onChange={(event) => updateConfig('nome', event.target.value)}
-                  maxLength={120}
-                  className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm font-semibold text-koma-foreground outline-none focus:border-koma-border-strong"
-                  placeholder="Ex.: Pizzeria Bella Italia"
-                />
-              </label>
-              {!onSetupComplete && (
-                <label className="sm:col-span-2">
-                  <FieldLabel>Slogan / frase curta</FieldLabel>
-                  <input
-                    value={config.subtitulo}
-                    onChange={(event) => updateConfig('subtitulo', event.target.value)}
-                    maxLength={180}
-                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="Ex.: Pizza artesanal no forno a lenha"
-                  />
-                </label>
-              )}
-              <label>
-                <FieldLabel>WhatsApp</FieldLabel>
-                <div className="relative">
-                  <MessageCircle size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-                  <input
-                    disabled={Boolean(onSetupComplete) && isSaving}
-                    value={String(config.socials.whatsapp || '')}
-                    onChange={(event) => updateSocial('whatsapp', event.target.value)}
-                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-sm tabular-nums text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="(85) 99999-9999"
-                  />
-                </div>
-              </label>
-              <label className="sm:col-span-2">
-                <FieldLabel>Endereço físico</FieldLabel>
-                <div className="relative">
-                  <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-                  <input
-                    disabled={Boolean(onSetupComplete) && isSaving}
-                    value={config.endereco}
-                    onChange={(event) => updateConfig('endereco', event.target.value)}
-                    maxLength={240}
-                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="Av. Principal, 100 - Centro"
-                  />
-                </div>
-              </label>
-            </div>
-          </section>
-
-          {!onSetupComplete && (
-            <section
-              id="online-menu-brand-section"
-              title="Logo e capa"
-              ref={brandSectionRef}
-              className="scroll-mt-4 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
-            >
-              <div className="mb-4">
-                <h3
-                  className="text-sm font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  Marca e aparência
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                  Logo e capa exibidos no topo do cardápio público. Imagens enviadas entram no ar imediatamente.
-                </p>
-              </div>
-              <div className="space-y-4">
+            <div className="space-y-4">
+              <div className="grid gap-4 lg:grid-cols-2">
                 <CardapioAssetUploader
                   type="logo"
                   label="Logotipo do restaurante"
+                  compactOnMobile
                   currentUrl={config.logo_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
-                  onChange={(url) => updateAssetUrl('logo_url', url)}
+                  onChange={() => {}}
+                  draft={{
+                    disabled: isSaving || preparing,
+                    changed: assetDrafts.logo !== undefined,
+                    onPrepare: (busy) => setPreparingAssets((current) => ({ ...current, logo: busy })),
+                    onSelect: (file) => {
+                      void selectAssetDraft('logo', file);
+                    },
+                  }}
                 />
                 <CardapioAssetUploader
                   type="banner"
                   label="Banner / capa"
+                  compactOnMobile
                   currentUrl={config.banner_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
-                  onChange={(url) => updateAssetUrl('banner_url', url)}
+                  onChange={() => {}}
+                  draft={{
+                    disabled: isSaving || preparing,
+                    changed: assetDrafts.banner !== undefined,
+                    onPrepare: (busy) => setPreparingAssets((current) => ({ ...current, banner: busy })),
+                    onSelect: (file) => {
+                      void selectAssetDraft('banner', file);
+                    },
+                  }}
                 />
-
-                <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <FieldLabel>Cor principal do cardápio</FieldLabel>
-                      <p className="text-xs leading-relaxed text-koma-muted">
-                        Adapta botões, ilustrações e contrastes automáticos para a identidade da loja.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updateConfig('cor_primaria', KOMA_MENU_PRIMARY)}
-                      className="min-h-9 rounded-lg border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-secondary transition hover:text-koma-foreground"
-                    >
-                      Restaurar padrão KÔMA
-                    </button>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {BRAND_COLOR_PRESETS.map((preset) => {
-                      const active = normalizeConfigBrandColor(config.cor_primaria) === preset.hex;
-                      return (
-                        <button
-                          key={preset.hex}
-                          type="button"
-                          onClick={() => updateConfig('cor_primaria', preset.hex)}
-                          aria-pressed={active}
-                          className={clsx(
-                            'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition',
-                            active
-                              ? 'border-koma-border-strong bg-koma-raised text-koma-foreground'
-                              : 'border-koma-border bg-koma-panel text-koma-secondary hover:text-koma-foreground',
-                          )}
-                        >
-                          <span
-                            className="h-4 w-4 shrink-0 rounded-full border border-koma-border-strong"
-                            style={{ backgroundColor: preset.hex }}
-                            aria-hidden="true"
-                          />
-                          <span>{preset.label}</span>
-                        </button>
-                      );
-                    })}
-
-                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-koma-border bg-koma-input px-2.5 text-xs font-semibold text-koma-foreground">
-                      <input
-                        type="color"
-                        aria-label="Escolher cor personalizada do cardápio"
-                        value={normalizeConfigBrandColor(config.cor_primaria)}
-                        onChange={(event) => updateConfig('cor_primaria', event.target.value.toLowerCase())}
-                        className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                      />
-                      <span className="font-mono text-xs uppercase tabular-nums">
-                        {normalizeConfigBrandColor(config.cor_primaria)}
-                      </span>
-                    </label>
-                  </div>
-                </div>
               </div>
-            </section>
-          )}
 
-          <details className="group rounded-2xl border border-koma-border bg-koma-panel">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 px-4 py-4 sm:px-5">
-              <div>
-                <strong
-                  className="block text-sm font-bold text-koma-foreground"
-                  style={{ fontFamily: 'var(--koma-font-display)' }}
-                >
-                  Informações adicionais
-                </strong>
-                <span className="mt-1 block text-xs leading-relaxed text-koma-muted">
-                  Sobre o restaurante, Instagram e link do Google Maps.
-                </span>
-              </div>
-              <ChevronDown
-                size={16}
-                className="shrink-0 text-koma-muted transition-transform duration-200 group-open:rotate-180"
+              <MenuBrandColor
+                value={config.cor_primaria}
+                onChange={(hex) => updateConfig('cor_primaria', hex)}
               />
-            </summary>
-            <div className="border-t border-koma-border px-4 py-4 sm:px-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="sm:col-span-2">
-                  <FieldLabel>Sobre o restaurante</FieldLabel>
-                  <textarea
-                    value={config.sobre_nos}
-                    onChange={(event) => updateConfig('sobre_nos', event.target.value)}
-                    maxLength={900}
-                    rows={4}
-                    className="w-full resize-y rounded-xl border border-koma-border bg-koma-input px-3.5 py-3 text-sm leading-relaxed text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="Conte em poucas linhas o que torna o restaurante especial."
-                  />
-                  <span className="mt-1 block text-right text-xs tabular-nums text-koma-muted">
-                    {config.sobre_nos.length}/900
-                  </span>
+              <fieldset disabled={isSaving} className="grid gap-4 text-sm sm:grid-cols-2">
+                <legend className="mb-3 font-semibold">Identidade do cardápio</legend>
+                <label>Cor de fundo
+                  <input type="color" className="mt-1 block h-11 w-full" value={config.cor_fundo}
+                    onChange={e => updateConfig('cor_fundo', e.target.value)} />
+                  <span className="text-xs text-koma-muted">O fundo se ajusta para manter a leitura nos dois modos.</span>
                 </label>
-                <label>
-                  <FieldLabel>Instagram</FieldLabel>
-                  <div className="relative">
-                    <Instagram size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-                    <input
-                      value={String(config.socials.instagram || '')}
-                      onChange={(event) => updateSocial('instagram', event.target.value)}
-                      className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
-                      placeholder="@seurestaurante"
-                    />
+                <label>Fonte dos títulos
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.fonte}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, fonte: e.target.value as typeof config.tema_cardapio.fonte })}>
+                    <option value="display">Space Grotesk</option><option value="serif">Serifada</option><option value="inter">Inter</option>
+                  </select>
+                </label>
+                <label>Cantos dos cards
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.raio}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, raio: Number(e.target.value) as 8 | 16 | 24 })}>
+                    <option value="8">Discretos</option><option value="16">Médios</option><option value="24">Arredondados</option>
+                  </select>
+                </label>
+                <label>Estilo da capa
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.capa}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, capa: e.target.value === 'cor' ? 'cor' : 'foto' })}>
+                    <option value="foto">Foto da capa</option><option value="cor">Cor da marca</option>
+                  </select>
+                </label>
+                <label>Entrega estimada em minutos (opcional)
+                  <input className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" type="number" inputMode="numeric" min={1} max={720}
+                    value={config.tema_cardapio.entrega_minutos ?? ''}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, entrega_minutos: e.target.value ? Math.min(720, Math.max(1, Math.round(Number(e.target.value)))) : null })} />
+                </label>
+              </fieldset>
+              <React.Suspense
+                fallback={
+                  <div className="mx-auto flex h-[764px] w-full max-w-[390px] items-center justify-center rounded-2xl ring-1 ring-koma-border text-sm text-koma-muted">
+                    <p role="status">Carregando prévia…</p>
                   </div>
-                </label>
-                <label>
-                  <FieldLabel>Localização no Google Maps</FieldLabel>
-                  <input
-                    value={config.google_maps_url}
-                    onChange={(event) => updateConfig('google_maps_url', event.target.value)}
-                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="Link do Google Maps, endereço ou Plus Code"
-                  />
-                  <span className="mt-1 block text-xs leading-relaxed text-koma-muted">
-                    Aceita link do Google Maps, endereço completo ou Plus Code com cidade.
-                  </span>
-                </label>
-              </div>
+                }
+              >
+                <StoreMenuPreview config={config} apiBaseUrl={apiBaseUrl} />
+              </React.Suspense>
             </div>
-          </details>
+          </section>
+        )}
 
-          {(feedback || hasUnsavedChanges || onSetupComplete) && (
-            <div
-              style={onSetupComplete ? { position: 'static' } : undefined}
-              className="online-menu-editor__publish flex flex-col gap-2 rounded-2xl border border-koma-border bg-koma-panel p-3 sm:flex-row sm:items-center sm:justify-end"
-            >
+        {/* 4. Publicação */}
+        <section
+          aria-labelledby="online-menu-publish-heading"
+          className="online-menu-editor__publish !static !border-koma-border !p-4 !shadow-none sm:!p-5 rounded-2xl border bg-koma-panel"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <h3
+                id="online-menu-publish-heading"
+                className="text-sm font-bold text-koma-foreground"
+                style={{ fontFamily: 'var(--koma-font-display)' }}
+              >
+                {onSetupComplete ? 'Publicação' : '4. Publicação'}
+              </h3>
               {feedback ? (
-                <span
+                <p
                   role={feedback.type === 'error' ? 'alert' : 'status'}
-                  className="mr-auto inline-flex items-center gap-1.5 text-xs font-semibold"
-                  style={{ color: feedback.type === 'success' ? 'var(--koma-success-text)' : 'var(--koma-danger-text)' }}
-                >
-                  {feedback.type === 'success' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
-                  {feedback.text}
-                </span>
-              ) : (
-                <span className="mr-auto text-xs font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
-                  {hasUnsavedChanges ? 'Alterações ainda não publicadas.' : 'Confira os dados e continue.'}
-                </span>
-              )}
-              {(hasUnsavedChanges || onSetupComplete) && (
-                <button
-                  type="button"
-                  disabled={isSaving || !hasLoadedConfig || Boolean(loadError)}
-                  onClick={() => void saveConfig()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-70"
+                  className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold"
                   style={{
-                    background: 'var(--koma-action-bg)',
-                    color: 'var(--koma-action-text)',
+                    color: feedback.type === 'success' ? 'var(--koma-success-text)' : 'var(--koma-danger-text)',
                   }}
                 >
-                  {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  <span>
-                    {isSaving
-                      ? 'Salvando…'
-                      : onSetupComplete
-                        ? 'Salvar e continuar'
-                        : setupMode
-                          ? 'Salvar e voltar para implantação'
-                          : 'Salvar e publicar'}
-                  </span>
-                </button>
+                  {feedback.type === 'success' ? (
+                    <CheckCircle2 size={14} className="shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{feedback.text}</span>
+                </p>
+              ) : hasUnsavedChanges ? (
+                <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
+                  Rascunho não publicado · a versão anterior continua no ar até você salvar.
+                </p>
+              ) : (
+                <p className="mt-1 text-xs text-koma-muted">
+                  {onSetupComplete
+                    ? 'Confira os dados acima para salvar e avançar.'
+                    : 'Versão atual no ar · nenhuma alteração pendente no rascunho.'}
+                </p>
+              )}
+              {!onSetupComplete && (
+                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-koma-muted">
+                  Dados, logo, capa e cor são publicados juntos ao salvar. Enquanto estiver em rascunho ou se ocorrer falha, a versão atual no ar e o rascunho permanecem intactos.
+                </p>
               )}
             </div>
-          )}
-        </div>
 
-        <PhonePreview config={config} publicMenuUrl={publicMenuUrl} compact={Boolean(onSetupComplete)} />
-      </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasUnsavedChanges && (
+                <button
+                  type="button"
+                  disabled={isSaving || preparing}
+                  className={styles.secondaryAction}
+                  onClick={async () => {
+                    if (
+                      await actionDialog.ask(
+                        'Descartar as alterações locais e carregar a versão publicada?',
+                        'Descartar rascunho?',
+                        'Descartar',
+                      )
+                    ) {
+                      await loadConfig(true);
+                    }
+                  }}
+                >
+                  Descartar rascunho
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={
+                  isSaving ||
+                  preparing ||
+                  !hasLoadedConfig ||
+                  Boolean(loadError) ||
+                  (!hasUnsavedChanges && !onSetupComplete)
+                }
+                onClick={() => void saveConfig()}
+                className={styles.profilePublish}
+                style={{
+                  background: 'var(--koma-action-bg)',
+                  color: 'var(--koma-action-text)',
+                }}
+              >
+                {isSaving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Save size={14} aria-hidden="true" />}
+                <span>
+                  {isSaving
+                    ? 'Salvando…'
+                    : onSetupComplete
+                      ? 'Salvar e continuar'
+                      : setupMode
+                        ? 'Salvar e voltar para implantação'
+                        : 'Salvar e publicar'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {!setupMode && onOpenSharing && (
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-koma-border pt-3">
+              <span className="text-xs text-koma-muted">
+                Link público, QR Code e convite pronto ficam na aba Divulgação.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSharing}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-koma-foreground underline underline-offset-4 transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+              >
+                <span>Ir para Divulgação (link e QR)</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </section>
+      </fieldset>
+
+      {actionDialog.dialog}
     </div>
   );
 }

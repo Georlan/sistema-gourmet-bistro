@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 from typing import Any, Literal, Union
@@ -58,7 +59,7 @@ def _request_metadata(row: Any, restaurant_name: str) -> dict[str, Any]:
 
 
 @router.get("")
-def list_catalog_assistance_requests(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_catalog_assistance_requests(admin: dict[str, Any] = Depends(require_super_admin_permission("support:read"))):
     del admin
     items: list[dict[str, Any]] = []
     with SessionLocal() as db:
@@ -104,7 +105,7 @@ def list_catalog_assistance_requests(admin: dict[str, Any] = Depends(get_current
 def download_catalog_source(
     tenant_id: str,
     request_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("support:read")),
 ):
     del admin
     restaurante_id = _parse_tenant_id(tenant_id)
@@ -140,7 +141,7 @@ def update_catalog_assistance_status(
     tenant_id: str,
     request_id: str,
     payload: CatalogAssistanceStatusRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("catalog:maintenance")),
 ):
     restaurante_id = _parse_tenant_id(tenant_id)
     actor = str(admin.get("user") or "superadmin")
@@ -196,7 +197,7 @@ def publish_assisted_catalog(
     request_id: str,
     payload: PublishAssistedCatalogRequest,
     background_tasks: BackgroundTasks,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("catalog:maintenance")),
 ):
     if payload.confirm is not True:
         raise HTTPException(status_code=422, detail="Confirmação explícita obrigatória antes de publicar o cardápio.")

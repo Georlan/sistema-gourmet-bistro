@@ -49,6 +49,7 @@ const DELIVERY_TOKEN_HEADER = 'X-Koma-Delivery-Token';
 const PANEL_REQUEST_TIMEOUT_MS = 12_000;
 const CONFIRM_DELIVERY_REQUEST_TIMEOUT_MS = 12_000;
 const COURIER_LOGIN_PATH = '/?view=operacional';
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function hasCopiedSessionDiscardedFlag(): boolean {
   try {
@@ -412,6 +413,12 @@ export function MotoboyPwaPage() {
         // A proxy/server timeout or 5xx can arrive after the transaction committed.
         // Reconcile the authorized list before allowing another explicit attempt.
         outcomeUncertain = res.status >= 500 || res.status === 408;
+        if (res.status === 409 || res.status === 404) {
+          setReviewId(null); setReceiptCode('');
+          showToast(typeof body.detail === 'string' ? body.detail : 'Esta entrega foi atualizada. Conferindo a fila.', 'error');
+          await carregarDadosPainel(token, true);
+          return;
+        }
         throw new Error(typeof body.detail === 'string' ? body.detail : 'Não foi possível confirmar a entrega.');
       }
       setReviewId(null); setReceiptCode('');
@@ -541,23 +548,51 @@ export function MotoboyPwaPage() {
           {(cacheIssue || shellIssue) && <p className="k-courier__route-feedback" role="alert">Não foi possível guardar as entregas no aparelho. Mantenha esta tela aberta.</p>}
           {automatic.feedback && <p className="k-courier__route-feedback" role={automatic.feedback.error ? 'alert' : 'status'}>{automatic.feedback.text}</p>}
           {uncertainId && <div className="k-courier__notice" role="alert"><span>Confirmação pendente. Toque em Verificar.</span><button type="button" className="k-courier__secondary" disabled={!isOnline || isRefreshing || Boolean(confirmingId)} onClick={() => void carregarDadosPainel(token)}>Verificar</button></div>}
+          {!uncertainId && refreshFailed && <div className="k-courier__notice" role="status"><span>Não foi possível atualizar a fila. Atualize para concluir entregas.</span><button type="button" className="k-courier__secondary" disabled={!isOnline || isRefreshing || Boolean(confirmingId)} onClick={() => void carregarDadosPainel(token)}>Atualizar agora</button></div>}
           {planning && <section className="k-courier__planner" aria-label="Organizar viagem"><h2 tabIndex={-1} ref={planHeadingRef}>Sua sequência</h2><div className="k-courier__planner-list">{draftOrders.map(item => {
             const index = selectedDraft.indexOf(item.id);
             return <div className="k-courier__plan-row" key={item.id}><label><input type="checkbox" checked={index >= 0} onChange={() => setDraftTrip(current => index >= 0 ? current.filter(id => id !== item.id) : [...current, item.id])} /><span><strong>{index >= 0 ? `${index + 1}. ` : ''}#{item.numero_pedido} · {item.cliente_nome}</strong><small>{item.delivery_endereco || 'Endereço não informado'}</small></span></label>{index >= 0 && <div className="k-courier__plan-move"><button type="button" className="k-courier__icon" aria-label={`Antecipar pedido ${item.numero_pedido}`} disabled={index === 0} onClick={() => moveDraft(item.id, -1)}><ArrowUp size={18} aria-hidden="true" /></button><button type="button" className="k-courier__icon" aria-label={`Adiar pedido ${item.numero_pedido}`} disabled={index === selectedDraft.length - 1} onClick={() => moveDraft(item.id, 1)}><ArrowDown size={18} aria-hidden="true" /></button></div>}</div>;
           })}</div><div className="k-courier__plan-actions"><button type="button" className="k-courier__secondary" onClick={() => setPlanning(false)}>Cancelar</button><button type="button" className="k-courier__action" onClick={() => { trip.save(selectedDraft); setPlanning(false); }}>{selectedDraft.length ? 'Usar sequência' : 'Limpar sequência'}</button></div>{!trip.persisted && <p role="status">Ordem temporária nesta tela.</p>}</section>}
           {!planning && <>
           {entregas.length === 0 ? <div className="k-courier__empty"><PackageCheck size={40} aria-hidden="true" /><h2>Nenhuma entrega em rota</h2></div>
-            : <div className="k-courier__list">{ordered.map(entrega => {
+            : <div className="k-courier__list">{ordered.map((entrega, index) => {
               const address = entrega.destination?.label || entrega.delivery_endereco;
               const routeQuery = entrega.destination?.route_query || entrega.delivery_endereco;
               const confirmationEnabled = entrega.confirmation?.enabled !== false;
               const itemCount = entrega.items?.reduce((sum, item) => sum + item.quantity, 0) || 0;
               const sourceLogo = entrega.source && deliveryLogos.get(entrega.source.channel);
               const isKomaSource = Boolean(entrega.source && nativeKomaChannels.has(entrega.source.channel));
-              return <article key={entrega.id} className="k-courier__card" aria-label={`Pedido ${entrega.numero_pedido ?? 'sem número'}`}>
+              const paymentStatus = entrega.payment?.status || (entrega.valor_a_cobrar > 0 ? 'collect' : 'not_due');
+              const isCollect = paymentStatus === 'collect';
+              const isPaid = paymentStatus === 'paid' || (!entrega.payment && entrega.valor_a_cobrar <= 0 && entrega.valor_pago > 0);
+              const dueAmount = entrega.payment?.amount_due ?? entrega.valor_a_cobrar;
+              const isMultiQueue = ordered.length > 1;
+              const isQueueFocus = !isMultiQueue || index === 0;
+              const nextActionText = !isOnline || refreshFailed || uncertainId
+                ? 'Próxima ação: reconecte e atualize a fila antes de concluir.'
+                : !confirmationEnabled
+                  ? 'Próxima ação: conferir e concluir no Caixa ou app parceiro.'
+                  : isCollect && entrega.requires_delivery_code
+                    ? `Próxima ação: receber ${brl.format(dueAmount)}, pedir o código e concluir.`
+                    : isCollect
+                      ? `Próxima ação: receber ${brl.format(dueAmount)} e concluir entrega.`
+                      : entrega.requires_delivery_code
+                        ? 'Próxima ação: entregar ao cliente, pedir o código e concluir.'
+                        : 'Próxima ação: entregar ao cliente e concluir.';
+              return <article key={entrega.id} data-queue-focus={isMultiQueue ? (isQueueFocus ? 'current' : 'queued') : 'single'} className={`k-courier__card${isMultiQueue ? (isQueueFocus ? ' k-courier__card--focus' : ' k-courier__card--queued') : ''}`} aria-label={`Pedido ${entrega.numero_pedido ?? 'sem número'}`}>
                 {trip.ids[0] === entrega.id && <p className="k-courier__next">Próxima entrega</p>}
                 <div className="k-courier__card-head">
-                  <div><span className="k-courier__order">{entrega.numero_pedido ? `#${entrega.numero_pedido}` : 'Sem número'}</span><h2>{entrega.cliente_nome}</h2></div>
+                  <div>
+                    <div className="k-courier__order-meta">
+                      <span className="k-courier__order">{entrega.numero_pedido ? `#${entrega.numero_pedido}` : 'Sem número'}</span>
+                      {isMultiQueue && (
+                        <span className={`k-courier__queue-pos${isQueueFocus ? ' is-current' : ''}`}>
+                          {index + 1} de {ordered.length}{isQueueFocus && trip.ids[0] !== entrega.id ? ' · Em foco' : ''}
+                        </span>
+                      )}
+                    </div>
+                    <h2>{entrega.cliente_nome}</h2>
+                  </div>
                   <div className="k-courier__origin">{entrega.source && <span className="k-courier__source" data-channel={entrega.source.channel} data-koma-native={isKomaSource || undefined} title={isKomaSource ? `Pedido KÔMA · ${entrega.source.label}` : entrega.source.label}>{sourceLogo ? <img src={sourceLogo} alt={isKomaSource ? 'KÔMA' : entrega.source.label} width={52} height={28} decoding="async" /> : <><Store size={13} aria-hidden="true" />{entrega.source.label}</>}</span>}</div>
                 </div>
                 <div className="k-courier__card-body">
@@ -569,10 +604,11 @@ export function MotoboyPwaPage() {
                     </div>
                     {routeQuery && <a className="k-courier__map" aria-label={`Abrir localização no Google Maps de ${entrega.cliente_nome}`} href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(routeQuery)}&dir_action=navigate`} target="_blank" rel="noopener noreferrer"><CourierGlyph kind="route" /><span>Maps</span></a>}
                   </div>
-                  <CourierPayment payment={entrega.payment} legacyDue={entrega.valor_a_cobrar} />
+                  <CourierPayment payment={entrega.payment} legacyDue={entrega.valor_a_cobrar} orderTotal={entrega.total} isPaidLegacy={isPaid} />
                   <button type="button" className="k-courier__items-action" id={`courier-items-${entrega.id}`} aria-haspopup="dialog" onClick={() => setDetailsId(entrega.id)}><span><CourierGlyph kind="items" />{entrega.items?.length ? `Ver ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}` : 'Ver pedido'}</span><span aria-hidden="true">›</span></button>
+                  <p className="k-courier__next-action">{nextActionText}</p>
                   {!confirmationEnabled && <p className="k-courier__partner-notice">Confirmação: confira no Caixa.</p>}
-                  <button type="button" id={`courier-confirm-${entrega.id}`} className={`k-courier__action${(entrega.payment?.status === 'collect' || (!entrega.payment && entrega.valor_a_cobrar > 0)) ? ' k-courier__action--collect' : ''}`} aria-haspopup="dialog" disabled={confirmationBlocked || !confirmationEnabled} onClick={() => { setDetailsId(null); setReceiptCode(''); setReceiptError(''); setReviewId(entrega.id); }}>{confirmingId === entrega.id ? <><RefreshCw size={18} className="k-courier__spin" aria-hidden="true" />Confirmando…</> : <><CourierGlyph kind="delivery" />{entrega.requires_delivery_code ? 'Confirmar com código' : 'Concluir entrega'}</>}</button>
+                  <button type="button" id={`courier-confirm-${entrega.id}`} className={`k-courier__action${isCollect ? ' k-courier__action--collect' : ''}${!isQueueFocus ? ' k-courier__action--queued' : ''}`} aria-haspopup="dialog" disabled={confirmationBlocked || !confirmationEnabled} onClick={() => { if (confirmationBlocked || !confirmationEnabled || reviewId === entrega.id || isConfirmingRef.current) return; setDetailsId(null); setReceiptCode(''); setReceiptError(''); setReviewId(entrega.id); }}>{confirmingId === entrega.id ? <><RefreshCw size={18} className="k-courier__spin" aria-hidden="true" />Confirmando…</> : <><CourierGlyph kind="delivery" />{entrega.requires_delivery_code ? 'Confirmar com código' : 'Concluir entrega'}</>}</button>
                 </div>
               </article>;
             })}</div>}

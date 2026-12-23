@@ -35,7 +35,8 @@ jobs:
             echo 'fiscal=true' >> "$GITHUB_OUTPUT"
             echo 'alembic=true' >> "$GITHUB_OUTPUT"
             echo 'orders_payments_inventory=true' >> "$GITHUB_OUTPUT"
-            echo 'changed_tests=' >> "$GITHUB_OUTPUT"
+            echo 'oauth_worker=true' >> "$GITHUB_OUTPUT"
+            echo 'changed_tests=backend/tests/test_engineering_mcp.py' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -62,7 +63,7 @@ jobs:
             echo 'print=false' >> "$GITHUB_OUTPUT"
           fi
 
-          if grep -Eq '(product-contract\.json|^backend/(app/(routes/(auth|onboarding|saas|signup|super_admin_onboarding|super_admin_contracts|estoque|relatorios|financial_read_routes|financial_product_routes|optimization)|services/(saas|signup|onboarding|restaurant_provisioning|billing|plan_entitlements|product_contract)|security\.py|permissions\.py)|tests/(test_authorization|test_team_admin_delete_authorization|test_critical_auth_flow|test_onboarding_status|test_saas_billing_checkout|test_super_admin_contract_activation|test_plan_entitlements|test_plan_module_entitlements|test_product_contract_gate)))' /tmp/koma-changed-files; then
+          if grep -Eq '(product-contract\.json|^backend/(app/(routes/(auth|onboarding|saas|signup|super_admin_onboarding|super_admin_contracts|estoque|relatorios|financial_read_routes|financial_product_routes|optimization)|services/(saas|signup|onboarding|restaurant_provisioning|billing|plan_entitlements|product_contract|client_ip|http_limits)|security\.py|permissions\.py|logging_security\.py|main\.py|websocket_manager\.py)|security_route_allowlist\.json|tests/(test_security_regression_gate|test_authorization|test_team_admin_delete_authorization|test_critical_auth_flow|test_onboarding_status|test_saas_billing_checkout|test_super_admin_contract_activation|test_plan_entitlements|test_plan_module_entitlements|test_product_contract_gate)))' /tmp/koma-changed-files; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
             echo 'run=false' >> "$GITHUB_OUTPUT"
@@ -81,18 +82,70 @@ jobs:
           fi
 
           changed_tests="$(grep -E '^backend/tests/(.*/)?test_[^/]+\.py$' /tmp/koma-changed-files | grep -Ev '(_postgres\.py|_pg17.*\.py|/test_workers_multiprocess\.py$|/test_operational_realtime_multiprocess\.py$|/test_transfer_database_conflicts\.py$|/test_fiscal_tenant_links\.py$|/test_capacity_scale_stages\.py$|/test_direct_pix\.py$|/test_marmitaria_sizes\.py$|/test_marmitaria_size_migration\.py$|/test_crm_operational_evolution\.py$|/test_order_idempotency_fingerprint\.py$)' | while IFS= read -r f; do [ -f "$f" ] && printf '%s ' "$f"; done || true)"
+          if grep -Eq '^(backend/app/mcp[^/]*\.py$|backend/(requirements[^/]*|constraints\.txt)$|product-contract\.json$|\.github/workflows/quality-gate\.yml$)' /tmp/koma-changed-files; then
+            case " $changed_tests " in
+              *" backend/tests/test_engineering_mcp.py "*) ;;
+              *) changed_tests="${changed_tests}backend/tests/test_engineering_mcp.py " ;;
+            esac
+          fi
           echo "changed_tests=${changed_tests% }" >> "$GITHUB_OUTPUT"
 
+          if grep -Eq '^(integrations/mcp-oauth/|backend/app/mcp[^/]*\.py$|backend/tests/test_mcp_oauth_lifecycle\.py$|\.github/workflows/quality-gate\.yml$)' /tmp/koma-changed-files; then
+            echo 'oauth_worker=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'oauth_worker=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Keep B7 status current on iFood changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          guide=docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md
+          start='<!-- B7-STATUS:START -->'
+          end='<!-- B7-STATUS:END -->'
+          changed=/tmp/koma-changed-files
+          if ! grep -Eq '^(backend/app/(adapters/orders/ifood_|services/(ifood_|marketplace_inbox_consumer\.py$|marketplace_outbound_sync\.py$)|routes/ifood_)|backend/scripts/(run_ifood_pilot|purge_ifood_recovery|check_ifood_pilot|verify_ifood_grant)\.py$|src/components/caixa/(settings/CashierIfoodChannelSettings\.tsx$|orders/IfoodCancellationDialog\.tsx$))' "$changed"; then
+            exit 0
+          fi
+          get_block() {
+            awk -v start="$start" -v end="$end" '
+              $0 == start { active=1; next }
+              $0 == end { active=0; next }
+              active { print }
+            '
+          }
+          if [ "$(grep -Fxc "$start" "$guide" || true)" != 1 ] ||
+             [ "$(grep -Fxc "$end" "$guide" || true)" != 1 ]; then
+            echo "::error::O Guia Vivo deve ter exatamente um quadro vigente do B7."
+            exit 1
+          fi
+          current=$(get_block < "$guide")
+          previous=$(git show "$BASE_SHA:$guide" | get_block)
+          if [ -z "$current" ] || [ "$current" = "$previous" ]; then
+            echo "::error::Mudança iFood/B7: atualize o quadro vigente do B7 no Guia Vivo neste PR, com evidência e próxima pendência."
+            exit 1
+          fi
+
       - name: Setup Node
-        if: steps.backend_paths.outputs.frontend == 'true'
+        if: steps.backend_paths.outputs.frontend == 'true' || steps.backend_paths.outputs.oauth_worker == 'true'
         uses: actions/setup-node@v6
         with:
           node-version: '22'
 
+      - name: Test MCP OAuth staging Worker
+        if: steps.backend_paths.outputs.oauth_worker == 'true'
+        working-directory: integrations/mcp-oauth/staging
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+
       - name: Cache node_modules
         id: node_modules_cache
         if: steps.backend_paths.outputs.frontend == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
@@ -101,19 +154,38 @@ jobs:
         if: steps.backend_paths.outputs.frontend == 'true' && steps.node_modules_cache.outputs.cache-hit != 'true'
         run: npm ci --no-audit --no-fund
 
-      - name: TypeScript check
+      - name: TypeScript check and production build (parallel)
         if: steps.backend_paths.outputs.frontend == 'true'
-        run: npm run lint
+        run: |
+          set -uo pipefail
+          run_task() {
+            local name="$1"; shift
+            local start=$SECONDS
+            "$@" > "/tmp/ci-${name}.log" 2>&1
+            local rc=$?
+            echo "${name} finished in $((SECONDS - start))s (exit=${rc})"
+            return $rc
+          }
+          run_task lint npm run lint &
+          pid_lint=$!
+          run_task build npm run build &
+          pid_build=$!
+
+          rc=0
+          wait "$pid_lint" || { echo "::error::TypeScript check failed"; cat /tmp/ci-lint.log; rc=1; }
+          wait "$pid_build" || { echo "::error::Production build failed"; cat /tmp/ci-build.log; rc=1; }
+          exit "$rc"
 
       - name: Frontend unit tests
         if: steps.backend_paths.outputs.frontend == 'true'
         run: npm run test:unit
 
-      - name: Production build
+      - name: Performance budget audit
         if: steps.backend_paths.outputs.frontend == 'true'
-        run: npm run build
+        run: npm run audit:perf
 
       - name: Backend syntax check
+        if: steps.backend_paths.outputs.print == 'true'
         run: python -m compileall -q backend/app
 
       - name: Setup Python for sensitive backend smoke
@@ -137,10 +209,10 @@ jobs:
           steps.backend_paths.outputs.alembic == 'true' ||
           steps.backend_paths.outputs.orders_payments_inventory == 'true' ||
           steps.backend_paths.outputs.changed_tests != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: /tmp/koma-ci-venv
-          key: py-venv-${{ runner.os }}-py3.13.15-${{ hashFiles('backend/requirements.lock', 'backend/requirements.txt', 'backend/requirements-dev.txt') }}
+          key: py-venv-${{ runner.os }}-py3.13.15-${{ hashFiles('backend/constraints.txt', 'backend/requirements.txt', 'backend/requirements-dev.txt') }}
 
       - name: Prepare Python virtualenv
         if: >-
@@ -175,10 +247,16 @@ jobs:
           PYTHONPATH: backend
         run: >-
           python -m pytest -q -ra -x
+          backend/tests/test_security_regression_gate.py
           backend/tests/test_critical_auth_flow.py
           backend/tests/test_team_admin_delete_authorization.py
           backend/tests/test_onboarding_status.py
           backend/tests/test_saas_billing_checkout.py
+          backend/tests/test_saas_asaas_billing_v5.py
+          backend/tests/test_saas_billing_worker_rollback.py
+          backend/tests/test_asaas_sandbox_preflight.py
+          backend/tests/test_super_admin_asaas_payer_sync.py
+          backend/tests/test_saas_tariff_revisions.py
           backend/tests/test_super_admin_contract_activation.py
           backend/tests/test_plan_entitlements.py
           backend/tests/test_plan_module_entitlements.py
@@ -256,8 +334,12 @@ jobs:
             -e POSTGRES_DB=koma_fiscal_test \
             -p 127.0.0.1:55437:5432 postgres:17-alpine
           for attempt in $(seq 1 30); do
-            if docker exec koma-fiscal-ci pg_isready -U postgres -d koma_fiscal_test; then
-              break
+            if docker exec koma-fiscal-ci pg_isready -U postgres -d koma_fiscal_test >/dev/null 2>&1 \
+              && docker exec -e PGPASSWORD=fiscal-ci-test-only koma-fiscal-ci psql -U postgres -d koma_fiscal_test -c "SELECT 1" >/dev/null 2>&1; then
+              sleep 1
+              if docker exec koma-fiscal-ci pg_isready -U postgres -d koma_fiscal_test >/dev/null 2>&1; then
+                break
+              fi
             fi
             sleep 1
           done

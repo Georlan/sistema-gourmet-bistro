@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import hashlib
 import json
@@ -216,7 +217,7 @@ def _snapshot(
 def preview_orphan_preset_cleanup(
     tenant_id: str,
     payload: OrphanPresetPreviewRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("catalog:maintenance")),
 ):
     del admin
     restaurante_id = _parse_tenant_id(tenant_id)
@@ -240,7 +241,7 @@ def preview_orphan_preset_cleanup(
 def execute_orphan_preset_cleanup(
     tenant_id: str,
     payload: OrphanPresetExecuteRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("catalog:maintenance")),
 ):
     if payload.confirm is not True:
         raise HTTPException(

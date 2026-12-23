@@ -19,8 +19,20 @@ export default function PostalCodeLookupStatus({
   compact = false,
   provider = defaultPostalCodeLookupProvider,
 }: Props) {
+  const [suggestion, setSuggestion] = useState('');
   const [status, setStatus] = useState<'idle' | 'loading' | 'found' | 'unavailable'>('idle');
   const requestSequence = useRef(0);
+  // Apenas o preenchimento desta montagem pode ser substituído por outro CEP.
+  // Qualquer edição geográfica ou confirmação de área devolve o controle à pessoa.
+  const autoFilled = useRef<DeliveryAddressDraft | null>(null);
+  useEffect(() => {
+    const previous = autoFilled.current;
+    if (previous && (value.area_id || value.latitude != null || value.longitude != null
+      || value.logradouro !== previous.logradouro || value.bairro !== previous.bairro
+      || value.cidade !== previous.cidade || value.uf !== previous.uf)) {
+      autoFilled.current = null;
+    }
+  }, [value]);
   const onChangeRef = useRef(onChange);
   const valueRef = useRef(value);
   onChangeRef.current = onChange;
@@ -29,6 +41,8 @@ export default function PostalCodeLookupStatus({
   const postalCode = normalizePostalCode(value.cep);
   useEffect(() => {
     const sequence = ++requestSequence.current;
+    const initial = valueRef.current;
+    setSuggestion('');
     if (postalCode.length !== 8) {
       setStatus('idle');
       return undefined;
@@ -46,16 +60,25 @@ export default function PostalCodeLookupStatus({
         }
         const current = valueRef.current;
         if (normalizePostalCode(current.cep) !== postalCode) return;
-        onChangeRef.current({
+        // A consulta nunca desfaz uma edição, inclusive durante o debounce.
+        const populated = current.logradouro || current.bairro || current.cidade || current.uf;
+        if (current !== initial || current.area_id || (populated && !autoFilled.current)) {
+          setSuggestion([address.street, address.neighborhood, address.city, address.state].filter(Boolean).join(', '));
+          setStatus('found');
+          return;
+        }
+        const next = {
           ...current,
-          logradouro: address.street || current.logradouro,
-          bairro: address.neighborhood || current.bairro,
-          cidade: address.city || current.cidade,
-          uf: address.state || current.uf,
+          logradouro: address.street || '',
+          bairro: address.neighborhood || '',
+          cidade: address.city || '',
+          uf: address.state || '',
           cep: address.postalCode,
           latitude: null,
           longitude: null,
-        });
+        };
+        autoFilled.current = next;
+        onChangeRef.current(next);
         setStatus('found');
       } catch {
         if (sequence === requestSequence.current && !controller.signal.aborted) {
@@ -73,7 +96,9 @@ export default function PostalCodeLookupStatus({
   const text = status === 'loading'
     ? 'Consultando CEP…'
     : status === 'found'
-      ? 'Endereço sugerido pelo CEP. Confira e ajuste os campos.'
+      ? suggestion
+        ? `O CEP indica ${suggestion}. Mantivemos os dados digitados. Confira antes de continuar.`
+        : 'Endereço sugerido pelo CEP. Confira e ajuste os campos.'
       : status === 'unavailable'
         ? 'Não foi possível consultar este CEP. Continue preenchendo manualmente.'
         : 'O CEP ajuda a preencher o endereço, mas todos os campos podem ser editados.';
@@ -82,7 +107,7 @@ export default function PostalCodeLookupStatus({
     <p
       aria-live="polite"
       data-postal-code-status={status}
-      className={`${compact ? 'mt-1 text-xs' : 'mt-1.5 text-[10px]'} text-koma-subtle`}
+      className={`${compact ? 'mt-1 text-xs' : 'mt-1.5 text-xs'} text-koma-subtle`}
     >
       {text}
     </p>

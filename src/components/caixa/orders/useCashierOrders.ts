@@ -1,5 +1,6 @@
+import { createPrintActionRequests, postOrderReprint } from '../../../utils/printActionRequest';
 import { createCoalescedRefresh } from '../../../utils/coalescedRefresh';
-import { confirmKdsBatch } from '../kitchen/confirmKdsBatch';
+import { confirmKdsBatch, KDS_READY_BATCH_LIMIT } from '../kitchen/confirmKdsBatch';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { orderUpdateAffects } from '../../../utils/orderUpdate';
 import React, { useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ import {
 } from './deliveryOrderProjection';
 import {
   getDigitalOrderActionCapability,
+  getCashierTableCustomerContext,
   isCashierTableOrder,
 } from '../../../domain/cashierOrderProjection';
 
@@ -51,14 +53,17 @@ export function useCashierOrders({
   isLoading,
   setIsLoading,
 }: Props) {
+  const [orderReprintRequests] = useState(createPrintActionRequests);
   const [selectedKanbanOrder, setSelectedKanbanOrder] = useState<any>(null);
   // An ACK from a previous operator/tenant must not mutate the new snapshot.
   const kitchenAuthScopeRef = useRef(authHeaders.Authorization);
   kitchenAuthScopeRef.current = authHeaders.Authorization;
+  const tableReadyPendingRef = useRef(false);
 
   const [cancelConsumptionTarget, setCancelConsumptionTarget] = useState<{
     scope: 'order' | 'table' | 'digital';
     intent?: 'reject' | 'cancel';
+    ifood?: boolean;
     mesaId: number;
     orderId?: string;
     comandas: number;
@@ -123,6 +128,7 @@ export function useCashierOrders({
     setCancelConsumptionTarget({
       scope: isDigitalOrder ? 'digital' : 'order',
       intent: isDigitalOrder ? intent : 'cancel',
+      ifood: isDigitalOrder && (order.partner === 'ifood' || order.sourceChannel === 'ifood'),
       mesaId,
       orderId: isDigitalOrder ? String(order.id || order.comandaId || '') : undefined,
       comandas: isDigitalOrder ? 1 : comandaIds.size,
@@ -334,7 +340,7 @@ export function useCashierOrders({
   // may be older than a confirmed acceptance and must never reinsert its rows.
 
   const [motoboys, setMotoboys] = useState<any[]>([]);
-  const [motoboysLoadState, setMotoboysLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [motoboysLoadState, setMotoboysLoadState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   // Keep an open detail synchronized when the existing courier request finishes.
   useEffect(() => {
     setSelectedKanbanOrder((current: any) => {
@@ -345,6 +351,30 @@ export function useCashierOrders({
       } };
     });
   }, [motoboys, motoboysLoadState]);
+  useEffect(() => {
+    setSelectedKanbanOrder((current: any) => {
+      if (!current?.deliveryStatus) return current;
+      const order = deliveryOrders.find((row) => String(row.id) === String(current.id));
+      if (!order) return current;
+      const marketplaceChanged = current.marketplaceSyncDetail && (
+        current.pendingExternalConfirm !== order.pendingExternalConfirm
+        || current.hasSyncDivergence !== order.hasSyncDivergence
+        || current.paymentNeedsReview !== order.paymentNeedsReview
+        || current.paymentReviewReason !== order.paymentReviewReason
+      );
+      if (!marketplaceChanged && current.firstPrintFailed === order.firstPrintFailed) return current;
+      return {
+        ...current,
+        firstPrintFailed: order.firstPrintFailed,
+        ...(marketplaceChanged ? {
+          pendingExternalConfirm: order.pendingExternalConfirm,
+          hasSyncDivergence: order.hasSyncDivergence,
+          paymentNeedsReview: order.paymentNeedsReview,
+          paymentReviewReason: order.paymentReviewReason,
+        } : {}),
+      };
+    });
+  }, [deliveryOrders]);
   const motoboysRequestRef = useRef(0);
 
   const [selectedMotoboys, setSelectedMotoboysState] = useState<Record<string, string>>(() => Object.fromEntries(deliveryOrders.map(order => [String(order.id), order.motoboyId ? String(order.motoboyId) : ''])));
@@ -396,6 +426,7 @@ export function useCashierOrders({
 
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),
@@ -406,31 +437,52 @@ export function useCashierOrders({
 
   const handleQuickPrintOrder = async (order: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (e && e.detail > 1) return;
+    const recoveringFirstPrint = order.firstPrintFailed === true;
     try {
       let url = '';
-      if (order.mesaId && Number(order.mesaId) > 0 && order.projectionScope !== 'table') {
+      if (recoveringFirstPrint) {
+        url = `${apiBaseUrl}/comandas/${encodeURIComponent(String(order.id))}/imprimir-recibo?recuperar_primeira_via=true`;
+      } else if (order.mesaId && Number(order.mesaId) > 0 && order.projectionScope !== 'table') {
         url = `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(order.id))}/reimprimir`;
       } else if (order.mesaId && Number(order.mesaId) > 0) {
         url = `${apiBaseUrl}/mesas/${order.mesaId}/imprimir-recibo?apenas_valores=false`;
       } else {
         url = `${apiBaseUrl}/comandas/${order.id}/imprimir-recibo`;
       }
-      const response = await fetch(url, { method: 'POST', headers: authHeaders });
+      const response = url.includes('/mesas/')
+        ? await fetch(url, { method: 'POST', headers: authHeaders })
+        : await postOrderReprint(orderReprintRequests, authHeaders.Authorization, url, authHeaders);
+      if (!response) return;
       if (response.ok) {
+        if (recoveringFirstPrint) {
+          deliveryOrdersRequestRef.current += 1;
+          setDeliveryOrders(current => current.map(candidate =>
+            String(candidate.id) === String(order.id) ? { ...candidate, firstPrintFailed: false } : candidate
+          ));
+          setSelectedKanbanOrder((current: any) => current && String(current.id) === String(order.id)
+            ? { ...current, firstPrintFailed: false } : current);
+          void fetchDeliveryOrders();
+        }
         showToast(
-          order.projectionScope === 'launch'
-            ? `Pedido #${order.displayNumber || order.numeroPedido || ''} enviado para reimpressão.`
-            : 'Impressão via de conferência enviada para a fila!',
+          recoveringFirstPrint ? 'Via de produção registrada na fila.'
+            : order.projectionScope === 'launch'
+              ? `Pedido #${order.displayNumber || order.numeroPedido || ''} enviado para reimpressão.`
+              : 'Impressão via de conferência enviada para a fila!',
           'success'
         );
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const errData = await response.json().catch(() => null);
-        showToast(errData?.detail || 'Solicitação de impressão rápida concluída.', 'info');
+        showToast(
+          typeof errData?.detail === 'string' ? errData.detail
+            : recoveringFirstPrint ? 'Não foi possível recuperar a via de produção.' : 'Solicitação de impressão rápida concluída.',
+          recoveringFirstPrint ? 'error' : 'info',
+        );
       }
     } catch (err) {
       console.error(err);
-      showToast('Falha na comunicação com o servidor de impressão.', 'error');
+      showToast(err instanceof Error ? err.message : 'Falha na comunicação com o servidor de impressão.', 'error');
     }
   };
 
@@ -461,9 +513,14 @@ export function useCashierOrders({
     if (!confirmed) return;
     ++deliveryOrdersRequestRef.current;
     setDeliveryOrders(current => [confirmed, ...current.filter(order => String(order.id) !== String(confirmed.id))]);
+    if (confirmed.status === 'pendente' || confirmed.status === 'analise') {
+      setPendingAcceptanceOrders(current => [...current.filter(order => String(order.id) !== String(confirmed.id)), confirmed]);
+    }
   };
 
-  const readDeliveryOrders = async () => {
+  const digitalHintRef = useRef(0);
+  const readDeliveryOrders = async (trailing: boolean) => {
+    const hintAtStart = digitalHintRef.current;
     const requestId = ++deliveryOrdersRequestRef.current;
     setDeliveryOrdersLoadState((current) => current === 'loaded' ? current : 'loading');
     try {
@@ -472,8 +529,18 @@ export function useCashierOrders({
       const res = await fetch(`${apiBaseUrl}/comandas/delivery/ativos`, { headers: authHeaders });
       if (res.ok) {
         const data = await res.json();
-        const pendingData = data.filter(isPendingDeliveryComanda);
+        if (!Array.isArray(data)) {
+          if (requestId === deliveryOrdersRequestRef.current) {
+            setDeliveryOrdersLoadState('error');
+          }
+          return;
+        }
+        // Local writes and disconnects always fence old reads. Remote hints
+        // can suppress the leading read only: serialized trailing snapshots
+        // must progress even if every request spans another notification.
         if (requestId !== deliveryOrdersRequestRef.current) return;
+        if (!trailing && hintAtStart !== digitalHintRef.current) return;
+        const pendingData = data.filter(isPendingDeliveryComanda);
         const mapped = data
           .map(mapComandaToDeliveryView)
           .filter((order: DeliveryOrderView | null): order is DeliveryOrderView => order !== null)
@@ -517,7 +584,7 @@ export function useCashierOrders({
   const deliveryReadRef = useRef(readDeliveryOrders);
   deliveryReadRef.current = readDeliveryOrders;
   const deliveryRefreshRef = useRef<ReturnType<typeof createCoalescedRefresh> | null>(null);
-  if (!deliveryRefreshRef.current) deliveryRefreshRef.current = createCoalescedRefresh(() => deliveryReadRef.current());
+  if (!deliveryRefreshRef.current) deliveryRefreshRef.current = createCoalescedRefresh(trailing => deliveryReadRef.current(trailing));
   const fetchDeliveryOrders = deliveryRefreshRef.current;
 
   const handleAssociateTableToOrder = async (order: any) => {
@@ -576,6 +643,10 @@ export function useCashierOrders({
       }
       const data = await res.json();
       if (requestId !== motoboysRequestRef.current) return;
+      if (!Array.isArray(data)) {
+        setMotoboysLoadState((current) => current === 'loaded' ? current : 'error');
+        return;
+      }
       setMotoboys(data);
       setMotoboysLoadState('loaded');
     } catch (err) {
@@ -589,14 +660,21 @@ export function useCashierOrders({
   useEffect(() => {
     const handleDeliveryUpdate = (event: Event) => {
       if (!orderUpdateAffects(event, 'digital')) return;
+      ++digitalHintRef.current;
       void fetchDeliveryOrders();
     };
     const handleTeamUpdate = () => {
       void fetchMotoboys();
     };
+    const handleOffline = () => {
+      ++deliveryOrdersRequestRef.current;
+      setDeliveryOrdersLoadState('error');
+    };
+    window.addEventListener('offline', handleOffline);
     window.addEventListener('koma_orders_updated', handleDeliveryUpdate);
     window.addEventListener('koma_team_updated', handleTeamUpdate);
     return () => {
+      window.removeEventListener('offline', handleOffline);
       window.removeEventListener('koma_orders_updated', handleDeliveryUpdate);
       window.removeEventListener('koma_team_updated', handleTeamUpdate);
     };
@@ -871,17 +949,26 @@ export function useCashierOrders({
       itens: itemsMapped,
       total: order.total,
       subtotal: order.subtotal,
+      prepaidPlatformFee: order.prepaidPlatformFee,
       deliveryFee: Number((fullComanda as any)?.delivery_taxa ?? fullComanda?.deliveryTax ?? order.deliveryFee ?? 0),
       discountAmount: order.discountAmount ?? fullComandaDiscounts,
       amountPaid: order.amountPaid,
       amountDue: order.amountDue,
       onlinePaymentStatus: order.onlinePaymentStatus,
+      confirmedPaymentMethod: order.confirmedPaymentMethod,
       numeroPedido: order.numeroPedido,
       origemOperacional: order.origemOperacional,
       isQuickSale: order.isQuickSale,
       modalidade: order.modalidade,
       deliveryStatus: order.status,
+      marketplaceSyncDetail: Boolean(order.sourceChannel),
+      firstPrintFailed: order.firstPrintFailed,
+      pendingExternalConfirm: order.pendingExternalConfirm,
+      hasSyncDivergence: order.hasSyncDivergence,
+      paymentNeedsReview: order.paymentNeedsReview,
+      paymentReviewReason: order.paymentReviewReason,
       canal: order.canal,
+      partner: order.partner,
       telefone: order.telefone,
       endereco: order.endereco,
       paymentMethod: order.paymentMethod,
@@ -981,6 +1068,10 @@ export function useCashierOrders({
           );
         }
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
+        const warnings: string[] = [];
+        if (previousPendingOrder && updatedComanda?.impressao_primeira_via_falhou === true) {
+          warnings.push('A via de produção não entrou na fila. Use a recuperação no cartão, sem aceitar de novo.');
+        }
         const estoqueAlertas = Array.isArray(updatedComanda?.estoque_alertas)
           ? updatedComanda.estoque_alertas
           : [];
@@ -990,11 +1081,9 @@ export function useCashierOrders({
             .filter(Boolean);
           const resumo = nomes.slice(0, 2).join(', ') || 'ingrediente';
           const restantes = nomes.length > 2 ? ` +${nomes.length - 2}` : '';
-          showToast(
-            `Pedido aceito. Estoque indica ${resumo}${restantes} zerado/negativo; confira o estoque físico.`,
-            'info',
-          );
+          warnings.push(`Estoque indica ${resumo}${restantes} zerado/negativo; confira o estoque físico.`);
         }
+        if (warnings.length) showToast(`Pedido aceito. ${warnings.join(' ')}`, 'info');
         return true;
       }
 
@@ -1011,6 +1100,11 @@ export function useCashierOrders({
   };
 
   const handleDespacharKanban = async (orderId: string, selectedMotoboyId: string) => {
+    const targetOrder = deliveryOrders.find((o) => String(o.id) === String(orderId));
+    if (!selectedMotoboyId && targetOrder?.deliveredBy === 'marketplace') {
+      await handleUpdateDeliveryStatus(orderId, 'transito');
+      return;
+    }
     if (!selectedMotoboyId) {
       showToast('Selecione um entregador para despachar o pedido!', 'info');
       return;
@@ -1114,9 +1208,11 @@ export function useCashierOrders({
     if (pendingDeliveryOrderIds.has(orderKey)) return false;
     setPendingDeliveryOrderIds((current) => new Set(current).add(orderKey));
     try {
+      const number = deliveryOrders.find(order => String(order.id) === orderKey)?.numeroPedido;
       const res = await fetch(`${apiBaseUrl}/comandas/${orderId}/fechar`, { method: 'PUT', headers: authHeaders });
       if (res.ok) {
         setSelectedKanbanOrder(null);
+        showToast(number ? `Pedido #${number} finalizado.` : 'Pedido finalizado.', 'success', 'operation');
         setDeliveryOrders((current) => current.filter((order) => String(order.id) !== String(orderId)));
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
         return true;
@@ -1203,7 +1299,7 @@ export function useCashierOrders({
       return true;
     } catch (error) {
       console.error('KDS ticket confirmation failed', error);
-      showToast('Pedido não confirmado. Os itens permanecem em preparo.', 'error');
+      showToast('Não foi possível confirmar o preparo. Confira o lançamento antes de tentar de novo.', 'error');
       void onRefreshOrders();
       return false;
     }
@@ -1221,20 +1317,18 @@ export function useCashierOrders({
   };
 
   const handleMarkTableItemsReady = async (order: CashierTableCard['order']) => {
-    if (isLoading) return;
+    if (isLoading || tableReadyPendingRef.current) return;
     const ids = deriveProductionState(order.itens).preparingItems.map((item) => item.id);
-    if (onOptimisticUpdateItemStatus && ids.length > 0) onOptimisticUpdateItemStatus(ids, 'pronto');
+    if (!ids.length) return;
+    tableReadyPendingRef.current = true;
     setIsLoading(true);
     try {
-      await Promise.all(ids.map(async (id) => {
-        const response = await fetch(`${apiBaseUrl}/comandas/itens/${id}/status?status=pronto`, { method: 'PUT', headers: authHeaders });
-        if (!response.ok) throw new Error(`Falha ao atualizar item (${response.status})`);
-      }));
-    } catch (err) {
-      console.error(err);
-      showToast('Não foi possível atualizar todos os itens. Confira o pedido e tente novamente.', 'error');
-      void onRefreshOrders();
+      for (let offset = 0; offset < ids.length; offset += KDS_READY_BATCH_LIMIT) {
+        const confirmed = await handleConfirmTicketReady(ids.slice(offset, offset + KDS_READY_BATCH_LIMIT));
+        if (!confirmed) break;
+      }
     } finally {
+      tableReadyPendingRef.current = false;
       setIsLoading(false);
     }
   };
@@ -1245,7 +1339,7 @@ export function useCashierOrders({
     const capability = getDigitalOrderActionCapability(order, {
       isPendingMutation: false,
     });
-    if (!capability.isAllowed || capability.action !== 'mark_ready') return;
+    if (!capability.isAllowed || (capability.action !== 'mark_ready' && capability.action !== 'start_preparation')) return;
     await handleUpdateDeliveryStatus(order.id, capability.targetStatus!);
   };
 
@@ -1255,6 +1349,12 @@ export function useCashierOrders({
 
     if (isDelivery && currentStatus === 'pronto') {
       const orderId = String(selectedKanbanOrder.id);
+      const targetOrder = deliveryOrders.find((o) => String(o.id) === orderId);
+      if (targetOrder?.deliveredBy === 'marketplace') {
+        const updated = await handleUpdateDeliveryStatus(orderId, 'transito');
+        if (updated) setSelectedKanbanOrder(null);
+        return;
+      }
       const courierId = selectedMotoboyId
         || selectedMotoboysRef.current[orderId]
         || (selectedKanbanOrder.courierAssignment?.value ? String(selectedKanbanOrder.courierAssignment.value) : '');
@@ -1267,17 +1367,30 @@ export function useCashierOrders({
     }
 
     if (!['aceito', 'producao'].includes(currentStatus)) return;
-    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, 'pronto');
+    const detailOrder = deliveryOrders.find((o) => String(o.id) === String(selectedKanbanOrder.id));
+    const capability = detailOrder ? getDigitalOrderActionCapability(detailOrder) : null;
+    if (capability && !capability.isAllowed) return;
+    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, capability?.targetStatus ?? 'pronto');
     if (updated) setSelectedKanbanOrder(null);
   };
 
   const handleReprintSelectedKanbanProduction = async (launchId?: string) => {
+    if (!launchId && selectedKanbanOrder?.firstPrintFailed) {
+      await handleQuickPrintOrder(selectedKanbanOrder);
+      return;
+    }
     try {
-      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId;
+      const projectedLaunchId = selectedKanbanOrder.projectionScope === 'launch'
+        && selectedKanbanOrder.id !== selectedKanbanOrder.comandaId
+        ? selectedKanbanOrder.id : undefined;
+      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId || projectedLaunchId;
       const printUrl = selectedLaunchId
         ? `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(selectedLaunchId))}/reimprimir`
         : `${apiBaseUrl}/comandas/${selectedKanbanOrder.comandaId || selectedKanbanOrder.id}/imprimir-recibo`;
-      const res = await fetch(printUrl, { method: 'POST', headers: authHeaders });
+      const res = await postOrderReprint(
+        orderReprintRequests, authHeaders.Authorization, printUrl, authHeaders,
+      );
+      if (!res) return;
       if (res.ok) {
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
         if (launchId) {
@@ -1287,7 +1400,7 @@ export function useCashierOrders({
       } else showToast('Erro ao solicitar reimpressão.', 'error');
     } catch (err) {
       console.error(err);
-      showToast('Erro ao solicitar reimpressão.', 'error');
+      showToast(err instanceof Error ? err.message : 'Erro ao solicitar reimpressão.', 'error');
     }
   };
 
@@ -1296,10 +1409,10 @@ export function useCashierOrders({
       const printUrl = Number(selectedKanbanOrder.mesaId) > 0
         ? `${apiBaseUrl}/mesas/${selectedKanbanOrder.mesaId}/imprimir-recibo?apenas_valores=false`
         : `${apiBaseUrl}/comandas/${encodeURIComponent(selectedKanbanOrder.comandaId || selectedKanbanOrder.id)}/imprimir-recibo`;
-      const response = await fetch(printUrl, {
-        method: 'POST',
-        headers: authHeaders,
-      });
+      const response = Number(selectedKanbanOrder.mesaId) > 0
+        ? await fetch(printUrl, { method: 'POST', headers: authHeaders })
+        : await postOrderReprint(orderReprintRequests, authHeaders.Authorization, printUrl, authHeaders);
+      if (!response) return;
       if (response.ok) {
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
         setSelectedKanbanOrder(null);
@@ -1309,7 +1422,7 @@ export function useCashierOrders({
       }
     } catch (err) {
       console.error(err);
-      showToast('Erro ao imprimir comanda inteira.', 'error');
+      showToast(err instanceof Error ? err.message : 'Erro ao imprimir comanda inteira.', 'error');
     }
   };
 
@@ -1336,6 +1449,7 @@ export function useCashierOrders({
     tableOrders[0] &&
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),

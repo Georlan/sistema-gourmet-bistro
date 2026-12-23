@@ -399,3 +399,24 @@ class EscPosPayloadTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_compact_projection_does_not_erase_interleaved_observations_or_modifiers():
+    document = "\n".join([
+        "=" * 48,
+        "CONTA DA MESA".center(48),
+        "MESA: 6".ljust(29) + "ABERTURA: 13:52",
+        "CONTA: #51",
+        "OBS: sem cebola (alergia)",
+        "DATA: 26/09/2026".ljust(29) + "HORA: 13:41",
+        "IMPRESSO POR: CAIXA",
+        "1x X BACON",
+        "  ADICIONAL: ovo",
+        "=" * 48,
+    ])
+    result = build_escpos_payload(document, profile_options={
+        "columns": 32, "compact_layout": True, "semantic_layout": "compact_58",
+        "supports_cut": False,
+    }).decode("cp860")
+    assert "OBS: sem cebola (alergia)" in result
+    assert "ADICIONAL: ovo" in result

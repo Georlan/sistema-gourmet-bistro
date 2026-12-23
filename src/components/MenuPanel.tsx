@@ -28,6 +28,7 @@ import {
   changeModifierQuantitySelection,
   modifierGroupSelectionValid,
 } from '../domain/modifierQuantity';
+import { calculateCatalogModifierIdsSurcharge } from '../domain/modifierPricing';
 import { getEffectiveProductPrice } from '../domain/productMerchandising';
 import type { AppSettings, DraftItem, Order, Product } from '../types';
 import ModifierPicker from './shared/ModifierPicker';
@@ -212,6 +213,7 @@ export const MenuPanel: React.FC<MenuPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [orderType, setOrderType] = useState<'Consumo no Local' | 'Retirada'>('Consumo no Local');
+  const submitDestination = orderType === 'Retirada' ? 'para retirada no balcão' : `para a Mesa ${tableId}`;
   const [selectedProductToConfigure, setSelectedProductToConfigure] = useState<Product | null>(() => {
     if (!initialConfiguration) return null;
     const candidate = liveProdutos.find(product => product.id === initialConfiguration.productId);
@@ -340,7 +342,10 @@ export const MenuPanel: React.FC<MenuPanelProps> = ({
     () => modifierSelectionsFor(currentGroups, selectedModifierIds),
     [currentGroups, selectedModifierIds],
   );
-  const modifierTotal = selectedModifierOptions.reduce((sum, option) => sum + option.preco, 0);
+  const modifierTotal = useMemo(
+    () => calculateCatalogModifierIdsSurcharge(currentGroups, selectedModifierIds),
+    [currentGroups, selectedModifierIds],
+  );
   const selectedProductPrice = selectedProductToConfigure
     ? resolveWaiterProductPrice(selectedProductToConfigure)
     : null;
@@ -619,8 +624,8 @@ export const MenuPanel: React.FC<MenuPanelProps> = ({
                   <div>
                     <span className="mb-1.5 block text-[9px] font-bold uppercase tracking-wider text-koma-muted">Destino</span>
                     <div className="grid grid-cols-2 gap-1 bg-koma-card border border-koma-border rounded-xl p-1">
-                      <button type="button" disabled={isSubmitting} onClick={() => setOrderType('Consumo no Local')} className={`py-2 text-xs font-bold rounded-lg disabled:opacity-50 ${orderType === 'Consumo no Local' ? 'bg-emerald-500/20 text-emerald-400' : 'text-koma-muted'}`}>Mesa {tableId}</button>
-                      <button type="button" disabled={isSubmitting} onClick={() => setOrderType('Retirada')} className={`py-2 text-xs font-bold rounded-lg disabled:opacity-50 ${orderType === 'Retirada' ? 'bg-emerald-500/20 text-emerald-400' : 'text-koma-muted'}`}>Retirada no balcão</button>
+                      <button type="button" disabled={isSubmitting} aria-pressed={orderType === 'Consumo no Local'} onClick={() => setOrderType('Consumo no Local')} className={`py-2 text-xs font-bold rounded-lg disabled:opacity-50 ${orderType === 'Consumo no Local' ? 'bg-emerald-500/20 text-emerald-400' : 'text-koma-muted'}`}>Mesa {tableId}</button>
+                      <button type="button" disabled={isSubmitting} aria-pressed={orderType === 'Retirada'} onClick={() => setOrderType('Retirada')} className={`py-2 text-xs font-bold rounded-lg disabled:opacity-50 ${orderType === 'Retirada' ? 'bg-emerald-500/20 text-emerald-400' : 'text-koma-muted'}`}>Retirada no balcão</button>
                     </div>
                   </div>
                 )}
@@ -651,7 +656,7 @@ export const MenuPanel: React.FC<MenuPanelProps> = ({
                       ? 'Enviando pedido'
                       : hasUnavailableDraftItems
                         ? 'Remova os itens indisponíveis para enviar'
-                        : `${submitCta} para a Mesa ${tableId}`
+                        : `${submitCta} ${submitDestination}`
                   }
                   title={hasUnavailableDraftItems ? 'Remova os itens indisponíveis antes de enviar' : undefined}
                 >
@@ -671,7 +676,7 @@ export const MenuPanel: React.FC<MenuPanelProps> = ({
                       ? 'Enviando pedido'
                       : hasUnavailableDraftItems
                         ? 'Remova os itens indisponíveis para enviar'
-                        : `${submitCta} para a Mesa ${tableId}`
+                        : `${submitCta} ${submitDestination}`
                   }
                   title={hasUnavailableDraftItems ? 'Remova os itens indisponíveis antes de enviar' : undefined}
                 >

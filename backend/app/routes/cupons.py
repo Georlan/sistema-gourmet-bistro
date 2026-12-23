@@ -3,7 +3,7 @@ import math
 import uuid
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
@@ -37,6 +37,7 @@ from ..services.plan_entitlements import (
     has_plan_entitlement,
     require_plan_entitlement,
 )
+from ..services.delinquency_policy import require_delinquency_clear
 from .cardapio_digital import notify_cardapio_config_update
 
 router = APIRouter(
@@ -415,6 +416,7 @@ def criar_cupom(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("fidelidade:administrar")),
+    _delinquency_clear: None = Depends(require_delinquency_clear("campaigns")),
 ):
     _validate_coupon_configuration(payload)
     rest_id = require_tenant_id()
@@ -551,8 +553,8 @@ def deletar_cupom(
 
 @public_router.get("/beneficios")
 def listar_beneficios_publicos(
-    restaurante_id: int,
     response: Response,
+    restaurante_id: int = Query(..., gt=0),
     db: Session = Depends(get_db),
 ):
     """Entrega apenas regras promocionais seguras para exibição no cardápio público.

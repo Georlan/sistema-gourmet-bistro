@@ -1,4 +1,5 @@
 import { parseBackendTimestamp } from "../utils/dateTime";
+import { paymentStatusLabel } from "./paymentStatusLabel";
 import { supportTargetForCockpit } from "./supportNavigation";
 import { summarizeIncidents } from "./incidentSummary";
 
@@ -8,11 +9,13 @@ import {
   ArrowLeft,
   BarChart2,
   CalendarClock,
+  Cpu,
   CreditCard,
   ExternalLink,
   Headphones,
   History,
   Layers,
+  Link2,
   Lock,
   Pencil,
   Plus,
@@ -27,8 +30,14 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { formatCurrency, getSubscriptionPlan } from "../config/subscriptionPlans";
+import { SuperAdminContractInviteCard, type ContractInviteGenerateInput, type ContractInviteGeneratedResult } from "./SuperAdminContractInviteCard";
 import { SuperAdminCreateIssueModal } from "./SuperAdminCreateIssueModal";
+import { SuperAdminDevicesTab } from "./SuperAdminDevicesTab";
+import { SuperAdminOnboardingQaCard, type OperationalQaSnapshot } from "./SuperAdminOnboardingQaCard";
 import { SuperAdminReleaseModal } from "./SuperAdminReleaseModal";
+import { SuperAdminSubscriptionManagerModal } from "./SuperAdminSubscriptionManagerModal";
+import { SuperAdminSupportLinksCatalog } from "./SuperAdminSupportLinksCatalog";
+import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
 import { SuperAdminTrialModal } from "./SuperAdminTrialModal";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
@@ -45,7 +54,9 @@ type SectionId =
   | "plan"
   | "team"
   | "payments"
+  | "devices"
   | "operation"
+  | "support"
   | "history";
 
 type LinkedIssue = {
@@ -132,6 +143,7 @@ type ReleasePreview = {
     operationReleased?: boolean;
     requiresKomaRelease?: boolean;
   };
+  operationalQa?: OperationalQaSnapshot | null;
   readiness?: {
     configurationComplete?: boolean;
     trialStarted?: boolean;
@@ -167,6 +179,47 @@ type CapabilitySnapshot = {
   effective: Record<string, boolean>;
 };
 
+type BillingSnapshot = {
+  subscription: {
+    status: string;
+    nextDueAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    currentPeriodEnd?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    lastPaidAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+  } | null;
+  invoices?: Array<{
+    id: string;
+    period: string;
+    status: string;
+    totalAmount?: string | null;
+    dueAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    paidAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+  }>;
+};
+
+function formatFortalezaBrDate(value?: string | null): string {
+  if (!value) return "—";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return formatDate(value);
+}
+
+function billingStatusLabel(status?: string | null): string {
+  if (status === "active") return "Ativa";
+  if (status === "past_due") return "Em atraso";
+  if (status === "trialing") return "Período grátis";
+  if (status === "paused") return "Pausada";
+  if (status === "canceled") return "Cancelada";
+  return status || "Não configurada";
+}
+
+function latestInvoiceStatusLabel(status?: string | null): string {
+  if (status === "paid") return "Fatura quitada";
+  if (status === "open") return "Fatura em aberto";
+  if (status === "refunded") return "Fatura estornada";
+  if (status === "canceled" || status === "void") return "Fatura cancelada";
+  return status || "Sem fatura";
+}
+
 type AccessDetail = {
   totalUsers: number;
   activeUsers: number;
@@ -197,6 +250,7 @@ interface SuperAdminRestaurant360Props {
   tenant: Tenant;
   contracts: ContractInboxItem[];
   contractsAvailable: boolean;
+  operatorPermissions?: readonly string[] | null;
   onBack: () => void;
   onRefreshTenant: () => void;
   onEdit: (tenant: Tenant) => void;
@@ -206,6 +260,16 @@ interface SuperAdminRestaurant360Props {
   onOpenTeamControls: () => void;
   onOpenCatalogAssistance: () => void;
   onOpenContracts: () => void;
+}
+
+export function hasSuperAdminPermission(
+  permissions: readonly string[] | null | undefined,
+  required: string | readonly string[],
+): boolean {
+  if (permissions == null) return true;
+  if (permissions.includes("*")) return true;
+  const list = Array.isArray(required) ? required : [required];
+  return list.some(perm => permissions.includes(perm));
 }
 
 const sections: Array<{
@@ -218,7 +282,9 @@ const sections: Array<{
   { id: "plan", label: "Plano & benefícios", icon: ShieldCheck },
   { id: "team", label: "Equipe", icon: UsersRound },
   { id: "payments", label: "Pagamentos", icon: CreditCard },
+  { id: "devices", label: "Dispositivos", icon: Cpu },
   { id: "operation", label: "Operação", icon: Wrench },
+  { id: "support", label: "Links & Suporte", icon: Link2 },
   { id: "history", label: "Histórico", icon: History },
 ];
 
@@ -235,13 +301,6 @@ function formatDate(value?: string | null) {
   return parsed ? parsed.toLocaleString("pt-BR") : "—";
 }
 
-function paymentStatusLabel(status?: string | null) {
-  if (status === "connected") return "Mercado Pago conectado";
-  if (status === "disconnected") return "Mercado Pago desconectado";
-  if (status === "pending") return "Mercado Pago pendente";
-  return "Status não informado";
-}
-
 function trialStatusLabel(status?: TrialRecord["trialStatus"] | null) {
   if (status === "active") return "Ativo";
   if (status === "expired") return "Expirado";
@@ -251,11 +310,13 @@ function trialStatusLabel(status?: TrialRecord["trialStatus"] | null) {
 }
 
 function formatContractMoney(value?: string | null) {
+  if (value == null || value === "") return "—";
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? formatCurrency(parsed) : "—";
+  return Number.isFinite(parsed) && parsed > 0 ? formatCurrency(parsed) : "—";
 }
 
 function formatContractRate(value?: string | null) {
+  if (value == null || value === "") return "—";
   const parsed = Number(value);
   return Number.isFinite(parsed)
     ? (parsed * 100).toFixed(2).replace(".", ",") + "%"
@@ -291,6 +352,7 @@ export function SuperAdminRestaurant360({
   tenant,
   contracts,
   contractsAvailable,
+  operatorPermissions,
   onBack,
   onRefreshTenant,
   onEdit,
@@ -301,32 +363,29 @@ export function SuperAdminRestaurant360({
   onOpenCatalogAssistance,
   onOpenContracts,
 }: SuperAdminRestaurant360Props) {
+  const [fetchedPermissions, setFetchedPermissions] = useState<string[] | null>(null);
   const [section, setSection] = useState<SectionId>("summary");
   const [trial, setTrial] = useState<TrialRecord | null>(null);
+  const [trialAvailable, setTrialAvailable] = useState(false);
   const [release, setRelease] = useState<ReleasePreview | null>(null);
   const [access, setAccess] = useState<AccessDetail | null>(null);
   const [incidents, setIncidents] = useState<TenantIncident[]>([]);
   const [incidentsAvailable, setIncidentsAvailable] = useState(false);
   const [capabilities, setCapabilities] = useState<CapabilitySnapshot | null>(null);
   const [capabilitiesAvailable, setCapabilitiesAvailable] = useState(false);
+  const [billingSnapshot, setBillingSnapshot] = useState<BillingSnapshot | null>(null);
+  const [billingAvailable, setBillingAvailable] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [trialOpen, setTrialOpen] = useState(false);
+  const [subscriptionManagerOpen, setSubscriptionManagerOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
-  const [qaOpen, setQaOpen] = useState(false);
-  const [qaHours, setQaHours] = useState(24);
-  const [qaReason, setQaReason] = useState("");
-  const [qaBusy, setQaBusy] = useState(false);
-  const [qaNotice, setQaNotice] = useState<string | null>(null);
-  const [qaError, setQaError] = useState<string | null>(null);
+  const [supportToolkitOpen, setSupportToolkitOpen] = useState(false);
+  const [supportToolkitTab, setSupportToolkitTab] = useState<"links" | "investigate">("links");
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteNotice, setInviteNotice] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const [contractInviteCycle, setContractInviteCycle] = useState<"mensal" | "anual">("mensal");
-  const [contractInviteBusy, setContractInviteBusy] = useState(false);
-  const [contractInviteUrl, setContractInviteUrl] = useState<string | null>(null);
-  const [contractInviteError, setContractInviteError] = useState<string | null>(null);
-  const [contractInviteCopied, setContractInviteCopied] = useState(false);
   const [operationsEditing, setOperationsEditing] = useState(false);
   const [operationModes, setOperationModes] = useState<OperationMode[]>([]);
   const [operationReason, setOperationReason] = useState("");
@@ -348,30 +407,38 @@ export function SuperAdminRestaurant360({
   const [issuesError, setIssuesError] = useState<string | null>(null);
   const [printStatusError, setPrintStatusError] = useState<string | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const mainRequest = useRef(0);
+  const mainAbort = useRef<AbortController | null>(null);
   const issueRequest = useRef(0);
+  const issueAbort = useRef<AbortController | null>(null);
   const printRequest = useRef(0);
+  const printAbort = useRef<AbortController | null>(null);
   const analyticsRequest = useRef(0);
-  useEffect(() => () => {
-    issueRequest.current++;
-    printRequest.current++;
-    analyticsRequest.current++;
-  }, [tenant.id]);
+  const analyticsAbort = useRef<AbortController | null>(null);
+  const hasLoadedTenantRef = useRef(false);
+  const operationBusyRef = useRef(false);
+  const incidentBusyRef = useRef(false);
+  const inviteBusyRef = useRef(false);
 
-  const loadIssues = useCallback(async (refreshLive = false) => {
+  const loadIssues = useCallback(async (refreshLive = false, preserveExisting = false) => {
+    issueAbort.current?.abort();
+    const controller = new AbortController();
+    issueAbort.current = controller;
     const request = ++issueRequest.current;
-    setLinkedIssues([]);
+    if (!preserveExisting) setLinkedIssues([]);
     setIssuesError(null);
-    setIssuesLoading(true);
-    setIssuesSyncing(refreshLive);
+    setIssuesLoading(!preserveExisting);
+    setIssuesSyncing(refreshLive || preserveExisting);
     try {
       const url = `/api/super-admin/restaurantes/${tenant.id}/issues${refreshLive ? "?refresh_live=true" : ""}`;
-      const res = await superAdminFetch(url);
+      const res = await superAdminFetch(url, { signal: controller.signal });
+      if (request !== issueRequest.current || controller.signal.aborted) return;
       if (!res.ok) throw new Error(`Consulta de issues indisponível (HTTP ${res.status}).`);
       const data = await res.json();
       if (!Array.isArray(data)) throw new Error("Resposta de issues inválida.");
-      if (request === issueRequest.current) setLinkedIssues(data);
+      if (request === issueRequest.current && !controller.signal.aborted) setLinkedIssues(data);
     } catch (error) {
-      if (request === issueRequest.current) setIssuesError(superAdminErrorMessage(error));
+      if (request === issueRequest.current && !controller.signal.aborted) setIssuesError(superAdminErrorMessage(error));
     } finally {
       if (request === issueRequest.current) {
         setIssuesLoading(false);
@@ -380,41 +447,79 @@ export function SuperAdminRestaurant360({
     }
   }, [tenant.id]);
 
-  const loadAnalytics = useCallback(async () => {
+  const loadAnalytics = useCallback(async (preserveExisting = false) => {
+    analyticsAbort.current?.abort();
+    const controller = new AbortController();
+    analyticsAbort.current = controller;
     const request = ++analyticsRequest.current;
-    setAnalytics(null);
+    if (!preserveExisting) setAnalytics(null);
     setAnalyticsError(null);
     try {
-      const res = await superAdminFetch(`/api/super-admin/restaurantes/${tenant.id}/analytics`);
+      const res = await superAdminFetch(`/api/super-admin/restaurantes/${tenant.id}/analytics`, { signal: controller.signal });
+      if (request !== analyticsRequest.current || controller.signal.aborted) return;
       if (!res.ok) throw new Error(`Links PostHog indisponíveis (HTTP ${res.status}).`);
       const data = await res.json();
       if (!data?.posthog?.operational_dashboard_url || !data?.posthog?.events_url) throw new Error("Resposta de links PostHog inválida.");
-      if (request === analyticsRequest.current) setAnalytics(data);
+      if (request === analyticsRequest.current && !controller.signal.aborted) setAnalytics(data);
     } catch (error) {
-      if (request === analyticsRequest.current) setAnalyticsError(superAdminErrorMessage(error));
+      if (request === analyticsRequest.current && !controller.signal.aborted) setAnalyticsError(superAdminErrorMessage(error));
     }
   }, [tenant.id]);
 
-  const loadPrintStatus = useCallback(async () => {
+  const loadPrintStatus = useCallback(async (preserveExisting = false) => {
+    printAbort.current?.abort();
+    const controller = new AbortController();
+    printAbort.current = controller;
     const request = ++printRequest.current;
-    setPrintStatus(null);
+    if (!preserveExisting) setPrintStatus(null);
     setPrintStatusError(null);
     setPrintStatusLoading(true);
     try {
-      const res = await superAdminFetch(`/api/super-admin/restaurantes/${tenant.id}/print-status`);
+      const res = await superAdminFetch(`/api/super-admin/restaurantes/${tenant.id}/print-status`, { signal: controller.signal });
+      if (request !== printRequest.current || controller.signal.aborted) return;
       if (!res.ok) throw new Error(`Diagnóstico de impressão indisponível (HTTP ${res.status}).`);
       const data = await res.json();
       if (!data || !["online", "offline", "degraded", "not_configured"].includes(data.status) ||
         ![data.queue?.pending, data.queue?.claimed, data.queue?.failed].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
         throw new Error("Resposta de impressão inválida; fila não verificada.");
       }
-      if (request === printRequest.current) setPrintStatus(data);
+      if (request === printRequest.current && !controller.signal.aborted) setPrintStatus(data);
     } catch (error) {
-      if (request === printRequest.current) setPrintStatusError(superAdminErrorMessage(error));
+      if (request === printRequest.current && !controller.signal.aborted) setPrintStatusError(superAdminErrorMessage(error));
     } finally {
       if (request === printRequest.current) setPrintStatusLoading(false);
     }
   }, [tenant.id]);
+
+  const effectivePermissions = operatorPermissions !== undefined ? operatorPermissions : fetchedPermissions;
+  const canViewBilling = hasSuperAdminPermission(effectivePermissions, ["billing:read", "billing:manage"]);
+  const canManageCapabilities = hasSuperAdminPermission(effectivePermissions, "capabilities:manage");
+  const canManageTrial = hasSuperAdminPermission(effectivePermissions, ["onboarding:manage", "billing:trial:extend", "billing:manage"]);
+  const canSuspendTenant = hasSuperAdminPermission(effectivePermissions, "tenants:suspend");
+  const canManageSupport = hasSuperAdminPermission(effectivePermissions, "support:manage");
+  const canManageTenants = hasSuperAdminPermission(effectivePermissions, "tenants:manage");
+  const canManageOnboarding = hasSuperAdminPermission(effectivePermissions, ["onboarding:manage", "billing:operation:release"]);
+  const canEditOperations = hasSuperAdminPermission(effectivePermissions, "onboarding:manage");
+  const canManageCommercial = hasSuperAdminPermission(effectivePermissions, "commercial:manage");
+  const canReissueActivationInvite = hasSuperAdminPermission(effectivePermissions, ["commercial:manage", "onboarding:manage", "tenants:manage"]);
+  const canResolveIncidents = hasSuperAdminPermission(effectivePermissions, ["incidents:resolve", "playbooks:execute"]);
+  const canCreateIssue = hasSuperAdminPermission(effectivePermissions, ["support:manage", "incidents:resolve", "platform:integrations:manage"]);
+
+  useEffect(() => {
+    if (operatorPermissions !== undefined) return;
+    const controller = new AbortController();
+    superAdminFetch("/api/super-admin/operators/me", { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok || controller.signal.aborted) return;
+        const body = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (Array.isArray(body?.permissions)) {
+          setFetchedPermissions(body.permissions.filter((item: unknown): item is string => typeof item === "string"));
+        }
+      })
+      .catch(() => { /* Keep fallback when /operators/me is unavailable. */ });
+    return () => controller.abort();
+  }, [operatorPermissions]);
 
   const linkedContract = useMemo(
     () => contracts.find(item => item.linkedRestaurantId === tenant.id) || null,
@@ -423,62 +528,90 @@ export function SuperAdminRestaurant360({
   const plan = getSubscriptionPlan(tenant.plan);
   const suspended = tenant.status?.toUpperCase() === "SUSPENDED";
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (options?: { background?: boolean }) => {
+    mainAbort.current?.abort();
+    const controller = new AbortController();
+    mainAbort.current = controller;
+    const request = ++mainRequest.current;
+    const preserveExisting = Boolean(options?.background || hasLoadedTenantRef.current);
+
+    if (preserveExisting) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     const nextErrors: string[] = [];
-    void loadIssues();
-    void loadAnalytics();
-    void loadPrintStatus();
+    void loadIssues(false, preserveExisting);
+    void loadAnalytics(preserveExisting);
+    void loadPrintStatus(preserveExisting);
 
     const results = await Promise.allSettled([
-      superAdminFetch("/api/super-admin/trials").then(async response => {
+      superAdminFetch("/api/super-admin/trials", { signal: controller.signal }).then(async response => {
         const body = await response.json();
         if (!response.ok || !Array.isArray(body)) {
           throw new Error(body?.detail || "Período grátis indisponível.");
         }
         return (body as TrialRecord[]).find(item => item.restaurantId === tenant.id) || null;
       }),
-      superAdminFetch("/api/super-admin/onboarding/restaurantes/" + tenant.id + "/release").then(async response => {
+      superAdminFetch("/api/super-admin/onboarding/restaurantes/" + tenant.id + "/release", { signal: controller.signal }).then(async response => {
         const body = await response.json();
         if (!response.ok || !body?.steps || typeof body.steps !== "object") throw new Error(body?.detail || "Implantação indisponível.");
         return body as ReleasePreview;
       }),
-      superAdminFetch("/api/super-admin/access/restaurantes/" + tenant.id).then(async response => {
+      superAdminFetch("/api/super-admin/access/restaurantes/" + tenant.id, { signal: controller.signal }).then(async response => {
         const body = await response.json();
         if (!response.ok || !Array.isArray(body?.users)) throw new Error(body?.detail || "Equipe indisponível.");
         return body as AccessDetail;
       }),
-      superAdminFetch("/api/super-admin/incidents?tenant_id=" + encodeURIComponent(tenant.id)).then(async response => {
+      superAdminFetch("/api/super-admin/incidents?tenant_id=" + encodeURIComponent(tenant.id), { signal: controller.signal }).then(async response => {
         const body = await response.json();
         if (!response.ok || !Array.isArray(body)) {
           throw new Error(body?.detail || "Incidentes operacionais indisponíveis.");
         }
         return body as TenantIncident[];
       }),
-      superAdminFetch("/api/super-admin/restaurantes/" + tenant.id + "/capabilities").then(async response => {
+      superAdminFetch("/api/super-admin/restaurantes/" + tenant.id + "/capabilities", { signal: controller.signal }).then(async response => {
         const body = await response.json();
         if (!response.ok || !body || typeof body !== "object") {
           throw new Error(body?.detail || "Recursos efetivos indisponíveis.");
         }
         return body as CapabilitySnapshot;
       }),
+      canViewBilling
+        ? superAdminFetch("/api/super-admin/billing/restaurants/" + encodeURIComponent(String(tenant.id)) + "/subscription", {
+            signal: controller.signal,
+          }).then(async response => {
+            const body = await response.json();
+            if (!response.ok || !body || typeof body !== "object") {
+              throw new Error(body?.detail || "Assinatura KÔMA indisponível.");
+            }
+            return body as BillingSnapshot;
+          })
+        : Promise.resolve(null),
     ]);
 
-    if (results[0].status === "fulfilled") setTrial(results[0].value as TrialRecord | null);
-    else {
-      setTrial(null);
+    if (request !== mainRequest.current || controller.signal.aborted) return;
+
+    if (results[0].status === "fulfilled") {
+      setTrial(results[0].value as TrialRecord | null);
+      setTrialAvailable(true);
+    } else {
+      if (!preserveExisting) {
+        setTrial(null);
+        setTrialAvailable(false);
+      }
       nextErrors.push("Trial: " + superAdminErrorMessage(results[0].reason));
     }
 
     if (results[1].status === "fulfilled") setRelease(results[1].value as ReleasePreview);
     else {
-      setRelease(null);
+      if (!preserveExisting) setRelease(null);
       nextErrors.push("Implantação: " + superAdminErrorMessage(results[1].reason));
     }
 
     if (results[2].status === "fulfilled") setAccess(results[2].value as AccessDetail);
     else {
-      setAccess(null);
+      if (!preserveExisting) setAccess(null);
       nextErrors.push("Equipe: " + superAdminErrorMessage(results[2].reason));
     }
 
@@ -486,8 +619,10 @@ export function SuperAdminRestaurant360({
       setIncidents(results[3].value as TenantIncident[]);
       setIncidentsAvailable(true);
     } else {
-      setIncidents([]);
-      setIncidentsAvailable(false);
+      if (!preserveExisting) {
+        setIncidents([]);
+        setIncidentsAvailable(false);
+      }
       nextErrors.push("Incidentes: " + superAdminErrorMessage(results[3].reason));
     }
 
@@ -495,22 +630,99 @@ export function SuperAdminRestaurant360({
       setCapabilities(results[4].value as CapabilitySnapshot);
       setCapabilitiesAvailable(true);
     } else {
-      setCapabilities(null);
-      setCapabilitiesAvailable(false);
+      if (!preserveExisting) {
+        setCapabilities(null);
+        setCapabilitiesAvailable(false);
+      }
       nextErrors.push("Recursos: " + superAdminErrorMessage(results[4].reason));
     }
 
+    if (results[5].status === "fulfilled" && results[5].value) {
+      setBillingSnapshot(results[5].value as BillingSnapshot);
+      setBillingAvailable(true);
+    } else if (!canViewBilling || results[5].status === "rejected") {
+      if (!preserveExisting) {
+        setBillingSnapshot(null);
+        setBillingAvailable(false);
+      }
+    }
+
+    hasLoadedTenantRef.current = true;
     setErrors(nextErrors);
     setLoading(false);
-  }, [tenant.id]);
+    setRefreshing(false);
+  }, [tenant.id, canViewBilling, loadAnalytics, loadIssues, loadPrintStatus]);
 
   useEffect(() => {
+    mainAbort.current?.abort();
+    issueAbort.current?.abort();
+    printAbort.current?.abort();
+    analyticsAbort.current?.abort();
+    mainRequest.current += 1;
+    issueRequest.current += 1;
+    printRequest.current += 1;
+    analyticsRequest.current += 1;
+    hasLoadedTenantRef.current = false;
+
+    setTrial(null);
+    setTrialAvailable(false);
+    setRelease(null);
+    setAccess(null);
+    setIncidents([]);
+    setIncidentsAvailable(false);
+    setCapabilities(null);
+    setCapabilitiesAvailable(false);
+    setBillingSnapshot(null);
+    setBillingAvailable(false);
+    setLinkedIssues([]);
+    setPrintStatus(null);
+    setAnalytics(null);
+    setErrors([]);
+    setOperationsEditing(false);
+    setOperationModes([]);
+    setOperationReason("");
+    setOperationError(null);
+    setOperationNotice(null);
+    setIncidentAction(null);
+    setIncidentReason("");
+    setIncidentActionError(null);
+    setIncidentActionNotice(null);
+    setInviteNotice(null);
+    setInviteError(null);
+
     void loadData();
-  }, [loadData]);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadData({ background: true });
+      }
+    };
+    const handleCentralSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scopes?: string[]; scope?: string }>).detail;
+      const scopes = Array.isArray(detail?.scopes) ? detail.scopes : detail?.scope ? [detail.scope] : ["all"];
+      if (scopes.some(s => s === "all" || s === "billing" || s === "tenants" || s === "incidents")) {
+        void loadData({ background: true });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("koma:super-admin-sync", handleCentralSync);
+    return () => {
+      mainRequest.current += 1;
+      issueRequest.current += 1;
+      printRequest.current += 1;
+      analyticsRequest.current += 1;
+      mainAbort.current?.abort();
+      issueAbort.current?.abort();
+      printAbort.current?.abort();
+      analyticsAbort.current?.abort();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("koma:super-admin-sync", handleCentralSync);
+    };
+  }, [tenant.id, loadData]);
 
   const refreshAll = async () => {
     onRefreshTenant();
-    await loadData();
+    await loadData({ background: true });
   };
 
   const readySteps = release ? Object.values(release.steps).filter(Boolean).length : null;
@@ -528,6 +740,7 @@ export function SuperAdminRestaurant360({
 
   const incidentSourceLabel = (source: string) => {
     if (source === "mercado_pago") return "Mercado Pago";
+    if (source === "asaas_saas") return "Asaas · Assinaturas";
     if (source === "impressao") return "Impressão";
     if (source === "outbox") return "Integrações / Outbox";
     if (source === "acesso") return "Acesso";
@@ -555,32 +768,8 @@ export function SuperAdminRestaurant360({
     ));
   };
 
-  const startOperationalQa = async () => {
-    if (qaBusy || qaReason.trim().length < 10 || qaHours < 1 || qaHours > 72 || !Number.isInteger(qaHours)) return;
-    setQaBusy(true);
-    setQaError(null);
-    setQaNotice(null);
-    try {
-      const response = await superAdminFetch(`/api/super-admin/onboarding/restaurantes/${tenant.id}/operational-qa`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", hours: qaHours, reason: qaReason.trim() }),
-      });
-      const body = await response.json();
-      if (!response.ok || body?.qaActive !== true) throw new Error(body?.detail || "Não foi possível liberar a homologação.");
-      setQaNotice(`Homologação liberada até ${formatDate(body.expiresAt)}. O trial comercial não foi iniciado.`);
-      setQaOpen(false);
-      setQaReason("");
-      await loadData();
-    } catch (error) {
-      setQaError(superAdminErrorMessage(error));
-    } finally {
-      setQaBusy(false);
-    }
-  };
-
   const saveOperationModes = async () => {
-    if (operationBusy) return;
+    if (operationBusy || operationBusyRef.current) return;
     if (operationModes.length === 0) {
       setOperationError("Selecione ao menos uma modalidade.");
       return;
@@ -590,6 +779,7 @@ export function SuperAdminRestaurant360({
       return;
     }
 
+    operationBusyRef.current = true;
     setOperationBusy(true);
     setOperationError(null);
     setOperationNotice(null);
@@ -615,17 +805,19 @@ export function SuperAdminRestaurant360({
     } catch (error) {
       setOperationError(superAdminErrorMessage(error));
     } finally {
+      operationBusyRef.current = false;
       setOperationBusy(false);
     }
   };
 
   const executeIncidentAction = async () => {
-    if (!incidentAction?.action_available || !incidentAction.action_type || !incidentAction.action_target_id || incidentBusy) return;
+    if (!incidentAction?.action_available || !incidentAction.action_type || !incidentAction.action_target_id || incidentBusy || incidentBusyRef.current) return;
     if (incidentReason.trim().length < 3) {
       setIncidentActionError("Informe um motivo administrativo com pelo menos 3 caracteres.");
       return;
     }
 
+    incidentBusyRef.current = true;
     setIncidentBusy(true);
     setIncidentActionError(null);
     setIncidentActionNotice(null);
@@ -646,16 +838,18 @@ export function SuperAdminRestaurant360({
       setIncidentActionNotice(body?.message || "Ação corretiva executada e auditada.");
       setIncidentReason("");
       setIncidentAction(null);
-      await loadData();
+      await loadData({ background: true });
     } catch (error) {
       setIncidentActionError(superAdminErrorMessage(error));
     } finally {
+      incidentBusyRef.current = false;
       setIncidentBusy(false);
     }
   };
 
   const reissueActivationInvite = async () => {
-    if (!linkedContract || inviteBusy) return;
+    if (!linkedContract || inviteBusy || inviteBusyRef.current) return;
+    inviteBusyRef.current = true;
     setInviteBusy(true);
     setInviteNotice(null);
     setInviteError(null);
@@ -673,38 +867,43 @@ export function SuperAdminRestaurant360({
       const body = await response.json();
       if (!response.ok) throw new Error(body?.detail || "Não foi possível reemitir o convite inicial.");
       setInviteNotice("Novo convite agendado. O link anterior foi invalidado.");
-      await loadData();
+      await loadData({ background: true });
     } catch (error) {
       setInviteError(superAdminErrorMessage(error));
     } finally {
+      inviteBusyRef.current = false;
       setInviteBusy(false);
     }
   };
 
-  const generateContractInvite = async () => {
-    if (linkedContract || contractInviteBusy) return;
-    setContractInviteBusy(true);
-    setContractInviteError(null);
-    setContractInviteCopied(false);
-    try {
-      const response = await superAdminFetch("/api/super-admin/contracts/invite", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          restaurant_id: Number(tenant.id),
-          billing_cycle: contractInviteCycle,
-          expires_hours: 72,
-          reason: "Link único de aceite contratual gerado pela ficha Restaurante 360",
-        }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body?.detail || "Não foi possível gerar o link de aceite.");
-      setContractInviteUrl(String(body.inviteUrl || body.invitePath || ""));
-    } catch (error) {
-      setContractInviteError(superAdminErrorMessage(error));
-    } finally {
-      setContractInviteBusy(false);
+  const handleGenerateContractInvite = async (
+    input: ContractInviteGenerateInput,
+  ): Promise<ContractInviteGeneratedResult> => {
+    if (linkedContract) {
+      throw new Error("Este restaurante já possui contrato vinculado.");
     }
+    const response = await superAdminFetch("/api/super-admin/contracts/invite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        restaurant_id: Number(tenant.id),
+        billing_cycle: input.billing_cycle,
+        expires_hours: 72,
+        payment_method_type: input.payment_method_type,
+        auto_release_on_accept: input.auto_release_on_accept,
+        reason: "Link único de aceite contratual gerado pela ficha Restaurante 360",
+      }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body?.detail || "Não foi possível gerar o link de aceite.");
+    }
+    return {
+      inviteUrl: String(body.inviteUrl || body.invitePath || ""),
+      paymentMethodType: body.paymentMethodType ?? input.payment_method_type,
+      autoReleaseOnAccept: Boolean(body.autoReleaseOnAccept ?? input.auto_release_on_accept),
+      expiresAt: body.expiresAt ?? null,
+    };
   };
 
   const cockpitItems = release ? [
@@ -724,18 +923,24 @@ export function SuperAdminRestaurant360({
           ? "Contrato vinculado · " + (linkedContract.status === "ACTIVATED" ? "ativado" : "ativação pendente")
           : release.onboarding?.mode === "commercial"
             ? "Implantação comercial sem contrato vinculado"
-            : "Tenant administrativo/QA · sem contratação comercial",
+            : (tenant.accountType || "real") === "real"
+              ? "Cliente real histórico · sem contrato digital vinculado"
+              : "Conta de teste/QA · sem contratação comercial",
       evidence: linkedContract
         ? "Protocolo " + linkedContract.protocol + " · billing " + (linkedContract.billingStatus || "não informado")
         : release.onboarding?.mode === "commercial"
           ? "Onboarding comercial sem ContractAcceptance vinculado ao tenant"
-          : "Modo de onboarding administrativo",
+          : (tenant.accountType || "real") === "real"
+            ? "Cadastro anterior ao fluxo de aceite digital"
+            : "Modo de onboarding administrativo",
       owner: linkedContract || release.onboarding?.mode !== "commercial" ? "—" : "KÔMA",
       nextStep: linkedContract
         ? "Nenhuma ação necessária; condições congeladas estão disponíveis em Plano & benefícios."
         : release.onboarding?.mode === "commercial"
           ? "Revisar a contratação e o vínculo do restaurante antes de continuar a implantação."
-          : "Nenhuma ação comercial obrigatória para tenant administrativo/QA.",
+          : (tenant.accountType || "real") === "real"
+            ? "Preservar operação atual; formalizar contrato apenas quando aplicável."
+            : "Nenhuma ação comercial obrigatória para conta de teste/QA.",
     },
     {
       key: "access",
@@ -862,15 +1067,19 @@ export function SuperAdminRestaurant360({
     {
       key: "payment",
       label: "Pagamento online",
-      state: release.payments?.mercadoPagoConnected ? "ready" : "optional",
+      state: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected") ? "ready" : "optional",
       detail: release.payments?.mercadoPagoConnected
-        ? "Mercado Pago conectado"
-        : "Mercado Pago não conectado",
+        ? paymentStatusLabel("connected", tenant.onlinePaymentProvider || "mercado_pago")
+        : tenant.onlinePaymentStatus === "connected"
+          ? paymentStatusLabel("connected", tenant.onlinePaymentProvider)
+          : "Pagamento online não conectado",
       evidence: "Conta de pagamento do Cardápio Online",
-      owner: release.payments?.mercadoPagoConnected ? "—" : "Cliente quando quiser pagamento online",
-      nextStep: release.payments?.mercadoPagoConnected
+      owner: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected")
+        ? "—"
+        : "Cliente quando quiser pagamento online",
+      nextStep: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected")
         ? "Revisar somente se houver incidente de pagamento."
-        : "Configurar formas de pagamento; conectar Mercado Pago apenas se quiser pagamento online.",
+        : "Configurar formas de pagamento; conectar recebedor apenas se quiser pagamento online.",
     },
     {
       key: "printing",
@@ -949,85 +1158,156 @@ export function SuperAdminRestaurant360({
 
   return (
     <section className="space-y-5" data-testid="superadmin-restaurant-360">
-      <div className="rounded-xl border border-[#1e293b] bg-koma-card p-5 shadow-sm">
+      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
           <div className="flex items-start gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="mt-0.5 rounded-lg border border-zinc-800 bg-koma-page p-2 text-koma-muted hover:text-koma-foreground"
+              className="sa-btn-secondary mt-0.5 min-h-11 min-w-11 px-2.5"
               aria-label="Voltar para restaurantes"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-black text-koma-foreground">{tenant.name}</h2>
-                <span className={
-                  "rounded-full border px-2 py-0.5 text-[10px] font-black " +
-                  (suspended
-                    ? "border-rose-800/50 bg-rose-950/30 text-rose-300"
-                    : "border-emerald-800/50 bg-emerald-950/30 text-emerald-300")
-                }>
+                <h2 className="font-display text-xl font-black text-koma-foreground">{tenant.name}</h2>
+                <span
+                  className={
+                    "rounded-full border px-2.5 py-0.5 text-[11px] font-bold " +
+                    (suspended
+                      ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                      : "border-koma-success-border bg-koma-success-bg text-koma-success-text")
+                  }
+                >
                   {suspended ? "SUSPENSO" : "ATIVO"}
                 </span>
-                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-koma-secondary">
+                <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-bold text-koma-secondary">
                   {plan.name || tenant.plan}
                 </span>
               </div>
-              <p className="mt-1 font-mono text-[11px] text-koma-muted">
+              <p className="sa-tabular mt-1 font-mono text-[11px] text-koma-muted">
                 Tenant #{tenant.id}
-                {tenant.subdomain ? " · " + tenant.subdomain + ".komafood.com.br" : ""}
+                {tenant.subdomain ? ` · ${tenant.subdomain}.komafood.com.br · /c/${tenant.subdomain}` : ""}
               </p>
-              <p className="mt-2 text-xs text-koma-muted">
+              <p className="mt-1.5 text-xs text-koma-muted">
                 Ficha operacional única do restaurante.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => onBenefits(tenant)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-bold text-black">Recursos e exceções</button>
-            <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-300">
-              <Headphones className="h-3.5 w-3.5" /> Modo suporte
-            </button>
-            <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">
-              <Pencil className="h-3.5 w-3.5" /> Editar cadastro
-            </button>
+            {canViewBilling && (
+              <button
+                type="button"
+                onClick={() => setSubscriptionManagerOpen(true)}
+                className="sa-btn-primary text-xs"
+              >
+                <CreditCard className="h-4 w-4" aria-hidden="true" />
+                Plano & Cobrança
+              </button>
+            )}
+            {canManageCapabilities && (
+              <button
+                type="button"
+                onClick={() => onBenefits(tenant)}
+                className="sa-btn-secondary text-xs"
+              >
+                Recursos e exceções
+              </button>
+            )}
+            {canManageTrial && (
+              <button
+                type="button"
+                onClick={() => setTrialOpen(true)}
+                className="sa-btn-secondary text-xs"
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                Liberar dias
+              </button>
+            )}
+            {canSuspendTenant && (
+              <button
+                type="button"
+                onClick={() => onStatus(tenant)}
+                className={suspended ? "sa-btn-secondary border-koma-success-border bg-koma-success-bg text-xs text-koma-success-text" : "sa-btn-danger text-xs"}
+              >
+                {suspended ? <Unlock className="h-4 w-4" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
+                {suspended ? "Reativar" : "Suspender"}
+              </button>
+            )}
+            {canManageSupport && (
+              <button
+                type="button"
+                onClick={() => onSupport(tenant)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 text-xs font-bold text-koma-warning-text"
+              >
+                <Headphones className="h-4 w-4" aria-hidden="true" />
+                Modo suporte
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onStatus(tenant)}
-              className={
-                "inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold " +
-                (suspended
-                  ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-300"
-                  : "border-rose-800/60 bg-rose-950/30 text-rose-300")
-              }
+              onClick={() => {
+                setSupportToolkitTab("links");
+                setSupportToolkitOpen(true);
+              }}
+              className="sa-btn-secondary text-xs"
             >
-              {suspended ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              {suspended ? "Reativar" : "Suspender"}
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+              Links & Investigação
             </button>
-            <button type="button" onClick={() => void refreshAll()} disabled={loading} className="rounded-lg border border-zinc-800 p-2 text-koma-muted disabled:opacity-50">
-              <RefreshCw className={"h-4 w-4 " + (loading ? "animate-spin" : "")} />
+            {canManageTenants && (
+              <button
+                type="button"
+                onClick={() => onEdit(tenant)}
+                className="sa-btn-secondary text-xs"
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Editar cadastro
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loading || refreshing}
+              aria-label={refreshing ? "Atualizando ficha do restaurante" : "Atualizar ficha do restaurante"}
+              title={refreshing ? "Atualizando…" : "Atualizar ficha do restaurante"}
+              className="sa-btn-secondary min-w-11 px-2.5 text-xs"
+            >
+              <RefreshCw className={"h-4 w-4 " + (loading || refreshing ? "animate-spin" : "")} aria-hidden="true" />
+              {refreshing && <span>Atualizando…</span>}
             </button>
           </div>
         </div>
 
-        <div className="mt-5 flex gap-1 overflow-x-auto border-t border-zinc-800 pt-4">
+        <div className="sa-subtabs mt-5 border-t border-koma-border pt-4">
           {sections.map(item => {
             const Icon = item.icon;
+            const active = section === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
+                aria-pressed={active}
                 className={
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold " +
-                  (section === item.id
-                    ? "bg-[#00b894] text-black"
-                    : "text-koma-muted hover:bg-koma-page hover:text-koma-foreground")
+                  "sa-focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors " +
+                  (active
+                    ? ""
+                    : "border-koma-border bg-koma-page text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground")
+                }
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--koma-accent-soft)",
+                        borderColor: "var(--koma-accent-border)",
+                        color: "var(--koma-accent-text)",
+                      }
+                    : undefined
                 }
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 {item.label}
               </button>
             );
@@ -1035,43 +1315,211 @@ export function SuperAdminRestaurant360({
         </div>
       </div>
 
-      {errors.length > 0 && (
-        <div className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-4 text-xs text-amber-200" role="status">
+      {!loading && errors.length > 0 && (
+        <div className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-4 text-xs text-koma-warning-text" role="status">
           <strong>Algumas fontes estão indisponíveis.</strong>
-          {errors.map(message => <p key={message} className="mt-1 text-[11px] text-amber-200/80">{message}</p>)}
+          {errors.map(message => <p key={message} className="mt-1 text-[11px]">{message}</p>)}
         </div>
       )}
 
       {section === "summary" && (
         <div className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Trial</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{trialStatusLabel(trial?.trialStatus)}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{trial?.trialStatus === "active" ? trial.daysRemaining + " dia(s) restante(s)" : formatDate(trial?.trialEndsAt)}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !trial ? "Carregando…" : !trialAvailable ? "Indisponível" : trialStatusLabel(trial?.trialStatus)}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !trialAvailable
+                  ? "Consultando período grátis…"
+                  : !trialAvailable
+                    ? "Fonte indisponível"
+                    : trial?.trialStatus === "active"
+                      ? trial.daysRemaining + " dia(s) restante(s)"
+                      : formatDate(trial?.trialEndsAt)}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Implantação</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{release ? String(readySteps) + "/4 itens" : "—"}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{release?.trialStarted ? "Operação liberada" : release?.readyForRelease ? "Pronto para liberar" : "Configuração em andamento"}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !release ? "Carregando…" : release ? String(readySteps) + "/4 itens" : "Indisponível"}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !release
+                  ? "Consultando readiness…"
+                  : !release
+                    ? "Fonte indisponível"
+                    : release.trialStarted
+                      ? "Operação liberada"
+                      : release.readyForRelease
+                        ? "Pronto para liberar"
+                        : "Configuração em andamento"}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Equipe</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{access ? access.activeUsers + " ativo(s)" : "—"}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{access ? access.activeAdmins + " administrador(es)" : "Fonte indisponível"}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !access ? "Carregando…" : access ? access.activeUsers + " ativo(s)" : "Indisponível"}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !access ? "Consultando usuários…" : access ? access.activeAdmins + " administrador(es)" : "Fonte indisponível"}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Pagamento online</span>
-              <strong className="mt-2 block text-base text-koma-foreground">{paymentStatusLabel(tenant.onlinePaymentStatus)}</strong>
+              <strong className="mt-2 block text-base text-koma-foreground">
+                {paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}
+              </strong>
               <p className="mt-1 text-[11px] text-koma-muted">Recebimento dos clientes do restaurante</p>
             </div>
           </div>
 
+          {canViewBilling && (
+            <div
+              className="rounded-xl border border-koma-border bg-koma-card p-4"
+              data-testid="restaurant-360-billing-summary"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-koma-muted">Assinatura KÔMA</span>
+                  <strong className="mt-1 block text-base text-koma-foreground">
+                    {loading && !billingSnapshot
+                      ? "Carregando…"
+                      : !billingAvailable
+                        ? "Indisponível"
+                        : `${billingStatusLabel(billingSnapshot?.subscription?.status)} · ${latestInvoiceStatusLabel(billingSnapshot?.invoices?.[0]?.status)}`}
+                  </strong>
+                  <p className="mt-1 text-[11px] text-koma-muted">
+                    {billingSnapshot?.subscription?.nextDueAt?.fortalezaDate
+                      ? `Próximo vencimento: ${formatFortalezaBrDate(billingSnapshot.subscription.nextDueAt.fortalezaDate)}`
+                      : billingSnapshot?.subscription?.currentPeriodEnd?.fortalezaDate
+                        ? `Ciclo vigente até ${formatFortalezaBrDate(billingSnapshot.subscription.currentPeriodEnd.fortalezaDate)}`
+                        : "Cobrança SaaS do restaurante"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionManagerOpen(true)}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Gerenciar assinatura
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div
+            className="rounded-xl border border-zinc-800 bg-koma-card p-4"
+            aria-label="Prontidão operacional e impressão"
+          >
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="grid flex-1 gap-3 sm:grid-cols-3 text-xs">
+                <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
+                  <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-koma-muted">
+                    <Printer className="h-3.5 w-3.5" /> Impressão em tempo real
+                  </span>
+                  <strong className="mt-1 block text-sm text-koma-foreground">
+                    {printStatusLoading
+                      ? "Consultando agente…"
+                      : printStatusError
+                        ? "Indisponível"
+                        : printStatus?.status === "online"
+                          ? "Agente online"
+                          : printStatus?.status === "degraded"
+                            ? "Agente com alerta"
+                            : printStatus?.status === "offline"
+                              ? "Agente offline"
+                              : "Não configurada"}
+                  </strong>
+                  <p className="mt-1 text-[11px] text-koma-muted">
+                    {printStatusLoading
+                      ? "Consultando agente…"
+                      : printStatus?.agent_id
+                        ? `${printStatus.agent_id} · fila ${printStatus.queue.pending} pendente(s), ${printStatus.queue.failed} falha(s)`
+                        : printStatusError || "Nenhum agente pareado ainda"}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
+                  <span className="text-[10px] font-bold uppercase text-koma-muted">Catálogo publicado</span>
+                  <strong className="mt-1 block text-sm text-koma-foreground">
+                    {loading && !release
+                      ? "Consultando…"
+                      : !release
+                        ? "Indisponível"
+                        : release.counts?.activeProducts != null
+                          ? `${release.counts.activeProducts} produto(s) ativo(s)`
+                          : "—"}
+                  </strong>
+                  <p className="mt-1 text-[11px] text-koma-muted">
+                    {loading && !release
+                      ? "Consultando catálogo…"
+                      : !release
+                        ? "Fonte de implantação indisponível"
+                        : release.catalogAssistance?.status
+                          ? `Assistência: ${release.catalogAssistance.status}`
+                          : release.steps.catalog
+                            ? "Pronto para operar"
+                            : "Sem produtos ativos"}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
+                  <span className="text-[10px] font-bold uppercase text-koma-muted">Impedimentos reais</span>
+                  <strong className="mt-1 block text-sm text-koma-foreground">
+                    {loading && !release
+                      ? "Consultando…"
+                      : !release
+                        ? "Indisponível"
+                        : release.readiness?.blockers?.length
+                          ? `${release.readiness.blockers.length} pendência(s)`
+                          : "Nenhuma pendência"}
+                  </strong>
+                  <p className="mt-1 text-[11px] text-koma-muted">
+                    {loading && !release
+                      ? "Consultando readiness…"
+                      : !release
+                        ? "Fonte de implantação indisponível"
+                        : release.readiness?.blockers?.length
+                          ? formatBlockers(release.readiness.blockers, READINESS_BLOCKER_LABELS)
+                          : "Pronto conforme readiness do servidor"}
+                  </p>
+                </div>
+              </div>
+
+              {canManageSupport && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = supportTargetForCockpit("printing");
+                    onSupport(tenant, target || undefined);
+                  }}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-700 bg-koma-page px-3 py-2 text-xs font-bold text-koma-foreground hover:border-[#00b894]"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Abrir impressão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = supportTargetForCockpit("catalog");
+                    onSupport(tenant, target || undefined);
+                  }}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-zinc-700 bg-koma-page px-3 py-2 text-xs font-bold text-koma-foreground hover:border-[#00b894]"
+                >
+                  <Layers className="h-3.5 w-3.5" /> Abrir cardápio
+                </button>
+              </div>
+              )}
+            </div>
+          </div>
+
           {release && !release.readiness?.trialStarted && (
-            <div className="rounded-xl border border-amber-900/50 bg-amber-950/20 p-4">
+            <div className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-wide text-amber-300">Próximo passo da implantação</p>
+                  <p className="text-[10px] font-black uppercase tracking-wide text-koma-warning-text">Próximo passo da implantação</p>
                   <p className="mt-1 text-sm font-bold text-koma-foreground">
                     {release.readyForRelease
                       ? "Implantação essencial pronta · aguardando revisão KÔMA"
@@ -1086,7 +1534,7 @@ export function SuperAdminRestaurant360({
                 <button
                   type="button"
                   onClick={() => setSection("implementation")}
-                  className="shrink-0 rounded-lg border border-amber-800/60 px-3 py-2 text-xs font-black text-amber-200 hover:bg-amber-950/40"
+                  className="sa-btn-secondary shrink-0 text-xs"
                 >
                   Abrir cockpit de implantação
                 </button>
@@ -1134,8 +1582,13 @@ export function SuperAdminRestaurant360({
                     {access ? "Nenhum incidente operacional ou alerta de acesso identificado." : "Diagnóstico de acesso indisponível."}
                   </div>
                 ))}
-                {!incidentsAvailable && (
-                  <div className="rounded-lg border border-zinc-800 bg-koma-page p-3 text-[11px] text-koma-muted">
+                {loading && !incidentsAvailable && (
+                  <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
+                    Consultando incidentes operacionais…
+                  </div>
+                )}
+                {!loading && !incidentsAvailable && (
+                  <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
                     Diagnóstico de incidentes indisponível; nenhum estado saudável foi presumido.
                   </div>
                 )}
@@ -1149,27 +1602,36 @@ export function SuperAdminRestaurant360({
       {section === "implementation" && (
         <div className="space-y-5">
           {release?.onboarding?.mode === "administrative" && (
-            <section className="rounded-xl border border-emerald-800/50 bg-koma-card p-5" aria-label="Homologação operacional">
-              <h3 className="text-sm font-bold text-koma-foreground">Homologação operacional</h3>
-              <p className="mt-1 text-xs text-koma-muted">Liberação temporária de até 72 horas para testes. Não inicia o trial comercial nem abre o caixa.</p>
-              {qaNotice && <p role="status" className="mt-3 text-sm text-emerald-300">{qaNotice}</p>}
-              {qaError && <p role="alert" className="mt-3 text-sm text-rose-300">{qaError}</p>}
-              {!qaOpen ? <button type="button" onClick={() => { setQaOpen(true); setQaError(null); }} className="mt-3 rounded-lg border border-emerald-700 px-3 py-2 text-sm font-bold text-emerald-200">Preparar liberação de teste</button> : (
-                <div className="mt-3 space-y-3">
-                  <label className="block text-sm text-koma-foreground">Duração em horas (1 a 72)<input type="number" min={1} max={72} value={qaHours} onChange={event => setQaHours(Number(event.target.value))} className="ml-2 w-20 rounded border border-zinc-600 bg-koma-page p-2" /></label>
-                  <label className="block text-sm text-koma-foreground">Motivo <textarea value={qaReason} onChange={event => setQaReason(event.target.value)} className="mt-1 block w-full rounded border border-zinc-600 bg-koma-page p-2" /></label>
-                  <div className="flex gap-2"><button type="button" disabled={qaBusy || qaReason.trim().length < 10 || !Number.isInteger(qaHours) || qaHours < 1 || qaHours > 72} onClick={() => void startOperationalQa()} className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-bold text-black disabled:opacity-50">{qaBusy ? "Liberando…" : "Liberar para testes"}</button><button type="button" disabled={qaBusy} onClick={() => setQaOpen(false)} className="rounded-lg border border-zinc-600 px-3 py-2 text-sm">Cancelar</button></div>
-                </div>
-              )}
-            </section>
+            <SuperAdminOnboardingQaCard
+              tenantId={tenant.id}
+              tenantName={tenant.name}
+              isTestAccount={tenant.accountType === "test"}
+              operationalQa={release.operationalQa}
+              operationReleased={Boolean(release.onboarding?.operationReleased)}
+              onUpdated={refreshAll}
+            />
           )}
+          <SuperAdminContractInviteCard
+            tenantId={tenant.id}
+            tenantName={tenant.name}
+            tenantPlan={tenant.plan}
+            configurationComplete={Boolean(release?.readiness?.configurationComplete)}
+            hasLinkedContract={Boolean(linkedContract)}
+            canManageCommercial={canManageCommercial}
+            isTestAccount={tenant.accountType === "test"}
+            operatorPermissions={effectivePermissions}
+            ctaLabel="Gerar link único de aceite"
+            onGenerateInvite={handleGenerateContractInvite}
+          />
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-koma-foreground">Cockpit de implantação</h3>
                 <p className="mt-1 text-xs text-koma-muted">Estados e blockers vêm das projeções canônicas do backend; a ficha apenas organiza a evidência operacional.</p>
               </div>
-              <button type="button" onClick={() => setReleaseOpen(true)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Revisar e liberar</button>
+              {canManageOnboarding && (
+                <button type="button" onClick={() => setReleaseOpen(true)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Revisar e liberar</button>
+              )}
             </div>
 
             {release ? (
@@ -1190,17 +1652,17 @@ export function SuperAdminRestaurant360({
                         <p><strong>Próximo passo:</strong> {item.nextStep}</p>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
-                      {item.key === "operations" && (
+                      {item.key === "operations" && canEditOperations && (
                         <button type="button" onClick={openOperationsEditor} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Corrigir modalidades
                         </button>
                       )}
-                      {item.key === "operation-profile" && (
+                      {item.key === "operation-profile" && canManageTenants && (
                         <button type="button" onClick={() => onEdit(tenant)} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Corrigir tipo
                         </button>
                       )}
-                      {item.key === "access" && (
+                      {item.key === "access" && canManageTenants && (
                         <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Gerenciar acessos
                         </button>
@@ -1215,7 +1677,7 @@ export function SuperAdminRestaurant360({
                           Abrir fila de cardápios
                         </button>
                       )}
-                      {supportTargetForCockpit(item.key) && (
+                      {canManageSupport && supportTargetForCockpit(item.key) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -1297,11 +1759,11 @@ export function SuperAdminRestaurant360({
                   </div>
                 )}
               </>
-            ) : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
+            ) : loading ? <p className="mt-4 text-xs text-koma-muted">Consultando implantação…</p> : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
           </div>
 
           <div className="grid gap-5 xl:grid-cols-[1.1fr_0.9fr]">
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-5">
               <h3 className="text-sm font-bold text-koma-foreground">Resumo essencial</h3>
               {release ? (
                 <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -1309,23 +1771,32 @@ export function SuperAdminRestaurant360({
                     <div key={key} className={
                       "rounded-lg border p-3 text-xs " +
                       (release.steps[key]
-                        ? "border-emerald-900/50 bg-emerald-950/20 text-emerald-200"
-                        : "border-zinc-800 bg-koma-page text-koma-muted")
+                        ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                        : "border-koma-border bg-koma-page text-koma-muted")
                     }>
                       {release.steps[key] ? "✓ " : "○ "}{stepLabels[key]}
                     </div>
                   ))}
                 </div>
-              ) : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
+              ) : loading ? <p className="mt-4 text-xs text-koma-muted">Consultando resumo essencial…</p> : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div><h3 className="flex items-center gap-2 text-sm font-bold text-koma-foreground"><CalendarClock className="h-4 w-4 text-violet-300" /> Período grátis</h3><p className="mt-1 text-xs text-koma-muted">Só começa após a liberação comercial; é separado de suspensão, cobrança SaaS e Mercado Pago.</p></div>
-                <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
+                <div className="flex flex-wrap gap-2">
+                  {canManageTrial && (
+                    <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
+                  )}
+                  {canViewBilling && (
+                    <button type="button" onClick={() => setSubscriptionManagerOpen(true)} className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-bold text-emerald-200">Gerenciar assinatura</button>
+                  )}
+                </div>
               </div>
               <div className="mt-4 rounded-xl border border-zinc-800 bg-koma-page p-4">
-                <strong className="block text-xl text-koma-foreground">{trialStatusLabel(trial?.trialStatus)}</strong>
+                <strong className="block text-xl text-koma-foreground">
+                  {loading && !trialAvailable ? "Carregando…" : !trialAvailable ? "Indisponível" : trialStatusLabel(trial?.trialStatus)}
+                </strong>
                 <p className="mt-2 text-xs text-koma-muted">Início: {formatDate(trial?.trialStartedAt)}</p>
                 <p className="mt-1 text-xs text-koma-muted">Fim: {formatDate(trial?.trialEndsAt)}</p>
                 {trial?.trialStatus === "active" && <p className="mt-1 text-xs font-bold text-violet-200">{trial.daysRemaining} dia(s) restante(s)</p>}
@@ -1337,16 +1808,39 @@ export function SuperAdminRestaurant360({
 
       {section === "plan" && (
         <div className="grid gap-5 xl:grid-cols-2">
-          <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
-            <span className="text-[10px] font-black uppercase tracking-wide text-[#00b894]">Plano de recursos atual</span>
-            <h3 className="mt-1 text-xl font-black text-koma-foreground">{plan.name}</h3>
+          <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
+            <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--koma-accent-text)" }}>
+              Plano de recursos atual
+            </span>
+            <h3 className="font-display mt-1 text-xl font-black text-koma-foreground">{plan.name}</h3>
             <p className="mt-2 text-xs text-koma-muted">{plan.tagline}</p>
-            <div className="mt-4 rounded-lg border border-zinc-800 bg-koma-page p-3 text-xs">
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
               <span className="text-koma-muted">Catálogo vigente</span>
-              <strong className="mt-1 block text-base text-koma-foreground">{formatCurrency(plan.price)}/mês</strong>
+              <strong className="sa-tabular mt-1 block text-base text-koma-foreground">
+                {formatCurrency(plan.price)}/mês
+              </strong>
               <p className="mt-1 text-[11px] text-koma-subtle">Referência atual; não substitui o aceite congelado.</p>
             </div>
-            <button type="button" onClick={() => onBenefits(tenant)} className="mt-4 rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Gerenciar recursos fora do plano</button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {canViewBilling && (
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionManagerOpen(true)}
+                  className="sa-btn-primary text-xs"
+                >
+                  Gerenciar plano e cobrança
+                </button>
+              )}
+              {canManageCapabilities && (
+                <button
+                  type="button"
+                  onClick={() => onBenefits(tenant)}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Gerenciar recursos fora do plano
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
@@ -1363,52 +1857,17 @@ export function SuperAdminRestaurant360({
                 <p className="mt-4 text-[11px] text-koma-muted">Benefícios individuais não alteram automaticamente cobrança, ciclo ou taxa do aceite.</p>
               </>
             ) : (
-              <div className="mt-3 space-y-3 rounded-lg border border-zinc-800 bg-koma-page p-4 text-xs text-koma-muted">
-                <p>
+              <div className="mt-3 space-y-3">
+                <p className="text-xs text-koma-muted">
                   {contractsAvailable ? "Nenhum aceite vinculado foi localizado para este tenant." : "Inbox de contratações indisponível; termos não são inferidos pelo plano."}
                 </p>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <select
-                    aria-label="Ciclo do link de aceite"
-                    value={contractInviteCycle}
-                    onChange={(event) => setContractInviteCycle(event.target.value === "anual" ? "anual" : "mensal")}
-                    className="rounded-lg border border-zinc-700 bg-koma-card px-2.5 py-1.5 text-xs text-koma-foreground"
-                  >
-                    <option value="mensal">Mensal</option>
-                    <option value="anual">Anual</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={contractInviteBusy}
-                    onClick={() => void generateContractInvite()}
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-zinc-950 disabled:opacity-50"
-                  >
-                    {contractInviteBusy ? "Gerando link…" : "Gerar link único de aceite"}
-                  </button>
-                </div>
-                {contractInviteError && <p className="text-rose-400" role="alert">{contractInviteError}</p>}
-                {contractInviteUrl && (
-                  <div className="space-y-2 rounded-lg border border-emerald-800/50 bg-emerald-950/20 p-3">
-                    <p className="text-[11px] font-bold text-emerald-300">Link de uso único pronto (válido por 72h):</p>
-                    <div className="flex items-center gap-2">
-                      <input
-                        readOnly
-                        value={contractInviteUrl}
-                        className="w-full rounded border border-zinc-700 bg-koma-card px-2 py-1 font-mono text-[11px] text-koma-foreground"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(contractInviteUrl);
-                          setContractInviteCopied(true);
-                        }}
-                        className="shrink-0 rounded border border-emerald-700 px-2.5 py-1 text-[11px] font-bold text-emerald-200"
-                      >
-                        {contractInviteCopied ? "Copiado" : "Copiar"}
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setSection("implementation")}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Enviar aceite contratual na aba Implantação
+                </button>
               </div>
             )}
           </div>
@@ -1436,12 +1895,14 @@ export function SuperAdminRestaurant360({
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800 p-4">
               <div><h3 className="text-sm font-bold text-koma-foreground">Equipe do restaurante</h3><p className="mt-1 text-[11px] text-koma-muted">A ficha mostra somente a equipe deste tenant; o controle auditável existente continua disponível sem expor credenciais.</p></div>
               <div className="flex flex-wrap gap-2">
-                {linkedContract && access?.users.some(user => user.role === "admin" && user.status === "pendente_ativacao") && (
+                {canReissueActivationInvite && linkedContract && access?.users.some(user => user.role === "admin" && user.status === "pendente_ativacao") && (
                   <button type="button" onClick={() => void reissueActivationInvite()} disabled={inviteBusy} className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300 disabled:opacity-50">
                     {inviteBusy ? "Reemitindo…" : "Reemitir convite inicial"}
                   </button>
                 )}
-                <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Gerenciar acessos</button>
+                {canManageTenants && (
+                  <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Gerenciar acessos</button>
+                )}
               </div>
             </div>
             {inviteNotice && <div className="border-b border-emerald-900/40 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-300">{inviteNotice}</div>}
@@ -1482,7 +1943,7 @@ export function SuperAdminRestaurant360({
                   </tbody>
                 </table>
               </div>
-            ) : <p className="p-6 text-xs text-koma-muted">Fonte de equipe indisponível.</p>}
+            ) : loading ? <p className="p-6 text-xs text-koma-muted">Consultando equipe…</p> : <p className="p-6 text-xs text-koma-muted">Fonte de equipe indisponível.</p>}
           </div>
         </div>
       )}
@@ -1491,7 +1952,9 @@ export function SuperAdminRestaurant360({
         <div className="grid gap-5 xl:grid-cols-2">
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <h3 className="flex items-center gap-2 text-base font-bold text-koma-foreground"><CreditCard className="h-4 w-4 text-[#00b894]" /> Pagamentos dos clientes</h3>
-            <strong className="mt-4 block text-xl text-koma-foreground">{paymentStatusLabel(tenant.onlinePaymentStatus)}</strong>
+            <strong className="mt-4 block text-xl text-koma-foreground">
+              {paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}
+            </strong>
             <p className="mt-2 text-xs text-koma-muted">Mercado Pago do Cardápio Online. Não representa mensalidade SaaS nem Pix anual da contratação.</p>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
@@ -1521,9 +1984,15 @@ export function SuperAdminRestaurant360({
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <h3 className="text-sm font-bold text-koma-foreground">Ações operacionais</h3>
             <div className="mt-4 grid gap-2">
-              <button type="button" onClick={openOperationsEditor} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#00b894]/50 bg-emerald-950/20 px-3 py-2 text-xs font-bold text-emerald-300"><Wrench className="h-4 w-4" /> Corrigir modalidades</button>
-              <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300"><Headphones className="h-4 w-4" /> Modo suporte</button>
-              <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><Pencil className="h-4 w-4" /> Editar cadastro e operação</button>
+              {canEditOperations && (
+                <button type="button" onClick={openOperationsEditor} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#00b894]/50 bg-emerald-950/20 px-3 py-2 text-xs font-bold text-emerald-300"><Wrench className="h-4 w-4" /> Corrigir modalidades</button>
+              )}
+              {canManageSupport && (
+                <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300"><Headphones className="h-4 w-4" /> Modo suporte</button>
+              )}
+              {canManageTenants && (
+                <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><Pencil className="h-4 w-4" /> Editar cadastro e operação</button>
+              )}
               {tenant.subdomain && <a href={"https://" + tenant.subdomain + ".komafood.com.br/"} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><ExternalLink className="h-4 w-4" /> Abrir cardápio público</a>}
             </div>
           </div>
@@ -1557,14 +2026,16 @@ export function SuperAdminRestaurant360({
                   <RefreshCw className={`h-3 w-3 ${issuesSyncing || printStatusLoading ? "animate-spin text-[#00b894]" : ""}`} />
                   Sincronizar
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateIssueOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#00b894] px-3 py-1.5 text-xs font-black text-black hover:bg-[#00a383] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Criar issue no Linear
-                </button>
+                {canCreateIssue && (
+                  <button
+                    type="button"
+                    onClick={() => setCreateIssueOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#00b894] px-3 py-1.5 text-xs font-black text-black hover:bg-[#00a383] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Criar issue no Linear
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1705,6 +2176,7 @@ export function SuperAdminRestaurant360({
                   </div>
                 </div>
 
+                {canManageSupport && (
                 <div className="mt-3 pt-2">
                   <button
                     type="button"
@@ -1721,6 +2193,7 @@ export function SuperAdminRestaurant360({
                     <span>Diagnosticar no Modo Suporte</span>
                   </button>
                 </div>
+                )}
               </div>
 
               {/* Backlog do Restaurante no Linear */}
@@ -1801,16 +2274,20 @@ export function SuperAdminRestaurant360({
                   ? "border-amber-800/60 bg-amber-950/30 text-amber-300"
                   : "border-emerald-800/60 bg-emerald-950/30 text-emerald-300")
             }>
-              {!incidentsAvailable
-                ? "Indisponível"
-                : criticalIncidentCount > 0
-                  ? criticalIncidentCount + " crítico(s)/alto(s)"
-                  : incidents.length > 0
-                    ? incidents.length + " incidente(s)"
-                    : "Sem incidentes"}
+              {loading && !incidentsAvailable
+                ? "Carregando…"
+                : !incidentsAvailable
+                  ? "Indisponível"
+                  : criticalIncidentCount > 0
+                    ? criticalIncidentCount + " crítico(s)/alto(s)"
+                    : incidents.length > 0
+                      ? incidents.length + " incidente(s)"
+                      : "Sem incidentes"}
             </span>
           </div>
-          {!incidentsAvailable ? (
+          {loading && !incidentsAvailable ? (
+            <div className="p-6 text-xs text-koma-muted">Consultando incidentes operacionais…</div>
+          ) : !incidentsAvailable ? (
             <div className="p-6 text-xs text-koma-muted">A fonte de incidentes está indisponível. O painel não presume que o restaurante esteja saudável.</div>
           ) : incidents.length === 0 ? (
             <div className="p-6 text-xs text-emerald-300">Nenhum incidente foi detectado pelas fontes operacionais atuais.</div>
@@ -1832,7 +2309,7 @@ export function SuperAdminRestaurant360({
                     <strong className="text-koma-foreground">Próximo passo</strong>
                     <p className="mt-1 text-koma-muted">{item.recommended_action}</p>
                     {item.last_seen_at && <p className="mt-1 text-[10px] text-koma-subtle">Último sinal: {formatDate(item.last_seen_at)}</p>}
-                    {item.action_available && item.action_type && item.action_target_id && (
+                    {canResolveIncidents && item.action_available && item.action_type && item.action_target_id && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1860,19 +2337,29 @@ export function SuperAdminRestaurant360({
         </div>
       )}
 
+      {section === "devices" && (
+        <SuperAdminDevicesTab tenantId={tenant.id} tenants={[tenant]} />
+      )}
+
+      {section === "support" && (
+        <SuperAdminSupportLinksCatalog />
+      )}
+
       {section === "history" && (
         <SuperAdminAuditTab key={tenant.id} tenantId={tenant.id} />
       )}
 
       {incidentAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Resolver incidente">
-          <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-koma-card p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-dialog p-5 shadow-2xl">
             <div>
-              <span className="text-[10px] font-black uppercase tracking-wide text-[#00b894]">Ação corretiva auditada</span>
-              <h3 className="mt-1 text-base font-bold text-koma-foreground">{incidentAction.title}</h3>
+              <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--koma-accent-text)" }}>
+                Ação corretiva auditada
+              </span>
+              <h3 className="font-display mt-1 text-base font-bold text-koma-foreground">{incidentAction.title}</h3>
               <p className="mt-2 text-xs text-koma-muted">{incidentAction.recommended_action}</p>
             </div>
-            <div className="mt-4 rounded-lg border border-zinc-800 bg-koma-page p-3 text-[11px] text-koma-muted">
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
               <p><strong className="text-koma-secondary">Ação:</strong> {incidentAction.action_type}</p>
               <p className="mt-1"><strong className="text-koma-secondary">Alvo:</strong> {incidentAction.action_target_id}</p>
               <p className="mt-1">A execução fica restrita ao tenant #{tenant.id} e registrada na auditoria persistente.</p>
@@ -1885,13 +2372,19 @@ export function SuperAdminRestaurant360({
                 onChange={event => setIncidentReason(event.target.value)}
                 disabled={incidentBusy}
                 placeholder="Ex.: agente voltou a operar; reenviando o documento retido."
-                className="mt-1 w-full resize-none rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground"
+                className="sa-focus-ring mt-1 w-full resize-none rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-koma-foreground"
               />
             </label>
-            {incidentActionError && <div className="mt-3 rounded-lg border border-rose-900/50 bg-rose-950/20 p-3 text-xs text-rose-300">{incidentActionError}</div>}
-            <div className="mt-4 flex justify-end gap-2 border-t border-zinc-800 pt-4">
-              <button type="button" onClick={() => setIncidentAction(null)} disabled={incidentBusy} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Cancelar</button>
-              <button type="button" onClick={() => void executeIncidentAction()} disabled={incidentBusy} className="rounded-lg bg-[#00b894] px-4 py-2 text-xs font-black text-black disabled:opacity-50">
+            {incidentActionError && (
+              <div role="alert" className="mt-3 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
+                {incidentActionError}
+              </div>
+            )}
+            <div className="mt-4 flex justify-end gap-2 border-t border-koma-border pt-4">
+              <button type="button" onClick={() => setIncidentAction(null)} disabled={incidentBusy} className="sa-btn-secondary text-xs">
+                Cancelar
+              </button>
+              <button type="button" onClick={() => void executeIncidentAction()} disabled={incidentBusy} className="sa-btn-primary text-xs">
                 {incidentBusy ? "Executando…" : "Confirmar e executar"}
               </button>
             </div>
@@ -1900,7 +2393,22 @@ export function SuperAdminRestaurant360({
       )}
 
       {trialOpen && <SuperAdminTrialModal tenant={tenant} onClose={() => setTrialOpen(false)} onUpdated={() => void refreshAll()} />}
+      {subscriptionManagerOpen && (
+        <SuperAdminSubscriptionManagerModal
+          restaurantId={tenant.id}
+          restaurantName={tenant.name}
+          onClose={() => setSubscriptionManagerOpen(false)}
+          onUpdated={() => void refreshAll()}
+        />
+      )}
       {releaseOpen && <SuperAdminReleaseModal restaurantId={tenant.id} onClose={() => setReleaseOpen(false)} onReleased={() => void refreshAll()} />}
+      <SuperAdminSupportToolkitModal
+        open={supportToolkitOpen}
+        onClose={() => setSupportToolkitOpen(false)}
+        initialTab={supportToolkitTab}
+        tenant={{ id: tenant.id, name: tenant.name, plan: tenant.plan }}
+        incidents={incidents}
+      />
       {createIssueOpen && (
         <SuperAdminCreateIssueModal
           tenant={tenant}

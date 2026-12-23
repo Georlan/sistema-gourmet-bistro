@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type RefObject } from 'react';
-import { MessageSquare, X } from 'lucide-react';
+import { MapPin, MessageSquare, X } from 'lucide-react';
 import { courierCodeLength, type CourierOrder } from './courierTypes';
 import { CourierGlyph } from './CourierGlyph';
 import { CourierPayment } from './CourierPayment';
@@ -63,9 +63,24 @@ export function CourierOrderDialog({ order, mode, sourceLogo, sourceLabel, code,
     <div className="k-courier__dialog-body">
       <div className="k-courier__order-person"><span className="k-courier__dialog-art"><CourierGlyph kind={confirm ? 'delivery' : 'items'} /></span><div>{confirm && <strong>Pedido {order.numero_pedido ? `#${order.numero_pedido}` : 'sem número'}</strong>}<span className={confirm ? '' : 'k-courier__customer'}>{order.cliente_nome}</span>{!confirm && count != null && <small>{count} {count === 1 ? 'item' : 'itens'}</small>}</div>{!confirm && sourceLogo && <img className="k-courier__dialog-source" data-channel={order.source?.channel} src={sourceLogo} alt={sourceLabel || 'Origem do pedido'} />}</div>
       {confirm ? <>
-        <CourierPayment payment={order.payment} legacyDue={order.valor_a_cobrar} />
+        {(order.destination?.label || order.delivery_endereco) && (
+          <div className="k-courier__dialog-address">
+            <MapPin size={16} aria-hidden="true" />
+            <div>
+              <strong>{order.destination?.label || order.delivery_endereco}</strong>
+              {order.destination?.complement && <span>{order.destination.complement}</span>}
+              {order.destination?.reference && <span>Ref.: {order.destination.reference}</span>}
+            </div>
+          </div>
+        )}
+        <CourierPayment
+          payment={order.payment}
+          legacyDue={order.valor_a_cobrar}
+          orderTotal={order.total}
+          isPaidLegacy={order.payment?.status === 'paid' || (!order.payment && order.valor_a_cobrar <= 0 && order.valor_pago > 0)}
+        />
         <form className="k-courier__confirm" onSubmit={event => { event.preventDefault(); if (!blocked && !pending) onConfirm(); }}>
-          {order.requires_delivery_code ? <div className="k-courier__receipt"><label htmlFor={codeId}>Código de entrega</label><input id={codeId} ref={inputRef} type="text" inputMode="numeric" enterKeyHint="done" autoComplete="one-time-code" pattern={`[0-9]{${codeLength}}`} maxLength={codeLength} placeholder={"–".repeat(codeLength)} value={code} disabled={pending} onChange={event => onCode(event.target.value.replace(/[^0-9]/g, '').slice(0, codeLength))} aria-invalid={Boolean(error)} aria-describedby={`${codeId}-help${error ? ` ${codeId}-error` : ''}`} /><p id={`${codeId}-help`}>Peça os {codeLength} números ao cliente.</p>{error && <p id={`${codeId}-error`} className="k-courier__receipt-error" role="alert">{error}</p>}</div> : <p>Pedido entregue?</p>}
+          {order.requires_delivery_code ? <div className="k-courier__receipt"><label htmlFor={codeId}>Código de entrega</label><input id={codeId} ref={inputRef} type="text" inputMode="numeric" enterKeyHint="done" autoComplete="one-time-code" pattern={`[0-9]{${codeLength}}`} maxLength={codeLength} placeholder={"–".repeat(codeLength)} value={code} disabled={pending} onChange={event => onCode(event.target.value.replace(/[^0-9]/g, '').slice(0, codeLength))} aria-invalid={Boolean(error)} aria-describedby={`${codeId}-help${error ? ` ${codeId}-error` : ''}`} /><p id={`${codeId}-help`}>Peça os {codeLength} números ao cliente.</p>{error && <p id={`${codeId}-error`} className="k-courier__receipt-error" role="alert">{error}</p>}</div> : <p>{(order.payment?.status === 'collect' || (!order.payment && order.valor_a_cobrar > 0)) ? 'Recebeu o valor e entregou o pedido?' : order.payment?.status === 'paid' ? 'Pedido já pago — confirmar entrega?' : 'Pedido entregue?'}</p>}
           {blocked && !pending && <p className="k-courier__receipt-status" role="status">Aguarde a conexão e a conferência das entregas.</p>}
           <button type="submit" className="k-courier__action" ref={confirmRef} disabled={blocked || pending || (order.requires_delivery_code && code.length !== codeLength)}><CourierGlyph kind="delivery" />{pending ? 'Confirmando…' : 'Confirmar'}</button>
           <button type="button" className="k-courier__dialog-back" disabled={pending} onClick={onClose}>Cancelar</button>

@@ -46,34 +46,42 @@ test('Vite preloading shares one safe recovery policy with both error boundaries
   const feature = source('../src/components/shared/FeatureErrorBoundary.tsx');
   assert.match(feature, /tryAutoRecoverChunkSkew/);
   assert.match(feature, /reloadFreshAppEntry/);
-  assert.match(feature, /window\.confirm/);
+  assert.doesNotMatch(feature, /window\.confirm/);
+  assert.match(feature, /ActionConfirmationDialog/);
   assert.doesNotMatch(feature, /window\.location\.reload/);
 });
 
-test('production smoke treats missing asset fallback as a hard failure and waits for deployed SHA', () => {
+test('production smoke rejects missing asset fallback; SHA pinning belongs to the push gate', () => {
   const smoke = source('../scripts/production-smoke.mjs');
-  assert.match(smoke, /waitForFrontendDeployment/);
-  assert.match(smoke, /KOMA_EXPECTED_FRONTEND_SHA/);
+  assert.match(smoke, /await waitForExpected\(\);[\s\S]*await checkApiReadiness/);
   assert.match(smoke, /__koma_skew_test_nonexistent__/);
   assert.match(smoke, /fakeRes\.status !== 404/);
   assert.match(smoke, /fakeType\.includes\(['"]text\/html['"]\)/);
   assert.match(smoke, /fakeCache\.includes\(['"]no-store['"]\)/);
 
-  const workflow = source('../.github/workflows/production-smoke.yml');
-  assert.match(workflow, /push:[\s\S]*branches:[\s\S]*- main/);
-  assert.match(workflow, /KOMA_EXPECTED_FRONTEND_SHA/);
+  const smokeWorkflow = source('../.github/workflows/production-smoke.yml');
+  assert.match(smokeWorkflow, /schedule:/);
+  assert.match(smokeWorkflow, /workflow_dispatch:/);
+  assert.doesNotMatch(smokeWorkflow, /push:|KOMA_EXPECTED_(?:FRONTEND|API)_SHA/);
+
+  const gate = source('../.github/workflows/production-deploy-gate.yml');
+  assert.match(gate, /push:\s+branches:\s*\[main\]/);
+  assert.match(gate, /KOMA_EXPECTED_FRONTEND_SHA:\s*\$\{\{\s*github\.sha/);
+  assert.match(gate, /git diff --quiet --no-ext-diff "\$BEFORE_SHA" "\$AFTER_SHA" -- backend\//);
+  assert.match(gate, /KOMA_EXPECTED_API_SHA=\$AFTER_SHA/);
+  assert.match(gate, /node scripts\/production-smoke\.mjs --deploy-gate/);
 });
 
-test('public menu bundles checkout, promotion wizard, auth, and order tracking drawers statically without post-interaction lazy chunk boundaries', () => {
+test('public menu keeps checkout static and protects deferred secondary drawers with prewarm and FeatureErrorBoundary', () => {
   const cardapioPage = source('../src/cardapio/CardapioPage.tsx');
-  assert.doesNotMatch(cardapioPage, /React\.lazy\(/);
   assert.match(cardapioPage, /import CardapioDigital from ["']\.\/components\/CardapioDigital["']/);
-  assert.match(cardapioPage, /import CardapioPromotionWizard from ["']\.\/components\/CardapioPromotionWizard["']/);
-  assert.match(cardapioPage, /import CardapioOrdersDrawer from ["']\.\/components\/CardapioOrdersDrawer["']/);
-  assert.match(cardapioPage, /import CardapioAuthModal from ["']\.\/components\/CardapioAuthModal["']/);
-  assert.match(cardapioPage, /import CardapioBenefitsDrawer from ["']\.\/components\/CardapioBenefitsDrawer["']/);
-  assert.match(cardapioPage, /import CardapioStoreInfoDrawer from ["']\.\/components\/CardapioStoreInfoDrawer["']/);
-  assert.match(cardapioPage, /import CardapioUserProfileModal from ["']\.\/components\/CardapioUserProfileModal["']/);
+  assert.doesNotMatch(cardapioPage, /React\.lazy\(\(\) => import\(["']\.\/components\/CardapioDigital["']\)\)/);
+  assert.match(cardapioPage, /void loadCardapioOrdersDrawer\(\)\.catch\(\(\) => null\)/);
+  assert.match(cardapioPage, /void loadCardapioPromotionWizard\(\)\.catch\(\(\) => null\)/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Montagem de oferta">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Meus pedidos">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Acesso do cliente">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Informações da loja">/);
 });
 
 test('operational views prewarm deferred module chunks shortly after mount and isolate lazy modals behind FeatureErrorBoundary', () => {

@@ -1,21 +1,5 @@
-import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
-import { useState } from 'react';
-import {
-  Activity,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  Lock,
-  Printer,
-  Receipt,
-  RefreshCw,
-  Smartphone,
-  Truck,
-  X,
-} from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { useRef } from 'react';
+import { ChefHat, ChevronDown, Info, Lock } from 'lucide-react';
 import { PrintMonitorPanel } from '../../printing/PrintMonitorPanel';
 import type { CashierTab } from '../cashierContracts';
 import type { useCashierSettings } from './useCashierSettings';
@@ -44,11 +28,14 @@ type BoundaryProps = Pick<
   authHeaders: Record<string, string>;
 };
 
+type PrintingStepTarget = 'monitor' | 'destinations' | 'test' | 'queue';
+
 /**
- * Configurações de impressão do Caixa estruturadas em três contextos operacionais:
- * 1. Estado e diagnóstico (status da fila, monitor e testes)
- * 2. Cupom (personalização do comprovante e prévia visual)
- * 3. Delivery (regra e efeito operacional da unificação de vias)
+ * Configurações de equipamentos e impressão do Caixa em sequência operacional:
+ * 1. Status e diagnóstico do agente
+ * 2. Praças e destinos de impressão
+ * 3. Teste controlado (sem prometer confirmação física no papel)
+ * 4. Fila de jobs e ajustes de cupom/delivery
  */
 export function CashierPrintingSettings({
   printingSettingsTab,
@@ -71,520 +58,387 @@ export function CashierPrintingSettings({
   unificarViasDelivery,
   setUnificarViasDelivery,
 }: BoundaryProps) {
-  const [isTestingWaiterPrinter, setIsTestingWaiterPrinter] = useState(false);
-  const [waiterTestFeedback, setWaiterTestFeedback] = useState('');
-  const [showAdvancedTests, setShowAdvancedTests] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
 
-  const [isConnectingMobile, setIsConnectingMobile] = useState(false);
-  const [mobileConnectError, setMobileConnectError] = useState('');
-  const [mobileDeepLink, setMobileDeepLink] = useState<string | null>(null);
-  const [copiedMobileLink, setCopiedMobileLink] = useState(false);
+  if (printingSettingsTab !== 'impressao') return null;
 
-  if (printingSettingsTab !== 'impressao') {
-    return null;
-  }
+  const focusStep = (target: PrintingStepTarget) => {
+    const root = workspaceRef.current;
+    if (!root) return;
 
-  const handleConnectMobilePrinter = async () => {
-    if (isConnectingMobile) return;
-    setIsConnectingMobile(true);
-    setMobileConnectError('');
-    try {
-      const suffix = Math.random().toString(36).substring(2, 7);
-      const requestedAgentId = `android-bt-${suffix}`;
-      const response = await fetch(`${apiBaseUrl}/api/print-agents/register`, {
-        method: 'POST',
-        headers: {
-          ...authHeaders,
-          'Content-Type': 'application/json',
-        },
-        // Pair this device without displacing the restaurant's primary printer.
-        body: JSON.stringify({ agent_id: requestedAgentId, is_primary: false }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(data?.detail || 'Não foi possível registrar o celular no servidor.');
-      }
-      const tenantId = data.restaurante_id || 1;
-      const agentId = data.agent_id || requestedAgentId;
-      const agentToken = data.agent_token;
-      if (typeof window !== 'undefined') {
-        localStorage.setItem(`koma_print_mobile_agent_id:${tenantId}`, agentId);
-      }
-      const restaurantName = printHeader || 'KOMA GOURMET';
-      const deepLink = `koma-print://connect?backend=${encodeURIComponent(apiBaseUrl)}&tenant=${tenantId}&name=${encodeURIComponent(restaurantName)}&agent_id=${encodeURIComponent(agentId)}&token=${encodeURIComponent(agentToken)}`;
+    const scrollAndFocus = (el: HTMLElement | null) => {
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus({ preventScroll: true });
+    };
 
-      setMobileDeepLink(deepLink);
-
-      // Se o operador estiver no navegador mobile, dispara o intent automaticamente
-      if (/android|iphone|ipad|mobile/i.test(navigator.userAgent)) {
-        window.location.href = deepLink;
-      }
-    } catch (err) {
-      setMobileConnectError(err instanceof Error ? err.message : 'Falha ao gerar conexão.');
-    } finally {
-      setIsConnectingMobile(false);
-    }
-  };
-
-  const handleTestWaiterPrinter = async (agentId: string | null) => {
-    if (isTestingWaiterPrinter) return;
-    if (!agentId) {
-      setWaiterTestFeedback('Este computador ainda não foi identificado pelo KÔMA Print.');
+    if (target === 'monitor') {
+      const monitor = root.querySelector<HTMLElement>('section[aria-label="Monitor de impressão"]');
+      const focusable = monitor?.querySelector<HTMLElement>('button:not(:disabled), summary, [tabindex]') ?? monitor;
+      scrollAndFocus(focusable);
       return;
     }
-    setIsTestingWaiterPrinter(true);
-    setWaiterTestFeedback('');
-    try {
-      const response = await fetch(
-        `${apiBaseUrl}/impressao/teste-extremo-garcom?agent_id=${encodeURIComponent(agentId)}`,
-        {
-          method: 'POST',
-          headers: authHeaders,
-        }
-      );
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(payload?.detail || 'Não foi possível enviar o teste extremo do garçom.');
+
+    if (target === 'destinations') {
+      const summaries = Array.from(root.querySelectorAll<HTMLElement>('details > summary'));
+      const printersSummary = summaries.find((el) => el.textContent?.trim() === 'Impressoras');
+      const printersDetails = printersSummary?.parentElement as HTMLDetailsElement | null;
+      if (printersDetails && !printersDetails.open) {
+        printersDetails.open = true;
       }
-      window.dispatchEvent(new Event('koma_print_monitor_refresh'));
-      setWaiterTestFeedback('Teste extremo do App do Garçom enviado para a impressora.');
-    } catch (error) {
-      setWaiterTestFeedback(
-        error instanceof Error ? error.message : 'Não foi possível comunicar com a fila de impressão.',
-      );
-    } finally {
-      setIsTestingWaiterPrinter(false);
+      window.requestAnimationFrame(() => {
+        const updatedSummaries = Array.from(root.querySelectorAll<HTMLElement>('details > summary'));
+        const destSummary = updatedSummaries.find((el) => el.textContent?.trim() === 'Impressoras por destino') ?? null;
+        const destDetails = destSummary?.parentElement as HTMLDetailsElement | null;
+        if (destDetails && !destDetails.open) {
+          destDetails.open = true;
+        }
+        scrollAndFocus(destSummary ?? printersSummary ?? null);
+      });
+      return;
+    }
+
+    if (target === 'test') {
+      const monitor = root.querySelector<HTMLElement>('section[aria-label="Monitor de impressão"]');
+      const buttons = Array.from(monitor?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+      const testButton = buttons.find((btn) => /Imprimir teste/i.test(btn.textContent || ''));
+      const connectButton = buttons.find((btn) => /Preparar impressão|Conectar/i.test(btn.textContent || ''));
+      scrollAndFocus(testButton ?? connectButton ?? monitor);
+      return;
+    }
+
+    if (target === 'queue') {
+      const queueSection = root.querySelector<HTMLElement>('section[aria-labelledby$="-queue-heading"]');
+      const focusTarget = queueSection?.querySelector<HTMLElement>('button, input, select') ?? queueSection;
+      scrollAndFocus(focusTarget);
     }
   };
 
+  const operationalSteps: ReadonlyArray<{
+    step: string;
+    title: string;
+    detail: string;
+    actionLabel: string;
+    target: PrintingStepTarget;
+  }> = [
+    {
+      step: '1',
+      title: 'Status e diagnóstico do agente',
+      detail: 'Conexão local do KÔMA Print e aparelho principal.',
+      actionLabel: 'Ver status',
+      target: 'monitor',
+    },
+    {
+      step: '2',
+      title: 'Praças e destinos',
+      detail: 'Vincule Cozinha, Bar, Caixa e Entrega às impressoras.',
+      actionLabel: 'Abrir destinos',
+      target: 'destinations',
+    },
+    {
+      step: '3',
+      title: 'Teste controlado',
+      detail: 'Envia via curta ao agente; confira a saída no papel.',
+      actionLabel: 'Ir para teste',
+      target: 'test',
+    },
+    {
+      step: '4',
+      title: 'Fila de jobs',
+      detail: 'Acompanhe envios em ordem FIFO e reenvie falhas.',
+      actionLabel: 'Ver fila de jobs',
+      target: 'queue',
+    },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div ref={workspaceRef} className="space-y-6">
       {/* 1. Estado e diagnóstico */}
       <section className="space-y-3" aria-labelledby="printing-status-heading">
-        <div>
-          <h3 id="printing-status-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-            <Activity size={16} className="text-emerald-500" />
-            Impressão
-          </h3>
-          <p className="text-[11px] text-koma-muted">
-            Veja primeiro o que precisa de atenção: agente local, impressora física e fila pendente.
-          </p>
-        </div>
+        <h3 id="printing-status-heading" className="sr-only">Impressão</h3>
 
         {!hasPrinting ? (
-          <div className="bg-koma-card border border-amber-500/20 rounded-3xl p-8 text-center max-w-xl mx-auto space-y-3">
-            <Lock size={24} className="text-amber-400 mx-auto" />
-            <h4 className="text-koma-foreground font-bold">Impressão não incluída no Kôma Pocket</h4>
-            <p className="text-[11px] text-koma-subtle leading-relaxed">
-              O Pocket acompanha o preparo pela tela, sem impressora. Migre para o Kôma Pro ou Premium para
-              liberar impressão automática e monitoramento de fila.
+          <div className="bg-koma-card border border-koma-warning-border rounded-3xl p-6 sm:p-8 text-center max-w-xl mx-auto space-y-3">
+            <Lock size={24} className="text-koma-warning-text mx-auto" aria-hidden="true" />
+            <h4 className="font-display text-base font-bold text-koma-foreground">Impressão não incluída no Kôma Pocket</h4>
+            <p className="text-xs text-koma-secondary leading-relaxed">
+              O Pocket acompanha o preparo pela tela na fila da <strong>Cozinha</strong>, sem impressora física. Migre para o
+              Kôma Pro ou Premium para liberar impressão automática, destinos por praça e monitoramento de jobs.
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('assinatura_pix');
-                setActiveSubTab('planos_upgrade');
-              }}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition"
-            >
-              Comparar planos
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('operacao');
+                  setActiveSubTab('kds');
+                }}
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-4 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised cursor-pointer transition"
+              >
+                <ChefHat size={15} aria-hidden="true" />
+                <span>Abrir fila da Cozinha</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('assinatura_pix');
+                  setActiveSubTab('planos_upgrade');
+                }}
+                className="min-h-11 px-4 py-2 rounded-xl bg-[var(--koma-action-bg)] hover:bg-[var(--koma-action-hover)] text-[var(--koma-action-text)] text-xs font-bold uppercase tracking-wider cursor-pointer transition"
+              >
+                Comparar planos
+              </button>
+            </div>
           </div>
         ) : (
           <>
-            <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <Smartphone size={16} className="text-emerald-500" />
-                    <strong className="text-xs font-bold text-koma-foreground">
-                      Celular Android • Impressora Bluetooth 58mm
-                    </strong>
-                  </div>
-                  <p className="text-[11px] text-koma-muted leading-relaxed">
-                    Conecte o celular com 1 toque para imprimir direto na Kapbom KA-1445 via Bluetooth, sem computador e sem RawBT.
+            <section
+              aria-labelledby="printing-flow-heading"
+              className="rounded-2xl border border-koma-border bg-koma-panel p-3.5 sm:p-4 space-y-3"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <h4 id="printing-flow-heading" className="font-display text-base font-bold text-koma-foreground">
+                    Equipamentos e impressão
+                  </h4>
+                  <p className="text-xs leading-relaxed text-koma-secondary">
+                    Configure aqui o agente, os destinos por praça e a fila técnica de jobs. O preparo dos pedidos acontece na fila da <strong>Cozinha</strong>, independente de papel ou impressora ligada.
                   </p>
-                  {mobileConnectError && (
-                    <p className="text-[11px] font-semibold text-rose-500">{mobileConnectError}</p>
-                  )}
                 </div>
                 <button
                   type="button"
-                  onClick={handleConnectMobilePrinter}
-                  disabled={isConnectingMobile}
-                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl koma-btn-success px-4 text-xs font-bold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
+                  onClick={() => {
+                    setActiveTab('operacao');
+                    setActiveSubTab('kds');
+                  }}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3.5 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised cursor-pointer transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                 >
-                  {isConnectingMobile ? (
-                    <RefreshCw size={15} className="animate-spin" />
-                  ) : (
-                    <Smartphone size={15} />
-                  )}
-                  {isConnectingMobile ? 'Gerando conexão…' : 'Conectar Celular'}
+                  <ChefHat size={15} aria-hidden="true" />
+                  <span>Abrir fila da Cozinha</span>
                 </button>
               </div>
-            </div>
 
-            {mobileDeepLink && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-                <div className="relative w-full max-w-sm rounded-3xl border border-koma-border bg-koma-panel p-6 shadow-2xl space-y-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setMobileDeepLink(null)}
-                    className="absolute top-4 right-4 text-koma-muted hover:text-koma-foreground transition cursor-pointer"
-                    title="Fechar"
+              <ol
+                aria-label="Sequência operacional de equipamentos e impressão"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4"
+              >
+                {operationalSteps.map((item) => (
+                  <li
+                    key={item.step}
+                    className="flex flex-col justify-between gap-2 rounded-xl border border-koma-border bg-koma-card p-3"
                   >
-                    <X size={18} />
-                  </button>
-
-                  <div className="space-y-1">
-                    <h4 className="text-sm font-bold text-koma-foreground">
-                      Conectar Celular ao KÔMA Print
-                    </h4>
-                    <p className="text-[11px] text-koma-muted leading-relaxed">
-                      Aponte a câmera do celular para o QR Code abaixo ou abra diretamente no app.
-                    </p>
-                  </div>
-
-                  <div className="flex justify-center p-3 bg-white rounded-2xl w-fit mx-auto shadow-inner">
-                    <QRCodeSVG value={mobileDeepLink} size={180} level="M" />
-                  </div>
-
-                  <div className="flex flex-col gap-2 pt-1">
-                    <a
-                      href={mobileDeepLink}
-                      className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
-                    >
-                      <ExternalLink size={15} />
-                      Abrir no KÔMA Print deste celular
-                    </a>
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-koma-accent-text">
+                        <span>Passo {item.step}</span>
+                      </span>
+                      <p className="text-xs font-bold text-koma-foreground leading-snug">{item.title}</p>
+                      <p className="text-[11px] leading-snug text-koma-muted">{item.detail}</p>
+                    </div>
                     <button
                       type="button"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(mobileDeepLink);
-                        setCopiedMobileLink(true);
-                        window.setTimeout(() => setCopiedMobileLink(false), 2000);
-                      }}
-                      className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card hover:bg-koma-raised text-koma-foreground text-xs font-semibold transition cursor-pointer"
+                      onClick={() => focusStep(item.target)}
+                      className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-koma-border bg-koma-raised px-3 py-1.5 text-xs font-semibold text-koma-foreground hover:border-koma-accent-border cursor-pointer transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                     >
-                      {copiedMobileLink ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
-                      {copiedMobileLink ? 'Link copiado!' : 'Copiar link de conexão'}
+                      {item.actionLabel}
                     </button>
-                  </div>
-                </div>
-              </div>
-            )}
+                  </li>
+                ))}
+              </ol>
+
+              <p className="flex items-start gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-[11px] leading-relaxed text-koma-muted">
+                <Info size={14} className="mt-0.5 shrink-0 text-koma-accent-text" aria-hidden="true" />
+                <span>
+                  O monitoramento acompanha até o agente e o spooler. O KÔMA não confirma saída física no papel — confira o cupom impresso na bancada antes de reenviar.
+                </span>
+              </p>
+            </section>
 
             <PrintMonitorPanel
-                isWsConnected={isWsConnected}
-            apiBaseUrl={apiBaseUrl}
-            authHeaders={authHeaders}
-            onTestPrint={handleTestPrinter}
-            testInProgress={isTestingPrinter}
-            advancedTestsSlot={({ localAgentId }) => (
-              <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedTests(current => !current)}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-koma-raised cursor-pointer"
-                  aria-expanded={showAdvancedTests}
-                >
-                  <span>
-                    <strong className="block text-xs font-bold text-koma-foreground">Testes avançados</strong>
-                    <span className="block text-[10px] text-koma-muted">
-                      Ferramentas de homologação; não são necessárias na operação diária.
-                    </span>
-                  </span>
-                  {showAdvancedTests ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                </button>
-
-                {showAdvancedTests && (
-                  <div className="flex flex-col gap-3 border-t border-koma-border p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <strong className="text-xs font-bold text-koma-foreground">Teste extremo do App do Garçom</strong>
-                      <p className="text-[11px] text-koma-muted leading-relaxed">
-                        Gera uma comanda sintética extrema sem criar pedido real, estoque ou movimento de caixa.
-                      </p>
-                      {waiterTestFeedback && (
-                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-                          {waiterTestFeedback}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isTestingWaiterPrinter}
-                      onClick={() => void handleTestWaiterPrinter(localAgentId)}
-                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-bold text-koma-foreground transition hover:border-emerald-500/40 hover:text-emerald-600 disabled:cursor-wait disabled:opacity-60 dark:hover:text-emerald-300 cursor-pointer"
-                    >
-                      {isTestingWaiterPrinter ? (
-                        <RefreshCw size={15} className="animate-spin text-emerald-500" />
-                      ) : (
-                        <Printer size={15} />
-                      )}
-                      {isTestingWaiterPrinter ? 'Enviando…' : 'Gerar comanda de teste'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          >
-            {({ activePaperWidthMm }) => (
-              <>
-                {/* 3. Cupom */}
-                <section className="space-y-3" aria-labelledby="printing-receipt-heading">
-                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h3 id="printing-receipt-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-                        <Receipt size={16} className="text-emerald-500" />
-                        Cupom
-                      </h3>
-                      <p className="text-[11px] text-koma-muted">
-                        Cabeçalho, posição do nome e rodapé impressos nas comandas e comprovantes do restaurante.
-                      </p>
-                    </div>
-                    <span
-                      className={`self-start sm:self-auto shrink-0 rounded-full px-2.5 py-1 text-[8px] font-extrabold tracking-wider ${
-                        printSettingsSaveState === 'error'
-                          ? 'koma-badge-danger'
-                          : printSettingsSaveState === 'dirty'
-                            ? 'koma-badge-warning'
-                            : 'koma-badge-success'
-                      }`}
-                    >
-                      {printSettingsSaveState === 'saving'
-                        ? 'SALVANDO…'
-                        : printSettingsSaveState === 'dirty'
-                          ? 'ALTERAÇÕES PENDENTES'
-                          : printSettingsSaveState === 'error'
-                            ? 'NÃO FOI SALVO'
-                            : 'SALVO NO RESTAURANTE'}
-                    </span>
-                  </div>
-
-                  <div className="bg-koma-panel border border-koma-border rounded-[22px] p-5 grid grid-cols-1 xl:grid-cols-2 gap-6 shadow-xs">
-                    <div className="space-y-4">
-                      <div className="space-y-1">
-                        <label htmlFor="print-restaurant-name" className="text-[9px] font-bold text-koma-muted uppercase tracking-wider block">
-                          Nome do restaurante no cupom:
-                        </label>
-                        <input
-                          id="print-restaurant-name"
-                          type="text"
-                          value={printHeader}
-                          maxLength={80}
-                          placeholder="Ex.: Gourmet Bistrô"
-                          onChange={(e) => {
-                            setPrintHeader(e.target.value);
-                            setPrintSettingsSaveState('dirty');
-                          }}
-                          onBlur={() => updateConfiguracoes({ impressao_nome_restaurante: printHeader })}
-                          className="w-full px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs font-medium focus:outline-none focus:border-emerald-500/60 transition"
-                        />
-                        <p className="text-[10px] text-koma-subtle">Identificador comercial exibido no impresso térmico.</p>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label htmlFor="print-name-position" className="text-[9px] font-bold text-koma-muted uppercase tracking-wider block">
-                          Onde imprimir o nome:
-                        </label>
-                        <select
-                          id="print-name-position"
-                          value={printNamePosition}
-                          onChange={(e) =>
-                            updateConfiguracoes({
-                              impressao_nome_posicao: e.target.value as 'cabecalho' | 'rodape' | 'oculto',
-                            })
-                          }
-                          className="w-full px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs font-medium focus:outline-none focus:border-emerald-500/60 transition"
+              isWsConnected={isWsConnected}
+              apiBaseUrl={apiBaseUrl}
+              authHeaders={authHeaders}
+              onTestPrint={handleTestPrinter}
+              testInProgress={isTestingPrinter}
+            >
+              {({ activePaperWidthMm }) => (
+                <>
+                  {/* Cupom */}
+                  <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-receipt-heading">
+                    <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
+                      <img src="/brand/cashier/detail-print-v2.svg" width={24} height={24} alt="" className="shrink-0" />
+                      <span id="printing-receipt-heading" className="flex-1">Cupom</span>
+                      {printSettingsSaveState !== 'saved' && (
+                        <span
+                          className={`self-start sm:self-auto shrink-0 rounded-full px-2.5 py-1 text-[8px] font-extrabold tracking-wider ${
+                            printSettingsSaveState === 'error'
+                              ? 'koma-badge-danger'
+                              : printSettingsSaveState === 'dirty'
+                                ? 'koma-badge-warning'
+                                : 'koma-badge-success'
+                          }`}
                         >
-                          <option value="cabecalho">Cabeçalho — maior destaque</option>
-                          <option value="rodape">Rodapé</option>
-                          <option value="oculto">Não imprimir</option>
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label htmlFor="print-footer-message" className="text-[9px] font-bold text-koma-muted uppercase tracking-wider block">
-                          Mensagem adicional de rodapé:
-                        </label>
-                        <input
-                          id="print-footer-message"
-                          type="text"
-                          value={printFooter}
-                          maxLength={160}
-                          placeholder="Ex.: Wi-Fi, chave PIX, endereço ou agradecimento"
-                          onChange={(e) => {
-                            setPrintFooter(e.target.value);
-                            setPrintSettingsSaveState('dirty');
-                          }}
-                          onBlur={() => updateConfiguracoes({ impressao_mensagem_rodape: printFooter })}
-                          className="w-full px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs focus:outline-none focus:border-emerald-500/60 transition"
-                        />
-                        <p className="text-[10px] text-koma-subtle">Linhas extras no final da comanda térmica.</p>
-                      </div>
-                    </div>
-
-                    {/* Prévia aproximada: adaptada à largura da impressora ativa (58 mm ou 80 mm). */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-serif font-bold text-koma-secondary">
-                          Prévia aproximada
+                          {printSettingsSaveState === 'saving'
+                            ? 'SALVANDO…'
+                            : printSettingsSaveState === 'dirty'
+                              ? 'ALTERAÇÕES PENDENTES'
+                              : printSettingsSaveState === 'error'
+                                ? 'NÃO FOI SALVO'
+                                : ''}
                         </span>
-                        <span className="rounded-full border border-koma-border px-2 py-1 text-[8px] text-koma-muted">
-                          {activePaperWidthMm ? `exemplo em escala (${activePaperWidthMm} mm)` : 'exemplo em escala'}
-                        </span>
-                      </div>
-                      <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px] text-[9px]' : 'max-w-[380px] text-[10px]'} bg-[#FFFFFC] text-black px-5 py-4 rounded-sm border border-gray-300 font-mono leading-[1.25] shadow-[0_14px_30px_rgba(0,0,0,0.35)] transition-all`}>
-                        {printNamePosition === 'cabecalho' && printHeader && (
-                          <>
-                            <div className="text-center font-bold uppercase text-[12px] leading-tight">
-                              {printHeader}
-                            </div>
-                            <div className="border-t border-dashed border-gray-500 my-1.5" />
-                          </>
-                        )}
+                      )}
+                      <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
+                    </summary>
 
-                        <div className="text-center font-bold text-[12px]">CONSUMO NO LOCAL</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold text-[11px]">MESA: 3</div>
-                        <div className="text-center font-bold text-[11px]">PEDIDO #305</div>
-                        <div className="flex justify-between">
-                          <span>DATA: 28/07/2026</span>
-                          <span>HORA: 18:01</span>
+                    <div className="grid grid-cols-1 gap-6 border-t border-koma-border p-4 xl:grid-cols-2">
+                      <div className="space-y-4">
+                        <div className="space-y-1">
+                          <label htmlFor="print-restaurant-name" className="text-[11px] font-bold text-koma-muted uppercase tracking-wider block">
+                            Nome do restaurante no cupom:
+                          </label>
+                          <input
+                            id="print-restaurant-name"
+                            type="text"
+                            value={printHeader}
+                            maxLength={80}
+                            placeholder="Ex.: Gourmet Bistrô"
+                            onChange={(e) => {
+                              setPrintHeader(e.target.value);
+                              setPrintSettingsSaveState('dirty');
+                            }}
+                            onBlur={() => updateConfiguracoes({ impressao_nome_restaurante: printHeader })}
+                            className="w-full min-h-11 px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs font-medium focus:outline-none focus:border-[var(--koma-focus-ring)] transition"
+                          />
+                          <p className="text-[11px] text-koma-subtle">Identificador comercial exibido no impresso térmico.</p>
                         </div>
-                        <div>GARÇOM: GEORLAN</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
 
                         <div className="space-y-1">
-                          <div className="flex justify-between gap-3">
-                            <span>3x HAMBÚRGUER TRADICIONAL</span>
-                            <span className="shrink-0">R$ 57,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM CHEDDAR</div>
-                          <div className="flex justify-between gap-3">
-                            <span>2x HEINEKEN LONG NECK</span>
-                            <span className="shrink-0">R$ 24,00</span>
-                          </div>
-                          <div className="flex justify-between gap-3">
-                            <span>1x BAGUETE DE COSTELA</span>
-                            <span className="shrink-0">R$ 36,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM SALADA</div>
+                          <label htmlFor="print-name-position" className="text-[11px] font-bold text-koma-muted uppercase tracking-wider block">
+                            Onde imprimir o nome:
+                          </label>
+                          <select
+                            id="print-name-position"
+                            value={printNamePosition}
+                            onChange={(e) =>
+                              updateConfiguracoes({
+                                impressao_nome_posicao: e.target.value as 'cabecalho' | 'rodape' | 'oculto',
+                              })
+                            }
+                            className="w-full min-h-11 px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs font-medium focus:outline-none focus:border-[var(--koma-focus-ring)] transition"
+                          >
+                            <option value="cabecalho">Cabeçalho — maior destaque</option>
+                            <option value="rodape">Rodapé</option>
+                            <option value="oculto">Não imprimir</option>
+                          </select>
                         </div>
 
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold">CLIENTE: PAULO</div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x CHEESE BACON</span>
-                          <span className="shrink-0">R$ 25,00</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x HAMBÚRGUER SUÍNO</span>
-                          <span className="shrink-0">R$ 19,00</span>
-                        </div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL CONSUMO GERAL</span>
-                          <span>R$ 117,00</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL PAULO</span>
-                          <span>R$ 44,00</span>
-                        </div>
-                        <div className="border-y border-double border-koma-border my-1.5 py-1 flex justify-between font-bold text-[11px]">
-                          <span>TOTAL GERAL DA MESA</span>
-                          <span>R$ 161,00</span>
-                        </div>
-
-                        <div className="text-center text-[9px] mt-2">
-                          <span className="block">Gerenciado por Kôma</span>
-                          <span className="block">Documento não fiscal</span>
-                          {printFooter && <span className="block mt-1 uppercase">{printFooter}</span>}
-                          {printNamePosition === 'rodape' && printHeader && (
-                            <span className="block font-bold mt-1 uppercase">{printHeader}</span>
-                          )}
+                        <div className="space-y-1">
+                          <label htmlFor="print-footer-message" className="text-[11px] font-bold text-koma-muted uppercase tracking-wider block">
+                            Mensagem adicional de rodapé:
+                          </label>
+                          <input
+                            id="print-footer-message"
+                            type="text"
+                            value={printFooter}
+                            maxLength={160}
+                            placeholder="Ex.: Wi-Fi, chave PIX, endereço ou agradecimento"
+                            onChange={(e) => {
+                              setPrintFooter(e.target.value);
+                              setPrintSettingsSaveState('dirty');
+                            }}
+                            onBlur={() => updateConfiguracoes({ impressao_mensagem_rodape: printFooter })}
+                            className="w-full min-h-11 px-3.5 py-2.5 bg-koma-input border border-koma-border rounded-xl text-koma-foreground text-xs focus:outline-none focus:border-[var(--koma-focus-ring)] transition"
+                          />
+                          <p className="text-[11px] text-koma-subtle">Linhas extras no final da comanda térmica.</p>
                         </div>
                       </div>
-                      <p className="text-[8px] leading-relaxed text-koma-muted">
-                        O nome, a posição e o rodapé acima atualizam esta simulação. A impressão real usa o formatador
-                        do servidor e ajusta as quebras à largura da térmica.
-                      </p>
+
+                      <div className="space-y-2" aria-label="Prévia do layout do cupom">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-koma-secondary">
+                          <img src="/brand/cashier/detail-print-v2.svg" width={28} height={28} alt="" />
+                          Prévia do layout {activePaperWidthMm ? `· ${activePaperWidthMm} mm` : ''}
+                        </div>
+                        <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px]' : 'max-w-[380px]'} space-y-2 rounded-sm border border-koma-border bg-koma-panel px-4 py-3 text-center text-xs text-koma-foreground`}>
+                          {printNamePosition === 'cabecalho' && printHeader && (
+                            <strong className="block break-words uppercase">{printHeader}</strong>
+                          )}
+                          <p className="border-y border-dashed border-koma-border py-2 text-koma-muted">Itens do pedido</p>
+                          {printFooter && <p className="break-words">{printFooter}</p>}
+                          {printNamePosition === 'rodape' && printHeader && (
+                            <strong className="block break-words uppercase">{printHeader}</strong>
+                          )}
+                        </div>
+                        <p className="text-xs text-koma-muted">Mostra nome e rodapé configurados, sem pedido de exemplo.</p>
+                      </div>
                     </div>
-                  </div>
-                </section>
+                  </details>
 
-                {/* 4. Delivery */}
-                <section className="space-y-3" aria-labelledby="printing-delivery-heading">
-                  <div>
-                    <h3 id="printing-delivery-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-                      <Truck size={16} className="text-emerald-500" />
-                      Delivery
-                    </h3>
-                    <p className="text-[11px] text-koma-muted">
-                      Regra de vias para pedidos de entrega e viagem despachados pelo restaurante.
-                    </p>
-                  </div>
+                  {/* Delivery */}
+                  <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-delivery-heading">
+                    <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
+                      <span id="printing-delivery-heading" className="flex-1">Delivery</span>
+                      <span className="text-xs font-medium text-koma-muted">{unificarViasDelivery ? 'Via única' : 'Vias separadas'}</span>
+                      <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
+                    </summary>
 
-                  <div
-                    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-                    role="radiogroup"
-                    aria-label="Formato das vias de delivery"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={!unificarViasDelivery}
-                      onClick={() => {
-                        setUnificarViasDelivery(false);
-                        updateConfiguracoes({ unificar_vias_delivery: false });
-                      }}
-                      className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
-                        !unificarViasDelivery
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
-                          : 'border-koma-border bg-koma-panel hover:bg-koma-raised'
-                      }`}
+                    <div
+                      className="grid grid-cols-1 gap-3 border-t border-koma-border p-4 sm:grid-cols-2"
+                      role="radiogroup"
+                      aria-label="Formato das vias de delivery"
                     >
-                      <span className="flex items-center justify-between gap-3">
-                        <strong className="text-xs text-koma-foreground">Vias separadas</strong>
-                        {!unificarViasDelivery && (
-                          <span className="rounded-full koma-badge-success px-2 py-0.5 text-[8px] font-extrabold">ATUAL</span>
-                        )}
-                      </span>
-                      <span className="mt-1.5 block text-[10px] leading-relaxed text-koma-muted">
-                        Produção recebe a via de cozinha/bar e a expedição recebe a via com cliente e endereço.
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!unificarViasDelivery}
+                        onClick={() => {
+                          setUnificarViasDelivery(false);
+                          updateConfiguracoes({ unificar_vias_delivery: false });
+                        }}
+                        className={`min-h-11 rounded-2xl border p-4 text-left transition cursor-pointer ${
+                          !unificarViasDelivery
+                            ? 'border-koma-accent-border bg-koma-accent-soft'
+                            : 'border-koma-border bg-koma-panel hover:bg-koma-raised'
+                        }`}
+                      >
+                        <span className="flex items-center justify-between gap-3">
+                          <strong className="text-xs text-koma-foreground">Vias separadas</strong>
+                          {!unificarViasDelivery && (
+                            <span className="rounded-full koma-badge-success px-2 py-0.5 text-[10px] font-extrabold">ATUAL</span>
+                          )}
+                        </span>
+                        <span className="mt-1.5 block text-xs leading-relaxed text-koma-muted">
+                          Produção recebe a via de cozinha/bar e a expedição recebe a via com cliente e endereço.
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={unificarViasDelivery}
-                      onClick={() => {
-                        setUnificarViasDelivery(true);
-                        updateConfiguracoes({ unificar_vias_delivery: true });
-                      }}
-                      className={`rounded-2xl border p-4 text-left transition cursor-pointer ${
-                        unificarViasDelivery
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
-                          : 'border-koma-border bg-koma-panel hover:bg-koma-raised'
-                      }`}
-                    >
-                      <span className="flex items-center justify-between gap-3">
-                        <strong className="text-xs text-koma-foreground">Via única</strong>
-                        {unificarViasDelivery && (
-                          <span className="rounded-full koma-badge-success px-2 py-0.5 text-[8px] font-extrabold">ATUAL</span>
-                        )}
-                      </span>
-                      <span className="mt-1.5 block text-[10px] leading-relaxed text-koma-muted">
-                        Um único cupom reúne cliente, endereço, itens e pagamento para reduzir papel e passos na expedição.
-                      </span>
-                    </button>
-                  </div>
-                </section>
-              </>
-            )}
-          </PrintMonitorPanel>
-        </>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={unificarViasDelivery}
+                        onClick={() => {
+                          setUnificarViasDelivery(true);
+                          updateConfiguracoes({ unificar_vias_delivery: true });
+                        }}
+                        className={`min-h-11 rounded-2xl border p-4 text-left transition cursor-pointer ${
+                          unificarViasDelivery
+                            ? 'border-koma-accent-border bg-koma-accent-soft'
+                            : 'border-koma-border bg-koma-panel hover:bg-koma-raised'
+                        }`}
+                      >
+                        <span className="flex items-center justify-between gap-3">
+                          <strong className="text-xs text-koma-foreground">Via única</strong>
+                          {unificarViasDelivery && (
+                            <span className="rounded-full koma-badge-success px-2 py-0.5 text-[10px] font-extrabold">ATUAL</span>
+                          )}
+                        </span>
+                        <span className="mt-1.5 block text-xs leading-relaxed text-koma-muted">
+                          Um único cupom reúne cliente, endereço, itens e pagamento para reduzir papel e passos na expedição.
+                        </span>
+                      </button>
+                    </div>
+                  </details>
+                </>
+              )}
+            </PrintMonitorPanel>
+          </>
         )}
       </section>
     </div>

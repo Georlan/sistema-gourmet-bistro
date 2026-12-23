@@ -56,7 +56,6 @@ export function CaixaAtivarPage({ token }: CaixaAtivarPageProps) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState(false);
-  const [activatedSession, setActivatedSession] = useState<ActivatedSession | null>(null);
 
   const openInitialSetup = () => {
     window.location.href = '/ativar?resume=1';
@@ -153,36 +152,13 @@ export function CaixaAtivarPage({ token }: CaixaAtivarPageProps) {
         saveOperatorSession(accessToken, sessionUser);
       }
 
-      // O primeiro administrador não cai mais em um Caixa vazio sem contexto.
-      // A ativação já terminou e a sessão foi persistida; daqui em diante o
-      // checklist é apenas orientação e pode ser pulado a qualquer momento.
-      if (accessToken && (userRole === 'admin' || userRole === 'gerente')) {
-        setActivatedSession({ accessToken, user: sessionUser });
-        return;
-      }
-
-      setTimeout(() => {
-        if (userRole === 'garcom') {
-          window.location.href = '/?view=garcom';
-        } else {
-          window.location.href = '/?view=caixa';
-        }
-      }, 1500);
+      window.location.replace(userRole === 'garcom' ? '/?view=garcom' : '/?view=caixa');
     } catch (err: unknown) {
       setErrorMsg(authRequestErrorMessage(err, 'Erro ao ativar conta.'));
     } finally {
       setLoading(false);
     }
   };
-
-  if (activatedSession) {
-    return (
-      <FirstAccessOnboarding
-        accessToken={activatedSession.accessToken}
-        user={activatedSession.user}
-      />
-    );
-  }
 
   return (
     <div className="min-h-screen bg-koma-page text-koma-foreground flex items-center justify-center p-4 font-sans">

@@ -15,6 +15,7 @@ class JdkPrintAgentHttpTransport(
     private val baseUrl: String,
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 25_000,
+    private val followRedirects: Boolean = true,
 ) : PrintAgentHttpTransport {
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload =
         request("POST", path, body, headers)
@@ -30,6 +31,7 @@ class JdkPrintAgentHttpTransport(
     ): HttpResponsePayload {
         val connection = URI.create(baseUrl.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
         return try {
+            connection.instanceFollowRedirects = followRedirects
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
@@ -59,7 +61,9 @@ data class CompleteBatchResponse(
     val rejectedJobIds: List<String>,
 )
 
-class AgentRevokedException(message: String) : RuntimeException(message)
+class PairingRejectedException(val statusCode: Int) : RuntimeException()
+
+class AgentRevokedException(message: String, val statusCode: Int) : RuntimeException(message)
 
 /**
  * Cliente HTTP oficial do KÔMA Print Android para as rotas `/api/print-agents`.
@@ -104,8 +108,53 @@ class KomaPrintAgentClient(
         )
     }
 
-    fun heartbeat(printers: List<BluetoothPrinterDevice>): HeartbeatResponse {
-        val body = "{\"diagnostics\":${buildDiagnosticsJson(printers)}}"
+    fun inspectAndroidPairing(restaurantId: Int, code: String): String {
+        val body = "{\"restaurante_id\":$restaurantId,\"code\":${jsonString(code)}}"
+        val result = transport.post("/api/print-agents/android-pairing/inspect", body)
+        if (result.statusCode !in 200..299) throw PairingRejectedException(result.statusCode)
+        check(MinimalJson.int(result.body, "restaurante_id") == restaurantId)
+        return MinimalJson.string(result.body, "restaurant_name")
+    }
+
+    fun redeemAndroidPairing(restaurantId: Int, code: String, proof: String): RegisteredAgentCredentials {
+        val body = "{\"restaurante_id\":$restaurantId,\"code\":${jsonString(code)},\"device_proof\":${jsonString(proof)}}"
+        val result = transport.post("/api/print-agents/android-pairing/redeem", body)
+        if (result.statusCode !in 200..299) throw PairingRejectedException(result.statusCode)
+        val tenant = MinimalJson.int(result.body, "restaurante_id")
+        val agentId = MinimalJson.string(result.body, "agent_id")
+        val token = MinimalJson.string(result.body, "agent_token")
+        val restaurantName = MinimalJson.string(result.body, "restaurant_name")
+        check(tenant == restaurantId && agentId.startsWith("android-bt-") && token.startsWith("koma_ag_"))
+        return RegisteredAgentCredentials(agentId, tenant, token, restaurantName)
+    }
+
+    fun heartbeat(
+        printers: List<BluetoothPrinterDevice>,
+        deviceUid: String? = null,
+        osVersion: String? = null,
+        appliedConfigRev: Int = 0,
+        appliedConfigHash: String = "",
+    ): HeartbeatResponse {
+        val capsJson = PRINT_ANDROID_REMOTE_CAPABILITIES.joinToString(",") { jsonString(it) }
+        val body = buildString {
+            append("{\"diagnostics\":").append(buildDiagnosticsJson(printers))
+            append(",\"protocol_version\":").append(PRINT_ANDROID_PROTOCOL_VERSION)
+            append(",\"app_name\":\"koma-print-android\"")
+            append(",\"app_version\":").append(jsonString(agentVersion))
+            append(",\"os_family\":\"android\"")
+            osVersion?.takeIf { it.isNotBlank() }?.let {
+                append(",\"os_version\":").append(jsonString(it.take(64)))
+            }
+            deviceUid?.takeIf { it.isNotBlank() }?.let {
+                append(",\"device_uid\":").append(jsonString(it.take(128)))
+            }
+            append(",\"capabilities\":[").append(capsJson).append(']')
+            append(",\"applied_config_rev\":").append(appliedConfigRev.coerceAtLeast(0))
+            if (appliedConfigHash.isNotBlank()) {
+                append(",\"applied_config_hash\":").append(jsonString(appliedConfigHash.take(64)))
+            }
+            append('}')
+        }
         val response = transport.post("/api/print-agents/heartbeat", body, agentHeaders())
         ensureAuthorizedAndSuccess(response, "heartbeat")
 
@@ -125,12 +174,68 @@ class KomaPrintAgentClient(
             }
         }
 
+        val remoteCommands = MinimalJson.nullableObjectArray(response.body, "remote_commands").mapNotNull { rawRc ->
+            val rcId = MinimalJson.nullableString(rawRc, "command_id")
+                ?: MinimalJson.nullableString(rawRc, "id")
+            val rcType = MinimalJson.nullableString(rawRc, "command_type")
+                ?: MinimalJson.nullableString(rawRc, "action")
+            if (rcId.isNullOrBlank() || rcType.isNullOrBlank()) {
+                null
+            } else {
+                RemoteDeviceCommand(
+                    id = rcId,
+                    commandType = rcType,
+                    paramsJson = MinimalJson.nullableObject(rawRc, "params")
+                        ?: MinimalJson.nullableObject(rawRc, "params_json")
+                        ?: "{}",
+                    nonce = MinimalJson.nullableString(rawRc, "nonce").orEmpty(),
+                    signatureHmac = MinimalJson.nullableString(rawRc, "signature_hmac").orEmpty(),
+                    minProtocolVersion = MinimalJson.nullableInt(rawRc, "min_protocol_version") ?: 1,
+                    expiresAt = MinimalJson.nullableString(rawRc, "expires_at"),
+                    correlationId = MinimalJson.nullableString(rawRc, "correlation_id"),
+                )
+            }
+        }
+
         return HeartbeatResponse(
             status = MinimalJson.string(response.body, "status"),
             agentId = MinimalJson.string(response.body, "agent_id"),
             restauranteId = MinimalJson.int(response.body, "restaurante_id"),
             command = command,
+            remoteCommands = remoteCommands,
+            desiredConfigRev = MinimalJson.nullableInt(response.body, "desired_config_rev") ?: 0,
+            desiredConfigJson = MinimalJson.nullableObject(response.body, "desired_config"),
         )
+    }
+
+    fun ackRemoteCommand(commandId: String): Boolean {
+        val encodedId = URLEncoder.encode(commandId, Charsets.UTF_8).replace("+", "%20")
+        val res = transport.post("/api/print-agents/v2/commands/$encodedId/ack", "{}", agentHeaders())
+        if (res.statusCode == 409) return true
+        ensureAuthorizedAndSuccess(res, "ackRemoteCommand")
+        return true
+    }
+
+    fun completeRemoteCommand(
+        commandId: String,
+        result: AgentCommandResult,
+        printers: List<BluetoothPrinterDevice>,
+    ): Boolean {
+        val body = buildString {
+            append('{')
+            append("\"success\":").append(result.success)
+            append(",\"result_code\":").append(jsonString(result.code))
+            append(",\"result_message\":").append(jsonString(result.message))
+            append(",\"requires_local_confirmation\":").append(result.requiresLocalConfirmation)
+            append(",\"evidence\":").append(result.evidenceJson.ifBlank { "{}" })
+            append(",\"diagnostics\":").append(buildDiagnosticsJson(printers))
+            append('}')
+        }
+        val encodedId = URLEncoder.encode(commandId, Charsets.UTF_8).replace("+", "%20")
+        val res = transport.post("/api/print-agents/v2/commands/$encodedId/complete", body, agentHeaders())
+        if (res.statusCode == 409) return true
+        ensureAuthorizedAndSuccess(res, "completeRemoteCommand")
+        return true
     }
 
     fun completeCommand(
@@ -199,9 +304,9 @@ class KomaPrintAgentClient(
         return MinimalJson.stringArray(res.body, "released_job_ids")
     }
 
-    fun failJob(jobId: String, errorMessage: String) {
+    fun failJob(jobId: String, errorMessage: String, transportUncertain: Boolean = false) {
         val encodedId = URLEncoder.encode(jobId, Charsets.UTF_8).replace("+", "%20")
-        val body = "{\"error\":${jsonString(errorMessage.take(280))}}"
+        val body = "{\"error\":${jsonString(errorMessage.take(280))},\"failure_kind\":${jsonString(if (transportUncertain) "transport_uncertain" else "legacy")}}"
         val res = transport.post("/api/print-agents/jobs/$encodedId/fail", body, agentHeaders())
         if (res.statusCode == 409 || res.statusCode == 404) return
         ensureAuthorizedAndSuccess(res, "failJob")
@@ -288,7 +393,7 @@ class KomaPrintAgentClient(
 
     private fun ensureAuthorizedAndSuccess(res: HttpResponsePayload, operation: String) {
         if (res.statusCode == 401 || res.statusCode == 403) {
-            throw AgentRevokedException("Credencial do agente recusada ($operation: HTTP ${res.statusCode})")
+            throw AgentRevokedException("Credencial do agente recusada ($operation: HTTP ${res.statusCode})", res.statusCode)
         }
         if (res.statusCode !in 200..299) {
             error("Erro HTTP ${res.statusCode} em $operation: ${res.body.take(240)}")
@@ -344,6 +449,16 @@ internal object MinimalJson {
         val start = json.indexOf('{', keyMatch.range.first)
         if (start < 0) return null
         return extractBalancedBraces(json, start)
+    }
+
+    fun nullableObjectArray(json: String, field: String): List<String> {
+        val nullRegex = Regex("\"${Regex.escape(field)}\"\\s*:\\s*null")
+        if (nullRegex.containsMatchIn(json)) return emptyList()
+        val keyMatch = Regex("\"${Regex.escape(field)}\"\\s*:\\s*\\[").find(json) ?: return emptyList()
+        val start = json.indexOf('[', keyMatch.range.first)
+        if (start < 0) return emptyList()
+        val arrayText = extractBalancedBrackets(json, start) ?: return emptyList()
+        return objectArray(arrayText)
     }
 
     fun stringArray(json: String, field: String): List<String> {

@@ -3,7 +3,7 @@ import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal, X } from 'lucide-react';
 import React from 'react';
 import { KomaLogo } from '../../KomaLogo';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import { SidebarContent, SidebarFooter, SidebarHeader } from '../../ui/sidebar';
 import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
@@ -37,15 +37,11 @@ export function CashierMobileSidebar({
   entitlements,
   showSalon = true,
   hasOnlineMenu,
+  newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
   sidebarOrderCount,
   handleSidebarNavigation,
-  changeFontSize,
-  fontSize,
-  setTheme,
-  theme,
-  activeWaiterNome,
   restaurantName,
   restaurantLogo,
 }: BoundaryProps) {
@@ -64,12 +60,11 @@ export function CashierMobileSidebar({
 
   return (
     <>
-      {!isMobileSidebarOpen && <div {...swipe} className="cashier-sidebar__edge lg:hidden" aria-hidden="true" />}
       {isMobileSidebarOpen && (
         <div className="fixed inset-0 z-[90] flex lg:hidden animate-fade-in">
           <div
             onClick={() => setIsMobileSidebarOpen(false)}
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 bg-koma-overlay"
           />
           <aside
             {...swipe}
@@ -111,24 +106,21 @@ export function CashierMobileSidebar({
 
               {!setupMode && (
                 <div className={clsx('cashier-shift-card', shiftOpen ? 'is-open' : shiftClosed ? 'is-closed' : 'is-loading')}>
-                  <div className="cashier-shift-card__status">
-                    <span className="cashier-shift-card__dot" />
+                  <button
+                    type="button"
+                    onClick={() => handleSidebarNavigation('financeiro', true)}
+                    className="cashier-shift-card__status flex-1 bg-transparent border-0 p-0 text-left cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                    aria-label={`Turno atual: ${shiftLabel}. Ir para Caixa`}
+                  >
+                    <span className="cashier-shift-card__dot" aria-hidden="true" />
                     <span className="cashier-shift-card__copy">
                       <small>Turno atual</small>
                       <strong>{shiftLabel}</strong>
                     </span>
-                  </div>
-                  {shiftOpen && (
-                    <button
-                      type="button"
-                      onClick={() => handleSidebarNavigation('caixa_fechamento', true)}
-                      className="cashier-shift-card__action is-close"
-                    >
-                      Fechar caixa
-                    </button>
-                  )}
+                  </button>
                   {shiftClosed && (
                     <button
+                      type="button"
                       onClick={() => {
                         setShowAbrirModal(true);
                         setIsMobileSidebarOpen(false);
@@ -149,7 +141,9 @@ export function CashierMobileSidebar({
                 ) : (
                   <CashierSidebarSearch
                     groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+                    entitlements={entitlements}
                     hasOnlineMenu={hasOnlineMenu}
+                    newSalesBlocked={newSalesBlocked}
                     handleSidebarNavigation={handleSidebarNavigation}
                     closeMobile
                   />
@@ -167,6 +161,7 @@ export function CashierMobileSidebar({
                 closeMobile
                 expandActiveChildren={showSalon && isSidebarTabActive('vendas_pedidos')}
                 hasOnlineMenu={hasOnlineMenu}
+                newSalesBlocked={newSalesBlocked}
                 isSidebarTabActive={isSidebarTabActive}
                 sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}
@@ -174,17 +169,18 @@ export function CashierMobileSidebar({
             </SidebarContent>
 
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
-              {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl mobile isWsConnected={isWsConnected} />}
+              {!setupMode && hasOnlineMenu && (
+                <OnlineOrderEmergencyControl
+                  mobile
+                  isWsConnected={isWsConnected}
+                  subscriptionBlocked={Boolean(newSalesBlocked)}
+                  onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}
+                />
+              )}
               <CashierSidebarFooter
-                mobile
-                changeFontSize={changeFontSize}
-                fontSize={fontSize}
-                setTheme={setTheme}
-                theme={theme}
-                activeWaiterNome={activeWaiterNome}
-          restaurantName={restaurantName}
-          restaurantLogo={restaurantLogo}
-          onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
+                restaurantName={restaurantName}
+                restaurantLogo={restaurantLogo}
+                onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
               />
             </SidebarFooter>
           </aside>

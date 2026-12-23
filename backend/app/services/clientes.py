@@ -120,7 +120,8 @@ def cadastrar_ou_atualizar_cliente(
     telefone: str,
     nome: str,
     endereco: Optional[str] = None,
-) -> Cliente:
+    apenas_telefone_informado: bool = False,
+) -> Optional[Cliente]:
     """Cria ou atualiza uma única ficha por restaurante e telefone.
 
     A restrição única no banco continua sendo a última linha de defesa. O
@@ -151,7 +152,7 @@ def cadastrar_ou_atualizar_cliente(
             with db.begin_nested():
                 db.add(novo_cliente)
                 db.flush([novo_cliente])
-            cliente = novo_cliente
+            return novo_cliente
         except IntegrityError:
             cliente = db.query(Cliente).filter(
                 Cliente.restaurante_id == restaurante_id,
@@ -161,6 +162,11 @@ def cadastrar_ou_atualizar_cliente(
                 ),
             ).one()
 
+    # Também validar a ficha vencedora de uma corrida no savepoint.
+    # Conhecer o telefone não comprova posse de uma conta criada por e-mail.
+    if (apenas_telefone_informado and (cliente.email or cliente.senha_hash)
+            and cliente.telefone_verificado_em is None):
+        return None
     cliente.nome = nome_normalizado
     if endereco_normalizado is not None:
         cliente.endereco = endereco_normalizado
@@ -246,6 +252,8 @@ def registrar_fidelidade_compra_quitada(
     O crédito é tenant-scoped e idempotente por ``comanda_id``. Pedidos
     recusados/cancelados e pagamentos sem cliente nunca geram benefício.
     """
+    if getattr(comanda, "onboarding_test", False):
+        return False
     if not has_plan_entitlement(
         db,
         comanda.restaurante_id,
@@ -451,6 +459,8 @@ def _insert_guest_cliente_if_needed(
 @event.listens_for(Comanda, "before_insert")
 def _vincular_cliente_universal_antes_da_comanda(_mapper, connection, target: Comanda) -> None:
     """Garante identidade canônica para qualquer canal que informe telefone."""
+    if getattr(target, "onboarding_test", False):
+        return
     resolved_id, canonical_name = _insert_guest_cliente_if_needed(connection, target)
     if resolved_id is not None:
         target.cliente_id = resolved_id

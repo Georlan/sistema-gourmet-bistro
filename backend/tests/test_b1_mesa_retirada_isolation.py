@@ -131,3 +131,46 @@ def test_delivery_with_mesa_id_is_rejected_in_orders_core_and_service(char_clien
                     items=(OrderItemInput(product_id="prod-char-simples", quantity=Decimal("1")),),
                 ),
             )
+
+
+def test_waiter_pickup_open_and_launch_retries_keep_a_separate_check(char_client, char_setup):
+    from app.models import Lancamento
+    from app.security import create_access_token
+
+    rid = char_setup["restaurant_id"]
+    waiter = "usr-char-garcom"
+    headers = {"Authorization": f"Bearer {create_access_token(subject=waiter, restaurante_id=rid, role='garcom')}"}
+    local_request = {"mesa_id": 1, "garcom_id": waiter, "tipo": "Consumo no Local"}
+    local = char_client.post("/comandas/", json=local_request, headers=headers)
+    assert local.status_code == 201, local.text
+    opening = {**local_request, "tipo": "Retirada", "idempotency_key": f"waiter-pickup-{uuid.uuid4().hex}"}
+    pickup = char_client.post("/comandas/", json=opening, headers=headers)
+    assert pickup.status_code == 201, pickup.text
+    pickup_id = pickup.json()["id"]
+    assert pickup_id != local.json()["id"]
+    assert pickup.json()["numero_pedido"] != local.json()["numero_pedido"]
+    assert pickup.json()["mesa_id"] == 1
+    replay = char_client.post("/comandas/", json=opening, headers=headers)
+    assert replay.status_code == 201 and replay.json()["id"] == pickup_id
+    changed = char_client.post("/comandas/", json={**opening, "mesa_id": 2}, headers=headers)
+    assert changed.status_code == 409, changed.text
+
+    url = f"/cardapio/modificadores/lancamentos/{pickup_id}"
+    launch = {
+        "garcom_id": waiter, "idempotency_key": f"pickup-launch-{uuid.uuid4().hex}",
+        "itens": [{"produto_id": "prod-char-simples"}],
+    }
+    created = char_client.post(url, json=launch, headers=headers)
+    assert created.status_code == 200, created.text
+    with SessionLocal(restaurante_id=rid) as db:
+        db.get(Comanda, pickup_id).fechada = True
+        db.commit()
+
+    launched_again = char_client.post(url, json=launch, headers=headers)
+    assert launched_again.status_code == 200 and launched_again.json()["id"] == created.json()["id"]
+    for path in (url, f"/comandas/{pickup_id}/lancamentos"):
+        denied = char_client.post(path, json={**launch, "idempotency_key": str(uuid.uuid4())}, headers=headers)
+        assert denied.status_code == 400, denied.text
+    with SessionLocal(restaurante_id=rid) as db:
+        assert db.query(Lancamento).filter_by(comanda_id=pickup_id).count() == 1
+        assert db.query(Lancamento).filter_by(comanda_id=local.json()["id"]).count() == 0

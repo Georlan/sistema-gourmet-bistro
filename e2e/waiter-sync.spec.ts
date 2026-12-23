@@ -73,6 +73,8 @@ test('retirar status no Caixa remove acesso a Prontas e recompõe o salão sem t
 
 test('evento durante leitura de configuração exige uma releitura e não perde a revogação', async ({ page }) => {
   const { state, send } = await setup(page);await page.goto('/?view=garcom');await page.locator('#mesa-card-7').click();
+  const editTab = page.getByRole('tab', { name: 'Pedido (Cardápio)' });
+  await expect(editTab).toBeVisible();
   const initialReads = state.configReads;
   const gate = deferred();state.configGate = gate;send('config_updated');
   await expect.poll(() => state.configReads).toBe(initialReads + 1);
@@ -81,8 +83,9 @@ test('evento durante leitura de configuração exige uma releitura e não perde 
   // Let the coalesced websocket invalidation reach the in-flight owner.
   await page.waitForTimeout(150);
   state.configGate = null;gate.release();
-  await expect(page.locator('#tab-lancamento-btn')).toHaveCount(0);
-  expect(state.configReads).toBe(initialReads + 2);
+  await expect.poll(() => state.configReads).toBe(initialReads + 2);
+  await expect(editTab).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Consumo' })).toBeVisible();
 });
 
 test('reconectar relê permissões alteradas enquanto o socket estava fora', async ({ page }) => {

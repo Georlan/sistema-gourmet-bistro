@@ -21,14 +21,17 @@ test('B3: adição rápida confirma pela quantidade e live region, sem toast sob
 
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto('/c/qa-b3-feedback');
-  const add = page.locator('#btn-hero-fast-add-901');
+  await expect(page.locator('.km-product-card')).toHaveCount(1);
+  const product = page.locator('#product-card-901');
+  await expect(product.locator('.km-price')).toContainText('12,00');
+  const add = product.getByRole('button', { name: 'Adicionar Pastel de queijo à sacola' });
   await expect(add).toBeVisible();
   await add.click();
   await expect(page.locator('#btn-cart-header')).toHaveAttribute('aria-label', 'Sua sacola, 1 item');
   await expect(page.locator('#app-root-container > span[aria-live="polite"]')).toContainText('1 unidade incluída: Pastel de queijo');
   await expect(page.locator('#app-root-container > div[role="status"]')).toHaveCount(0);
 
-  await page.locator('#koma-art-hero-showcase').getByRole('button', { name: 'Aumentar quantidade' }).click();
+  await product.getByRole('button', { name: 'Adicionar mais uma unidade de Pastel de queijo' }).click();
   await expect(page.locator('#btn-cart-header')).toHaveAttribute('aria-label', 'Sua sacola, 2 itens');
   await expect(page.locator('#app-root-container > div[role="status"]')).toHaveCount(0);
   await page.locator('#mobile-nav-cart').click();

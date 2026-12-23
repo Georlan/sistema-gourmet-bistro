@@ -1,8 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from app.database import Base
+from app import database
 from app.models import (
     Categoria,
     Distribuidor,
@@ -20,14 +21,18 @@ from app.main import app
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
-def setup_database():
-    # Setup test DB tables before each test
-    from app.database import engine
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+def setup_database(tmp_path, monkeypatch):
+    # Inventory fixtures must not replace the schema or tenants of the shared worker.
+    engine = create_engine(f"sqlite:///{tmp_path / 'inventory.db'}")
+    event.listen(engine, "connect", database.set_default_sqlite_pragma)
+    database.Base.metadata.create_all(bind=engine)
+    test_sessions = sessionmaker(
+        bind=engine, class_=database.TenantSession, autoflush=False,
+    )
+    monkeypatch.setattr(database, "SessionLocal", test_sessions)
 
     # Seed test tenants and users
-    db = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    db = test_sessions()
     
     rest1 = Restaurante(id=10, nome="Restaurante Alfa", slug="alfa", plano="pro")
     rest2 = Restaurante(id=20, nome="Restaurante Beta", slug="beta", plano="pro")
@@ -90,7 +95,10 @@ def setup_database():
     ))
     db.commit()
     db.close()
-    yield
+    try:
+        yield
+    finally:
+        engine.dispose()
 
 def get_auth_header(usuario: str = "alfa_op"):
     res = client.post("/auth/login", json={"username": usuario, "password": "senha123"})

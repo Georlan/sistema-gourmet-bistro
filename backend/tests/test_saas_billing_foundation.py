@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.config import settings
 from app.contract_models import ContractAcceptance, RestaurantContractAcceptance
 from app.crypt import decrypt_field, encrypt_field
 from app.database import Base
@@ -348,7 +349,15 @@ def test_enforcement_flag_does_not_bypass_fixed_billing_for_new_contracts(
             saas_status="active",
             billing_mode="legacy",
         )
-        db.add_all([transitional, legacy])
+        historical = Restaurante(
+            id=997, nome="Histórico sem registro", slug="historico-sem-registro",
+            plano="premium", saas_status="active", billing_mode="subscription",
+        )
+        suspended = Restaurante(
+            id=996, nome="Suspensão administrativa", slug="suspensao-administrativa",
+            plano="pro", saas_status="suspended", billing_mode="subscription",
+        )
+        db.add_all([transitional, legacy, historical, suspended])
         db.commit()
 
         entitlement = resolve_tenant_entitlement(db, 998)
@@ -363,6 +372,11 @@ def test_enforcement_flag_does_not_bypass_fixed_billing_for_new_contracts(
         "app.services.billing_service.is_billing_enforcement_enabled",
         lambda: True,
     )
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", "")
+    with Session() as db:
+        assert resolve_tenant_entitlement(db, 998).reason == "outside_billing_enforcement"
+
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", " 998, inválido ")
     with Session() as db:
         blocked = resolve_tenant_entitlement(db, 998)
         assert blocked.allowed is False
@@ -373,6 +387,13 @@ def test_enforcement_flag_does_not_bypass_fixed_billing_for_new_contracts(
         assert legacy_entitlement.allowed is True
         assert legacy_entitlement.reason == "legacy_grandfathered"
         assert legacy_entitlement.billing_status == "active"
+
+        historical_entitlement = resolve_tenant_entitlement(db, 997)
+        assert historical_entitlement.allowed is True
+        assert historical_entitlement.reason == "outside_billing_enforcement"
+        suspended_entitlement = resolve_tenant_entitlement(db, 996)
+        assert suspended_entitlement.allowed is False
+        assert suspended_entitlement.reason == "tenant_suspended"
 
 def test_super_admin_inbox_and_preview_expose_billing_metadata(client_and_session):
     client, Session = client_and_session

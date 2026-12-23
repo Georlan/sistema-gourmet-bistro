@@ -1,5 +1,12 @@
 import { API_BASE_URL } from '../../../config/api';
 import { operationalFetch } from '../../../utils/operationalRequest';
+import { createSecureIdempotencyKey } from '../../../utils/secureIdempotency';
+
+// Exact tab-local origins, bounded without a timer. Eviction can only cause an extra read.
+const localItemCancellations = new Set<string>();
+export function isLocalItemCancellationEvent(requestId: unknown): boolean {
+  return typeof requestId === 'string' && localItemCancellations.has(requestId);
+}
 
 type AuthHeadersFactory = (contentType?: string) => Record<string, string>;
 
@@ -62,11 +69,17 @@ export async function cancelOperationalItem(
     return { ok: false, message: 'Item inválido para cancelamento.' };
   }
 
+  const requestId = createSecureIdempotencyKey('item-cancel');
+  localItemCancellations.add(requestId);
+  if (localItemCancellations.size > 128) {
+    localItemCancellations.delete(localItemCancellations.values().next().value!);
+  }
   const response = await operationalFetch(
     `${API_BASE_URL}/comandas/itens/${encodeURIComponent(cleanId)}/cancelar`,
     {
       method: 'PUT',
-      headers: getAuthHeaders(),
+      headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_request_id: requestId }),
     },
   );
 

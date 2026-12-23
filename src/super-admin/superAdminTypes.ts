@@ -6,12 +6,15 @@ export interface Tenant {
   monthlyOrders?: number | null;
   monthlyBilling?: number | null;
   status: "ACTIVE" | "SUSPENDED" | "PENDING" | string;
+  accountType?: "real" | "test" | "internal_demo" | "pending_review" | string;
+  operationalStage?: "operating" | "not_started" | "paused" | string;
   createdAt?: string | null;
   lastActivity?: string | null;
   printerStatus?: "online" | "offline" | null;
   failedWebhooksCount24h?: number | null;
   healthStatus?: "green" | "yellow" | "red" | null;
   onlinePaymentStatus?: "connected" | "disconnected" | "pending" | string | null;
+  onlinePaymentProvider?: string | null;
   billing?: {status:string; open_total:string; open_count:number; due_at:string|null; subscription_status:string; subscription_due_at:string|null};
 }
 
