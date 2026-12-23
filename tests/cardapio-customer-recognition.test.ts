@@ -53,17 +53,8 @@ test('reconhecimento público envia apenas tenant e telefone normalizado', async
 });
 
 
-test('checkout mantém telefone antes do nome e sinaliza reconhecimento sem expor perfil', () => {
-  const source = readFileSync(
-    new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url),
-    'utf8',
-  );
-
-  assert.ok(source.indexOf('id="input-guest-phone"') < source.indexOf('id="input-guest-name"'));
-  assert.match(source, /recognizePublicCustomer/);
-  assert.match(source, /Reconhecemos seu celular/);
-  assert.doesNotMatch(source, /customerRecognition !== "found"/);
-  assert.match(source, /recognizedExistingCustomer && !guestName.trim/);
-  assert.match(source, /recognizedExistingCustomer/);
-  assert.doesNotMatch(source, /recognizedCustomerName|recognizedCustomerAddress|recognizedCustomerBalance/);
+test('convidado sempre informa o próprio nome e não consulta o perfil de outro cliente', () => {
+  const source = readFileSync(new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url), 'utf8');
+  assert.match(source, /const customerName = user\?\.name \|\| guestName/);
+  assert.doesNotMatch(source, /recognizePublicCustomer|Cliente identificado|recognizedExistingCustomer/);
 });

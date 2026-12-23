@@ -142,11 +142,11 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await page.locator('#btn-add-to-cart-action').click();
 
     const cart = await openCartDrawer(page);
-    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
-    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Pix', exact: true }).click();
     await cart.locator('#input-customer-email').fill('maria@teste.com');
@@ -161,8 +161,6 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await cartAfterReload.getByRole('button', { name: 'Contato', exact: true }).click();
     await expect(cartAfterReload.locator('#input-guest-phone')).toHaveValue('(85) 99988-7766');
     await expect(cartAfterReload.locator('#input-guest-name')).toHaveValue('Maria Clara');
-    await cartAfterReload.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cartAfterReload.getByRole('button', { name: 'Pix', exact: true }).click();
     await expect(cartAfterReload.locator('#input-customer-email')).toHaveValue('maria@teste.com');
   });
 
@@ -205,8 +203,6 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await page.locator('#btn-add-to-cart-action').click();
 
     const cart = await openCartDrawer(page);
-    await cart.locator('#btn-confirm-order').click(); // -> Receber
-    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
 
     // Tenta aplicar cupom antes de informar celular em Contato
@@ -225,6 +221,10 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
 
     await expect(pendingBanner).toHaveCount(0);
     await expect(cart).toContainText('Cupom (PROMO10)');
+    await expect(cart).toContainText(/R\$\s*25,00/); // 28 + 7 de frete - 10
+    await cart.locator('#input-guest-name').fill('Maria QA');
+    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await expect(cart).toContainText(/R\$\s*18,00/);
 
     // Remove e testa erro HTTP 422 com detail específico do backend
@@ -282,11 +282,11 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await page.locator('#btn-add-to-cart-action').click();
 
     const cart = await openCartDrawer(page);
-    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
-    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+    await cart.getByRole('button', { name: /Retirada/i }).first().click();
     await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
     await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
@@ -340,8 +340,14 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await page.locator('#btn-add-to-cart-action').click();
 
     const cart = await openCartDrawer(page);
-    for (const step of ['Itens', 'Receber', 'Descontos', 'Pagamento', 'Contato']) {
+    for (const step of ['Itens', 'Contato', 'Receber', 'Descontos', 'Pagamento']) {
       await cart.getByRole('button', { name: step, exact: true }).click();
+      if (step === 'Contato') {
+        await cart.locator('#input-guest-name').fill('Cliente QA');
+        await cart.locator('#input-guest-phone').fill('85999999999');
+      }
+      if (step === 'Receber') await cart.getByRole('button', { name: /Retirada/i }).first().click();
+      await expect(cart.getByRole('button', { name: step, exact: true })).toHaveAttribute('aria-current', 'step');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect(await cart.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }

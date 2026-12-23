@@ -37,10 +37,10 @@ test('checkout reconciles approval after hidden pause without resubmitting the o
   }
   const cart = page.locator('#cart-drawer-container');
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button', { name: /^Retirada/ }).click();
-  await cart.locator('#btn-confirm-order').click();
   await cart.locator('#input-guest-name').fill('Fixture local');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button', { name: 'Pix', exact: true }).click();
   await cart.locator('#input-customer-email').fill('fixture@example.test');

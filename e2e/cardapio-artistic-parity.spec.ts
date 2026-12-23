@@ -308,7 +308,7 @@ test('recomendação manual da sacola usa SKU escolhido em vez do motor automát
   await expect(cart).toBeVisible();
   await cart.getByRole('button',{name:'Aumentar Vinho Tinto Sangiovese (Taça)',exact:true}).first().evaluate(button=>{for(let i=0;i<10;i++)(button as HTMLButtonElement).click();});
   await expect(cart.locator('#cart-items')).toContainText('20× Vinho');
-  await expect(cart.locator('#btn-confirm-order')).toHaveAccessibleName('Continuar para receber');
+  await expect(cart.locator('#btn-confirm-order')).toHaveAccessibleName('Continuar para contato');
   if ((page.viewportSize()?.width || 0) < 768) {
     await expect(page.locator('#koma-art-dock')).toBeVisible();
   } else {
@@ -399,11 +399,11 @@ test('consumo local não exige mesa ou endereço e envia uma única vez',async({
   if(!await page.locator('#cart-drawer-container').isVisible())await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   const cart=page.locator('#cart-drawer-container');
   await cart.locator('#btn-confirm-order').click();
-  await cart.getByRole('button',{name:/^Consumo local/}).click();
-  await expect(cart.locator('#delivery-address-logradouro')).toHaveCount(0);
-  await cart.locator('#btn-confirm-order').click();
   await cart.locator('#input-guest-name').fill('Cliente local');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await cart.locator('#btn-confirm-order').click();
+  await cart.getByRole('button',{name:/^Consumo local/}).click();
+  await expect(cart.locator('#delivery-address-logradouro')).toHaveCount(0);
   await cart.locator('#btn-confirm-order').click();
   await cart.getByRole('button',{name:'Dinheiro',exact:true}).click();
   await cart.locator('#btn-confirm-order').click();

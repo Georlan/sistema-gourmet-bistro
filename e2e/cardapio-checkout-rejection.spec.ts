@@ -41,10 +41,10 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
     const cart = page.locator('#cart-drawer-container');
     if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
     await cart.locator('#btn-confirm-order').click();
-    await cart.getByRole('button', { name: /^Retirada/ }).click();
-    await cart.locator('#btn-confirm-order').click();
     await cart.locator('#input-guest-name').fill('Fixture local');
     await cart.locator('#input-guest-phone').fill('85999999999');
+    await cart.locator('#btn-confirm-order').click();
+    await cart.getByRole('button', { name: /^Retirada/ }).click();
     await cart.locator('#btn-confirm-order').click();
     await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.locator('#btn-confirm-order').click();
@@ -139,12 +139,12 @@ test('revisão acessível e conflito de total preservam a sacola', async ({ page
   if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   const next = cart.locator('#btn-confirm-order');
   await next.click();
-  await cart.getByRole('button', { name: /^Retirada/ }).click();
-  await expect(cart.getByRole('button', { name: 'Descontos', exact: true })).toBeVisible();
-  await expect(next).toHaveAccessibleName('Continuar para contato');
-  await next.click();
   await cart.locator('#input-guest-name').fill('Cliente sintético');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await next.click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await expect(cart.getByRole('button', { name: 'Descontos', exact: true })).toBeVisible();
+  await expect(next).toHaveAccessibleName('Continuar para pagamento');
   await next.click();
   const cash = cart.getByRole('button', { name: 'Dinheiro', exact: true });
   await expect(cash).toHaveAccessibleDescription('Na retirada');
@@ -211,10 +211,10 @@ test('reenvio de RT01 preserva revisão e chave mesmo após mudança no catálog
   if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   const next = cart.locator('#btn-confirm-order');
   await next.click();
-  await cart.getByRole('button', { name: /^Retirada/ }).click();
-  await next.click();
   await cart.locator('#input-guest-name').fill('Cliente sintético');
   await cart.locator('#input-guest-phone').fill('85999999999');
+  await next.click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
   await next.click();
   await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await next.click();
@@ -281,10 +281,10 @@ test(`após perder a resposta: ${action}`, async ({ page }) => {
   const next = cart.locator('#btn-confirm-order');
   const reviewOriginal = async () => {
     await next.click();
-    await cart.getByRole('button', { name: /^Retirada/ }).click();
-    await next.click();
     await cart.locator('#input-guest-name').fill('Cliente sintético');
     await cart.locator('#input-guest-phone').fill('85999999999');
+    await next.click();
+    await cart.getByRole('button', { name: /^Retirada/ }).click();
     await next.click();
     await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await next.click();

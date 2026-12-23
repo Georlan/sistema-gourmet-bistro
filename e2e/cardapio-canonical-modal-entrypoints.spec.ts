@@ -221,14 +221,15 @@ test('editar montagem preserva quantidade e contato; cancelar não altera a saco
   await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente local');
   await expect(cart.locator('[id^="cart-item-"]')).toHaveCount(1);
   await cart.locator('#btn-confirm-order').click();
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await expect(cart.locator('#cart-identification-content')).toBeVisible();
+  await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
   await expect(cart.locator('#cart-items-content')).toBeHidden();
   await cart.getByRole('button', { name: /Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
   await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
-  await cart.locator('#btn-confirm-order').click();
-  await expect(cart.locator('#cart-identification-content')).toBeVisible();
   await cart.getByRole('button', { name: 'Itens', exact: true }).click();
   await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente local');
   await cart.locator('#cart-items').evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));

@@ -43,7 +43,7 @@ import { formatCardapioApiError } from "../orderApiErrors";
 import { saveStoredOrder } from "../orderTracking";
 import { buildCardapioOrderItems, buildCardapioPromotionItemIndices } from "../orderItems";
 import { getCardapioCartItemLineTotal, getCardapioCartSubtotal } from "../cartPricing";
-import { buildCheckoutReview, cents, type CheckoutBenefitReview, type CheckoutFormPreferences } from "../checkoutReview";
+import { buildCheckoutReview, cents, checkoutTotal, type CheckoutBenefitReview, type CheckoutFormPreferences } from "../checkoutReview";
 import { findOutdatedCartProducts } from "../cartCatalogConsistency";
 import { getEffectiveProductPrice } from "../../domain/productMerchandising";
 import { isOrderingBlockConflict } from "../orderingBlockUi";
@@ -239,7 +239,7 @@ export default function CardapioDigital({
 
   const subtotal = useMemo(() => getCardapioCartSubtotal(cart), [cart]);
 
-  const estimatedTotal = Math.max(0, subtotal + deliveryFee - descontoCupom - descontoCashback);
+  const estimatedTotal = checkoutTotal(subtotal, deliveryFee, descontoCupom, descontoCashback);
   const availablePayments = useMemo(
     () => getCheckoutPaymentMethods(activeBrand.paymentMethods, activeBrand.onlinePaymentEnabled),
     [activeBrand.onlinePaymentEnabled, activeBrand.paymentMethods],
@@ -914,16 +914,22 @@ export default function CardapioDigital({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeDialogRef = useRef<() => void>(() => {});
   const showConfirmation = Boolean(createdOrder);
-  const returnToCart = () => {
+  const returnToCart = (target?: CheckoutBenefitReview["target"]) => {
     // Uma edição invalida a confirmação visual, não a tentativa de envio.
     setNewSubmissionConfirmation(null);
     setReplayQuoteConfirmation(null);
     if (onEditCart) {
-      onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, reviewBenefits);
+      onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, target ? { ...reviewBenefits, target } : reviewBenefits);
     } else {
       onClose();
     }
   };
+  const editBlock = (target: CheckoutBenefitReview["target"], label: string) => (
+    <button type="button" disabled={isSubmitting} onClick={() => returnToCart(target)}
+      className="ml-auto inline-flex min-h-11 shrink-0 items-center px-2 text-xs font-bold text-[var(--km-accent-text)] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-[var(--km-focus)]">
+      {label}
+    </button>
+  );
   closeDialogRef.current = () => {
     if (isSubmittingRef.current) return;
     if (createdOrder) handleFinish();
@@ -994,7 +1000,7 @@ export default function CardapioDigital({
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    onClick={returnToCart}
+                    onClick={() => returnToCart()}
                     className="inline-flex h-10 items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] disabled:opacity-40 cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1031,7 +1037,9 @@ export default function CardapioDigital({
               </h2>
               <p className="mt-1 max-w-sm text-sm leading-relaxed text-[var(--km-muted)]">
                 {pixFailed ? "Consulte o status em Pedidos antes de tentar outro pagamento."
-                  : pixPending ? "Use o QR Code ou o código Pix para pagar."
+                  : pixPending ? createdOrder.pagamento?.qr_code || createdOrder.pagamento?.qr_code_base64
+                    ? "Use o QR Code ou o código Pix para pagar."
+                    : "Pix em verificação. Consulte a loja antes de pagar de novo."
                   : isCreatedOrderScheduled ? `Reservado para ${createdScheduleLabel}. Ele entra na operação no horário escolhido.`
                   : "Enviado ao restaurante. Acompanhe o aceite e o preparo em Pedidos."}
               </p>
@@ -1168,6 +1176,7 @@ export default function CardapioDigital({
                     <KomaBagAsset className="h-7 w-7 shrink-0" />
                     <h3 className="text-xs font-black text-[var(--km-ink)]">Seu pedido</h3>
                   </div>
+                  {editBlock("cart-items", "Alterar itens")}
                   <span className="rounded-full bg-[var(--km-raised)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--km-muted)] tabular-nums">
                     {totalItemsCount} {totalItemsCount === 1 ? "item" : "itens"}
                   </span>
@@ -1206,6 +1215,7 @@ export default function CardapioDigital({
                     <KomaPickupAsset className="h-7 w-7 shrink-0" />
                   )}
                   <h3 className="text-xs font-black text-[var(--km-ink)]">{checkoutFulfillmentLabel(deliveryMethod)}</h3>
+                  {editBlock("cart-receive-methods", "Alterar recebimento")}
                 </div>
                 <div className="mt-2.5 space-y-1.5 text-xs">
                   <div className="flex items-start gap-2 text-[var(--km-ink)]">
@@ -1214,11 +1224,12 @@ export default function CardapioDigital({
                       {deliveryMethod === "delivery" ? address : deliveryMethod === "dine_in" ? activeBrand.address || "Consumo no estabelecimento" : activeBrand.address?.trim() || "Endereço não informado. Confirme o local de retirada com a loja."}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] text-[var(--km-muted)]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--km-muted)]">
                     <UserRound className="h-3.5 w-3.5 shrink-0 text-[var(--km-muted)]" aria-hidden="true" />
                     <span className="truncate font-semibold text-[var(--km-ink-2)]">{customerName}</span>
                     <span>·</span>
                     <span className="tabular-nums">{customerPhone}</span>
+                    {editBlock("cart-identification", "Alterar contato")}
                   </div>
                 </div>
               </section>
@@ -1226,6 +1237,7 @@ export default function CardapioDigital({
               {/* Bloco 3: Pagamento */}
               <section className="rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-4">
                 <div>
+                  <div className="flex">{editBlock("cart-payment-methods", "Alterar pagamento")}</div>
                   {!paymentError && paymentMethodDetail ? (
                     <CardapioPaymentSummary method={paymentMethodDetail} fulfillment={deliveryMethod} changeFor={trocoPara} isDirectPix={activeBrand.pixDirect === true} />
                   ) : (
@@ -1298,6 +1310,7 @@ export default function CardapioDigital({
                       </span>
                     </div>
                   )}
+                  {(descontoCupom > 0 || descontoCashback > 0) && editBlock("cart-discounts", "Alterar descontos")}
                   {descontoCupom > 0 && (
                     <div className="flex justify-between font-bold text-[var(--km-accent-text)]">
                       <span>Cupom{cupomCodigo ? ` (${cupomCodigo.trim().toUpperCase()})` : ""}</span>
@@ -1373,7 +1386,7 @@ export default function CardapioDigital({
                 {canCorrectSubmission && !requiresCartReview && (
                   <button
                     type="button"
-                    onClick={returnToCart}
+                    onClick={() => returnToCart()}
                     className="mt-2 min-h-11 w-full rounded-full border px-3 font-bold transition hover:opacity-90 cursor-pointer"
                     style={{
                       borderColor: "var(--km-alert-border)",
@@ -1396,7 +1409,7 @@ export default function CardapioDigital({
             )}
             <button
               type="button"
-              onClick={requiresCartReview || newSubmissionConfirmation ? returnToCart : () => void handlePlaceOrder(null, replayQuoteConfirmation?.token)}
+              onClick={requiresCartReview || newSubmissionConfirmation ? () => returnToCart() : () => void handlePlaceOrder(null, replayQuoteConfirmation?.token)}
               disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && Boolean(paymentError || schedulePaymentError))}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-5 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
               id="btn-place-order-final"
