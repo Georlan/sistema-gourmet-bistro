@@ -163,7 +163,7 @@ for (const theme of ['light', 'dark'] as const) {
 
     // Abre o cardápio público e verifica que as alterações refletem no checkout (entrega e retirada)
     await page.goto('/c/restaurante-qa-entrega');
-    const addBtn = page.locator('#btn-hero-fast-add-prod-1');
+    const addBtn = page.locator('#btn-fast-add-prod-1');
     await expect(addBtn).toBeVisible();
     await addBtn.click();
 
@@ -181,8 +181,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(drawer).toContainText('R$ 125,00');
     await expect(drawer).toContainText('R$ 45,00');
 
-    // Retirada: expande etapa "2. Como quer receber?", seleciona Retirada e valida mínimo rotulado
-    await drawer.getByRole('button', { name: /2\. Como quer receber/i }).click();
+    // A escolha da modalidade vem após a identificação do visitante.
+    await drawer.locator('[data-step-id=contact]').click();
+    await drawer.locator('#input-guest-phone').fill('85999991111');
+    await drawer.locator('#input-guest-name').fill('Visitante QA');
+    await drawer.locator('[data-step-id=delivery]').click();
     const pickupBtn = drawer.getByRole('button', { name: /Retirar no local|Retirada/i }).first();
     await expect(pickupBtn).toBeVisible();
     await pickupBtn.click();

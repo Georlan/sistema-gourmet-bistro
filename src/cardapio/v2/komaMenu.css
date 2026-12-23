@@ -1372,9 +1372,10 @@
 }
 .km-product-card--highlight .km-price { overflow-wrap: anywhere; }
 
-.km-highlight-grid.km-single-product > div:only-child { flex-basis: 100%; }
-.km-highlight-grid.km-single-product > div:only-child .km-product-card { flex-direction: row; }
-.km-highlight-grid.km-single-product > div:only-child .km-product-card__media { width: 32%; }
+.km-product-grid.km-single-product { grid-template-columns: 1fr; }
+.km-single-product .km-product-card__media { width: min(40%, 210px); }
+.km-single-product .km-product-card__info { justify-content: center; }
+.km-single-product .km-product-card__price-row { margin-top: 0; }
 .km-root .km-cat-tab:focus-visible { outline-offset: -3px; }
 
 :is(#cart-drawer-container, #checkout-card) :where(button, summary, input):focus-visible {

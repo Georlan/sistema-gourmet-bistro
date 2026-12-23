@@ -47,8 +47,8 @@ test('B3: redes cadastradas são ícones tocáveis junto da busca, compartilhar 
     for (const control of [whatsApp, instagram, share]) {
       const bounds = await control.boundingBox();
       expect(bounds).not.toBeNull();
-      expect(bounds!.width).toBeGreaterThanOrEqual(40);
-      expect(bounds!.height).toBeGreaterThanOrEqual(40);
+      expect(bounds!.width).toBeGreaterThanOrEqual(44);
+      expect(bounds!.height).toBeGreaterThanOrEqual(44);
       expect(bounds!.x).toBeGreaterThanOrEqual(0);
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
     }
@@ -60,7 +60,7 @@ test('B3: redes cadastradas são ícones tocáveis junto da busca, compartilhar 
   await expect(whatsApp).toHaveAttribute('href', 'https://wa.me/5588999112233');
   await expect(instagram).toHaveAttribute('href', 'https://instagram.com/loja_b3');
   await expect(whatsApp).toHaveAttribute('aria-label', 'Falar no WhatsApp');
-  await expect(instagram).toHaveAttribute('aria-label', 'Instagram do restaurante');
+  await expect(instagram).toHaveAttribute('aria-label', 'Abrir Instagram do restaurante');
   await expect(share).toHaveAttribute('aria-label', 'Compartilhar cardápio');
 
   await share.focus();
