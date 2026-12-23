@@ -1219,9 +1219,17 @@ export default function CardapioPage() {
       return;
     }
 
+    const formatIssuesSummary = (issues: string[]) => {
+      if (issues.length === 0) return "";
+      const preview = issues.slice(0, 2).join(" ");
+      const extra = issues.length > 2 ? ` (+${issues.length - 2} ajuste${issues.length - 2 === 1 ? "" : "s"})` : "";
+      return `${preview}${extra}`;
+    };
+
     const rebuilt = rebuildOrderFromCurrentCatalog(order, activeBrand.products);
     if (rebuilt.items.length === 0) {
-      showNotification(rebuilt.issues[0] || "Os itens desse pedido não estão disponíveis no cardápio atual.");
+      const detail = formatIssuesSummary(rebuilt.issues);
+      showNotification(detail || "Os itens desse pedido não estão disponíveis no cardápio atual.");
       return;
     }
 
@@ -1237,7 +1245,8 @@ export default function CardapioPage() {
       const skipped = rebuilt.skippedItems > 0
         ? ` ${rebuilt.skippedItems} item${rebuilt.skippedItems === 1 ? "" : "ns"} não foi${rebuilt.skippedItems === 1 ? "" : "ram"} incluído${rebuilt.skippedItems === 1 ? "" : "s"}.`
         : "";
-      showNotification(`Pedido atualizado com ${rebuilt.issues.length} ajuste${rebuilt.issues.length === 1 ? "" : "s"}.${skipped} Confira a sacola.`);
+      const detail = formatIssuesSummary(rebuilt.issues);
+      showNotification(`Pedido atualizado com ${rebuilt.issues.length} ajuste${rebuilt.issues.length === 1 ? "" : "s"}.${skipped} ${detail} Confira a sacola.`);
     } else {
       showNotification("Pedido recomposto com preços e disponibilidade atuais. Confira a sacola.");
     }

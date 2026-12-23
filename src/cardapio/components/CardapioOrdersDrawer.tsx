@@ -219,7 +219,7 @@ export default function CardapioOrdersDrawer({
 
   React.useEffect(() => {
     const trackedOrders = activeChatOrdersRef.current;
-    void refreshUnreadCounts();
+    if (!document.hidden) void refreshUnreadCounts();
     if (trackedOrders.length === 0) return;
 
     const sources: EventSource[] = [];
@@ -332,7 +332,11 @@ export default function CardapioOrdersDrawer({
     });
 
     const onVisibilityChange = () => {
-      if (!document.hidden && fallbackInterval !== null) void refreshUnreadCounts();
+      if (document.hidden) return;
+      const hasDisconnectedSource = sources.some((source) => source.readyState !== EventSource.OPEN);
+      if (fallbackInterval !== null || hasDisconnectedSource) {
+        void refreshUnreadCounts();
+      }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -477,6 +481,20 @@ export default function CardapioOrdersDrawer({
     onClose();
   }, [onClose]);
 
+  React.useEffect(() => {
+    if (!drawerOpen && !pixModalOrder) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (pixModalOrder) {
+        setPixModalOrder(null);
+        return;
+      }
+      closeDrawer();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeDrawer, drawerOpen, pixModalOrder]);
+
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(val || 0);
 
@@ -580,6 +598,7 @@ export default function CardapioOrdersDrawer({
         <div
           className="flex h-full w-full max-w-md flex-col border-l border-[var(--km-line)] bg-[var(--km-dialog)] pb-[calc(90px+env(safe-area-inset-bottom,0px))] text-[var(--km-ink)] shadow-2xl transition-transform duration-300 md:pb-5"
           role="dialog"
+          aria-modal="true"
           aria-label={`Chat do Pedido #${chatOrder.numero_pedido}`}
           id="orders-drawer-panel"
         >
@@ -607,6 +626,7 @@ export default function CardapioOrdersDrawer({
       <div
         className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-[28px] border border-[var(--km-line)] bg-[var(--km-dialog)] text-[var(--km-ink)] shadow-2xl transition-transform duration-300 sm:h-full sm:max-h-none sm:max-w-md sm:rounded-none sm:rounded-l-[28px] sm:border-y-0 sm:border-r-0"
         role="dialog"
+        aria-modal="true"
         aria-label="Meus Pedidos"
         id="orders-drawer-panel"
       >
@@ -776,7 +796,11 @@ export default function CardapioOrdersDrawer({
 
                         {!rejected && progress && (
                           <div className="mt-3.5 border-t border-[var(--km-line-subtle)] pt-3.5">
-                            <div className="flex items-start justify-between">
+                            <ol
+                              role="list"
+                              aria-label={`Andamento do pedido #${order.numero_pedido}`}
+                              className="flex items-start justify-between"
+                            >
                               {progress.labels.map((label, idx) => {
                                 const stepNum = idx + 1;
                                 const isDone = progress.current > stepNum;
@@ -784,9 +808,13 @@ export default function CardapioOrdersDrawer({
                                 const passed = progress.current >= stepNum;
                                 const MilestoneIcon = getMilestoneIcon(label, idx, progress.labels.length);
                                 const isLast = idx === progress.labels.length - 1;
+                                const stepStateText = isDone ? "concluído" : isCurrent ? "etapa atual" : "pendente";
                                 return (
                                   <React.Fragment key={label}>
-                                    <div className="flex flex-col items-center gap-1.5 min-w-[54px]">
+                                    <li
+                                      aria-current={isCurrent ? "step" : undefined}
+                                      className="flex flex-col items-center gap-1.5 min-w-[54px]"
+                                    >
                                       <span
                                         className={clsx(
                                           "grid h-8 w-8 place-items-center rounded-full border transition-all",
@@ -814,22 +842,23 @@ export default function CardapioOrdersDrawer({
                                         )}
                                       >
                                         {getShortMilestoneLabel(label)}
+                                        <span className="sr-only"> ({stepStateText})</span>
                                       </span>
-                                    </div>
+                                    </li>
                                     {!isLast && (
-                                      <div className="mt-[15px] flex-1 px-1" aria-hidden="true">
+                                      <li className="mt-[15px] flex-1 px-1" aria-hidden="true">
                                         <div className="h-[2px] w-full rounded-full bg-[var(--km-line)] overflow-hidden">
                                           <div
                                             className="h-full rounded-full bg-[var(--km-accent)] transition-all duration-300"
                                             style={{ width: progress.current > stepNum ? "100%" : "0%" }}
                                           />
                                         </div>
-                                      </div>
+                                      </li>
                                     )}
                                   </React.Fragment>
                                 );
                               })}
-                            </div>
+                            </ol>
                           </div>
                         )}
 
@@ -1026,6 +1055,7 @@ export default function CardapioOrdersDrawer({
                             onClick={() => onRemoveOrder(order.id)}
                             className="inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--km-subtle)] transition hover:bg-rose-500/10 hover:text-rose-500 cursor-pointer"
                             title="Remover do histórico local"
+                            aria-label={`Remover pedido #${order.numero_pedido} do histórico local`}
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Remover</span>

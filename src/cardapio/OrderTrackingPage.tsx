@@ -153,7 +153,10 @@ export function OrderTrackingPage({ token: propToken }: OrderTrackingPageProps) 
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-koma-page p-6 text-koma-foreground">
-      <section className="w-full max-w-sm rounded-3xl border border-koma-border bg-koma-card p-7 text-center shadow-2xl">
+      <section
+        role="alert"
+        className="w-full max-w-sm rounded-3xl border border-koma-border bg-koma-card p-7 text-center shadow-2xl"
+      >
         <h1 className="text-base font-black">Não foi possível abrir este pedido</h1>
         <p className="mt-2 text-xs leading-relaxed text-koma-muted">{error}</p>
         <button

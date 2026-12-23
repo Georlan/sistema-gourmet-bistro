@@ -96,7 +96,13 @@ export default function CardapioCustomerOrderHistory({
   const [expandedOrderId, setExpandedOrderId] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (cursor?: string | null, append = false) => {
-    if (!customerToken) return;
+    if (!customerToken) {
+      setOrders([]);
+      setNextCursor(null);
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
     append ? setLoadingMore(true) : setLoading(true);
     setError("");
     try {
@@ -180,8 +186,10 @@ export default function CardapioCustomerOrderHistory({
             const expanded = expandedOrderId === order.id;
             const rejected = Boolean(order.state?.rejected);
             const terminal = Boolean(order.state?.terminal);
-            const fulfillment = fallbackOrderState(order.status, order.tipo).fulfillment;
-            const delivery = fulfillment === "delivery";
+            const stateFulfillment = order.state?.fulfillment;
+            const fulfillment = stateFulfillment === "delivery" || stateFulfillment === "pickup" || stateFulfillment === "dine_in"
+              ? stateFulfillment
+              : fallbackOrderState(order.status, order.tipo).fulfillment;
             return (
               <article key={order.id} className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/30">
                 <button
@@ -189,6 +197,7 @@ export default function CardapioCustomerOrderHistory({
                   onClick={() => setExpandedOrderId((current) => current === order.id ? null : order.id)}
                   className="flex w-full items-center gap-3 p-3 text-left"
                   aria-expanded={expanded}
+                  aria-controls={`history-order-details-${order.id}`}
                 >
                   <span className={clsx(
                     "grid h-8 w-8 shrink-0 place-items-center rounded-xl",
@@ -213,7 +222,10 @@ export default function CardapioCustomerOrderHistory({
                 </button>
 
                 {expanded && (
-                  <div className="border-t border-slate-800 px-3 pb-3 pt-2.5">
+                  <div
+                    id={`history-order-details-${order.id}`}
+                    className="border-t border-slate-800 px-3 pb-3 pt-2.5"
+                  >
                     {!terminal && <DeliveryReceiptCode code={order.delivery_receipt_code} />}
                     <div className="space-y-1.5">
                       {order.itens.map((item, index) => (
@@ -271,6 +283,7 @@ export default function CardapioCustomerOrderHistory({
                       <button
                         type="button"
                         onClick={() => onRepeatOrder(order)}
+                        aria-label={`Pedir novamente o pedido #${order.numero_pedido}`}
                         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2.5 text-[10px] font-black text-emerald-400 transition hover:bg-emerald-500/20"
                       >
                         <RotateCcw className="h-3.5 w-3.5" /> Pedir novamente
