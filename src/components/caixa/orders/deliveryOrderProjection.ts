@@ -155,6 +155,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     pago,
     status,
     endereco: modalidade === 'delivery' ? rawAddress : '',
+    deliveryNeighborhood: c?.delivery_bairro,
     paymentMethod: c?.delivery_forma_pagamento || null,
     confirmedPaymentMethod: c?.confirmed_payment_method || null,
     onlinePaymentStatus: c?.online_payment_status || null,
@@ -220,6 +221,7 @@ export function reconcileDeliveryOrderAfterStatus(
     paymentReviewReason: incoming.paymentReviewReason === undefined ? previous.paymentReviewReason : incoming.paymentReviewReason,
     prepaidPlatformFee: incoming.prepaidPlatformFee ?? previous.prepaidPlatformFee,
     deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,
+    deliveryNeighborhood: incoming.deliveryNeighborhood === undefined && incoming.endereco === previous.endereco ? previous.deliveryNeighborhood : incoming.deliveryNeighborhood,
     cliente: isPlaceholderCustomerName(incoming.cliente) && !isPlaceholderCustomerName(previous.cliente)
       ? previous.cliente : incoming.cliente,
   };
@@ -244,6 +246,7 @@ export function reconcileDeliveryOrderAfterStatus(
     quantidadeItens: previous.quantidadeItens,
     pago: previous.pago,
     endereco: previous.endereco,
+    deliveryNeighborhood: previous.deliveryNeighborhood,
     canal: previous.canal,
     origemOperacional: previous.origemOperacional,
     isQuickSale: previous.isQuickSale,
@@ -397,6 +400,7 @@ export function projectDeliveryOrdersFromSharedSnapshot(
       onlinePaymentStatus: order.onlinePaymentStatus,
       status,
       endereco: modalidade === 'delivery' ? rawAddress : '',
+      deliveryNeighborhood: order.deliveryNeighborhood,
       paymentMethod: order.paymentMethod ?? null,
       confirmedPaymentMethod: order.confirmedPaymentMethod ?? null,
       changeFor: order.changeFor ?? null,

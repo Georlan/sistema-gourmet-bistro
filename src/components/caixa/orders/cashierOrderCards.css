@@ -275,3 +275,42 @@
 @media (prefers-reduced-motion: reduce) {
   .orders-workspace .orders-card--arrived { animation: none; outline: 3px solid #89e7cc; outline-offset: -3px; }
 }
+
+/* Operational scan: age is explicit and independent of payment and fulfillment. */
+.orders-workspace { --orders-age-attention-text: #fde68a; }
+[data-koma-theme="light"] .orders-workspace { --orders-age-attention-text: #92400e; }
+.orders-workspace .orders-card.orders-card--age-attention { border-inline-start: 3px solid var(--orders-age-attention-text) !important; }
+.orders-workspace .orders-card.orders-card--age-late,
+.orders-workspace .orders-card.orders-card--age-old { border-inline-start: 3px solid var(--koma-danger-text, var(--koma-warning-text)) !important; }
+.orders-workspace .orders-card.orders-card--age-old { border-inline-start-style: double !important; }
+.orders-workspace .orders-card .orders-card__age[data-urgency] {
+  display: inline-flex;
+  align-items: flex-end;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .25rem;
+  text-transform: none;
+  text-decoration: none;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 0;
+  background: transparent;
+  color: var(--koma-text-secondary);
+}
+.orders-workspace .orders-card .orders-card__age[data-urgency="attention"] > :first-child { color: var(--orders-age-attention-text); }
+.orders-workspace .orders-card .orders-card__age:is([data-urgency="late"],[data-urgency="old"]) > :first-child {
+  color: var(--koma-danger-text, var(--koma-warning-text));
+  font-weight: 700;
+}
+.orders-workspace .orders-card__items .orders-card__item { font-size: .875rem; line-height: 1.35; }
+.orders-workspace .orders-card__items .orders-card__composition,
+.orders-workspace .orders-card__items .orders-card__composition > div {
+  font-size: .875rem;
+  line-height: 1.4;
+  color: var(--koma-text-primary);
+}
+.orders-workspace .orders-card__destination { min-width: 0; }
+.orders-workspace .orders-card__destination span { min-width: 0; }
+
+.orders-workspace .orders-card__age[data-urgency] > span:last-child { white-space: nowrap; font-weight: 500; }

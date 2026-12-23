@@ -545,6 +545,8 @@ class ExternalOrderSource(BaseModel):
 
 
 class ComandaDetail(ComandaResponse):
+    # Bairro persistido, para a leitura operacional resumida do Kanban.
+    delivery_bairro: Optional[str] = None
     impressao_primeira_via_falhou: bool = False
     online_payment_status: Optional[str] = None
     confirmed_payment_method: Optional[str] = None

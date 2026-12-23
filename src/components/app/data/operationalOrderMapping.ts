@@ -127,6 +127,7 @@ export function mapBackendComandaToOperationalOrder({
         - (Number(comanda.valor_desconto_cashback) || 0),
     ),
     deliveryAddress: comanda.delivery_endereco || null,
+    deliveryNeighborhood: comanda.delivery_bairro ?? undefined,
     paymentMethod: comanda.delivery_forma_pagamento || null,
     confirmedPaymentMethod: comanda.confirmed_payment_method || null,
     onlinePaymentStatus: comanda.online_payment_status || null,
