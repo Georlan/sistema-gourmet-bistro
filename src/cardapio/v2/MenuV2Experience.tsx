@@ -938,7 +938,7 @@ export default function MenuV2Experience({
               setSlide(Math.ceil(track.scrollLeft / (width + 12)));
             }}>
               {highlightProducts.map((product, index) => (
-                <div role="listitem" key={product.id}>
+                <div role="listitem" key={product.id} aria-label={`Abrir ${product.name}`}>
                   <MenuProductCard
                     product={product}
                     variant={index ? "highlight" : "hero"}

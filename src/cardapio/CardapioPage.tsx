@@ -46,6 +46,7 @@ import type { CustomerHistoryOrder } from "./components/CardapioCustomerOrderHis
 import { ManualPixReceiptContact } from "./components/ManualPixReceiptContact";
 import { DirectPixCustomerConfirm } from "./components/DirectPixCustomerConfirm";
 import MenuV2Experience from "./v2/MenuV2Experience";
+import MenuNotice from "./v2/MenuNotice";
 
 
 import { QRCodeSVG } from "qrcode.react";
@@ -104,7 +105,6 @@ const CardapioOrdersDrawer = React.lazy(loadCardapioOrdersDrawer);
 function OpeningPanel() {
   return <div className="km-toast-wrap" role="status"><div className="km-toast">Abrindo…</div></div>;
 }
-
 export default function CardapioPage() {
   const [activeBrand, setActiveBrand] = useState<BrandConfig | null>(null);
   const actionDialog = useActionDialog(activeBrand?.products);
@@ -1265,9 +1265,7 @@ export default function CardapioPage() {
         {cartAnnouncement}
       </span>
       {notice && !isCartOpen && !isCheckoutOpen && (
-        <React.Suspense fallback={<span className="sr-only" role="status">{notice}</span>}>
-          <MenuNotice notice={notice} onDismiss={() => setNotice("")} />
-        </React.Suspense>
+        <MenuNotice notice={notice} onDismiss={() => setNotice("")} />
       )}
 
       {isQaMode && (
@@ -1306,7 +1304,7 @@ export default function CardapioPage() {
       )}
 
       {isLocalOpenStoreSimulation() && activeBrand.availabilitySource === "local_simulation" && !hasOpenOverlay && (
-        <React.Suspense fallback={null}><MenuNotice simulation /></React.Suspense>
+        <MenuNotice simulation />
       )}
 
       <MenuV2Experience

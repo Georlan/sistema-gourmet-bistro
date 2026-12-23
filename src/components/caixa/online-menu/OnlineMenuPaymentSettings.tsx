@@ -86,20 +86,6 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, onManageInt
 
   return (
     <div className="space-y-4 animate-fade-in">
-      <header className="rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
-        <div className="min-w-0">
-          <h2
-            className="text-base font-bold text-koma-foreground"
-            style={{ fontFamily: 'var(--koma-font-display)' }}
-          >
-            Recebimento
-          </h2>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-            Defina as formas de pagamento aceitas por canal e acompanhe o recebimento online.
-          </p>
-        </div>
-      </header>
-
       <section
         className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
         aria-labelledby="online-payment-channel-title"

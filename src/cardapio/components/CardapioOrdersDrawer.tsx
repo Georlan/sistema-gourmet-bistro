@@ -36,6 +36,7 @@ import {
   orderFulfillmentLabel,
   orderProgress,
   resolveOrderState,
+  updateStoredOrderStatus,
 } from "../orderTracking";
 import CardapioOrderChatPanel from "./CardapioOrderChatPanel";
 import { KomaOrderStatusAsset } from "../v2/KomaVisualAssets";
@@ -118,7 +119,16 @@ export default function CardapioOrdersDrawer({
   showFloatingChat = true,
 }: CardapioOrdersDrawerProps) {
   const [chatOrderId, setChatOrderId] = React.useState<string | null>(null);
-  const [pixModalOrder, setPixModalOrder] = React.useState<StoredOrder | null>(null);
+  const [pixModalId, setPixModalId] = React.useState<string | null>(null);
+  const pixModalOrder = orders.find(order => order.id === pixModalId
+    && String(order.restaurante_id) === String(restaurantId)
+    && resolveOrderState(order).phase === "payment_pending"
+    && ["created", "pending", "in_process"].includes(order.pagamento?.status || ""));
+
+  React.useEffect(() => {
+    if (pixModalId && !pixModalOrder) setPixModalId(null);
+  }, [pixModalId, pixModalOrder]);
+
   const [receiptByOrder, setReceiptByOrder] = React.useState<Record<string, string | null>>({});
   const [unreadByOrder, setUnreadByOrder] = React.useState<Record<string, number>>({});
   const [refreshError, setRefreshError] = React.useState(false);
@@ -134,7 +144,7 @@ export default function CardapioOrdersDrawer({
   React.useEffect(() => {
     if (prevIsOpenRef.current && !isOpen) {
       setChatOrderId(null);
-      setPixModalOrder(null);
+      setPixModalId(null);
     }
     prevIsOpenRef.current = isOpen;
   }, [isOpen]);
@@ -192,11 +202,22 @@ export default function CardapioOrdersDrawer({
             status?: string;
             tipo?: string;
             state?: OrderStateContract;
+            pagamento?: OrderPaymentStatus;
             closed_at?: string | null;
             conversa?: { unread_count?: number };
           };
           if (seq !== refreshSeqRef.current) return null;
           setReceiptByOrder(current => ({ ...current, [order.id]: payload.delivery_receipt_code || null }));
+          // Não reapresentar uma cobrança a partir de um resumo anterior à aprovação.
+          const latest = activeChatOrdersRef.current.find(current => current.id === order.id);
+          if (!latest || String(latest.restaurante_id) !== String(order.restaurante_id)) return null;
+          if (latest.pagamento?.status === "approved"
+            && ["created", "pending", "in_process"].includes(payload.pagamento?.status || "")) return null;
+          if (payload.pagamento?.cobranca_online
+            && JSON.stringify(latest?.pagamento) !== JSON.stringify(payload.pagamento)) {
+            updateStoredOrderStatus(order.id, { pagamento: payload.pagamento });
+            onOrderPaymentUpdated?.(order.id, payload.pagamento);
+          }
           if (payload.status) {
             onRealtimeStatus?.(
               order.id,
@@ -228,7 +249,7 @@ export default function CardapioOrdersDrawer({
       });
       return next;
     });
-  }, [onRealtimeStatus]);
+  }, [onOrderPaymentUpdated, onRealtimeStatus]);
 
   React.useEffect(() => {
     chatOrderIdRef.current = chatOrderId;
@@ -355,8 +376,17 @@ export default function CardapioOrdersDrawer({
       });
     });
 
+    // Uma só leitura ao voltar do banco, inclusive com QR aberto na vitrine.
+    const resumePix = () => {
+      if (document.hidden || !navigator.onLine) return false;
+      if (!activeChatOrdersRef.current.some(order => resolveOrderState(order).phase === "payment_pending")) return false;
+      scheduleRealtimeRefresh();
+      return true;
+    };
+    window.addEventListener("focus", resumePix);
+    window.addEventListener("online", resumePix);
     const onVisibilityChange = () => {
-      if (!document.hidden && fallbackInterval !== null) void refreshUnreadCounts();
+      if (!document.hidden && !resumePix() && fallbackInterval !== null) void refreshUnreadCounts();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -364,6 +394,8 @@ export default function CardapioOrdersDrawer({
       sources.forEach((source) => source.close());
       stopFallback();
       if (realtimeRefreshTimer !== null) window.clearTimeout(realtimeRefreshTimer);
+      window.removeEventListener("focus", resumePix);
+      window.removeEventListener("online", resumePix);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [realtimeTargetsKey, onRealtimeRefresh, onRealtimeStatus, refreshUnreadCounts]);
@@ -483,7 +515,7 @@ export default function CardapioOrdersDrawer({
 
   const closeDrawer = React.useCallback(() => {
     setChatOrderId(null);
-    setPixModalOrder(null);
+    setPixModalId(null);
     onClose();
   }, [onClose]);
 
@@ -602,7 +634,7 @@ export default function CardapioOrdersDrawer({
             onBack={() => setChatOrderId(null)}
             onClose={closeDrawer}
             onPayPix={() => {
-              setPixModalOrder(chatOrder);
+              setPixModalId(chatOrder.id);
               setChatOrderId(null);
             }}
           />
@@ -887,8 +919,8 @@ export default function CardapioOrdersDrawer({
                               {order.pagamento?.qr_code && (
                                 <button
                                   type="button"
-                                  onClick={() => setPixModalOrder(order)}
-                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--km-accent)] hover:bg-[var(--km-accent-hover)] px-3 py-1.5 text-[11px] font-black text-[var(--km-on-accent)] transition cursor-pointer"
+                                  onClick={() => setPixModalId(order.id)}
+                                  className="inline-flex min-h-11 items-center gap-1 rounded-full bg-[var(--km-accent)] hover:bg-[var(--km-accent-hover)] px-3 py-1.5 text-[11px] font-black text-[var(--km-on-accent)] transition cursor-pointer"
                                 >
                                   <QrCode className="h-3.5 w-3.5" />
                                   Pagar Pix
@@ -1088,7 +1120,7 @@ export default function CardapioOrdersDrawer({
           id="pix-payment-modal-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              setPixModalOrder(null);
+              setPixModalId(null);
             }
           }}
         >
@@ -1113,9 +1145,9 @@ export default function CardapioOrdersDrawer({
               <button
                 type="button"
                 onClick={() => {
-                  setPixModalOrder(null);
+                  setPixModalId(null);
                 }}
-                className="grid h-8 w-8 place-items-center rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-ink-2)] hover:text-[var(--km-ink)]"
+                className="grid h-11 w-11 place-items-center rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-ink-2)] hover:text-[var(--km-ink)]"
                 aria-label="Fechar modal Pix"
               >
                 <X className="h-4 w-4" />
@@ -1150,7 +1182,6 @@ export default function CardapioOrdersDrawer({
               apiBaseUrl={API_BASE_URL}
               onReported={(nextPayment) => {
                 const updatedPayment = { ...pixModalOrder.pagamento, ...nextPayment };
-                setPixModalOrder((current) => (current ? { ...current, pagamento: updatedPayment } : current));
                 onOrderPaymentUpdated?.(pixModalOrder.id, updatedPayment);
               }}
             />

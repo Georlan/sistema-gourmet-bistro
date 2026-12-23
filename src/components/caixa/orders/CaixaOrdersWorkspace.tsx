@@ -1116,19 +1116,34 @@ export function CaixaOrdersWorkspaceView({
           {acceptance.state === 'error' ? (
             <button type="button" className="orders-auto-accept" onClick={acceptance.onRetry}
               aria-label="Tentar consultar o aceite automático novamente">Rever aceite</button>
-          ) : <label className="orders-auto-accept">
-            <input
-              type="checkbox"
-              checked={autoAccept ?? false}
-              disabled={acceptance.stale || autoAccept === null || acceptance.state === 'loading' || acceptance.state === 'saving'}
-              onChange={(e) => setAutoAccept(e.target.checked)}
-              className={"sr-only peer"}
-              aria-label="Aceitar pedidos online automaticamente"
-            />
-            <span className="orders-switch" aria-hidden="true"><span /></span>
-            <span className="orders-auto-accept__label"><span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span><small aria-live="polite">{acceptance.state === 'loading' ? 'Lendo…'
-                : acceptance.state === 'saving' ? 'Salvando…' : autoAccept ? 'Ativo' : 'Manual'}</small></span>
-          </label>}
+          ) : (
+            <label
+              className="orders-auto-accept"
+              data-auto-accept={autoAccept === null ? 'unknown' : String(autoAccept)}
+            >
+              <input
+                type="checkbox"
+                checked={autoAccept ?? false}
+                disabled={acceptance.stale || autoAccept === null || acceptance.state === 'loading' || acceptance.state === 'saving'}
+                onChange={(e) => setAutoAccept(e.target.checked)}
+                className="sr-only peer"
+                aria-label="Aceitar pedidos online automaticamente"
+              />
+              <span className="orders-switch" aria-hidden="true"><span /></span>
+              <span className="orders-auto-accept__label">
+                <span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span>
+                <small aria-live="polite">
+                  {acceptance.state === 'loading'
+                    ? 'Lendo…'
+                    : acceptance.state === 'saving'
+                      ? 'Salvando…'
+                      : autoAccept
+                        ? 'Ativo'
+                        : 'Manual'}
+                </small>
+              </span>
+            </label>
+          )}
           {/* Bell button — opens floating drawer */}
           <button
             type="button"

@@ -59,11 +59,11 @@ test('five destinations, benefit tabs, legacy restoration and module return shar
   // sidebar and the horizontal strip are intentionally redundant, like Vendas.
   const horizontal = page.locator('#clientes-subtab-oportunidades:visible');
   await expect(horizontal).toBeVisible();
-  await expect(page.locator('.cashier-subnav__button:visible')).toHaveCount(5);
+  await expect(page.locator('.cashier-subnav__button:visible')).toHaveCount(6);
   await expect(page.getByLabel('Localização no Relacionamento')).toHaveCount(0);
   const visibleSidebarChildren = page.locator('.cashier-sidebar:visible .cashier-nav-child:visible');
   if (await visibleSidebarChildren.count()) {
-    await expect(visibleSidebarChildren).toHaveCount(5);
+    await expect(visibleSidebarChildren).toHaveCount(6);
     await expect(visibleSidebarChildren.first()).toHaveAttribute('data-active', 'true');
   }
   // Edge controls keep a stable slot so showing an arrow cannot resize
@@ -130,7 +130,7 @@ for (const [loyalty, coupons] of [[true, false], [false, true], [false, false]] 
         ? page.locator('.cashier-subnav__button:visible')
         : page.locator('.cashier-sidebar:visible .cashier-nav-child:visible'));
     const children = await visibleChildren;
-    await expect(children).toHaveCount(loyalty || coupons ? 5 : 4);
+    await expect(children).toHaveCount(loyalty || coupons ? 6 : 5);
     if (loyalty || coupons) {
       await navigateRelationship(page, 'beneficios');
       await expectRelationshipSelected(page, 'beneficios');

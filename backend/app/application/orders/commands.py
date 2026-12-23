@@ -137,6 +137,7 @@ class DeliveryAddressInput:
     reference: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    area_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         street = _clean_address_text(self.street)
@@ -187,6 +188,7 @@ class DeliveryAddressInput:
     def to_snapshot(self) -> dict[str, object]:
         """Contrato persistido; nomes em PT-BR para coincidir com a API pública."""
         return {
+            **({"area_id": self.area_id} if self.area_id else {}),
             "logradouro": self.street,
             "numero": self.number,
             "complemento": self.complement,

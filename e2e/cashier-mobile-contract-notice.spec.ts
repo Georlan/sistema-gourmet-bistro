@@ -315,20 +315,14 @@ test('fatura em atraso e contrato pendente coexistem com duas ações distintas 
   await assertElementOnTop(payBtn);
   await assertElementOnTop(contractBtn);
 
-  // Clicking "Ver pagamento" opens Meu Plano without auto-opening contract modal, and hides the top notice outside Vendas.
+  // Clicking "Ver pagamento" opens Meu Plano without auto-opening contract modal, keeping compact billing shortcut accessible in top chrome.
   await payBtn.click();
   await expect(page.getByTestId('subscription-control-panel')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('koma_open_contract_offer'))).toBeNull();
-  await expect(trigger).toHaveCount(0);
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
+  await expect(trigger).toBeVisible();
 
-  // Returning to Vendas restores the notice so "Revisar e aceitar contrato" opens contract offer directly.
-  const isMobile = (page.viewportSize()?.width ?? 1366) < 1024;
-  if (isMobile) {
-    await page.getByRole('navigation', { name: 'Navegação móvel principal' }).getByRole('button', { name: 'Pedidos', exact: true }).click();
-  } else {
-    await page.locator('.cashier-sidebar:visible').getByRole('button', { name: /Vendas/i }).first().click();
-  }
-  await expect(trigger).toBeVisible({ timeout: 15_000 });
+  // Clicking the compact shortcut from any screen opens the popover so "Revisar e aceitar contrato" opens contract offer directly.
   await trigger.click();
   await details.getByRole('button', { name: 'Revisar e aceitar contrato' }).click();
   await expect(page.getByTestId('pending-contract-offer-card')).toBeVisible();
@@ -427,9 +421,9 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
     await page.getByTestId('koma-sales-restriction').getByRole('button', { name: 'Conta & assinatura' }).click();
   }
   await expect(page.getByRole('heading', { name: /Meu Plano|Conta e assinatura|Assinatura/i }).first()).toBeVisible();
-  // Fora de Vendas, não repete banner nem botão de pagamento no topo.
+  // Fora de Vendas, oculta o banner largo mas mantém o botão compacto/pop-up de pagamento no topo.
   await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
-  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
 });
 
 test('bloqueio que chega com personalização aberta libera a tela e preserva o carrinho', async ({ page }) => {
@@ -482,7 +476,7 @@ test('contrato pendente não esconde bloqueio por falta de pagamento confirmado'
   await expect(page.getByTestId('koma-contract-trigger')).toBeVisible();
 });
 
-test('cobrança fica oculta em Cardápio online e Configurações, e Fechar caixa fica só na tela Caixa', async ({ page }) => {
+test('atalho compacto de cobrança permanece acessível fora de Vendas sem banner largo, e Fechar caixa fica só na tela Caixa', async ({ page }) => {
   await mockPdv(page);
   await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
   await page.route('**/payments/direct-pix/billing-status', route =>
@@ -512,17 +506,17 @@ test('cobrança fica oculta em Cardápio online e Configurações, e Fechar caix
   await expect(sidebar).toContainText('Caixa Aberto');
   await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
 
-  // Navega para Cardápio online -> Loja e aparência: zero banner/botão de cobrança no topo e subabas preservadas.
+  // Navega para Cardápio online -> Loja e aparência: zero banner largo, botão compacto acessível e subabas preservadas.
   await sidebar.getByRole('button', { name: 'Cardápio online', exact: true }).click();
   await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
-  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toBeVisible();
 
-  // Clica no status do turno na lateral para ir ao Caixa, onde Fechar caixa / reforço / sangria existem.
+  // Clica no status do turno na lateral para ir ao Caixa: zero banner largo, botão compacto acessível e Fechar caixa presente.
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await sidebar.getByRole('button', { name: /Turno atual: Caixa Aberto/i }).click();
   await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
-  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+  await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fechar caixa', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Adicionar dinheiro/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Retirar dinheiro/i })).toBeVisible();

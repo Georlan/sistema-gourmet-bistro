@@ -30,7 +30,9 @@ test('entrega valida bairros duplicados, remove resumo repetido e publica altera
   await seedCashierSession(page);
   await page.goto('/?view=caixa&go=online_entrega');
 
-  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
+  await expect(page.getByRole('switch', { name: /Delivery ativo/i })).toBeVisible();
   await expect(page.getByLabel('Resumo das regras de entrega')).toHaveCount(0);
 
   // Adiciona bairro duplicado e valida bloqueio com feedback claro antes do PUT
@@ -128,7 +130,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/?view=caixa&go=online_entrega');
 
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
-    await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
+    await expect(page.getByRole('switch', { name: /Delivery ativo/i })).toBeVisible();
 
     // Nenhum resumo duplicado nem repetição da taxa padrão no texto de bairros
     const section = page.locator('[data-online-menu-section="entrega"]');

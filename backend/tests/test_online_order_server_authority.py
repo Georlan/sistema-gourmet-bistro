@@ -451,3 +451,32 @@ def test_cash_closed_keeps_catalog_and_blocks_new_order():
     assert any(product['id'] == PRODUTO_ID for product in catalog.json()['produtos'])
     response = client.post('/cardapio/pedidos', json=_payload('closed-catalog'))
     assert response.status_code == 409
+
+
+@pytest.mark.parametrize("configured,method,expected", [
+    ('["CARTAO_DEBITO"]', "cartao_debito", 201),
+    ('["Cartão de crédito"]', "cartao_credito", 201),
+    ('["Cartão"]', "cartao_credito", 422),
+    ('["Crédito"]', "dinheiro", 422),
+    ('["Dinheiro"]', "pix", 422),
+    ("invalid-json", "dinheiro", 422),
+    (None, "pix", 422),
+    (None, "dinheiro", 201),
+])
+def test_menu_payment_legacy_list_and_channel_gate(configured, method, expected, monkeypatch):
+    from app.services.online_payments import OnlinePaymentService
+
+    # Ausência de permissão precisa ser rejeitada antes de consultar o recebedor.
+    monkeypatch.setattr(OnlinePaymentService, "active_account", lambda *_: pytest.fail("Pix não habilitado"))
+    with SessionLocal() as db:
+        db.get(Restaurante, RESTAURANTE_ID).formas_pagamento_aceitas = configured
+        db.commit()
+    payload = _payload(f"permissions-{method}-{expected}-{len(str(configured))}", payment_detail=method)
+    if method == "pix":
+        payload.update(forma_pagamento="online", cliente_email="consumer@example.test")
+    response = client.post("/cardapio/pedidos", json=payload)
+    assert response.status_code == expected, response.text
+    if expected == 422:
+        assert "não está habilitada" in response.json()["detail"]
+    else:
+        assert response.json()["pagamento"]["cobranca_online"] is False
