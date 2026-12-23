@@ -25,6 +25,7 @@ import { formatCurrency, operationalOriginLabel } from '../cashierPresentation';
 import { canMarkTableReady } from './cashierWorkspaceTypes';
 import type { CashierTableCard, DeliveryOrderView, OrdersStage, PendingCashPayment, PendingCashPaymentCard } from './cashierWorkspaceTypes';
 import { DigitalReceiptAction } from '../digital-receipt/DigitalReceiptAction';
+import { getCardDestination, getCardUrgency, getOrderLaneWeight } from './cashierCardPresentation';
 import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind } from './digitalOrderPresentation';
 
 export interface CaixaOrdersWorkspaceProps {
@@ -130,7 +131,8 @@ const renderCompactItemsList = (
   cardId: string,
   isExpanded: boolean,
   onToggle: (cardId: string, e: React.MouseEvent) => void,
-  showAll = false
+  showAll = false,
+  operationalCard = true
 ) => {
   let itemList: { name: string; qty: number; source?: CompositionSource }[] = [];
 
@@ -167,13 +169,13 @@ const renderCompactItemsList = (
   return (
     <div className={clsx("orders-card__items p-2 rounded-lg space-y-1", !isExpanded && !showAll && "orders-card__items--summary")}>
       {visibleItems.map((it, idx) => (
-        <div key={`${it.name}-${idx}`} className="text-xs">
+        <div key={`${it.name}-${idx}`} className={operationalCard ? "orders-card__item" : "text-xs"}>
           <span className={"block font-semibold text-koma-foreground font-sans break-words"}>
             <strong className={"orders-card__item-qty font-mono mr-1"}>{it.qty}x</strong> {it.name}
           </span>
           {it.source && (it.source.composicao_agrupada || it.source.modificadores?.length
-            ? <OrderItemComposition item={it.source} className="mt-1.5 text-emerald-700 dark:text-emerald-400" />
-            : it.source.observacao && <span className="block whitespace-pre-wrap break-words text-[11px] text-emerald-700 dark:text-emerald-400">{it.source.observacao}</span>)}
+            ? <OrderItemComposition item={it.source} className={operationalCard ? "orders-card__composition mt-1.5" : "mt-1.5 text-emerald-700 dark:text-emerald-400"} />
+            : it.source.observacao && <span className={operationalCard ? "orders-card__composition block whitespace-pre-wrap break-words" : "block whitespace-pre-wrap break-words text-[11px] text-emerald-700 dark:text-emerald-400"}>{it.source.observacao}</span>)}
         </div>
       ))}
       {itemList.length > 3 && !showAll && (
@@ -436,12 +438,10 @@ export function CaixaOrdersWorkspaceView({
     if (desktopFilter) onFilterChange?.(id);
   };
   const ordersColumnCounts = (desktopFilter ? [desktopFilter] : channelLanes).map(lane => lane.count);
-  const activeOrdersColumns = ordersColumnCounts.filter(count => count > 0).length;
-  const ordersColumnWeight = activeOrdersColumns === 1 ? 1.7 : activeOrdersColumns === 2 ? 1.25 : 1;
-  const ordersColumnsTemplate = activeOrdersColumns === 0
+  const ordersColumnsTemplate = ordersColumnCounts.every(count => count === 0)
     ? `repeat(${ordersColumnCounts.length}, minmax(0, 1fr))`
     : ordersColumnCounts
-      .map(count => count === 0 ? 'minmax(0, 0.68fr)' : `minmax(0, ${ordersColumnWeight}fr)`)
+      .map(count => `minmax(0, ${getOrderLaneWeight(count)}fr)`)
       .join(' ');
   const ordersBoardStyle = {
     '--orders-columns': ordersColumnsTemplate
@@ -488,6 +488,7 @@ export function CaixaOrdersWorkspaceView({
     const isPendingConfirmation = String(order.comandaId || order.id || '').startsWith('temp-');
     const cardId = `prod-${order.id}`;
     const sla = getOrderSlaData(order, nowTimestamp);
+    const urgency = getCardUrgency(sla.minutes, nowTimestamp);
     const isExpanded = !!expandedCardIds[cardId];
     const totalVal = order.itens.reduce((sum: number, it: OrderItem & { preco_unit?: number }) => sum + (it.preco_unit || it.preco || 0), 0);
     return (
@@ -510,7 +511,8 @@ export function CaixaOrdersWorkspaceView({
         aria-label={`${presentation.title}, ${presentation.subtitle}, ver detalhes`}
         className={clsx(
           'orders-card orders-card--salon text-left cursor-pointer',
-          sla.borderTopClass
+          urgency.kind === "scheduled" ? "is-normal" : sla.borderTopClass,
+          `orders-card--age-${urgency.kind}`
         )}
       >
         {renderTopIndicators(`salon:${order.id}`, order)}
@@ -528,7 +530,7 @@ export function CaixaOrdersWorkspaceView({
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(totalVal)}</span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
+            <span className={clsx('orders-card__age', urgency.kind === 'scheduled' ? 'orders-card__time is-normal' : sla.badgeClass)} data-urgency={urgency.kind}><span>{urgency.label}</span><span>{sla.label}</span></span>
           </div>
         </div>
         {(Number(order.valorPago) > 0 || smartPosState || tableMovement.transferredFromMesaIds.length > 0 || tableMovement.mergedMesaIds.length > 0) && (
@@ -635,8 +637,10 @@ export function CaixaOrdersWorkspaceView({
   const renderDigitalProduction = (order: DeliveryOrderView) => {
     const cardId = `sim-prod-${order.id}`;
     const sla = getOrderSlaData(order, nowTimestamp);
+    const urgency = getCardUrgency(sla.minutes, nowTimestamp, order.scheduledFor, order.ifoodPreparationStartsAt);
     const isExpanded = !!expandedCardIds[cardId];
     const isDeliveryOrder = order.modalidade === 'delivery';
+    const destination = isDeliveryOrder && order.endereco ? getCardDestination(order) : '';
     const badgeText = deliveryStatusLabel(order.status, order.modalidade);
     const isMutating = acceptance.pendingOrderIds.has(String(order.id));
     const selectedCourierId = courierSelection(order);
@@ -673,7 +677,8 @@ export function CaixaOrdersWorkspaceView({
           order.isQuickSale && 'orders-card--quick-sale',
           `orders-card--fulfillment-${order.modalidade}`,
           `orders-card--source-${getDigitalOrderVisualKind(order)}`,
-          sla.borderTopClass
+          urgency.kind === "scheduled" ? "is-normal" : sla.borderTopClass,
+          `orders-card--age-${urgency.kind}`
         )}
       >
         {renderTopIndicators(`digital:${order.id}`, order)}
@@ -688,19 +693,19 @@ export function CaixaOrdersWorkspaceView({
               {order.isQuickSale
                 ? ''
                 : [
-                    getDigitalOrderAssociation(order), order.telefone,
+                    getDigitalOrderAssociation(order),
                     !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
                   ].filter(Boolean).join(' · ')}
             </span>
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(order.total)}</span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
+            <span className={clsx('orders-card__age', urgency.kind === 'scheduled' ? 'orders-card__time is-normal' : sla.badgeClass)} data-urgency={urgency.kind}><span>{urgency.label}</span><span>{sla.label}</span></span>
           </div>
         </div>
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
-          {order.firstPrintFailed && (
+          {order.firstPrintFailed && hasPrinting !== false && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
           )}
           {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
@@ -715,10 +720,10 @@ export function CaixaOrdersWorkspaceView({
           <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
         {renderScheduleWindow(order)}
-        {isDeliveryOrder && order.endereco && (
+        {destination && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
-            <span title={order.endereco}>{order.endereco}</span>
+            <span title={destination}>{destination}</span>
           </div>
         )}
         {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
@@ -747,6 +752,7 @@ export function CaixaOrdersWorkspaceView({
   const renderTableClosing = ({ order, tableMovement, smartPosState, presentation }: CashierTableCard) => {
     const cardId = `ready-${order.id}`;
     const sla = getOrderSlaData(order, nowTimestamp);
+    const urgency = getCardUrgency(sla.minutes, nowTimestamp);
     const isExpanded = !!expandedCardIds[cardId];
     const contaPedida = !!order.contaPedida;
     const badgeText = contaPedida ? 'Conta pedida' : 'Em atendimento';
@@ -775,7 +781,8 @@ export function CaixaOrdersWorkspaceView({
         className={clsx(
           'orders-card orders-card--closing text-left cursor-pointer',
           arrivals.has(`table:${order.id}`) && 'orders-card--arrived',
-          sla.borderTopClass
+          urgency.kind === "scheduled" ? "is-normal" : sla.borderTopClass,
+          `orders-card--age-${urgency.kind}`
         )}
       >
         {renderTopIndicators(`closing:${order.id}`, order)}
@@ -798,7 +805,7 @@ export function CaixaOrdersWorkspaceView({
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price" title={pendingTableItems > 0 && !contaPedida ? 'Valor dos itens prontos' : 'Valor a receber'}>{formatCurrency(totalVal)}</span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
+            <span className={clsx('orders-card__age', urgency.kind === 'scheduled' ? 'orders-card__time is-normal' : sla.badgeClass)} data-urgency={urgency.kind}><span>{urgency.label}</span><span>{sla.label}</span></span>
           </div>
         </div>
         {Number(order.valorPago || 0) > 0 && (
@@ -876,8 +883,10 @@ export function CaixaOrdersWorkspaceView({
   const renderDigitalClosing = (order: DeliveryOrderView) => {
     const cardId = `transito-${order.id}`;
     const sla = getOrderSlaData(order, nowTimestamp);
+    const urgency = getCardUrgency(sla.minutes, nowTimestamp, order.scheduledFor, order.ifoodPreparationStartsAt);
     const isExpanded = !!expandedCardIds[cardId];
     const isDeliveryOrder = order.modalidade === 'delivery';
+    const destination = isDeliveryOrder && order.endereco ? getCardDestination(order) : '';
     const isReadyDelivery = isDeliveryOrder && order.status === 'pronto';
     const selectedCourierId = courierSelection(order);
     const isMutating = acceptance.pendingOrderIds.has(String(order.id));
@@ -913,7 +922,8 @@ export function CaixaOrdersWorkspaceView({
           order.isQuickSale && 'orders-card--quick-sale',
           `orders-card--fulfillment-${order.modalidade}`,
           `orders-card--source-${getDigitalOrderVisualKind(order)}`,
-          sla.borderTopClass
+          urgency.kind === "scheduled" ? "is-normal" : sla.borderTopClass,
+          `orders-card--age-${urgency.kind}`
         )}
       >
         {renderTopIndicators(`finalization:${order.id}`, order)}
@@ -928,14 +938,14 @@ export function CaixaOrdersWorkspaceView({
               {order.isQuickSale
                 ? ''
                 : [
-                    getDigitalOrderAssociation(order), order.telefone,
+                    getDigitalOrderAssociation(order),
                     !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
                   ].filter(Boolean).join(' · ')}
             </span>
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(order.total)}</span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
+            <span className={clsx('orders-card__age', urgency.kind === 'scheduled' ? 'orders-card__time is-normal' : sla.badgeClass)} data-urgency={urgency.kind}><span>{urgency.label}</span><span>{sla.label}</span></span>
           </div>
         </div>
         {Number(order.amountPaid || 0) > 0 && Number(order.amountDue || 0) > 0 && (
@@ -943,7 +953,7 @@ export function CaixaOrdersWorkspaceView({
         )}
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
-          {order.firstPrintFailed && (
+          {order.firstPrintFailed && hasPrinting !== false && (
             <span className="orders-card__chip font-semibold text-koma-warning-text">Via de produção não enfileirada</span>
           )}
           {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
@@ -958,10 +968,10 @@ export function CaixaOrdersWorkspaceView({
           <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
         {renderScheduleWindow(order)}
-        {isDeliveryOrder && order.endereco && (
+        {destination && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
-            <span title={order.endereco}>{order.endereco}</span>
+            <span title={destination}>{destination}</span>
           </div>
         )}
         {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
@@ -1257,7 +1267,7 @@ export function CaixaOrdersWorkspaceView({
                       <strong className="orders-pending-total">{formatCurrency(order.total)}</strong>
                     </div>
                     {renderScheduleWindow(order)}
-                    {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, `pending-${order.id}`, true, toggleCardExpansion)}
+                    {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, `pending-${order.id}`, true, toggleCardExpansion, false, false)}
                     {order.endereco && (
                       <span className={"text-[10px] text-koma-subtle flex items-start gap-1"}>
                         <MapPin size={11} className={"shrink-0 text-emerald-600 dark:text-emerald-300/80 mt-0.5"} />

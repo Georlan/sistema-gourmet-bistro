@@ -32,6 +32,8 @@ export interface DeliveryOrderView {
   pago: boolean;
   status: 'pendente' | 'analise' | 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';
   endereco?: string;
+  /** Optional authoritative operational address fields; full address stays in endereco. */
+  deliveryNeighborhood?: string | null;
   paymentMethod?: string | null;
   confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;

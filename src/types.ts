@@ -111,6 +111,7 @@ export interface Order {
   discountTotal?: number;
   payableTotal?: number;
   deliveryAddress?: string | null;
+  deliveryNeighborhood?: string | null;
   paymentMethod?: string | null;
   confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
