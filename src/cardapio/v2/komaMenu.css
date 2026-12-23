@@ -1331,3 +1331,13 @@
 .km-highlight-grid.km-single-product > div:only-child .km-product-card { flex-direction: row; }
 .km-highlight-grid.km-single-product > div:only-child .km-product-card__media { width: 32%; }
 .km-cat-tabs:has(.km-cat-tab.is-active:focus-visible) { padding-block: 3px; }
+
+/* The generic mobile rule sets 40px even on controls with larger utility sizes. */
+:is(#cart-drawer-container, #checkout-card) :where(button, summary) {
+  min-width: 44px;
+  min-height: 44px;
+}
+:is(#cart-drawer-container, #checkout-card) :where(button, summary, input):focus-visible {
+  outline: 2px solid var(--km-focus);
+  outline-offset: 2px;
+}

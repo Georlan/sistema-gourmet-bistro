@@ -17,7 +17,7 @@ type CacheEntry = {
 };
 
 const PUBLIC_MENU_TTL_MS = 10_000;
-const inFlightRequests = new Map<string, Promise<PublicMenuPayload>>();
+const inFlightRequests = new Map<string, { promise: Promise<PublicMenuPayload>; controller: AbortController }>();
 const recentResults = new Map<string, CacheEntry>();
 const lastLoadDurationMs = new Map<string, number>();
 
@@ -47,6 +47,7 @@ export function getPublicMenuIdentifier(): string | null {
 }
 
 export function clearPublicMenuCache(): void {
+  for (const { controller } of inFlightRequests.values()) controller.abort();
   inFlightRequests.clear();
   recentResults.clear();
   lastLoadDurationMs.clear();
@@ -79,18 +80,21 @@ export function fetchPublicMenu({
     }
   }
 
-  let flight = inFlightRequests.get(key);
+  let flight = inFlightRequests.get(key)?.promise;
   if (!flight) {
     const isNumericIdentifier = /^\d+$/.test(cleanIdentifier);
     const query = new URLSearchParams(
       isNumericIdentifier ? { restaurante_id: cleanIdentifier } : { slug: cleanIdentifier },
     );
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
     flight = (async () => {
       const response = await fetch(
         `${apiBaseUrl}/api/cardapio-digital/public?${query.toString()}`,
         {
           cache: 'no-store',
+          signal: controller.signal,
           ...(qaToken ? { headers: { 'X-Koma-QA-Token': qaToken } } : {}),
         },
       );
@@ -106,6 +110,8 @@ export function fetchPublicMenu({
         throw new Error('CARDAPIO_INVALID_RESPONSE');
       }
 
+      // An invalidated response may finish parsing after a QA session closes.
+      if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       const elapsed = Math.max(
         0,
         Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt),
@@ -117,11 +123,12 @@ export function fetchPublicMenu({
       });
       return payload;
     })().finally(() => {
-      if (inFlightRequests.get(key) === flight) {
+      clearTimeout(timer);
+      if (inFlightRequests.get(key)?.promise === flight) {
         inFlightRequests.delete(key);
       }
     });
-    inFlightRequests.set(key, flight);
+    inFlightRequests.set(key, { promise: flight, controller });
   }
 
   return flight;

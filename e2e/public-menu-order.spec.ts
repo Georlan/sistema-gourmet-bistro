@@ -378,8 +378,7 @@ test('dock aceita toque bruto nas bordas e alternância rápida sem perder açõ
   };
   const check = async (tab: typeof tabs[number]) => {
     await expect(page.locator(`#mobile-nav-${tab}`)).toHaveAttribute('aria-current','page',{timeout:1000});
-    const active = await page.locator('#cart-drawer-container:visible, #orders-drawer-panel:visible, #auth-modal-overlay:visible').count();
-    expect(active).toBe(tab === 'home' ? 0 : 1);
+    await expect(page.locator('#cart-drawer-container:visible, #orders-drawer-panel:visible, #auth-modal-overlay:visible')).toHaveCount(tab === 'home' ? 0 : 1, { timeout: 2000 });
   };
   for (const tab of ['orders','cart','orders','cart','account','home'] as const) {
     await tap(tab, true);

@@ -207,7 +207,7 @@ test('Cardapio V2 Hero, CartDrawer, Checkout, Page, and ProductModal wire canoni
   assert.doesNotMatch(cartDrawer, /\bitem\.product\.price\b|\bprod\.price\b/);
 
   assert.match(cardapioPage, /getCardapioCartSubtotal\(cart\)/);
-  assert.doesNotMatch(cardapioPage, /React\.lazy\(/);
+  assert.match(cardapioPage, /import CardapioDigital from ["']\.\/components\/CardapioDigital["']/);
   assert.match(cardapioPage, /pricing_mode:\s*priceInfo\.hasDiscount\s*\?\s*'direct_promo'\s*:\s*'regular'/);
   assert.match(cardapioPage, /pricing_mode:\s*'campaign'/);
   assert.match(cardapioPage, /parts_count:\s*parts\.length/);

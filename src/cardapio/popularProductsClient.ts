@@ -95,7 +95,7 @@ export function fetchPopularProducts({
       ? `slug=${encodeURIComponent(cleanSlug)}`
       : `restaurante_id=${encodeURIComponent(cleanId)}`;
     flight = (async () => {
-      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/populares?${query}`);
+      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/populares?${query}`, { priority: 'low' });
       if (!response.ok) return [];
       const payload = (await response.json()) as { produtos?: PopularProductEntry[] };
       const ids = Array.isArray(payload?.produtos)
