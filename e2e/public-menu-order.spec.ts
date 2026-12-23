@@ -797,8 +797,10 @@ test('loja pausada mantém catálogo consultável e bloqueia criação de pedido
   await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
   await expect(page.getByText('Pedidos pausados.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pizza Margherita', exact: true }).first()).toBeVisible();
-  await page.locator('#btn-fast-add-101').click();
-  await expect(page.locator('.km-toast-wrap')).toContainText('O restaurante pausou novos pedidos');
+  const pausedAddButton = page.locator('#btn-fast-add-101');
+  await expect(pausedAddButton).toBeDisabled();
+  await expect(pausedAddButton).toHaveAttribute('aria-label', /O restaurante pausou novos pedidos/);
+  await expect(page.locator('#floating-cart-trigger')).toHaveCount(0);
   expect(capturedOrders).toHaveLength(0);
 });
 
@@ -817,8 +819,9 @@ test('caixa fechado mantém catálogo consultável e bloqueia pedidos', async ({
   await expect(page.locator('#menu-availability')).toContainText('Aguardando abertura do caixa.');
   await expect(page.getByText('Estabelecimento fechado. Aguardando abertura do caixa.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pizza Margherita', exact: true }).first()).toBeVisible();
-  await page.locator('#btn-fast-add-101').click();
-  await expect(page.locator('.km-toast-wrap')).toContainText('O estabelecimento está fechado até a abertura do caixa.');
+  const closedAddButton = page.locator('#btn-fast-add-101');
+  await expect(closedAddButton).toBeDisabled();
+  await expect(closedAddButton).toHaveAttribute('aria-label', /Aguardando abertura do caixa\./);
   await expect(page.locator('#floating-cart-trigger')).toHaveCount(0);
   expect(capturedOrders).toHaveLength(0);
 });
