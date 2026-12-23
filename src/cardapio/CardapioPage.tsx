@@ -94,7 +94,6 @@ const loadCardapioUserProfileModal = () => import("./components/CardapioUserProf
 const loadCardapioStoreInfoDrawer = () => import("./components/CardapioStoreInfoDrawer");
 const loadCardapioOrdersDrawer = () => import("./components/CardapioOrdersDrawer");
 
-const MenuNotice = React.lazy(() => import("./v2/MenuNotice"));
 const CardapioBenefitsDrawer = React.lazy(loadCardapioBenefitsDrawer);
 const CardapioPromotionWizard = React.lazy(loadCardapioPromotionWizard);
 const CardapioAuthModal = React.lazy(loadCardapioAuthModal);
