@@ -286,6 +286,8 @@ export default function MenuV2Experience({
   );
 
   const highlightProducts = useMemo(() => {
+    // A single product already has a complete card and an action in its category.
+    if (activeBrand.products.length < 2) return [];
     const available = (activeBrand.products || []).filter((p) => p.isAvailable !== false);
     const byId = new Map(available.map((p) => [String(p.id), p]));
     const ordered: Product[] = [];
@@ -580,7 +582,7 @@ export default function MenuV2Experience({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="km-wave-btn km-desktop-only-btn"
-                  aria-label="Instagram do restaurante"
+                  aria-label="Abrir Instagram do restaurante"
                   title="Instagram"
                 >
                   <Instagram size={16} aria-hidden="true" />
@@ -930,7 +932,7 @@ export default function MenuV2Experience({
                 <button type="button" aria-label="Próximo destaque" disabled={slide >= positions - 1} onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
               </div>}
             </div>
-            <div className={`km-highlight-grid${activeBrand.products.length === 1 ? " km-single-product" : ""}`} role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
+            <div className="km-highlight-grid" role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
               const width = track.children[0]?.getBoundingClientRect().width || 0;
               const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
               setSlide(atEnd ? positions - 1 : Math.round(track.scrollLeft / (width + 12)));
@@ -996,7 +998,7 @@ export default function MenuV2Experience({
                   </span>
                 </div>
 
-                <div className="km-product-grid">
+                <div className={activeBrand.products.length === 1 ? "km-product-grid km-single-product" : "km-product-grid"}>
                   {items.map((item: CatalogDisplayItem, itemIndex) => (
                     <MenuProductCard
                       key={item.id}
