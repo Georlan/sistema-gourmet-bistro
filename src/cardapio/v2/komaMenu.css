@@ -1325,7 +1325,23 @@
 .km-loading-card strong { width: 55%; height: 22px; margin-top: 14px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  #product-details-modal, #product-details-modal .koma-art-modal-sheet { animation-duration: 280ms; }
+  @keyframes km-dim-product { from { background-color: transparent; } }
+  @keyframes km-open-product {
+    from { opacity: 0; transform: translateY(var(--km-sheet-offset)); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  #product-details-modal {
+    --km-sheet-offset: 32px;
+    animation: km-dim-product 280ms ease-out;
+  }
+  @media (min-width: 640px) {
+    #product-details-modal { --km-sheet-offset: 12px; }
+  }
+  #product-details-modal .koma-art-modal-sheet {
+    animation: km-open-product 280ms cubic-bezier(.2,.8,.2,1);
+    transition: translate 180ms cubic-bezier(.2,.8,.2,1);
+  }
+  #product-details-modal .koma-art-modal-sheet[data-dragging] { transition: none; }
   #product-details-modal button { transition: transform 100ms ease; }
   #product-details-modal button:active { transform: scale(.97); }
 }

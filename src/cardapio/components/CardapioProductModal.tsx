@@ -670,7 +670,10 @@ export default function CardapioProductModal({
         ? 'Escolha o tamanho antes de adicionar.'
         : 'Escolha o sabor antes de adicionar.');
       triggerErrorFocus("__variant__");
-      variantRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      variantRef.current?.scrollIntoView({
+        block: "center",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      });
       return;
     }
     if (unsatisfiedModifiers.length > 0) {
@@ -697,7 +700,7 @@ export default function CardapioProductModal({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 animate-fade-in cursor-pointer"
+      className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 cursor-pointer"
       style={{ backgroundColor: "var(--km-overlay)" }}
       id="product-details-modal"
     >
@@ -707,7 +710,7 @@ export default function CardapioProductModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-product-name"
-        className="koma-art-modal-sheet absolute inset-x-0 bottom-0 top-3 flex min-h-0 w-full flex-col overflow-hidden rounded-t-[32px] border shadow-2xl sm:relative sm:inset-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-[36px] animate-slide-up"
+        className="koma-art-modal-sheet absolute inset-x-0 bottom-0 top-3 flex min-h-0 w-full flex-col overflow-hidden rounded-t-[32px] border shadow-2xl sm:relative sm:inset-auto sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:max-w-lg sm:rounded-[36px]"
         style={{
           backgroundColor: "var(--km-dialog)",
           color: "var(--km-ink)",
@@ -715,10 +718,11 @@ export default function CardapioProductModal({
         }}
       >
         <div
-          className="absolute top-0 left-1/2 -translate-x-1/2 z-20 grid h-11 w-28 touch-none place-items-center sm:hidden"
+          className="absolute top-0 left-1/2 -translate-x-1/2 z-20 grid h-11 w-28 touch-none cursor-grab active:cursor-grabbing place-items-center sm:hidden"
           aria-hidden="true"
           onPointerDown={event => {
-            if (!event.isPrimary) return;
+            if (!event.isPrimary || event.button !== 0 || !dialogRef.current) return;
+            dialogRef.current.dataset.dragging = "true";
             drag.current = { id: event.pointerId, y: event.clientY };
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
@@ -732,7 +736,10 @@ export default function CardapioProductModal({
           }}
           onLostPointerCapture={() => {
             drag.current = null;
-            dialogRef.current?.style.removeProperty("translate");
+            if (dialogRef.current) {
+              delete dialogRef.current.dataset.dragging;
+              dialogRef.current.style.removeProperty("translate");
+            }
           }}
         >
           <span className="h-1.5 w-12 rounded-full bg-white shadow-[0_0_0_1px_#0006]" />
