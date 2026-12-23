@@ -59,8 +59,13 @@ for (const [profile, category, product] of [
     await expect(nav).toHaveCSS('background-color', /^rgb\(/);
     const activeChip = nav.locator('.km-cat-tab.is-active');
     await expect(activeChip).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(activeChip).toHaveCSS('border-radius', '0px');
-    await expect(activeChip.locator('.km-cat-tab__bar')).toHaveCSS('height', '3px');
+    await expect(activeChip).toHaveAttribute('aria-current', 'true');
+    await expect.poll(() => activeChip.evaluate(button => {
+      const highlight = getComputedStyle(button.parentElement!, '::before');
+      return highlight.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+        Math.abs(parseFloat(highlight.width) - button.getBoundingClientRect().width) <= 1 &&
+        button.getBoundingClientRect().height >= 44;
+    })).toBe(true);
     await nav.getByRole('button', { name: category, exact: true }).click();
     await expect(nav).toBeVisible();
     await nav.getByRole('button', { name: 'Hambúrgueres', exact: true }).click();
@@ -182,15 +187,15 @@ test('vitrine padrão do JE mantém contato e compartilhar visíveis no mobile a
     await expect(share).toBeVisible();
     await expect(page.locator('#btn-whatsapp-header')).toBeHidden();
     await expect(page.locator('#btn-share-header')).toBeHidden();
-    const socialLinks = page.getByRole('navigation', { name: 'Redes sociais do restaurante' });
+    const socialLinks = page.getByRole('navigation', { name: 'Contatos do restaurante' });
     await expect(socialLinks).toBeVisible();
     expect(await socialLinks.evaluate(el => Boolean(el.closest('.km-store-identity')))).toBe(true);
     expect(await share.evaluate(el => Boolean(el.closest('.km-hero-topbar')))).toBe(true);
     for (const control of [whatsapp, instagram, share]) {
       const box = await control.boundingBox();
       expect(box).not.toBeNull();
-      expect(box!.width).toBeGreaterThanOrEqual(40);
-      expect(box!.height).toBeGreaterThanOrEqual(40);
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
     }
@@ -202,7 +207,7 @@ test('vitrine padrão do JE mantém contato e compartilhar visíveis no mobile a
   await expect(page.locator('html')).toHaveAttribute('data-koma-share-invoked', 'true');
 
   await page.setViewportSize({ width: 768, height: 760 });
-  await expect(page.getByRole('navigation', { name: 'Redes sociais do restaurante' })).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Contatos do restaurante' })).toBeHidden();
   await expect(page.locator('#btn-whatsapp-header')).toBeVisible();
   await expect(page.locator('#btn-instagram-header')).toBeVisible();
   await expect(page.locator('#btn-share-header')).toBeVisible();

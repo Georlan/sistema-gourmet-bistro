@@ -108,8 +108,9 @@ const MenuProductCard = React.memo(function MenuProductCard({
       </div>
 
       <div className="km-product-card__info">
+        <h3 className="km-product-card__title">{product.name}</h3>
         {(!available || badgeLabel || catalogSignal || product.destaque) && (
-          <div>
+          <div className="km-product-card__signal">
             {!available && <span className="km-badge km-badge--muted">Esgotado</span>}
             {available && badgeLabel && <span className="km-badge">{badgeLabel}</span>}
             {available && !badgeLabel && catalogSignal && (
@@ -121,9 +122,7 @@ const MenuProductCard = React.memo(function MenuProductCard({
           </div>
         )}
 
-        <h3 className="km-product-card__title">{product.name}</h3>
-
-        {!isHighlight && product.description && (
+        {product.description && (
           <p className="km-product-card__desc">{product.description}</p>
         )}
 

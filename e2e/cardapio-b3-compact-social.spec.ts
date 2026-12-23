@@ -45,12 +45,15 @@ test('B3: redes cadastradas são ícones tocáveis junto da busca, compartilhar 
     await expect(page.locator('#mobile-nav-account')).toBeVisible();
 
     for (const control of [whatsApp, instagram, share]) {
-      const bounds = await control.boundingBox();
-      expect(bounds).not.toBeNull();
-      expect(bounds!.width).toBeGreaterThanOrEqual(40);
-      expect(bounds!.height).toBeGreaterThanOrEqual(40);
-      expect(bounds!.x).toBeGreaterThanOrEqual(0);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+      // Read the CSS rectangle directly. Subtracting rounded viewport coordinates
+      // in the automation protocol can turn a 44px target into 43.99998px.
+      await expect(async () => {
+        const bounds = await control.evaluate(el => el.getBoundingClientRect().toJSON());
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+        expect(bounds.left).toBeGreaterThanOrEqual(0);
+        expect(bounds.right).toBeLessThanOrEqual(width + 1);
+      }).toPass({ timeout: 3000 });
     }
     expect(await whatsApp.evaluate(element => Boolean(element.closest('.km-store-socials')))).toBe(true);
     expect(await share.evaluate(element => Boolean(element.closest('.km-hero-topbar')))).toBe(true);
@@ -60,7 +63,7 @@ test('B3: redes cadastradas são ícones tocáveis junto da busca, compartilhar 
   await expect(whatsApp).toHaveAttribute('href', 'https://wa.me/5588999112233');
   await expect(instagram).toHaveAttribute('href', 'https://instagram.com/loja_b3');
   await expect(whatsApp).toHaveAttribute('aria-label', 'Falar no WhatsApp');
-  await expect(instagram).toHaveAttribute('aria-label', 'Instagram do restaurante');
+  await expect(instagram).toHaveAttribute('aria-label', 'Abrir Instagram do restaurante');
   await expect(share).toHaveAttribute('aria-label', 'Compartilhar cardápio');
 
   await share.focus();

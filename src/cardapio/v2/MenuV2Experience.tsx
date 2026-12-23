@@ -1,5 +1,5 @@
 import { storeTokens } from "../theme/storeTheme";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowUpRight,
@@ -286,6 +286,8 @@ export default function MenuV2Experience({
   );
 
   const highlightProducts = useMemo(() => {
+    // A single product already has a complete card and an action in its category.
+    if (activeBrand.products.length < 2) return [];
     const available = (activeBrand.products || []).filter((p) => p.isAvailable !== false);
     const byId = new Map(available.map((p) => [String(p.id), p]));
     const ordered: Product[] = [];
@@ -309,7 +311,11 @@ export default function MenuV2Experience({
       if (product.destaque) pushUnique(product);
     }
     // Nunca duplicar variantes de uma família. Sem ranking, identificar a curadoria como tal.
-    if (!ordered.length && available.length) pushUnique(available[0]);
+    // Keep the beginning of the catalogue in place while the ranking loads.
+    if (!ordered.length) {
+      const first = available[0];
+      pushUnique(available.find(item => item !== first && item.category === first.category) ?? first);
+    }
     return resolvePairingDisplay(activeBrand.products, ordered, activeBrand.id, 8);
   }, [activeBrand.products, activeBrand.id, activeBrand.manualHighlightProductId, effectivePopularIds]);
 
@@ -342,7 +348,7 @@ export default function MenuV2Experience({
     const update = () => {
       const step = (track.children[0]?.getBoundingClientRect().width || 0) + 12;
       setPositions(1 + Math.ceil((track.scrollWidth - track.clientWidth) / step));
-      setSlide(Math.ceil(track.scrollLeft / step));
+      setSlide(Math.round(track.scrollLeft / step));
     };
     const observer = new ResizeObserver(update);
     observer.observe(track);
@@ -358,12 +364,10 @@ export default function MenuV2Experience({
   const ranked = effectivePopularIds.some(id => activeBrand.products.some(item => String(item.id) === String(id) && item.isAvailable !== false));
   const featuredIds = useMemo(() => new Set(highlightProducts.map(item => item.id)), [highlightProducts]);
   const groupedCategories = useMemo(() => searchQuery.trim() ? sections : sections.map(section => {
-    const fresh = section.items.filter(item => !featuredIds.has(item.id));
-    if (fresh.length === section.items.length) return section;
-    // A categoria continua acessível mesmo quando todos os seus produtos são destaques.
-    return { ...section, items: fresh.length
-      ? [...fresh, ...section.items.filter(item => featuredIds.has(item.id))]
-      : section.items };
+    // Move only the leading duplicates. Preserve the store's order everywhere else.
+    const firstFresh = section.items.findIndex(item => !featuredIds.has(item.id));
+    if (firstFresh <= 0) return section;
+    return { ...section, items: [...section.items.slice(firstFresh), ...section.items.slice(0, firstFresh)] };
   }), [sections, featuredIds, searchQuery]);
   const shiftSlide = (direction: number) => {
     const track = trackRef.current;
@@ -416,16 +420,20 @@ export default function MenuV2Experience({
     };
   }, [groupedCategories, previewMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const track = catTrackRef.current;
     const btn = catBtnRefs.current.get(visibleCategory);
     if (!track || !btn) return;
-    track.style.setProperty("--chip-x", btn.offsetLeft + "px");
-    track.style.setProperty("--chip-w", btn.offsetWidth + "px");
-    track.scrollTo({
-      left: Math.max(0, btn.offsetLeft - track.clientWidth / 2 + btn.clientWidth / 2),
-      behavior: "auto",
-    });
+    const align = () => {
+      track.style.setProperty("--chip-x", btn.offsetLeft + "px");
+      track.style.setProperty("--chip-w", btn.offsetWidth + "px");
+      track.scrollLeft = Math.max(0, btn.offsetLeft - (track.clientWidth - btn.offsetWidth) / 2);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(track);
+    for (const chip of catBtnRefs.current.values()) observer.observe(chip);
+    return () => observer.disconnect();
   }, [visibleCategory, groupedCategories]);
 
   const handleSelectCat = useCallback(
@@ -574,7 +582,7 @@ export default function MenuV2Experience({
                   target="_blank"
                   rel="noopener noreferrer"
                   className="km-wave-btn km-desktop-only-btn"
-                  aria-label="Instagram do restaurante"
+                  aria-label="Abrir Instagram do restaurante"
                   title="Instagram"
                 >
                   <Instagram size={16} aria-hidden="true" />
@@ -775,7 +783,10 @@ export default function MenuV2Experience({
       <main className="km-container">
         {/* Airy Inline Search Bar */}
         <div className="km-search-bar">
-          <MenuSearchGlyph className="w-[18px] h-[18px] shrink-0" />
+          <button type="button" className="km-search-bar__open" ref={searchTriggerRef}
+            onClick={() => setIsSearchOpen(true)} aria-label="Buscar no cardápio">
+            <MenuSearchGlyph className="w-[18px] h-[18px]" />
+          </button>
           <input
             type="search"
             role="searchbox"
@@ -846,7 +857,7 @@ export default function MenuV2Experience({
           />
         )}
 
-        {/* Sticky Category Underline Tabs + Quick Sheet */}
+
         <nav className="km-sticky-nav" aria-label="Categorias do cardápio">
           <div className="km-cat-tabs" ref={catTrackRef}>
             <button
@@ -860,7 +871,6 @@ export default function MenuV2Experience({
               onClick={() => handleSelectCat("")}
             >
               Início
-
             </button>
 
             {groupedCategories.map(({ category }) => {
@@ -878,7 +888,6 @@ export default function MenuV2Experience({
                   onClick={() => handleSelectCat(category)}
                 >
                   {category}
-
                 </button>
               );
             })}
@@ -897,16 +906,6 @@ export default function MenuV2Experience({
             >
               <MenuCategoriesGlyph className="w-[18px] h-[18px]" />
             </button>
-
-            <button
-              type="button"
-              className="km-icon-btn"
-              ref={searchTriggerRef}
-              onClick={() => setIsSearchOpen(true)}
-              aria-label="Buscar no cardápio"
-            >
-              <MenuSearchGlyph className="w-[18px] h-[18px]" />
-            </button>
           </div>
         </nav>
 
@@ -919,7 +918,7 @@ export default function MenuV2Experience({
           onPromotionSelect={onPromotionSelect}
         />
 
-        {/* Destaques 2-Column Editorial Grid */}
+
         {!searchQuery.trim() && highlightProducts.length > 0 && (
           <section
             className="km-section"
@@ -928,14 +927,15 @@ export default function MenuV2Experience({
             <div className="km-section__head" id={activePromotions.length === 0 ? "km-highlights" : undefined}>
               <h2 className="km-section__title">{ranked ? "Populares" : "Destaques"}</h2>
               {positions > 1 && <div className="km-slide-controls">
-                <button type="button" aria-label="Destaque anterior" onClick={() => shiftSlide(-1)}><ChevronRight className="rotate-180" size={18} /></button>
+                <button type="button" aria-label="Destaque anterior" disabled={slide === 0} onClick={() => shiftSlide(-1)}><ChevronRight className="rotate-180" size={18} /></button>
                 <span aria-live="polite">{Math.min(slide + 1, positions)} / {positions}</span>
-                <button type="button" aria-label="Próximo destaque" onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
+                <button type="button" aria-label="Próximo destaque" disabled={slide >= positions - 1} onClick={() => shiftSlide(1)}><ChevronRight size={18} /></button>
               </div>}
             </div>
-            <div className={`km-highlight-grid${activeBrand.products.length === 1 ? " km-single-product" : ""}`} role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
+            <div className="km-highlight-grid" role="list" ref={trackRef} onScroll={({ currentTarget: track }) => {
               const width = track.children[0]?.getBoundingClientRect().width || 0;
-              setSlide(Math.ceil(track.scrollLeft / (width + 12)));
+              const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+              setSlide(atEnd ? positions - 1 : Math.round(track.scrollLeft / (width + 12)));
             }}>
               {highlightProducts.map((product, index) => (
                 <div role="listitem" key={product.id} aria-label={`Abrir ${product.name}`}>
@@ -998,7 +998,7 @@ export default function MenuV2Experience({
                   </span>
                 </div>
 
-                <div className="km-product-grid">
+                <div className={activeBrand.products.length === 1 ? "km-product-grid km-single-product" : "km-product-grid"}>
                   {items.map((item: CatalogDisplayItem, itemIndex) => (
                     <MenuProductCard
                       key={item.id}
@@ -1047,7 +1047,7 @@ export default function MenuV2Experience({
         </footer>
       </main>
 
-      {/* Redundant Floating Bag Feedback Pill above Dock when browsing Home */}
+
       {!hasOpenOverlay && activeDockTab === "home" && cartCount > 0 && (
         <div className="km-bag-fab-wrap">
           <button
