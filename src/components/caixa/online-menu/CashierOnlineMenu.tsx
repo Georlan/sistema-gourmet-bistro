@@ -204,7 +204,7 @@ export default function CashierOnlineMenu({
       </>
   );
 
-  return <div className="space-y-4">{Object.entries(contents).map(([section, content]) => (
+  return <div className="cashier-online-form-view space-y-4">{Object.entries(contents).map(([section, content]) => (
     (section === activeKey || visitedSections.includes(section as OnlineMenuSection)) && (
       <div key={section} hidden={section !== activeKey} data-online-menu-section={section}>{content}</div>
     )
