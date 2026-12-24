@@ -69,6 +69,12 @@ test('desktop sidebar drags both ways and supports keyboard without a header tog
   await expect(rail).toHaveAttribute('aria-valuenow', '0');
   await expect.poll(() => sidebar.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(initial.width - 30);
   await expect.poll(() => sidebar.evaluate(el => el.parentElement?.hasAttribute('data-kc-dragging'))).toBe(false);
+  // The release commits the collapsed geometry, then the 200ms visual slide
+  // finishes. Measure the next gesture from the actual resting leading edge.
+  await expect.poll(() => sidebar.evaluate(el => {
+    const transform = getComputedStyle(el).transform;
+    return transform === 'none' ? 0 : Math.abs(new DOMMatrixReadOnly(transform).m41);
+  })).toBeLessThanOrEqual(1);
   // A click is not a swipe.
   await rail.click();
   await expect(rail).toHaveAttribute('aria-valuenow', '0');
