@@ -145,6 +145,9 @@ def test_emergency_pause_is_authoritative_and_audited():
     assert payload["paused"] is True
     assert payload["pause_reason"] == "Cozinha lotada"
     assert payload["pause_until"]
+    readback=client.get("/api/online-orders/control", headers=_admin_headers()).json()
+    assert readback["pause_started_at"]
+    assert readback["pause_actor"] == "Gerente Safety"
 
     db = SessionLocal()
     try:

@@ -39,6 +39,8 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [oldestUnreadAt, setOldestUnreadAt] = useState<number | null>(null);
+  const [waitingConversations,setWaitingConversations] = useState<number|null>(null);
+  const [oldestWaitingAt,setOldestWaitingAt] = useState<number|null>(null);
   const [chatUnreadStatus, setChatUnreadStatus] = useState<CashierChatHealth>('idle');
 
   const playChatMessageAlert = useCallback(() => {
@@ -102,6 +104,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     if (!authorization) {
       setChatUnreadCount(0);
       setOldestUnreadAt(null);
+      setWaitingConversations(null);setOldestWaitingAt(null);
       setChatUnreadStatus('idle');
       return;
     }
@@ -129,6 +132,10 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
         setChatUnreadCount(total);
         setOldestUnreadAt(total && typeof first === 'string'
           ? Date.parse(first) : null);
+        const waiting = data?.active_waiting_conversations;
+        const waitTime = typeof data?.oldest_waiting_at==='string'?Date.parse(data.oldest_waiting_at):null;
+        setWaitingConversations(Number.isSafeInteger(waiting)&&waiting>=0?waiting:null);
+        setOldestWaitingAt(waiting>0&&waitTime!==null&&Number.isFinite(waitTime)?waitTime:null);
         setChatUnreadStatus('healthy');
       } catch (error) {
         if (generation !== requestGeneration.current) return;
@@ -182,6 +189,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     if (!authorization) {
       setChatUnreadCount(0);
       setOldestUnreadAt(null);
+      setWaitingConversations(null);setOldestWaitingAt(null);
       setChatUnreadStatus('idle');
       return;
     }
@@ -189,6 +197,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     // Não reaproveitar o último resumo enquanto outro operador ou loja entra.
     setChatUnreadCount(0);
     setOldestUnreadAt(null);
+      setWaitingConversations(null);setOldestWaitingAt(null);
     setChatUnreadStatus('loading');
     setChatRealtimeEvent(null);
     setIsChatDrawerOpen(false);
@@ -254,9 +263,10 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
           if (event === 'new_message') {
             maybePlayChatMessageAlert(data);
           }
+          // Uma resposta da equipe altera a espera, ainda que não altere a leitura.
           // Encerrar um pedido também pode remover não lidas da fila.
           const affectsCashierUnread = (
-            event === 'new_message' && data?.sender_type === 'customer'
+            event === 'new_message' && (data?.sender_type === 'customer' || data?.sender_type === 'staff')
           ) || (
             event === 'read_update' && data?.reader === 'staff'
           );
@@ -310,6 +320,8 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     chatUnreadStatus,
     chatRealtimeEvent,
     oldestUnreadAt,
+    waitingConversations,
+    oldestWaitingAt,
     refreshChatUnreadCount: fetchUnread,
   };
 }

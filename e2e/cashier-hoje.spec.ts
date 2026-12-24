@@ -26,16 +26,13 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText('Recebido hoje')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText(/62,5%/)).toBeVisible();
   const ticket = page.getByRole('region',{name:'Hoje',exact:true}).getByText('Ticket médio',{exact:true});
-  if (info.project.name === 'mobile-360') {
-    const box = await ticket.locator('..').boundingBox();
-    const bottomNav = await page.getByRole('navigation',{name:'Navegação móvel principal'}).boundingBox();
-    expect(box && bottomNav && box.y + box.height <= bottomNav.y).toBeTruthy();
-  }
+  // The command strip precedes financial details; verify the ticket is reachable.
+  await expect(ticket).toBeVisible();
   const month = page.getByRole('region', { name: 'O mês', exact: true });
   await expect(month.getByRole('button', { name: /Contas com recebimento/ })).toBeVisible();
   await month.getByRole('button', { name: /Contas com recebimento/ }).click();
   await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
-  await expect(month.getByRole('region', { name: 'Ritmo da meta mensal' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Ritmo da meta mensal' })).toBeVisible();
   await expect(month.getByRole('group',{name:'Contas com recebimento por dia do mês'}).getByText(/Meta/)).toHaveCount(0);
   await expect(page.getByRole('region', {name:'Origem e pagamento'}).getByText('Pix', {exact:true})).toBeVisible();
   await expect(page.getByRole('region', {name:'Atenção agora'}).getByText('2 ingredientes com estoque baixo')).toBeVisible();
@@ -47,7 +44,7 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await current.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(month.getByRole('button', { name: /16\/08:/ })).toHaveAttribute('aria-pressed','true');
-  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Ritmo da meta mensal'})).toBeVisible();
   await page.evaluate(() => document.querySelector('main .cashier-content')?.scrollTo(0, 0));
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toHaveCount(0);
   await expect(page.getByText('Mapa de construção')).toHaveCount(0);
@@ -57,7 +54,7 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
     await agora.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${process.env.KOMA_HOJE_SCREENSHOTS}/hoje-agora-${info.project.name}.png` });
   }
-  await agora.getByRole('button', { name: 'Ver pedidos' }).click();
+  await agora.getByRole('button', { name: 'Nenhum pedido aguardando aceite' }).click();
   await expect(page.getByRole('heading', { name: 'Vendas', exact: true })).toBeVisible();
 });
 
@@ -89,12 +86,13 @@ test('Hoje não exibe zero antes de confirmar a fila e oferece retentativa', asy
   // Let bootstrap finish. Hold only the summary so the pending state is
   // observable even when the queue immediately returns 503.
   try {
-    await expect(agora.getByRole('status', { name: 'Carregando caixa e pedidos' })).toBeVisible();
+    await expect(agora.getByText('Caixa aberto',{exact:true})).toBeVisible();
+    await expect(page.getByRole('status',{name:'Carregando recebimentos'})).toBeVisible();
     await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toHaveCount(0);
   } finally {
     release();
   }
-  await expect(agora.getByRole('alert')).toBeVisible();
+  await expect(agora.getByRole('button',{name:'Tentar novamente'})).toBeVisible();
   await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toHaveCount(0);
   shouldFail = false;
   await agora.getByRole('button', { name: 'Tentar novamente' }).click();
@@ -128,10 +126,23 @@ test('Origem abre Recebimentos no mês e destaca a origem correta', async ({ pag
   await seedCashierSession(page);
   await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo');});
   await page.goto('/?view=caixa');
-  await page.getByRole('region',{name:'Origem e pagamento'}).getByRole('button',{name:'Ver recebimentos do mês: Cardápio online'}).click();
+  const month=page.getByRole('region',{name:'O mês',exact:true});
+  await month.getByRole('button',{name:/Ticket médio/}).click();
+  await month.getByRole('button',{name:/16\/08:/}).click();
+  const target=page.getByRole('region',{name:'Origem e pagamento'}).getByRole('button',{name:'Ver recebimentos do mês: Cardápio online'});
+  await target.scrollIntoViewIfNeeded();
+  const scroller=page.locator('main .cashier-content');
+  const priorScroll=await scroller.evaluate(el=>el.scrollTop);
+  await target.click();
   await expect(page.getByRole('heading',{name:'Recebimentos por origem'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Recebimentos por origem'}).getByText('Cardápio online')).toBeVisible();
   expect(found).toBeTruthy();
+  const sidebar=page.locator('.cashier-sidebar:visible');
+  if(!await sidebar.isVisible()) await page.getByRole('button',{name:'Abrir menu principal'}).click();
+  await sidebar.getByRole('button',{name:'Hoje',exact:true}).click();
+  await expect(month.getByRole('heading',{name:'Ticket médio por dia (R$)'})).toBeVisible();
+  await expect(month.getByRole('button',{name:/16\/08:/})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=>Math.abs(await scroller.evaluate(el=>el.scrollTop)-priorScroll)).toBeLessThanOrEqual(3);
 });
 
 test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async ({ page }, info) => {
@@ -145,7 +156,7 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   await seedCashierSession(page);
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
   await page.goto('/?view=caixa');
-  const entry = page.getByRole('region',{name:'Prioridades'}).getByRole('button',{name:/19 mensagens não lidas/});
+  const entry = page.getByRole('region',{name:'Agora'}).getByRole('button',{name:/Conversas.*19 mensagens não lidas/});
   await expect(entry).toBeVisible();
   failed = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -220,13 +231,22 @@ test('Hoje reserva a faixa mensal e de origem desde o primeiro carregamento', as
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await seedCashierSession(page);
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
+  let reserved = 0;
   try {
     await page.goto('/?view=caixa', {waitUntil:'domcontentloaded'});
     await expect(page.getByRole('status',{name:'Carregando o mês'})).toBeVisible();
     await expect(page.getByRole('status',{name:'Carregando origem e pagamento'})).toBeVisible();
+    await expect(page.getByRole('region',{name:'O mês · Meta'})).toBeVisible();
+    await expect(page.getByRole('status',{name:'Carregando meta'})).toBeVisible();
+    reserved=(await page.locator('#hoje-goal > div').boundingBox())!.height;
+    expect(reserved).toBeGreaterThanOrEqual(244);
     await expect(page.getByText('R$ 0,00',{exact:true})).toHaveCount(0);
   } finally { release(); }
   await expect(page.getByRole('region',{name:'O mês',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Ritmo da meta mensal'})).toBeVisible();
+  await expect(page.getByRole('status',{name:'Carregando meta'})).toHaveCount(0);
+  const resolved=(await page.locator('#hoje-goal > div').boundingBox())!.height;
+  expect(Math.abs(resolved-reserved)).toBeLessThanOrEqual(40);
 });
 
 test('a seta assume a leitura mesmo com o ponteiro parado e o dia segue ao trocar de métrica', async ({page}, info) => {
@@ -253,7 +273,7 @@ test('a seta assume a leitura mesmo com o ponteiro parado e o dia segue ao troca
   await expect(month.getByRole('status')).toContainText(/200,00.*2 contas.*100,00/);
   await month.getByRole('button',{name:/Ticket médio/}).click();
   await expect(bar('16')).toHaveAttribute('aria-pressed','true');
-  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toContainText('Meta de recebimentos');
+  await expect(page.getByRole('region',{name:'Ritmo da meta mensal'})).toContainText('da meta');
   await expect(month.getByRole('group').locator('button[tabindex="0"]')).toHaveCount(1);
   await bar('16').press('End');
   await expect(month.getByRole('status')).toContainText('Hoje parcial');
@@ -432,11 +452,11 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
   });
   await page.goto('/?view=caixa');
   const today = page.locator('.cashier-today');
-  await expect(today.getByText(/Loja · Pausada/)).toBeInViewport();
-  await expect(page.getByRole('button',{name:/^Abrir caixa/})).toHaveCount(1);
+  await expect(today.getByText('Pausada',{exact:true})).toBeInViewport();
+  await expect(today.getByRole('button',{name:'Reabrir loja'})).toHaveCount(1);
   await expect(today.getByText(/Não lida mais antiga/)).toBeInViewport();
-  await expect(today.getByText(/Meta R/)).toBeInViewport();
-  await expect(today.getByText(/vs. típico/)).toBeInViewport();
+  await expect(today.getByRole('region',{name:'Ritmo da meta mensal'})).toBeVisible();
+  await expect(today.getByText(/vs. típico/)).toBeVisible();
   await expect(today.getByRole('slider')).toHaveCount(0);
   await expect(today.getByRole('region',{name:'De onde vem'}).locator('[style*="width: 100%"]')).toHaveCount(0);
   const capture = async (name:string) => {
@@ -457,7 +477,7 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
     await expect(sidebar.getByRole('button',{name:/Turno atual/})).toBeVisible();
     await expect(sidebar.locator('#online-orders-emergency-trigger')).toBeVisible();
     await sidebar.getByRole('button',{name:'Buscar tela ou função'}).hover();
-    await expect(page.getByRole('tooltip')).toHaveText('Buscar tela ou função');
+    await expect(page.getByRole('tooltip')).toHaveText(/^Buscar(?: · Ctrl K| tela ou função)$/);
     await capture('trilho');
     await page.reload();
     await expect(page.getByRole('button',{name:'Expandir menu'})).toBeVisible();
@@ -471,6 +491,63 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
   await capture('paleta');
   await search.press('Escape');
   await expect(trigger).toBeFocused();
-  await today.getByRole('button',{name:'Abrir caixa'}).click();
-  await expect(page.getByRole('dialog',{name:'Abrir caixa'})).toBeVisible();
+  await today.getByRole('button',{name:'Reabrir loja'}).click();
+  await expect(page.getByText('Reabrir cardápio online',{exact:true})).toBeVisible();
+});
+
+test('Comando prioriza pausa, mostra zero confirmado e separa espera de leitura', async ({page}, info)=>{
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.routeWebSocket(/\/ws\//,socket=>socket.onMessage(()=>{}));
+  await page.route('**/relatorios/hoje',route=>route.fulfill({json:fixture}));
+  await page.route('**/api/online-orders/control',route=>route.fulfill({json:{paused:true,pause_reason:'Equipe reduzida',pause_started_at:'2026-08-17T11:00:00-03:00',pause_actor:'Operador QA',pause_until:null,counts:{active:0}}}));
+  await page.route('**/api/caixa/conversas/unread-count',route=>route.fulfill({json:{active_unread:0,oldest_active_at:null,active_waiting_conversations:2,oldest_waiting_at:'2026-08-17T11:15:00-03:00'}}));
+  await seedCashierSession(page);
+  await page.addInitScript(()=>sessionStorage.setItem('koma_active_tab','inicio'));
+  await page.goto('/?view=caixa');
+  const command=page.getByRole('region',{name:'Agora',exact:true});
+  await expect(command.getByText('Equipe reduzida',{exact:false})).toBeVisible();
+  await expect(command.getByText('Operador QA',{exact:false})).toBeVisible();
+  await expect(command.getByRole('button',{name:'Reabrir loja'})).toHaveCount(1);
+  await expect(command.getByText('2 aguardando resposta',{exact:true})).toBeVisible();
+  await expect(command.getByText('0 mensagens não lidas',{exact:false})).toBeVisible();
+  await expect(command.getByLabel('Nenhum pedido aguardando aceite')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Ritmo da meta mensal'})).toHaveCount(1);
+});
+
+test('Resposta da equipe atualiza espera via SSE sem modificar as mensagens não lidas', async ({page}, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.routeWebSocket(/\/ws\//,socket=>socket.onMessage(()=>{}));
+  await page.route('**/relatorios/hoje',route=>route.fulfill({json:fixture}));
+  let waiting=1;
+  let reads=0;
+  await page.route('**/api/caixa/conversas/unread-count',route=>{
+    reads++;
+    return route.fulfill({json:{active_unread:2,oldest_active_at:new Date(Date.now()-2000).toISOString(),active_waiting_conversations:waiting,oldest_waiting_at:waiting?new Date(Date.now()-2000).toISOString():null}});
+  });
+  await seedCashierSession(page);
+  await page.addInitScript(()=>{
+    sessionStorage.setItem('koma_active_tab','inicio');
+    const original=window.fetch.bind(window);
+    window.fetch=(input,init)=>{
+      const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;
+      if(!url.includes('/api/caixa/conversas/events')) return original(input,init);
+      const stream=new ReadableStream<Uint8Array>({start(controller) {
+        (window as any).__sendStaffReply=()=>controller.enqueue(new TextEncoder().encode('event: new_message\ndata: {"id":"qa-staff-reply","sender_type":"staff"}\n\n'));
+      }});
+      return Promise.resolve(new Response(stream,{headers:{'content-type':'text/event-stream'}}));
+    };
+  });
+  await page.goto('/?view=caixa');
+  const command=page.getByRole('region',{name:'Agora',exact:true});
+  await expect(command.getByText('1 aguardando resposta',{exact:true})).toBeVisible();
+  await expect(command.getByText(/2 mensagens não lidas/)).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>typeof (window as any).__sendStaffReply)).toBe('function');
+  const prior=reads;
+  waiting=0;
+  await page.evaluate(()=>(window as any).__sendStaffReply());
+  await expect(command.getByText('0 aguardando resposta',{exact:true})).toBeVisible();
+  await expect(command.getByText(/2 mensagens não lidas/)).toBeVisible();
+  expect(reads).toBeGreaterThan(prior);
 });

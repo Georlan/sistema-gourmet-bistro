@@ -693,3 +693,23 @@ def test_terminal_order_keeps_history_without_alert(client_and_session):
     assert snapshot["active_unread"] == 0
     assert snapshot["oldest_active_at"] is None
     assert snapshot["total_unread"] == 1
+
+
+def test_waiting_reply_is_distinct_from_unread_and_tenant_scoped(client_and_session):
+    client, session = client_and_session
+    _, _, operator, other_operator, _, _ = _seed_data(session)
+    conv, _ = create_conversation_for_order(session, 1, "comanda-101")
+    send_customer_message(session, 1, conv.id, "comanda-101", "Olá")
+    session.commit()
+    url = "/api/caixa/conversas/unread-count"
+    headers = _staff_headers(operator)
+    snap = client.get(url, headers=headers).json()
+    assert snap["active_waiting_conversations"] == 1
+    assert snap["oldest_waiting_at"]
+    assert client.get(url, headers=_staff_headers(other_operator)).json()["active_waiting_conversations"] == 0
+    assert client.post(f"/api/caixa/conversas/{conv.id}/read", headers=headers).status_code == 200
+    snap = client.get(url, headers=headers).json()
+    assert snap["active_unread"] == 0
+    assert snap["active_waiting_conversations"] == 1
+    assert client.post(f"/api/caixa/conversas/{conv.id}/messages", headers=headers, json={"body":"Respondido"}).status_code == 200
+    assert client.get(url, headers=headers).json()["active_waiting_conversations"] == 0

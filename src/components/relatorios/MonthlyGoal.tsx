@@ -76,8 +76,8 @@ export function Variances({ actual, bases, kind = 'income' }: {
   </dl>;
 }
 
-export function MonthlyGoal({ month, cutoff, previous }: {
-  month: Month; cutoff?: string; previous?: Previous;
+export function MonthlyGoal({ month, cutoff, previous, compact = false }: {
+  month: Month; cutoff?: string; previous?: Previous; compact?: boolean;
 }) {
   const { recebido: actual, pedidos, meta } = month;
   const target = meta?.valor;
@@ -96,13 +96,15 @@ export function MonthlyGoal({ month, cutoff, previous }: {
   // Eliminate floating-point noise before rounding up (e.g. 10.000000000000004).
   const accounts = ticket > 0 && remaining > 0 ? Math.ceil(Number((neededDaily / ticket).toPrecision(15))) : null;
 
-  return <section aria-label="Ritmo da meta mensal" className="@container space-y-2 border-t border-koma-border p-3 text-xs tabular-nums [overflow-wrap:anywhere] text-koma-foreground">
+  return <section aria-label="Ritmo da meta mensal" className={`@container space-y-2 ${compact?'':'border-t border-koma-border'} p-3 text-xs tabular-nums [overflow-wrap:anywhere] text-koma-foreground`}>
+    {compact && <p className="flex items-center justify-between gap-2"><span className="text-lg font-bold tracking-tight sm:text-xl">{todayMoney(actual)} <span className="text-xs font-medium text-koma-secondary">de {todayMoney(target)}</span></span><strong className={pace.deviation<-.005?'text-koma-danger-text':'text-koma-success-text'}>{remaining===0?'Meta atingida':pace.deviation<-.005?'Fora do ritmo':'No ritmo'}</strong></p>}
     <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-      <strong className="text-sm">Meta de recebimentos · {todayMoney(target)}</strong>
-      <span className="text-koma-secondary">Recebido <strong className="text-koma-foreground">{todayMoney(actual)}</strong> ({pct.format(actual / target * 100)}%) até {shortDate(cutoff)} às {clock}</span>
+      {!compact && <strong className="text-sm">Meta de recebimentos · {todayMoney(target)}</strong>}
+      <span className="text-koma-secondary">{!compact && <>Recebido <strong className="text-koma-foreground">{todayMoney(actual)}</strong> </>} {pct.format(actual / target * 100)}% da meta até {shortDate(cutoff)} às {clock}</span>
     </div>
     <GoalBullet actual={actual} expected={expected} dailyPace={target / pace.days} target={target} projection={projection}/>
-    <Variances actual={actual} bases={bases}/>
+    {compact ? <div className="flex flex-wrap justify-between gap-x-3 gap-y-1"><span className="text-koma-secondary">Esperado até agora <strong className="text-koma-foreground">{todayMoney(expected)}</strong></span><span className={impactColor(economicVariance(actual,expected).impact)}>{signedMoney(actual-expected)} vs. esperado</span></div>:<Variances actual={actual} bases={bases}/>}
+    {compact && <p className="text-koma-secondary">Faltam <strong className="text-koma-foreground">{todayMoney(remaining)}</strong> para a meta.</p>}
     <div className="grid grid-cols-2 gap-2 border-t border-koma-border pt-2 @xl:grid-cols-3">
       <div><p className="text-koma-secondary">
         {projection !== null && <span aria-hidden="true" className="mr-1 inline-block h-2.5 w-4" style={{backgroundImage: hatch}}/>}
@@ -112,6 +114,7 @@ export function MonthlyGoal({ month, cutoff, previous }: {
       <div><p className="text-koma-secondary">Necessário por dia</p>
         <strong className="text-sm">{remaining === 0 ? 'Meta atingida' : todayMoney(neededDaily)}</strong>
       </div>
+      {compact && <div><p className="text-koma-secondary">Média por dia corrido</p><strong className="text-sm">{pace.elapsed>0?todayMoney(actual/pace.elapsed):'—'}</strong></div>}
       {accounts !== null && <div className="col-span-2 flex flex-wrap items-baseline justify-between gap-x-3 @xl:col-span-1 @xl:block">
         <p className="text-koma-secondary">Ticket do mês de {todayMoney(ticket)}</p>
         <strong className="text-sm" title="Usamos o ticket médio do mês e arredondamos para cima.">{accounts.toLocaleString('pt-BR')} {accounts === 1 ? 'conta' : 'contas'} por dia</strong>

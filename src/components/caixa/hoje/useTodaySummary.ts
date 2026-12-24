@@ -41,10 +41,11 @@ function isSummary(value: unknown): value is TodayResponse {
 }
 
 /** A single cancellable read per screen; reconcile on payment updates/focus, no polling. */
-export function useTodaySummary(apiBaseUrl: string, authorization: string) {
-  const [data, setData] = useState<TodayResponse | null>(null);
-  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [readAt, setReadAt] = useState<number>();
+export type TodaySnapshotCache = { data?: TodayResponse; readAt?: number };
+export function useTodaySummary(apiBaseUrl: string, authorization: string, cache?: TodaySnapshotCache) {
+  const [data, setData] = useState<TodayResponse | null>(cache?.data ?? null);
+  const [state, setState] = useState<'loading' | 'loaded' | 'error'>(cache?.data?'loaded':'loading');
+  const [readAt, setReadAt] = useState<number|undefined>(cache?.readAt);
   const request = useRef<AbortController | null>(null);
   const lastRead = useRef(0);
   const activationPending = useRef(false);
@@ -65,14 +66,16 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       if (!isSummary(value)) throw new Error('HOJE_INVALID');
       if (!controller.signal.aborted) {
         activationPending.current = Boolean(value.ativacao);
-        setReadAt(Date.now());
+        const stamp = Date.now();
+        if (cache) {cache.data=value;cache.readAt=stamp;}
+        setReadAt(stamp);
         setData(value);
         setState('loaded');
       }
     } catch {
       if (!controller.signal.aborted) setState('error');
     }
-  }, [apiBaseUrl, authorization]);
+  }, [apiBaseUrl, authorization, cache]);
   useEffect(() => {
     void refresh();
     let timer: ReturnType<typeof setTimeout> | undefined;
