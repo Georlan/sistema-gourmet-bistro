@@ -6,6 +6,9 @@ function isSummary(value: unknown): value is TodaySummary {
   if (!value || typeof value !== 'object') return false;
   const data = value as TodaySummary;
   const valid = (row: TodaySummary['hoje'] | undefined) => Boolean(row && Number.isFinite(row.recebido) && Number.isInteger(row.pedidos) && row.pedidos >= 0 && Number.isFinite(row.ticket_medio));
+  if (data.mes !== undefined && (!valid(data.mes) || typeof data.mes.inicio !== 'string'
+    || !Array.isArray(data.mes.dias) || !data.mes.dias.every(row => typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos))
+    || (data.mes.meta !== null && (!data.mes.meta || !Number.isFinite(data.mes.meta.valor) || !Number.isFinite(data.mes.meta.percentual))))) return false;
   return valid(data.hoje) && valid(data.ontem) && (data.variacao_recebido_pct === null || Number.isFinite(data.variacao_recebido_pct)) && typeof data.corte_local === 'string' && typeof data.fuso === 'string';
 }
 

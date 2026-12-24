@@ -2,7 +2,12 @@ import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza' };
+const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza',
+mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', variacao_recebido_pct: 20, meta: { valor: 500, percentual: 86 }, dias: [
+  { data: '2026-08-15', total: 100, quantidade_pedidos: 1 },
+  { data: '2026-08-16', total: 200, quantidade_pedidos: 2 },
+  { data: '2026-08-17', total: 130, quantidade_pedidos: 1 },
+] }, mes_anterior: { recebido: 358.33, pedidos: 3, ticket_medio: 119.44, fim: '2026-07-17' } };
 
 test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async ({ page }, info) => {
   test.skip(!['mobile-360', 'mobile-390', 'desktop-1366'].includes(info.project.name));
@@ -20,11 +25,20 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await expect(agora.getByText('Nenhum pedido aguardando aceite', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText('Recebido hoje')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText(/62,5%/)).toBeVisible();
+  const month = page.getByRole('region', { name: 'O mês', exact: true });
+  await expect(month.getByRole('button', { name: /Contas com recebimento/ })).toBeVisible();
+  await month.getByRole('button', { name: /Contas com recebimento/ }).click();
+  await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
+  await month.getByRole('button', { name: '17/08: 1', exact: true }).click();
+  await expect(month.getByText('17/08 ·', { exact: false })).toBeVisible();
+  await month.getByRole('button', { name: /Recebido no mês/ }).click();
+  await page.evaluate(() => document.querySelector('main .cashier-content')?.scrollTo(0, 0));
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toHaveCount(0);
   await expect(page.getByText('Mapa de construção')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   if (process.env.KOMA_HOJE_SCREENSHOTS) {
     await mkdir(process.env.KOMA_HOJE_SCREENSHOTS, { recursive: true });
+    await agora.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${process.env.KOMA_HOJE_SCREENSHOTS}/hoje-agora-${info.project.name}.png` });
   }
   await agora.getByRole('button', { name: 'Ver pedidos' }).click();
