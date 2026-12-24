@@ -21,7 +21,7 @@ from ..models import (
     Usuario,
 )
 from ..operational_models import AtendimentoMesa
-from ..security import require_entitled_permission
+from ..security import require_entitled_permission, require_permission
 from ..services.financeiro import money
 from ..services.financial_read import (
     current_operational_day,
@@ -34,6 +34,8 @@ from ..services.financial_read import (
 )
 
 from ..services.menu_intelligence import order_entry_hour_rows
+from ..services.today_operation import load_today_operation
+from ..services.today_breakdown import monthly_receipt_breakdown
 
 COMMERCIAL_ROLES = {"garcom", "caixa", "atendente", "operador_caixa"}
 
@@ -128,13 +130,16 @@ def _sale_mode(command_types: set[str]) -> str:
 
 def get_hoje_financeiro(
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_entitled_permission(
-        "relatorios:consultar",
-        "advanced_reports",
-        detail="Relatórios avançados não estão disponíveis no plano atual.",
-    )),
+    current_user: Usuario = Depends(require_permission("relatorios:consultar")),
 ):
-    return load_today_financial_summary(db, require_tenant_id())
+    rest_id = require_tenant_id()
+    operation, reports = load_today_operation(db, rest_id, current_operational_day(db, rest_id))
+    # Pocket and other non-entitled tenants receive only operational state.
+    # No amounts or counts of financial activity are returned without the
+    # exact capability used by all existing advanced report endpoints.
+    if not reports:
+        return operation
+    return {**operation, **load_today_financial_summary(db, rest_id)}
 
 
 def get_relatorio_visao_geral_financeiro(
@@ -299,6 +304,7 @@ def get_vendas_detalhes_financeiro(
 def get_dashboard_financeiro(
     data_inicio: Optional[str] = None,
     data_fim: Optional[str] = None,
+    incluir_origens: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_entitled_permission(
         "relatorios:consultar",
@@ -450,6 +456,7 @@ def get_dashboard_financeiro(
         "pedidos_modalidade": modes,
         "top_itens": top_items,
         "top_itens_natureza": "consumo_operacional_nao_faturamento",
+        **({"origens_detalhe": monthly_receipt_breakdown(db, rest_id, snapshot, include_detail=True)["origens_detalhe"]} if incluir_origens else {}),
         "breakdown_pagamentos": _method_dict(snapshot.totals.liquido_por_metodo),
         "breakdown_bruto": _method_dict(snapshot.totals.bruto_por_metodo),
         "breakdown_estornos": _method_dict(snapshot.totals.estornos_por_metodo),

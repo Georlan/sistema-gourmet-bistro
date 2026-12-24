@@ -41,8 +41,8 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
     parent: 'Operação',
     tier: 'P1',
     status: 'active',
-    summary: 'Turno, fila de aceite e recebimentos do dia disponíveis com dados reais e autorização de relatórios.',
-    missingRequirement: 'Resumo do mês, meta e distribuição de recebimentos continuam em evolução.',
+    summary: 'Turno, fila de aceite, recebimentos, metas e distribuição disponíveis com dados reais e autorização de relatórios.',
+    missingRequirement: 'Homologação em loja real; controle estatístico e demais comparativos analíticos requerem histórico e validação.',
     activeDestination: { tab: 'inicio', subTab: 'resumo' },
     plannedBlocks: [
       { id: 'vendas_dia_mes', label: 'Vendas do dia e do mês', description: 'Total vendido no período atual com leitura consolidada do servidor.' },

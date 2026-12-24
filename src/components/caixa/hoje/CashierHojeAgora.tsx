@@ -67,19 +67,18 @@ export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenSh
             </div>
           )}
           <div className="grid min-w-0 gap-0 overflow-hidden rounded-lg border border-koma-border bg-koma-panel divide-y divide-koma-border md:divide-x md:divide-y-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-            <article className="flex min-w-0 flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
+            <article className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:p-4">
               <div className="min-w-0">
-                <p className="flex items-center gap-2 text-xs font-medium text-koma-secondary"><Wallet size={16} aria-hidden="true" /> Turno de caixa</p>
-                <p className="mt-1 text-base font-bold text-koma-foreground">{shiftState === 'open' ? 'Caixa aberto' : 'Caixa fechado'}</p>
+                <p className="flex items-center gap-2 text-sm font-bold text-koma-foreground"><Wallet size={16} aria-hidden="true" /> {shiftState === 'open' ? 'Caixa aberto' : 'Caixa fechado'}</p>
                 {shiftState === 'open' && duration && <p className="text-xs text-koma-secondary">Aberto há {duration}</p>}
               </div>
               <button type="button" className={actionClass} onClick={() => onNavigate('caixa_turno_atual')}>Ver caixa <ArrowRight size={15} aria-hidden="true" /></button>
             </article>
-            <article className="min-w-0 p-3 sm:p-4">
+            <article className="min-w-0 px-3 py-2 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-koma-secondary">Pedidos aguardando aceite</p>
-                  <p className="mt-1 text-sm font-bold tabular-nums text-koma-foreground">{pendingOrders.length ? pendingOrders.length : 'Nenhum pedido aguardando aceite'}</p>
+                  <p className="mt-0.5 text-sm font-bold tabular-nums text-koma-foreground" aria-label={pendingOrders.length ? undefined : 'Nenhum pedido aguardando aceite'}>{pendingOrders.length ? pendingOrders.length : 'Nenhum pedido'}</p>
                 </div>
                 <button type="button" className={actionClass} onClick={() => onNavigate('vendas_pedidos')}>Ver pedidos <ArrowRight size={15} aria-hidden="true" /></button>
               </div>

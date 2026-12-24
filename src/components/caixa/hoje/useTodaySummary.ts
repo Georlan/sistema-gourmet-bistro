@@ -1,23 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { snapshotFetch } from '../../../utils/snapshotFetch';
-import type { TodaySummary } from './CashierHojeFinanceiro';
+import type { TodaySummary, TodayOperation } from './CashierHojeFinanceiro';
 
-function isSummary(value: unknown): value is TodaySummary {
+export type TodayResponse = TodaySummary | (TodayOperation & { financeiro_disponivel: false });
+
+export function hasTodayFinance(value: TodayResponse | null): value is TodaySummary {
+  return Boolean(value && 'hoje' in value && value.financeiro_disponivel !== false);
+}
+
+function isSummary(value: unknown): value is TodayResponse {
   if (!value || typeof value !== 'object') return false;
   const data = value as TodaySummary;
+  if (data.ativacao != null && (typeof data.ativacao.catalogo !== 'boolean' || typeof data.ativacao.horarios !== 'boolean' || typeof data.ativacao.pagamento !== 'boolean')) return false;
+  if (data.alertas !== undefined && (!Array.isArray(data.alertas) || !data.alertas.every(row => row && typeof row.id === 'string' && typeof row.quantidade === 'number' && row.quantidade > 0))) return false;
+  if (data.financeiro_disponivel === false) return !('hoje' in data) && !('mes' in data);
   const valid = (row: TodaySummary['hoje'] | undefined) => Boolean(row && Number.isFinite(row.recebido) && Number.isInteger(row.pedidos) && row.pedidos >= 0 && Number.isFinite(row.ticket_medio));
+  if (data.ritmo !== undefined && (!Number.isInteger(data.ritmo.amostras) || data.ritmo.amostras < 0 || ![data.ritmo.mediana,data.ritmo.p25,data.ritmo.p75].every(value => value === null || Number.isFinite(value)))) return false;
   if (data.mes !== undefined && (!valid(data.mes) || typeof data.mes.inicio !== 'string'
     || !Array.isArray(data.mes.dias) || !data.mes.dias.every(row => typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos))
     || (data.mes.meta !== null && (!data.mes.meta || !Number.isFinite(data.mes.meta.valor) || !Number.isFinite(data.mes.meta.percentual))))) return false;
-  return valid(data.hoje) && valid(data.ontem) && (data.variacao_recebido_pct === null || Number.isFinite(data.variacao_recebido_pct)) && typeof data.corte_local === 'string' && typeof data.fuso === 'string';
+  const validDistribution = (values: unknown) => Array.isArray(values) && values.every(row => row && typeof row.id === 'string' && Number.isFinite(row.valor) && (row.percentual === null || Number.isFinite(row.percentual)));
+  if (data.mes?.origens !== undefined && !validDistribution(data.mes.origens)) return false;
+  if (data.mes?.pagamentos !== undefined && !validDistribution(data.mes.pagamentos)) return false;
+  return valid(data.hoje) && typeof data.corte_local === 'string' && typeof data.fuso === 'string';
 }
 
 /** A single cancellable read per screen; reconcile on payment updates/focus, no polling. */
 export function useTodaySummary(apiBaseUrl: string, authorization: string) {
-  const [data, setData] = useState<TodaySummary | null>(null);
+  const [data, setData] = useState<TodayResponse | null>(null);
   const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const request = useRef<AbortController | null>(null);
   const lastRead = useRef(0);
+  const activationPending = useRef(false);
   const refresh = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
@@ -34,6 +48,7 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       const value: unknown = await response.json();
       if (!isSummary(value)) throw new Error('HOJE_INVALID');
       if (!controller.signal.aborted) {
+        activationPending.current = Boolean(value.ativacao);
         setData(value);
         setState('loaded');
       }
@@ -50,7 +65,9 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       timer = setTimeout(() => void refresh(), 250);
     };
     const onFocus = () => { if (Date.now() - lastRead.current >= 1500) reconcile(); };
+    const onOrders = () => { if (activationPending.current) reconcile(); };
     window.addEventListener('koma_cash_updated', reconcile);
+    window.addEventListener('koma_orders_updated', onOrders);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     window.addEventListener('online', onFocus);
@@ -58,6 +75,7 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       clearTimeout(timer);
       request.current?.abort();
       window.removeEventListener('koma_cash_updated', reconcile);
+      window.removeEventListener('koma_orders_updated', onOrders);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
       window.removeEventListener('online', onFocus);

@@ -49,13 +49,12 @@ test('sem pedido aguardando apresenta vazio real e alerta de turno apenas quando
 import { CashierHojeFinanceiro } from '../src/components/caixa/hoje/CashierHojeFinanceiro';
 const daily = {
   hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 },
-  ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 },
-  variacao_recebido_pct: 62.5,
   corte_local: '2026-08-17T12:00:00-03:00',
   fuso: 'America/Fortaleza',
+  ritmo: { amostras: 4, mediana: 80, p25: 60, p75: 100, metodo: 'mesmo_dia_semana_mesmo_horario' },
 };
 
-test('Hoje apresenta valores do servidor e compara até o mesmo horário', () => {
+test('Hoje apresenta valores do servidor e compara o mesmo dia da semana até o horário', () => {
   const html = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'loaded', data: daily, onRetry: () => {}, onReports: () => {} }));
   assert.match(html, /130,00/);
   assert.match(html, /62,5%/);
@@ -65,8 +64,9 @@ test('Hoje apresenta valores do servidor e compara até o mesmo horário', () =>
 });
 
 test('sem base anterior, não inventa variação; erro oferece nova leitura', () => {
-  const html = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'loaded', data: {...daily, variacao_recebido_pct: null}, onRetry: () => {}, onReports: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'loaded', data: {...daily, ritmo: { amostras: 2, mediana: null, p25: null, p75: null, metodo: 'mesmo_dia_semana_mesmo_horario' }}, onRetry: () => {}, onReports: () => {} }));
   assert.doesNotMatch(html, /62,5%|0%/);
+  assert.match(html, /Aprendendo seu ritmo/);
   const error = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'error', data: null, onRetry: () => {}, onReports: () => {} }));
   assert.doesNotMatch(error, /R\$\s*0/);
   assert.match(error, /Tentar novamente/);

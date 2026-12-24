@@ -17,6 +17,12 @@ function initialPeriod(): ReportPeriod {
   return defaultPeriod();
 }
 
+export function persistSharedReportPeriod(inicio: string, fim: string): void {
+  const next = { inicio, fim };
+  if (typeof window === 'undefined' || !validReportPeriod(next)) return;
+  try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* Preferência não bloqueia navegação. */ }
+}
+
 /** Mantém o mesmo período ao alternar entre as abas de Relatórios. */
 export function useSharedReportPeriod() {
   const [period, setPeriod] = useState<ReportPeriod>(initialPeriod);
@@ -25,9 +31,7 @@ export function useSharedReportPeriod() {
     const next = { inicio, fim };
     if (!validReportPeriod(next)) return;
     setPeriod(next);
-    if (typeof window !== 'undefined') {
-      try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* A seleção continua funcionando sem armazenamento. */ }
-    }
+    persistSharedReportPeriod(inicio, fim);
   }, []);
 
   return {
@@ -35,4 +39,20 @@ export function useSharedReportPeriod() {
     dataFim: period.fim,
     applyPeriod,
   };
+}
+
+export type ReceiptFocus = { kind: 'origem' | 'pagamento'; id?: string };
+const RECEIPT_FOCUS_KEY = 'koma_receipt_focus';
+export function persistReceiptFocus(focus: ReceiptFocus) {
+  try { window.sessionStorage.setItem(RECEIPT_FOCUS_KEY, JSON.stringify(focus)); } catch { /* navigation remains available */ }
+}
+export function readReceiptFocus(): ReceiptFocus | null {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(RECEIPT_FOCUS_KEY) ?? 'null');
+    return value && ['origem', 'pagamento'].includes(value.kind) && (value.id === undefined || typeof value.id === 'string') ? value : null;
+  } catch { return null; }
+}
+
+export function clearReceiptFocus() {
+  try { window.sessionStorage.removeItem(RECEIPT_FOCUS_KEY); } catch { /* optional preference */ }
 }
