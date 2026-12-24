@@ -106,7 +106,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
       return;
     }
 
-    setChatUnreadStatus((current) => current === 'healthy' ? current : 'loading');
+    setChatUnreadStatus((current) => current === 'idle' ? 'loading' : current);
     const base = apiBaseUrl || API_BASE_URL;
     const read = async (allowRetry: boolean) => {
       let transient = true;
@@ -277,6 +277,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
       if (!document.hidden) void fetchUnread();
     };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleVisibility);
 
     return () => {
       stopped = true;
@@ -287,6 +288,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
       stopFallback();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleVisibility);
     };
   }, [apiBaseUrl, authorization, clearUnreadRetry, fetchUnread, maybePlayChatMessageAlert]);
 

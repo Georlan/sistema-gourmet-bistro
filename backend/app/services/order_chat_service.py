@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from ..models import Comanda, Item
+from ..models import Cliente, Comanda, Item
 from ..order_chat_models import OrderConversation, OrderConversationEvent, OrderMessage
 from .order_chat_hub import queue_order_chat_event
 from .order_financials import payable_total
@@ -54,6 +54,10 @@ def customer_status_message(status: str, fulfillment: str | None) -> str:
     return CANONICAL_STATUS_MESSAGES.get(status, f"Status do pedido atualizado: {status}.")
 
 TERMINAL_ORDER_STATUSES = frozenset({"finalizado", "recusado", "cancelado"})
+TERMINAL_CHAT_STATUSES = TERMINAL_ORDER_STATUSES | {
+    "finalizada", "concluido", "concluído", "concluida", "concluída", "completed",
+    "recusada", "rejected", "cancelada", "cancelled", "canceled",
+}
 LEGACY_ESCAPED_BODY_FORMAT = "html_escaped_v1"
 PLAIN_TEXT_BODY_FORMAT = "plain_text_v2"
 
@@ -118,7 +122,10 @@ def assert_conversation_writable(conv: OrderConversation) -> None:
     não nulo significa histórico read-only. Isso também encerra imediatamente as
     conversas antigas que ainda carregavam um ``closed_at`` agendado no futuro.
     """
-    if conv.closed_at is not None:
+    # Legados podem ter chegado ao status terminal sem registrar closed_at.
+    if conv.closed_at is not None or (
+        conv.comanda and (conv.comanda.delivery_status or "").strip().lower() in TERMINAL_CHAT_STATUSES
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="O atendimento deste pedido já foi encerrado.",
@@ -576,7 +583,7 @@ def _advance_read_watermark(
         )
         .first()
     )
-    if conv is None:
+    if conv is None or (reader == "staff" and conv.closed_at is not None):
         return None
 
     sender_type = "staff" if reader == "customer" else "customer"
@@ -715,21 +722,35 @@ def list_feed_page(
 def list_caixa_conversations(
     db: Session,
     restaurante_id: int,
+    *,
+    archived: bool = False,
 ) -> list[dict[str, Any]]:
-    """Lista conversas ativas sem consultas N+1 por thread."""
-    conversations = (
+    """Fila e histórico têm limites independentes. Encerradas nunca deslocam a fila."""
+    query = (
         db.query(OrderConversation)
         .options(
-            joinedload(OrderConversation.comanda).joinedload(Comanda.cliente),
+            joinedload(OrderConversation.comanda)
+            .joinedload(Comanda.cliente.and_(Cliente.restaurante_id == restaurante_id)),
         )
         .filter(
             OrderConversation.restaurante_id == restaurante_id,
-            OrderConversation.closed_at.is_(None),
+            OrderConversation.comanda.has(Comanda.restaurante_id == restaurante_id),
+            OrderConversation.closed_at.isnot(None) if archived else OrderConversation.closed_at.is_(None),
         )
-        .order_by(OrderConversation.updated_at.desc())
-        .limit(150)
-        .all()
     )
+    if not archived:
+        # Priorizar não lidas antes do limite mantém pendências antigas acessíveis.
+        unread = db.query(OrderMessage.id).filter(
+            OrderMessage.restaurante_id == restaurante_id,
+            OrderMessage.conversation_id == OrderConversation.id,
+            OrderMessage.sender_type == "customer",
+            or_(
+                OrderConversation.staff_last_read_at.is_(None),
+                OrderMessage.created_at > OrderConversation.staff_last_read_at,
+            ),
+        ).exists()
+        query = query.order_by(unread.desc())
+    conversations = query.order_by(OrderConversation.updated_at.desc(), OrderConversation.id).limit(150).all()
     if not conversations:
         return []
 
@@ -749,12 +770,13 @@ def list_caixa_conversations(
         for comanda_id, total in item_total_rows
     }
 
-    unread_rows = (
+    unread_rows = [] if archived else (
         db.query(OrderMessage.conversation_id, func.count(OrderMessage.id))
         .join(OrderConversation, OrderConversation.id == OrderMessage.conversation_id)
         .filter(
             OrderConversation.restaurante_id == restaurante_id,
             OrderConversation.closed_at.is_(None),
+            OrderMessage.restaurante_id == restaurante_id,
             OrderMessage.conversation_id.in_(conversation_ids),
             OrderMessage.sender_type == "customer",
             or_(
@@ -781,7 +803,10 @@ def list_caixa_conversations(
             )
             .label("row_number"),
         )
-        .filter(OrderMessage.conversation_id.in_(conversation_ids))
+        .filter(
+            OrderMessage.restaurante_id == restaurante_id,
+            OrderMessage.conversation_id.in_(conversation_ids),
+        )
         .subquery()
     )
     last_messages = (
@@ -829,7 +854,7 @@ def list_caixa_conversations(
                 else 0.0
             ),
             "unread_count": unread_by_conversation.get(conv.id, 0),
-            "closed_at": None,
+            "closed_at": conv.closed_at.isoformat() if conv.closed_at else None,
             "updated_at": conv.updated_at.isoformat() if conv.updated_at else None,
             "last_message": serialize_message(last_msg) if last_msg else None,
         })
@@ -845,6 +870,7 @@ def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any
         .filter(
             OrderConversation.restaurante_id == restaurante_id,
             OrderConversation.closed_at.is_(None),
+            OrderConversation.comanda.has(Comanda.restaurante_id == restaurante_id),
             OrderMessage.restaurante_id == restaurante_id,
             OrderMessage.sender_type == "customer",
             or_(

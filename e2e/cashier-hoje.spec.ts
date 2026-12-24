@@ -126,13 +126,21 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
   await mockCashierBackend(page);
   await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
-  await page.route('**/api/caixa/conversas/unread-count', route => route.fulfill({json:{total_unread:19}}));
+  let failed = false;
+  await page.route('**/api/caixa/conversas/unread-count', route => failed
+    ? route.fulfill({status:503}) : route.fulfill({json:{total_unread:19}}));
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await seedCashierSession(page);
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
   await page.goto('/?view=caixa');
   const entry = page.getByRole('region',{name:'Atenção agora'}).getByRole('button',{name:/19 mensagens não lidas/});
   await expect(entry).toBeVisible();
+  failed = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(entry).toContainText('Contagem desatualizada');
+  failed = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(entry).not.toContainText('Contagem desatualizada');
   await entry.click();
   await expect(page.getByRole('dialog',{name:'Central de Mensagens dos Pedidos'})).toBeVisible();
 });

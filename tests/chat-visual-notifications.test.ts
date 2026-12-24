@@ -179,8 +179,11 @@ test('central do Caixa fecha por backdrop e Escape sem apagar o realtime corrigi
   assert.match(cashierHook, /event: 'reconnected'/);
 });
 
-test('central do Caixa consulta somente conversas operacionais ativas', () => {
+test('central do Caixa consulta o histórico em separado, somente na aba Arquivadas', () => {
   assert.match(cashierChatRoute, /list_caixa_conversations/);
+  assert.match(cashierChatRoute, /archived: bool = False/);
+  assert.match(cashierDrawer, /if \(!isOpen \|\| !showArchive\) return;/);
+  assert.match(cashierDrawer, /archived=true/);
   assert.doesNotMatch(cashierChatRoute, /list_caixa_conversations_for_central/);
   assert.match(cashierDrawer, /Converse com os clientes dos pedidos ativos/);
   assert.doesNotMatch(cashierDrawer, /filterButton\('archived'/);

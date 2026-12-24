@@ -56,13 +56,14 @@ def _get_tenant_id(user: Usuario) -> int:
 
 @router.get("", summary="Lista as conversas de pedidos do restaurante")
 def listar_conversas(
+    archived: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("caixa:operar")),
 ):
-    """Retorna somente conversas operacionais ativas do restaurante."""
+    """Por padrão traz a fila. O histórico encerrado só é consultado sob demanda."""
     restaurante_id = _get_tenant_id(current_user)
     with tenant_session_scope(db, restaurante_id):
-        return list_caixa_conversations(db, restaurante_id)
+        return list_caixa_conversations(db, restaurante_id, archived=archived)
 
 
 @router.get("/unread-count", summary="Total global de mensagens não lidas no Caixa")
