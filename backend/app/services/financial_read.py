@@ -10,7 +10,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, load_only
 
 from ..financial_models import PagamentoAlocacao, PagamentoEstorno
-from ..models import Comanda, Pagamento
+from ..models import Comanda, ConfiguracaoRestaurante, Pagamento
 from ..operational_models import AtendimentoComanda
 from ..timezone_utils import (
     get_operational_now,
@@ -335,32 +335,61 @@ def load_financial_period_comparison(
 
 
 def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, object]:
-    """Recebimentos intradiários até um único instante no fuso operacional."""
+    """Recebimentos intradiários e do mês até um único instante no fuso operacional."""
     now = get_operational_now()
     today = now.date()
     yesterday = today - datetime.timedelta(days=1)
 
-    def through(day: datetime.date, cutoff: datetime.datetime):
-        start, end = _db_bounds(day, day)
-        period = FinancialPeriod(day, day, start, min(end, to_database_utc(cutoff)))
-        totals, count = load_financial_period_comparison(db, restaurante_id, period)
+    def through(start_day: datetime.date, cutoff: datetime.datetime) -> FinancialPeriod:
+        end_day = cutoff.date()
+        start, end = _db_bounds(start_day, end_day)
+        return FinancialPeriod(start_day, end_day, start, min(end, to_database_utc(cutoff)))
+
+    def summary(totals: FinancialTotals, count: int) -> dict[str, object]:
         net = totals.vendas_liquidas
         return {"recebido": float(net), "pedidos": count,
                 "ticket_medio": float(money(net / count)) if count else 0.0}
 
-    current = through(today, now)
-    previous = through(yesterday, now - datetime.timedelta(days=1))
-    prior_net = Decimal(str(previous["recebido"]))
-    current_net = Decimal(str(current["recebido"]))
-    change = (round(float((current_net - prior_net) / prior_net * 100), 1)
-              if previous["pedidos"] > 0 and prior_net > 0 else None)
+    def delta(current: dict, previous: dict) -> float | None:
+        prior_net = Decimal(str(previous["recebido"]))
+        current_net = Decimal(str(current["recebido"]))
+        return (round(float((current_net - prior_net) / prior_net * 100), 1)
+                if previous["pedidos"] > 0 and prior_net > 0 else None)
+
+    previous = summary(*load_financial_period_comparison(db, restaurante_id, through(yesterday, now - datetime.timedelta(days=1))))
+    month_start = today.replace(day=1)
+    snapshot = load_financial_period_snapshot(db, restaurante_id, through(month_start, now))
+    days = daily_financial_rows(snapshot)
+    today_row = next((row for row in days if row["data"] == today.isoformat()), None)
+    today_net = money(today_row["total"]) if today_row else Decimal("0.00")
+    today_count = int(today_row["quantidade_pedidos"]) if today_row else 0
+    current = {"recebido": float(today_net), "pedidos": today_count,
+               "ticket_medio": float(money(today_net / today_count)) if today_count else 0.0}
+    month = summary(snapshot.totals, len(snapshot.sales))
+
+    last_month_end = month_start - datetime.timedelta(days=1)
+    previous_end = last_month_end.replace(day=min(today.day, last_month_end.day))
+    previous_cut = now.replace(year=previous_end.year, month=previous_end.month, day=previous_end.day)
+    previous_month = summary(*load_financial_period_comparison(
+        db, restaurante_id, through(previous_end.replace(day=1), previous_cut)))
+    goal = money(db.query(ConfiguracaoRestaurante.meta_mensal)
+                 .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id).scalar())
     return {
         "hoje": current,
         "ontem": previous,
-        "variacao_recebido_pct": change,
+        "variacao_recebido_pct": delta(current, previous),
         "corte_local": now.isoformat(),
         "fuso": str(now.tzinfo),
+        "mes": {
+            **month,
+            "inicio": month_start.isoformat(),
+            "dias": days,
+            "variacao_recebido_pct": delta(month, previous_month),
+            "meta": {"valor": float(goal), "percentual": round(float(snapshot.totals.vendas_liquidas / goal * 100), 1)} if goal > 0 else None,
+        },
+        "mes_anterior": {**previous_month, "fim": previous_end.isoformat()},
     }
+
 
 def _fallback_attendance_map(
     db: Session,
@@ -566,6 +595,12 @@ def load_financial_snapshot(
         data_fim,
         default_days=default_days,
     )
+    return load_financial_period_snapshot(db, restaurante_id, period, include_refunds=include_refunds)
+
+
+def load_financial_period_snapshot(
+    db: Session, restaurante_id: int, period: FinancialPeriod, *, include_refunds: bool = True,
+) -> FinancialSnapshot:
     payments = _payments_in_period(db, restaurante_id, period)
     refunds = _refunds_in_period(db, restaurante_id, period) if include_refunds else []
     allocations = project_payment_allocations(db, restaurante_id, payments)

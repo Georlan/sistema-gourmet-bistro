@@ -515,3 +515,30 @@ def test_hoje_financial_requires_reports_entitlement_and_role():
     finally:
         db.close()
     assert client.get("/relatorios/hoje", headers=auth_headers(client)).status_code == 403
+
+
+def test_hoje_month_is_calendar_month_and_goal_is_optional(monkeypatch):
+    from app.services import financial_read
+    from app.models import ConfiguracaoRestaurante
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: datetime.datetime(2026, 3, 31, 12, 0, tzinfo=OPERATIONAL_TIMEZONE))
+    db = TestingSessionLocal()
+    try:
+        add_turn(db, 991, datetime.datetime(2026, 2, 28, 12))
+        add_account(db, "att-mes1", 991, ["cmd-mes1"])
+        add_account(db, "att-mes2", 992, ["cmd-mes2"])
+        add_payment(db, "mes-old-before", 991, "cmd-mes1", 40, datetime.datetime(2026, 2, 28, 14))
+        add_payment(db, "mes-old-after", 991, "cmd-mes1", 400, datetime.datetime(2026, 2, 28, 18))
+        add_payment(db, "mes-current", 991, "cmd-mes2", 100, datetime.datetime(2026, 3, 2, 15))
+        db.add(ConfiguracaoRestaurante(restaurante_id=TENANT, meta_mensal=200))
+        db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    result = client.get("/relatorios/hoje", headers=auth_headers(client)).json()
+    assert result["mes"]["recebido"] == 100
+    assert result["mes_anterior"]["recebido"] == 40
+    assert result["mes_anterior"]["fim"] == "2026-02-28"
+    assert result["mes"]["variacao_recebido_pct"] == 150
+    assert result["mes"]["meta"] == {"valor": 200, "percentual": 50}
+    assert sum(row["total"] for row in result["mes"]["dias"]) == 100

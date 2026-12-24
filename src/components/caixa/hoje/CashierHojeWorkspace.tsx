@@ -1,5 +1,6 @@
 import React from 'react';
 import { CashierHojeAgora } from './CashierHojeAgora';
+import { CashierHojeMes } from './CashierHojeMes';
 import { CashierHojeFinanceiro } from './CashierHojeFinanceiro';
 import { useTodaySummary } from './useTodaySummary';
 
@@ -14,6 +15,7 @@ function HojeComRecebimentos({ apiBaseUrl, authorization, ...agora }: Omit<Props
     <div className="min-w-0 space-y-4">
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
       <CashierHojeFinanceiro state={initialLoading ? 'loading' : finance.state} data={initialLoading ? null : finance.data} onRetry={() => void finance.refresh()} onReports={() => agora.onNavigate('relatorios_visao_geral')} />
+      {!initialLoading && finance.data?.mes && <CashierHojeMes month={finance.data.mes} previous={finance.data.mes_anterior} onReports={() => agora.onNavigate('relatorios_visao_geral')} />}
     </div>
   );
 }

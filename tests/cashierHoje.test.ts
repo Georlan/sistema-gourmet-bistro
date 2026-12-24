@@ -12,7 +12,7 @@ const common = {
   pendingOrders: [
     { origemOperacional: 'cardapio' as const, canal: 'site' as const },
     { origemOperacional: 'caixa' as const, canal: 'site' as const },
-    { origemOperacional: 'desconhecida' as const, canal: 'ifood' as const },
+    { origemOperacional: 'desconhecida' as const, canal: 'ifood' as const, sourceChannel: 'ifood' as const },
   ],
   onNavigate: () => {},
   onRetry: () => {},
