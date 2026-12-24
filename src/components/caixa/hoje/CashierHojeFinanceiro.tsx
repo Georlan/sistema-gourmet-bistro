@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { todayMoney } from './todayPresentation';
+import { CashierHojeCurva, type PacingPoint } from './CashierHojeCurva';
 import type { Activation } from './CashierHojeAtivacao';
 import type { OperationAlert } from './CashierHojeAlertas';
 import type { ReceiptDistribution } from './CashierHojeDistribuicao';
@@ -14,7 +15,7 @@ export type TodaySummary = TodayOperation & {
   hoje: { recebido: number; pedidos: number; ticket_medio: number };
   corte_local: string;
   fuso: string;
-  ritmo?: { amostras: number; mediana: number | null; p25: number | null; p75: number | null; metodo: string };
+  ritmo?: { amostras: number; mediana: number | null; p25: number | null; p75: number | null; metodo: string; curva?: PacingPoint[] };
   mes?: {
     recebido: number; pedidos: number; ticket_medio: number;
     inicio: string; variacao_recebido_pct: number | null;
@@ -91,6 +92,7 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
             </div>
           </div>
           <div className="border-t border-koma-border px-3 py-1.5"><Rhythm data={data} time={time} /></div>
+          {data.ritmo?.curva && <CashierHojeCurva points={data.ritmo.curva} sampleCount={data.ritmo.amostras} />}
           {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border px-3">
             <p className="text-xs text-koma-secondary">Última leitura disponível.</p>
             <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border px-3 text-sm">Tentar novamente</button>

@@ -607,3 +607,10 @@ def test_hoje_pacing_uses_only_same_weekday_same_local_hour(monkeypatch):
     assert pacing["p25"] == 85
     assert pacing["p75"] == 115
     assert pacing["metodo"] == "mesmo_dia_semana_mesmo_horario"
+    curve = {point["minuto"]: point for point in pacing["curva"]}
+    assert curve[0]["mediana"] == 0
+    assert curve[720]["mediana"] == 100
+    assert curve[720]["recebido"] == 0
+    assert curve[960]["mediana"] == 1100
+    assert curve[960]["recebido"] is None  # Hoje não tem dados futuros.
+    assert curve[1440]["mediana"] == 1100

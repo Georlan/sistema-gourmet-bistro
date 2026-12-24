@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza', ritmo: {amostras:4,mediana:80,p25:60,p75:100,metodo:'mesmo_dia_semana_mesmo_horario'}, financeiro_disponivel: true, ativacao: null, alertas: [{id:'estoque_minimo',quantidade:2}],
+const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza', ritmo: {amostras:4,mediana:80,p25:60,p75:100,metodo:'mesmo_dia_semana_mesmo_horario',curva:[{minuto:0,recebido:0,mediana:0,p25:0,p75:0},{minuto:720,recebido:130,mediana:80,p25:60,p75:100},{minuto:1440,recebido:null,mediana:400,p25:250,p75:550}]}, financeiro_disponivel: true, ativacao: null, alertas: [{id:'estoque_minimo',quantidade:2}],
 mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', variacao_recebido_pct: 20, meta: { valor: 500, percentual: 86 }, origens: [{id:'cardapio',valor:330,percentual:76.7},{id:'balcao',valor:100,percentual:23.3}], pagamentos: [{id:'pix',valor:330,percentual:76.7},{id:'dinheiro',valor:100,percentual:23.3}], dias: [
   { data: '2026-08-15', total: 100, quantidade_pedidos: 1 },
   { data: '2026-08-16', total: 200, quantidade_pedidos: 2 },
@@ -133,4 +133,21 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   await expect(entry).toBeVisible();
   await entry.click();
   await expect(page.getByRole('dialog',{name:'Central de Mensagens dos Pedidos'})).toBeVisible();
+});
+
+
+test('curva compara horário e não apresenta realizado futuro', async ({ page }, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
+  await page.goto('/?view=caixa');
+  await page.getByText('Ritmo do dia · ver curva acumulada',{exact:true}).click();
+  await expect(page.getByRole('img',{name:/Curva de recebimentos acumulados/})).toBeVisible();
+  const range=page.getByRole('slider',{name:/Inspecionar horário/});
+  await range.focus(); await page.keyboard.press('End');
+  await expect(page.getByText('Hoje —',{exact:true})).toBeVisible();
+  await expect(range).toHaveAttribute('aria-valuetext','24:00');
 });
