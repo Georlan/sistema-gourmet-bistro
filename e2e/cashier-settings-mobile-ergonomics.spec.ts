@@ -49,15 +49,14 @@ async function navigate(page: Page, label: string) {
     await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await expect(page.locator('.cashier-sidebar:visible')).toBeVisible();
   }
-  await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
   if(label === 'Conta & assinatura') {
     await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
     await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
     return;
   }
-  if (label === 'Cardápio online' || label === 'Equipe') {
-    await sidebar.getByRole('button',{name:label==='Equipe'?'Configurações':'Cardápio',exact:true}).click();
-    await page.locator('.cashier-subnav').getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();
+  if (label === 'Equipe') {
+    await sidebar.getByRole('button',{name:'Configurações',exact:true}).click();
+    await page.locator('.cashier-subnav').getByRole('button',{name:'Pessoas',exact:true}).click();
     return;
   }
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${label}(?: \\d+)?$`) }).first().click();
@@ -242,7 +241,7 @@ test('configurações usam somente a navegação canônica vertical + horizontal
 
   const subnav = page.locator('.cashier-subnav');
   await expect(subnav).toBeVisible();
-  await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(9);
+  await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(12);
   await expect(subnav.getByRole('button', { name: 'Mesas', exact: true })).toHaveClass(/is-active/);
   await expect(page.locator('.cashier-settings-tab')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Configurações do Caixa' })).toHaveCount(0);
@@ -320,7 +319,7 @@ test('configurações usam somente a navegação canônica vertical + horizontal
   expect(topbarStyles.border).not.toBe(topbarStyles.background);
 });
 
-test('configurações mantêm nove destinos só na faixa horizontal no notebook', async ({ page }) => {
+test('configurações permitem acesso direto na faixa e expansão lateral no notebook', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 800 });
   await openCashier(page, 'dark');
 
@@ -330,10 +329,13 @@ test('configurações mantêm nove destinos só na faixa horizontal no notebook'
   const subnav = page.locator('.cashier-subnav');
   const labels = ['Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial', 'Backup', 'Segurança'];
 
-  for (const label of labels) {
-    await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0);
-    await expect(subnav.getByRole('button', { name: label, exact: true })).toBeVisible();
+  for (const label of [...labels,'Pessoas','Funções e acessos','Entregadores']) {
+    await expect(subnav.getByRole('button', { name: label, exact: true })).toBeAttached();
   }
+  await sidebar.getByRole('button',{name:'Abrir subabas de Configurações'}).click();
+  const group=sidebar.getByRole('group',{name:'Subabas de Configurações'});
+  for (const label of [...labels,'Pessoas','Funções e acessos','Entregadores']) await expect(group.getByRole('button',{name:label,exact:true})).toBeAttached();
+  await sidebar.getByRole('button',{name:'Fechar subabas de Configurações'}).click();
 
   await navigateHorizontal(page, 'Mesas');
   await expect(sidebar.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current','page');
@@ -353,7 +355,31 @@ test('menu lateral marca somente a área atual ao trocar de Cardápio online par
     await navigate(page, area);
     await expect(page.locator('.cashier-subnav [aria-current="page"]')).toHaveText(subTab);
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-    await expect(sidebar.getByRole('button', { name: area === 'Cardápio online' ? 'Cardápio' : area, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(sidebar.getByRole('button', { name: area, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(sidebar.locator('[aria-current]')).toHaveCount(1);
   }
 });
+
+for (const width of [320, 360, 390] as const) for (const size of ['padrao','grande','gigante'] as const) {
+  test(`guias de vendas em ${width}px com texto ${size} mantêm conteúdo sem colisão e verde selecionado`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'mobile-390');
+    await page.setViewportSize({width,height:844});
+    await page.addInitScript(size => localStorage.setItem('koma_font_size',size), size);
+    await openCashier(page,'dark');
+    const nav = page.locator('.cashier-subnav');
+    const active = nav.locator('.cashier-subnav__button.is-active');
+    await expect(active).toHaveCSS('background-color','rgb(131, 227, 198)');
+    expect(await active.evaluate(el=>getComputedStyle(el).boxShadow)).not.toBe('none');
+    const geometry = await nav.locator('.cashier-subnav__button').evaluateAll(buttons => buttons.map(button => {
+      const box=button.getBoundingClientRect();
+      const bounds=Array.from(button.children).filter(child=>!(child as HTMLElement).classList.contains('cashier-marker')).map(child=>child.getBoundingClientRect());
+      return {left:box.left,right:box.right, fits:bounds.every(child=>child.left>=box.left-1&&child.right<=box.right+1)};
+    }));
+    expect(geometry.every(item=>item.fits)).toBe(true);
+    expect(geometry.every((item,index)=>index===0||item.left>=geometry[index-1].right-1)).toBe(true);
+    const last=nav.getByRole('button',{name:'Histórico',exact:true});
+    await last.focus();
+    await expect(last).toBeInViewport({ratio:1});
+    await expectNoHorizontalOverflow(page);
+  });
+}

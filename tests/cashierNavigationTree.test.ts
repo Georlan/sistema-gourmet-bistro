@@ -722,13 +722,24 @@ test('compact presentation groups existing destinations without changing canonic
   const canonical = getCashierSidebarGroupsForPlan('premium');
   const group = getCashierPresentationGroups(canonical);
   const items = group.flatMap(entry => entry.items);
-  assert.equal(items.some(entry => entry.id === 'cardapio_digital'), false);
+  assert.equal(items.some(entry => entry.id === 'cardapio_digital'), true);
   assert.equal(items.some(entry => entry.id === 'permissoes_cargos'), false);
   assert.equal(items.some(entry => entry.id === 'assinatura_pix'), false);
   const catalog = items.find(entry => entry.id === 'cardapio');
-  assert.deepEqual(catalog?.sections?.map(entry => entry.id), ['cardapio','cardapio_digital']);
-  for (const section of catalog?.sections ?? []) for (const child of section.children ?? []) {
+  assert.equal(catalog?.sections, undefined);
+  for (const section of items.filter(entry => ['cardapio','cardapio_digital'].includes(entry.id))) for (const child of section.children ?? []) {
     assert.deepEqual(getCashierNavigationTarget(child.id), child.target);
   }
   assert.equal(items.some(entry => entry.id === 'estoque'), canonical.flatMap(entry=>entry.items).some(entry=>entry.id==='estoque'));
+});
+
+
+test('Configurações has one flat set of direct tabs for both existing route owners', () => {
+  const settings = getCashierHorizontalItems('impressao_salao', 'premium', premiumEntitlements);
+  const team = getCashierHorizontalItems('permissoes_cargos', 'premium', premiumEntitlements);
+  assert.deepEqual(settings.map(child => child.id), team.map(child => child.id));
+  assert.deepEqual(settings.map(child => child.label), ['Mesas','Atendimento','Impressão','Fiscal','Integrações','Aparência','Implantação inicial','Backup','Segurança','Pessoas','Funções e acessos','Entregadores']);
+  assert.equal(new Set(settings.map(child => child.id)).size, settings.length);
+  for (const child of settings) assert.deepEqual(getCashierNavigationTarget(child.id), child.target);
+  assert.equal(getCashierHorizontalItems('impressao_salao', 'pocket', pocketEntitlements).some(child=>child.id==='config_impressao'),false);
 });

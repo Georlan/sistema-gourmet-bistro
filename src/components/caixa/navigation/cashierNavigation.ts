@@ -683,7 +683,12 @@ export function getCashierNavigationAction(id: string): CashierNavigationAction 
 /** Horizontal navigation shares labels, order, capabilities and owners with the sidebar. */
 export function getCashierHorizontalItems(tab: string, planId: SubscriptionPlanId, entitlements?: SubscriptionEntitlements, setupMode = false, showSalon = true): readonly CashierNavigationChild[] {
   const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
-  return groups.flatMap(group => group.items).find(item => item.id === (tab === 'dashboard' ? 'relatorios' : tab))?.children?.filter(child => !child.navigationHidden) ?? [];
+  const parents = groups.flatMap(group => group.items);
+  const children = (id: string) => parents.find(item => item.id === id)?.children?.filter(child => !child.navigationHidden) ?? [];
+  if (tab === 'impressao_salao' || tab === 'permissoes_cargos') {
+    return [...children('impressao_salao'), ...children('permissoes_cargos')];
+  }
+  return children(tab === 'dashboard' ? 'relatorios' : tab);
 }
 
 
@@ -697,15 +702,15 @@ export function getCashierPresentationGroups(groups: readonly CashierNavigationG
     if (!primary || !sibling) return primary ?? sibling;
     return { ...primary, sections: [{ ...primary, label: labels[0] }, { ...sibling, label: labels[1] }] };
   };
-  const catalog = combine('cardapio', 'cardapio_digital', ['Catálogo', 'Loja online']);
-  const settings = combine('impressao_salao', 'permissoes_cargos', ['Geral', 'Equipe']);
+  const settingsGroup = combine('impressao_salao', 'permissoes_cargos', ['Geral', 'Equipe']);
+  const settings = settingsGroup ? { ...settingsGroup, children: settingsGroup.sections?.flatMap(section => section.children ?? []) ?? settingsGroup.children } : undefined;
   const operation = take('operacao');
   const group = (category: CashierNavigationGroup['category'], entries: (CashierNavigationItem | undefined)[]) => ({
     category, items: entries.filter((item): item is CashierNavigationItem => Boolean(item)),
   });
   return [
     group('Operação', [take('inicio'), operation && {...operation, label:'Pedidos'}, take('financeiro')]),
-    group('Cardápio e vendas online', [catalog]),
+    group('Cardápio e vendas online', [take('cardapio'), take('cardapio_digital')]),
     group('Gestão', [take('estoque'), take('clientes'), take('relatorios')]),
     group('Sistema', [settings]),
   ].filter(group => group.items.length > 0);

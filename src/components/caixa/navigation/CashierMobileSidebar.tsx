@@ -31,7 +31,7 @@ function readSetupMode(): boolean {
 export function CashierMobileSidebar({
   isMobileSidebarOpen,
   setIsMobileSidebarOpen,
-  setIsOperatorDrawerOpen, unread, openChat,
+  setIsOperatorDrawerOpen,
   turno,
   turnoLoadState,
   setShowAbrirModal,
@@ -128,7 +128,7 @@ export function CashierMobileSidebar({
                 </div>
               )}
               <CashierSidebarNavigation
-                groups={mainGroups} openChat={setupMode ? undefined : () => { setIsMobileSidebarOpen(false); openChat(); }} unread={unread}
+                groups={mainGroups}
                 closeMobile
                 counts={counts}
                 hasOnlineMenu={hasOnlineMenu}
@@ -137,12 +137,13 @@ export function CashierMobileSidebar({
                 sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}
               />
+            <CashierSidebarNavigation groups={footerGroups} footer closeMobile hasOnlineMenu={hasOnlineMenu}
+                newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
+                handleSidebarNavigation={handleSidebarNavigation}/>
             </SidebarContent>
 
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
-              <CashierSidebarNavigation groups={footerGroups} footer closeMobile hasOnlineMenu={hasOnlineMenu}
-                newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
-                handleSidebarNavigation={handleSidebarNavigation}/>
+
               <CashierSidebarFooter
                 restaurantName={restaurantName}
                 restaurantLogo={restaurantLogo}

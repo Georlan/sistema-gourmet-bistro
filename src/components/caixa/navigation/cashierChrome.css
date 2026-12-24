@@ -712,7 +712,8 @@
     gap: 4px;
   }
   .cashier-shell--mobile-orders .cashier-subnav--sales .cashier-subnav__button {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+    min-width:max-content;
     justify-content: center;
     text-align: center;
     min-height: 2.75rem;
@@ -1148,7 +1149,8 @@
 .cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot { outline-color: var(--kc-chrome-brand); }
 .cashier-shell [data-collapsible="icon"] [data-sidebar="group-label"] { display: none; }
 .cashier-shell [data-collapsible="icon"] :is(.cashier-rail-chat, .cashier-shift-card__status):hover { background: #205b47; }
-.cashier-shell .cashier-sidebar [data-sidebar="menu-button"], .cashier-shell .cashier-subnav__button {position:relative;overflow:visible;box-shadow:none!important}
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"] {position:relative;overflow:visible;box-shadow:none!important}
+.cashier-shell .cashier-subnav__button {position:relative;overflow:visible}
 .cashier-marker {position:absolute;pointer-events:none;background:currentColor;border-radius:2px;z-index:1}
 .cashier-nav-item .cashier-marker {left:3px;top:25%;bottom:25%;width:3px}
 .cashier-subnav__button .cashier-marker {bottom:0;left:8px;right:8px;height:2px}
@@ -1320,45 +1322,30 @@
 @media (max-width: 767px) {
   .cashier-shell .cashier-content--aligned { --kc-workspace-gutter: 12px; }
 }
-.cashier-shell .cashier-subnav__button.is-active {
-  background: var(--koma-accent-soft);
-  border-color: var(--koma-accent-border);
-  color: var(--koma-accent-text);
-  border-radius: 8px;
-}
-.cashier-shell .cashier-subnav__button:not(.is-active) { border-radius: 8px; }
 .cashier-shell .koma-workspace-primary {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--koma-accent-border);
   border-radius: 8px;
   padding: 8px 12px;
   font-size: .875rem;
   font-weight: 600;
   color: var(--koma-action-text);
   background: var(--koma-action-bg);
+  box-shadow: inset 0 1px 0 #ffffff40, 0 2px 0 var(--koma-accent-border);
   text-transform: none;
   cursor: pointer;
   transition: background-color 140ms ease-out;
 }
 .cashier-shell .koma-workspace-primary:hover { background: var(--koma-action-hover); }
+.cashier-shell .koma-workspace-primary:active { transform:translateY(1px); box-shadow:inset 0 1px 0 #ffffff30; }
 .cashier-shell .koma-workspace-primary:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
 .cashier-shell .koma-workspace-empty { min-height: 128px; padding: 16px; }
 .cashier-shell .koma-workspace-empty > div:first-child { background: transparent; border: 0; box-shadow: none; margin-bottom: 0; }
 .cashier-shell .orders-column__body > .koma-workspace-empty { width: 100%; }
-
-.cashier-nav-section-switch { display:flex; gap:4px; align-items:center; padding:4px 0; }
-.cashier-nav-section-switch button { min-height:30px; padding:4px 8px; font-size:11px; font-weight:600; border:1px solid transparent; color:var(--koma-text-muted); border-radius:6px; }
-.cashier-nav-section-switch button[aria-pressed="true"] { background:var(--koma-accent-soft); border-color:var(--koma-accent-border); color:var(--koma-accent-text); }
-.cashier-nav-section-switch--top { flex:0 0 auto; border-right:1px solid var(--koma-border-default); padding-right:8px; }
-@media(max-width:767px) {
-  .cashier-subnav:has(.cashier-nav-section-switch--top) { flex-wrap:wrap; }
-  .cashier-nav-section-switch--top { flex:1 0 100%; border-right:0; padding:0; }
-  .cashier-nav-section-switch--top button { min-height:36px; }
-}
 
 /* Prototype layout only: leave space for the eight destinations without scrolling
    at standard desktop height; long submenus retain scrolling. */
@@ -1386,7 +1373,7 @@
 .cashier-rail-tooltip__icon svg { width:20px; height:20px; stroke-width:1.8; color:inherit; }
 .cashier-rail-tooltip small { font-size:10px; color:inherit; opacity:.9; }
 
-@media (min-width: 1024px) { .cashier-shell #btn-caixa-conversas-drawer { display:none !important; } }
+/* Conversations remain in the topbar, not a duplicate sidebar destination. */
 
 /* Status is part of the header surface, rather than a card inside a card. */
 .cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding:0; border:0; gap:2px; }
@@ -1400,25 +1387,14 @@
 .cashier-shell .cashier-nav-simple:not(.cashier-nav-system) > [data-sidebar="group"] + [data-sidebar="group"] { margin-top:2px; }
 .cashier-shell .cashier-nav-system [data-sidebar="menu"] { gap:0; }
 
-/* Latest founder decision: wine belongs only to the closed shift card.
-   The search, logo and shop status retain the regular forest background. */
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] { background:var(--kc-chrome-brand); }
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__utility-button {
-  background:var(--kc-chrome-operator); border-color:var(--koma-border-strong);
-}
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger) {
-  border-color:var(--koma-border-default) !important;
-}
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger):hover {
-  background:var(--koma-operation-raised) !important;
-}
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__utility-button:hover { background:var(--koma-operation-raised); border-color:var(--koma-border-strong); }
-.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed { background:#4b222b; border:1px solid #aa687b; border-radius:8px; }
+/* Preserve the founder-approved full closed-shift header (#2027).
+   The body of the navigation remains forest green; only the header uses wine. */
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed { background:var(--kc-closed-header); border:1px solid var(--kc-closed-line); border-radius:8px; }
 .cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__status { background:transparent; padding:8px; }
-.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__status:hover { background:#6b2e38; }
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__status:hover { background:var(--kc-closed-hover); }
 .cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__copy strong { white-space:nowrap; }
 .cashier-shell [data-collapsible="icon"] .cashier-shift-card.is-closed .cashier-shift-card__status { padding:0; }
-.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state="closed"] .cashier-store-dot { outline-color:var(--kc-chrome-brand); }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state="closed"] .cashier-store-dot { outline-color:var(--kc-closed-header); }
 /* Sidebar owns a single native scrollport if height is unusually constrained.
    Footer is fixed in normal desktop geometry; mobile uses the whole drawer. */
 .cashier-shell .cashier-sidebar__footer { max-height:none; overflow:visible; }
@@ -1435,3 +1411,30 @@
   .cashier-shell .cashier-sidebar .cashier-sidebar__header { padding-block:6px !important; gap:4px; }
   .cashier-shell .cashier-sidebar__header .cashier-search-trigger { min-height:36px; }
 }
+
+
+/* Settings expands in the same scroll owner as the navigation, never the fixed footer. */
+.cashier-shell .cashier-sidebar__content .cashier-nav-system { margin-top:auto; padding-top:8px; }
+.cashier-shell .cashier-settings-nav-row { position:relative; display:flex; align-items:center; gap:4px; }
+.cashier-shell .cashier-settings-nav-row > .cashier-nav-item { flex:1; min-width:0; }
+.cashier-shell .cashier-settings-expand { display:grid; place-items:center; flex:0 0 36px; width:36px; height:40px; border-radius:6px; color:var(--kc-chrome-ink); }
+.cashier-shell .cashier-settings-expand:hover { background:var(--koma-surface-raised); }
+.cashier-shell .cashier-settings-expand:focus-visible { outline:2px solid var(--koma-accent-text); outline-offset:-2px; }
+.cashier-shell .cashier-settings-expand svg { transition:transform 180ms ease-out; }
+.cashier-shell .cashier-settings-expand svg.is-expanded { transform:rotate(180deg); }
+.cashier-shell .cashier-settings-children { margin-left:20px; padding:2px 0 2px 8px; border-left:1px solid var(--koma-border-default); }
+.cashier-shell .cashier-settings-children .cashier-nav-child { display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%; min-height:36px; padding:6px 8px; border-radius:6px; color:var(--koma-text-primary); text-align:left; font-size:.8rem; }
+.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"] { background:var(--koma-success-bg); color:var(--koma-success-text); font-weight:700; }
+.cashier-shell .cashier-settings-children .cashier-nav-child:hover { background:var(--koma-surface-raised); }
+.cashier-shell .cashier-settings-children .cashier-nav-child small { font-size:.65rem; }
+.cashier-shell [data-collapsible="icon"] :is(.cashier-settings-expand,.cashier-settings-children) { display:none; }
+@media(max-width:1023px) { .cashier-shell .cashier-settings-expand,.cashier-shell .cashier-settings-children .cashier-nav-child { min-height:44px; } }
+@media(prefers-reduced-motion:reduce) { .cashier-shell .cashier-settings-expand svg { transition:none; } }
+
+/* Tabs keep their intrinsic width, including badge and large text. Scrolling stays local. */
+.cashier-shell .cashier-subnav:not(.koma-menu-navigation) .cashier-subnav__button { flex:0 0 auto; min-inline-size:max-content; white-space:nowrap; gap:6px; }
+.cashier-shell .cashier-subnav__button > :is(.cashier-subnav__label, span:not(.cashier-marker)) { flex-shrink:0; }
+.cashier-shell .cashier-subnav__scroll { padding-block:2px 4px; }
+
+.cashier-shell .cashier-settings-nav-row[data-expanded="true"] { position:sticky; top:0; z-index:2; background:var(--koma-surface-panel); }
+.cashier-shell .cashier-subnav:not(.koma-menu-navigation) .cashier-subnav__scroll { padding-inline-end:3px; }
