@@ -28,3 +28,22 @@
  .cash-register li > span:last-child { max-width:10rem; }
  .cash-register .closing-count-field__header { flex-wrap:wrap; }
 }
+
+/* Same restrained wine used by the closed-cashier chrome, scoped to closing. */
+.cash-register, .cashier-today {
+  --cash-shift-closed-bg:#4b222b;
+  --cash-shift-closed-border:#aa687b;
+  --cash-shift-closed-hover:#6b2e38;
+  --cash-shift-closed-ink:#fff3ee;
+}
+.cashier-today .cash-shift-closed-label {
+  display:inline-block; padding:2px 6px; border-radius:4px;
+  color:var(--cash-shift-closed-ink); background:var(--cash-shift-closed-bg);
+}
+.cash-register .cash-shift-close {
+  min-height:44px; border:1px solid var(--cash-shift-closed-border);
+  background:var(--cash-shift-closed-bg); color:var(--cash-shift-closed-ink);
+}
+.cash-register .cash-shift-close:not(:disabled):hover {background:var(--cash-shift-closed-hover);}
+.cash-register .cash-shift-close-link {color:var(--koma-danger-text);}
+.cash-register .cash-register__title.text-koma-success-text {color:var(--koma-success-text);}

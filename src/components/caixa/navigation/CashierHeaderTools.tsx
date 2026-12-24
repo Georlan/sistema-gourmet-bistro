@@ -3,11 +3,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
   compact: boolean;
-  unread: number;
   children: ReactNode;
 }
 
-export function CashierHeaderTools({ compact, unread, children }: Props) {
+export function CashierHeaderTools({ compact, children }: Props) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -49,7 +48,7 @@ export function CashierHeaderTools({ compact, unread, children }: Props) {
         <button
           type="button"
           ref={trigger}
-          aria-label={`Ferramentas do cabeçalho${unread > 0 ? `, ${unread} mensagens não lidas` : ''}`}
+          aria-label="Ferramentas do cabeçalho"
           aria-controls={id}
           aria-expanded={open}
           title="Ferramentas do cabeçalho"
@@ -57,7 +56,6 @@ export function CashierHeaderTools({ compact, unread, children }: Props) {
           onClick={() => setOpen((value) => !value)}
         >
           <Ellipsis size={19} aria-hidden="true" />
-          {unread > 0 && <span className="cashier-topbar__tools-unread" aria-hidden="true" />}
         </button>
       )}
       <div id={id} className="cashier-topbar__toolset">

@@ -60,19 +60,20 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
         scroller.scrollLeft += Math.ceil(target.right - track.right + 1);
       }
     };
-    const revealFocusedOnlineTab = (event: FocusEvent) => {
+    const revealFocusedTab = (event: FocusEvent) => {
       if (!(event.target instanceof HTMLElement) || !event.target.matches('button[data-navigation-id]')) return;
       revealButton(event.target);
       position.current.userPositioned = true;
       scheduleUpdate();
     };
     const revealSelected = () => {
-      // On phones, entering Novo pedido must start at Pedidos on the left;
-      // automatically revealing its second tab after a prior swipe can open
-      // the entire strip far to the right. A deliberate swipe still persists.
+      // Start the PDV strip at Pedidos, then reveal Novo pedido only if the
+      // current viewport or text size would clip the active destination.
       if (isPdvContext && window.matchMedia('(max-width: 767px)').matches) {
         scroller.scrollLeft = 0;
-        position.current.revealed = 0;
+        const selected = scroller.querySelector<HTMLElement>('[aria-current="page"]');
+        if (selected) revealButton(selected);
+        position.current.revealed = scroller.scrollLeft;
         update();
         return;
       }
@@ -101,14 +102,14 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
     // Text scaling changes child widths even when the viewport is unchanged.
     for (const child of scroller.children) observer.observe(child);
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    scroller.addEventListener('focusin', revealFocusedOnlineTab);
+    scroller.addEventListener('focusin', revealFocusedTab);
     scroller.addEventListener('pointerdown', preserveUserPosition, { passive: true });
     scroller.addEventListener('wheel', preserveUserPosition, { passive: true });
     return () => {
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', onScroll);
-      scroller.removeEventListener('focusin', revealFocusedOnlineTab);
+      scroller.removeEventListener('focusin', revealFocusedTab);
       scroller.removeEventListener('pointerdown', preserveUserPosition);
       scroller.removeEventListener('wheel', preserveUserPosition);
     };
@@ -116,7 +117,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
 
   if (!items.length) return null;
   return (
-    <nav id="cashier-sales-subnav" className={`cashier-subnav cashier-subnav--shared flex shrink-0 border-b border-koma-border${isCatalog ? " koma-menu-navigation" : ""}${activeTab === "operacao" ? " cashier-subnav--sales" : ""}${isPdvContext ? " cashier-subnav--pdv-context" : ""}`} aria-label="Telas desta área">
+    <nav id="cashier-sales-subnav" className={`cashier-subnav cashier-subnav--shared flex shrink-0 border-b border-koma-border${isCatalog ? " koma-menu-navigation" : ""}${activeTab === "operacao" ? " cashier-subnav--sales" : ""}${isPdvContext ? " cashier-subnav--pdv-context" : ""}`} aria-label="Telas desta área" data-overflow-left={edges.left} data-overflow-right={edges.right}>
       <button type="button" className={`cashier-subnav__arrow${!edges.left && !edges.right ? ' is-unneeded' : ''}`} aria-label="Ver abas anteriores" disabled={!edges.left} onClick={() => scrollRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}><ChevronLeft size={16} /></button>
       <div ref={scrollRef} className="cashier-subnav__scroll">
         {items.map(item => {

@@ -1,0 +1,34 @@
+/* Reuse the approved workspace primary for inventory and relationship.
+ * Only geometry for adjacent secondary actions and disabled states is specialized here. */
+.cashier-shell .stock-crm-action {
+  min-height: 44px;
+  min-width: 44px;
+  white-space: normal;
+  line-height: 1.3;
+}
+.cashier-shell .koma-btn-secondary.stock-crm-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.cashier-shell .stock-crm-action:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
+.cashier-shell .stock-crm-action:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+  transition: none;
+}
+.cashier-shell .koma-workspace-primary.stock-crm-action:disabled:hover { background: var(--koma-action-bg); }
+.cashier-shell .koma-btn-secondary.stock-crm-action:disabled:hover { background: var(--koma-surface-panel); border-color: var(--koma-border-default); }
+.stock-crm-action > svg { flex: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cashier-shell .stock-crm-action { transition: none !important; }
+  .cashier-shell .stock-crm-action:active { transform: none; }
+}

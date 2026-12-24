@@ -1,5 +1,6 @@
 import { userMessage } from '../../shared/useActionDialog';
 import '../../shared/operationalWorkspace.css';
+import '../inventory/stockCrmActions.css';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import {
@@ -812,7 +813,7 @@ export default function CashierCustomers({
                   <button
                     type="button"
                     onClick={() => handleSelectCrmTab('clientes')}
-                    className="koma-btn-secondary rounded-xl px-3 py-2 text-xs font-bold"
+                    className="koma-btn-secondary stock-crm-action rounded-xl px-3 py-2 text-xs font-bold"
                   >
                     Abrir clientes ({totalCustomers})
                   </button>
@@ -824,9 +825,9 @@ export default function CashierCustomers({
                       setNewCrmSaldo(0);
                       setShowNewCrmModal(true);
                     }}
-                    className="koma-btn-success"
+                    className="koma-workspace-primary stock-crm-action"
                   >
-                    <Plus size={14} /> Novo cliente
+                    <Plus size={14} aria-hidden="true" /> Novo cliente
                   </button>
                 </div>
               </section>
@@ -935,14 +936,14 @@ export default function CashierCustomers({
                         <button
                           type="button"
                           onClick={() => handleLaunchOpportunityAction(opp, 'SEM_DESCONTO')}
-                          className="koma-btn-primary flex-1 rounded-xl px-3.5 py-2 text-xs font-bold"
+                          className="koma-workspace-primary stock-crm-action flex-1 rounded-xl px-3.5 py-2 text-xs font-bold"
                         >
                           Preparar ação
                         </button>
                         <button
                           type="button"
                           onClick={() => handleOpenAudienceInClientes(opp.id as CustomerSegment)}
-                          className="koma-btn-secondary rounded-xl px-3 py-2 text-xs font-bold"
+                          className="koma-btn-secondary stock-crm-action rounded-xl px-3 py-2 text-xs font-bold"
                         >
                           Ver na lista
                         </button>
@@ -1021,9 +1022,9 @@ export default function CashierCustomers({
                       setNewCrmSaldo(0);
                       setShowNewCrmModal(true);
                     }}
-                    className="koma-btn-success"
+                    className="koma-workspace-primary stock-crm-action"
                   >
-                    <Plus size={14} /> Novo cliente
+                    <Plus size={14} aria-hidden="true" /> Novo cliente
                   </button>
                 </div>
               </section>
@@ -1799,7 +1800,7 @@ export default function CashierCustomers({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-[#121214] rounded-xl font-bold cursor-pointer transition-colors"
+                  className="koma-workspace-primary stock-crm-action flex-1 py-2 rounded-xl font-bold"
                 >
                   Salvar Alterações
                 </button>
@@ -1900,13 +1901,13 @@ export default function CashierCustomers({
                 <button
                   type="button"
                   onClick={() => setShowNewCrmModal(false)}
-                  className="flex-1 py-2 border border-koma-border hover:border-koma-border bg-zinc-950 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  className="koma-btn-secondary stock-crm-action flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-[#121214] rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  className="koma-workspace-primary stock-crm-action flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider"
                 >
                   Salvar
                 </button>

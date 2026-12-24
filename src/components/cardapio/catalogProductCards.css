@@ -432,10 +432,10 @@
 @media (max-width: 767px) {
   .cashier-shell .koma-menu-navigation .cashier-subnav__scroll {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: flex-start;
-    gap: .125rem;
-    overflow: visible;
+    gap: .25rem;
+    overflow-x: auto;
   }
   .cashier-shell .koma-menu-navigation .cashier-subnav__button {
     flex: 0 0 auto;
@@ -445,7 +445,7 @@
     line-height: 1.15;
     white-space: nowrap;
   }
-  .koma-menu-navigation :is(.cashier-subnav__arrow,.koma-menu-tab-full,.koma-menu-tab-count) { display: none; }
+  .koma-menu-navigation .koma-menu-tab-full { display: none; }
   .koma-menu-tab-short { display: inline; white-space: nowrap; }
   .koma-prep-card-head { flex-wrap: wrap; }
   .koma-prep-card-head > .koma-prep-card-name { min-width: calc(100% - 3.75rem); }

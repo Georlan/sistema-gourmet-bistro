@@ -68,3 +68,14 @@ Em dashboards operacionais, prefira uma faixa de indicadores dividida por linhas
 ### Notação analítica e decisão (24/12/2026)
 
 Consultar [Ciência aplicada à operação e à gestão](../architecture/analitica-tatica-e-gerencial.md). Hoje usa ritmo observado de períodos comparáveis, não alerta baseado em variação bruta. Relatórios detalha causas e economia do negócio com notação consistente de realizado, meta e previsão (somente com fonte). Microtransições explicam seleção e mudança; nenhuma decoração cria indicadores, causalidade ou certeza.
+
+### Shell operacional e navegação — decisões do fundador (24/12/2026, reauditoria 18h35)
+
+Preservar o que foi aprovado em #2033 e corrigir regressões de uso, sem criar outro sistema visual:
+
+- Cardápio e Cardápio online são destinos distintos. Configurações tem as opções reais em uma faixa única, sem agrupadores Geral/Equipe. No PC, pode abrir as mesmas subabas na lateral (rolagem acessível, sem bloquear o rodapé); no celular, tocar em Configurações vai direto à tela e suas subabas horizontais, sem acordeão lateral.
+- Conversas não é destino da lateral: o botão de conversa e seu contador ficam sempre no mesmo lugar do cabeçalho global, inclusive Caixa, catálogo, loja online, Estoque e Relatórios. Não os substitua por “…” nem altere leitura de mensagens para conferir o contador.
+- Guias horizontais compartilham a mesma interação: largura intrínseca para rótulo, contador e selo; rolagem local por toque/trackpad; setas e fade discreto nas bordas quando houver overflow, preservando rótulos; ativo e foco totalmente visíveis. Não reduzir texto para caber, criar duas faixas desnecessárias ou rolar a página inteira. A seleção usa a superfície menta/esmeralda estabelecida, com profundidade curta e útil.
+- Cabeçalho aberto/neutro e corpo da lateral compartilham a superfície verde canônica da marca. Com caixa fechado, todo o cabeçalho lateral assume o vinho KÔMA (#2027), também recolhido no PC. Aberto é verde; âmbar é pausa/atenção; estados são textuais além da cor. Pontos de disponibilidade têm descrição acessível.
+- Ação primária usa `--koma-action-bg` e `--koma-action-text` em superfície sólida, com contraste, foco e profundidade funcional; secundárias são discretas; desabilitado não imita primário; ação de fechar caixa/destrutiva nunca usa o primário esmeralda. Duração igual ou superior a 48 horas deve ser expressa em dias (e complemento de horas quando útil). Valores e títulos críticos não podem ser truncados para caber.
+- Aceite exige antes/depois real em QA sintético, geometria de guias sem sobreposição, testes em 360/390 e 1366 px, claro/escuro, lateral expandida/recolhida e preservação de funções, permissões, dados e contratos. CI verde não basta para afirmar equivalência visual. Sem operação de teste em ID 6.

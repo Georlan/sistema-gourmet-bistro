@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowRight, Wallet, Store, ClipboardList, MessageSquare } from 'lucide-react';
 import type { OnlineAvailabilityState } from '../../../domain/onlineAvailability';
 import type { DeliveryOrderView } from '../orders/cashierWorkspaceTypes';
+import { formatShiftDuration as durationLabel } from '../shift/formatShiftDuration';
 
 interface Props {
   onlineMenu?: boolean;
@@ -38,13 +39,6 @@ function channelFor(order: Props['pendingOrders'][number]): Channel {
   if (order.origemOperacional === 'garcom') return 'Salão';
   if (order.origemOperacional === 'smartpos' || order.canal === 'smartpos') return 'SmartPOS';
   return 'Outros';
-}
-
-function durationLabel(minutes: number | undefined) {
-  if (minutes === undefined || !Number.isFinite(minutes) || minutes < 0) return undefined;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return hours > 0 ? `${hours}h${remainder ? ` ${Math.floor(remainder)}min` : ''}` : `${Math.floor(minutes)} min`;
 }
 
 /** One command, four independently confirmed operational domains. */
@@ -100,8 +94,8 @@ export function CashierHojeAgora({
         paused?'text-koma-warning-text':store?.status==='aberta'?'text-koma-success-text':store?.status==='bloqueada_assinatura'?'text-koma-danger-text':undefined,
         onlineMenu?'online_pedidos':undefined)}
       {card('Caixa',<Wallet size={15} aria-hidden="true"/>,shiftState==='open'?'Caixa aberto':shiftState==='closed'?'Caixa fechado':shiftState==='loading'?'Carregando':'A confirmar',
-        shiftState==='open'?<>{duration?'Aberto há '+duration:'Horário não informado'}{shiftOperator?' · '+shiftOperator:''}</>:null,
-        forgottenShift&&shiftState==='open'?'text-koma-warning-text':shiftState==='open'?'text-koma-success-text':undefined,'caixa_turno_atual')}
+        shiftState==='open'?<>{duration?'Aberto há '+duration:'Horário não informado'}{shiftOperator?' · '+shiftOperator:''}{forgottenShift&&<span className="block mt-0.5 text-koma-warning-text font-medium">Turno precisa de revisão</span>}</>:null,
+        shiftState==='open'?'text-koma-success-text':shiftState==='closed'?'cash-shift-closed-label':undefined,'caixa_turno_atual')}
       {card('Fila',<ClipboardList size={15} aria-hidden="true"/>,queueReady?`${pendingOrders.length} aguardando aceite`:queueState==='loading'?'Carregando':'A confirmar',
         queueReady?(pendingOrders.length ? <>{queueAge&&<>Mais antigo há {queueAge}<br/></>}{channels.filter(channel=>counts.has(channel)).map(channel=>`${channel} ${counts.get(channel)}`).join(' · ')}</>:'Fila de aceite vazia'):null,
         queueReady&&pendingOrders.length?'text-koma-warning-text':undefined,shiftState==='open'?(pendingOrders.length?'hoje_fila':'vendas_pedidos'):undefined,

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import '../caixa/inventory/stockCrmActions.css';
 import clsx from 'clsx';
 import { Edit3, FileUp, Link2, PackageOpen, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { FichaTecnicaProduto, Insumo } from '../../types';
@@ -65,9 +66,9 @@ export function EstoqueIngredientesTab({
           <option value="normal">Estoque normal</option>
         </select>
         <div className="koma-toolbar__actions">
-          <button type="button" onClick={onOpenRecipes} className="koma-btn-secondary min-h-10"><Link2 size={14} aria-hidden="true" /> Fichas técnicas</button>
-          <button type="button" onClick={onImportXml} className="koma-btn-secondary min-h-10"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
-          <button type="button" onClick={onCreate} className="koma-btn-success min-h-11"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
+          <button type="button" onClick={onOpenRecipes} className="koma-btn-secondary stock-crm-action min-h-11"><Link2 size={14} aria-hidden="true" /> Fichas técnicas</button>
+          <button type="button" onClick={onImportXml} className="koma-btn-secondary stock-crm-action min-h-11"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
+          <button type="button" onClick={onCreate} className="koma-workspace-primary stock-crm-action min-h-11"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
         </div>
       </section>}
 
@@ -80,8 +81,8 @@ export function EstoqueIngredientesTab({
             : 'Ajuste a busca ou a situação selecionada.'}
           action={insumos.length === 0
             ? <div className="mt-3 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={onCreate} className="koma-btn-success inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
-                <button type="button" onClick={onImportXml} className="koma-btn-secondary inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
+                <button type="button" onClick={onCreate} className="koma-workspace-primary stock-crm-action inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><Plus size={14} aria-hidden="true" /> Novo ingrediente</button>
+                <button type="button" onClick={onImportXml} className="koma-btn-secondary stock-crm-action inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"><FileUp size={14} aria-hidden="true" /> Importar NF-e</button>
               </div>
             : { label: 'Limpar filtros', onClick: clearFilters, variant: 'secondary' }}
         />
