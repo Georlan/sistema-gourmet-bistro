@@ -159,10 +159,10 @@ test('Hoje respeita o tema, o eixo do menu e a área de clique de preferências'
   }
   const sidebar = page.locator('.cashier-sidebar:visible');
   await sidebar.getByRole('button',{name:'Recolher menu'}).click();
-  const prefs = sidebar.getByRole('button',{name:'Abrir conta e preferências'});
+  const prefs = sidebar.getByRole('button',{name:'Expandir menu'});
   await expect(prefs).toBeVisible();
   await prefs.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Abrir conta e preferências');
+  await expect(page.getByRole('tooltip')).toHaveText('Expandir menu');
   await capture('menu');
   const icons = sidebar.locator([
     '.cashier-sidebar__utility-button svg', '.cashier-shift-card__status svg', '.cashier-rail-chat svg',
@@ -179,10 +179,10 @@ test('Hoje respeita o tema, o eixo do menu e a área de clique de preferências'
   const box = await prefs.boundingBox();
   for (const x of [3, box!.width-3]) {
     await prefs.click({position:{x, y:box!.height/2}});
-    await expect(page.locator('.cashier-account-dialog')).toBeVisible();
+    await expect(sidebar.getByRole('button',{name:'Recolher menu'})).toBeVisible();
     await expect(page.getByRole('tooltip')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(prefs).toBeFocused();
+    await sidebar.getByRole('button',{name:'Recolher menu'}).click();
+    await expect(prefs).toBeVisible();
   }
   await sidebar.getByRole('button',{name:'Expandir menu'}).click();
   await expect(sidebar.getByRole('button',{name:'Recolher menu'})).toBeVisible();

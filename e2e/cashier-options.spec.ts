@@ -1,3 +1,4 @@
+import {openCashierPreferences} from './fixtures/cashier';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -13,8 +14,7 @@ async function openOptions(page: import('@playwright/test').Page, theme: 'light'
     sessionStorage.setItem('koma_caixa_name', name);
   }, { theme, size, name: operatorName });
   await page.goto('/?view=caixa');
-  if ((page.viewportSize()?.width ?? 1366) < 1024) await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
-  await page.getByRole('button', { name: 'Abrir conta e preferências', exact: true }).click();
+  await openCashierPreferences(page);
   const dialog = page.getByRole('dialog', { name: 'Conta e preferências' });
   await expect(dialog).toBeVisible();
   return dialog;
@@ -40,7 +40,7 @@ for (const [theme, size] of [['light', 'grande'], ['dark', 'gigante']] as const)
     await page.screenshot({ path: test.info().outputPath(`preferencias-${theme}-${size}.png`) });
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
-    const opener = (page.viewportSize()?.width ?? 1366) < 1024 ? page.locator('#btn-mobile-caixa-sidebar-open') : page.getByRole('button', { name: 'Abrir conta e preferências', exact: true });
+    const opener = page.getByRole('button', { name: 'Abrir conta e preferências', exact: true });
     await expect(opener).toBeFocused();
   });
 }

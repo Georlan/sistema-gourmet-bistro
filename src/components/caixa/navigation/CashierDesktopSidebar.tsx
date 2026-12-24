@@ -1,11 +1,12 @@
 import { useShellMotion } from './useCashierMotion';
 import { RailTooltip } from './RailTooltip';
 import { CashierShiftStatus } from './CashierShiftStatus';
-import { MessageSquare, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal } from 'lucide-react';
 import React from 'react';
 import { KomaLogo } from '../../KomaLogo';
+import { StoreSwitchButton } from '../../auth/StoreSwitchButton';
 import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import {
   Sidebar,
@@ -54,6 +55,9 @@ export function CashierDesktopSidebar({
   const rail = useShellMotion(open);
   const swipe = useSidebarSwipe(setOpen);
   const setupMode = readSetupMode();
+  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
+  const mainGroups = groups.filter(group => group.category !== 'Sistema');
+  const footerGroups = groups.filter(group => group.category === 'Sistema');
   const shiftKnown = turnoLoadState === 'loaded';
   const shiftOpen = shiftKnown && turno?.status === 'aberto';
   const shiftClosed = shiftKnown && !turno;
@@ -93,52 +97,32 @@ export function CashierDesktopSidebar({
           <button type="button" aria-expanded={open} aria-label={open ? 'Recolher menu' : 'Expandir menu'}
             title={open ? 'Recolher menu' : 'Expandir menu'} data-cashier-tooltip
             onClick={() => setOpen(value => !value)} className="cashier-sidebar__utility-button cashier-sidebar__toggle">
-            {open ? <PanelLeftClose size={20} aria-hidden="true"/> : <PanelLeftOpen size={20} aria-hidden="true"/>}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsOperatorDrawerOpen(true)}
-            className="cashier-sidebar__utility-button"
-            data-cashier-tooltip title="Conta e preferências"
-            aria-label="Abrir conta e preferências"
-          >
-            <SlidersHorizontal size={20} aria-hidden="true" />
+            {open ? <PanelLeftClose size={20} strokeWidth={1.8} aria-hidden="true"/> : <PanelLeftOpen size={20} strokeWidth={1.8} aria-hidden="true"/>}
           </button>
         </div>
 
-        {!setupMode && (
-          <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
-            onNavigate={() => handleSidebarNavigation('financeiro')}
-            onOpenShift={shiftClosed && !onToday ? () => setShowAbrirModal(true) : undefined} collapsed={!open} />
-        )}
-        {!open && !setupMode && <button className="cashier-rail-chat relative grid size-10 place-items-center" type="button" aria-label={'Conversas · ' + unread + ' não lidas'} onClick={openChat}>
-          <MessageSquare size={20} aria-hidden="true"/>{unread > 0 && <span className="absolute right-0 top-0 rounded-full bg-koma-foreground px-1 text-[10px] text-koma-panel">{unread}</span>}
-        </button>}
+        {setupMode ? <CashierOnboardingShortcut /> : <>
+          <CashierSidebarSearch groups={groups} entitlements={entitlements} hasOnlineMenu={hasOnlineMenu}
+            newSalesBlocked={newSalesBlocked} handleSidebarNavigation={handleSidebarNavigation}/>
+          <div className="cashier-sidebar__status-block" aria-label="Estado da loja e do caixa">
+            <StoreSwitchButton name={restaurantName === 'KÔMA' ? undefined : restaurantName}/>
+            {hasOnlineMenu && <OnlineOrderEmergencyControl header isWsConnected={isWsConnected}
+              subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}/>}
+            <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
+              onNavigate={() => handleSidebarNavigation('financeiro')}
+              onOpenShift={shiftClosed && !onToday ? () => setShowAbrirModal(true) : undefined} collapsed={!open} />
+          </div>
+        </>}
       </SidebarHeader>
 
       <SidebarContent className="cashier-sidebar__content p-2">
-        <div className="mb-2">
-          {setupMode ? (
-            <CashierOnboardingShortcut />
-          ) : (
-            <CashierSidebarSearch
-              groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
-              entitlements={entitlements}
-              hasOnlineMenu={hasOnlineMenu}
-              newSalesBlocked={newSalesBlocked}
-              handleSidebarNavigation={handleSidebarNavigation}
-            />
-          )}
-        </div>
         {setupMode && (
           <div className="mb-2 rounded-xl border border-koma-border bg-koma-raised/40 p-3 text-[10px] leading-relaxed text-koma-muted group-data-[collapsible=icon]:hidden">
             Configure o que o restaurante precisa para o primeiro turno. Vendas e caixa continuam bloqueados até a liberação.
           </div>
         )}
         <CashierSidebarNavigation
-          groups={setupMode
-            ? getCashierSetupSidebarGroupsForPlan(planId, entitlements)
-            : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+          groups={mainGroups} openChat={setupMode ? undefined : openChat} unread={unread}
           hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked}
           isSidebarTabActive={isSidebarTabActive}
@@ -148,13 +132,10 @@ export function CashierDesktopSidebar({
       </SidebarContent>
 
       <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
-        {!setupMode && hasOnlineMenu && (
-          <OnlineOrderEmergencyControl
-            isWsConnected={isWsConnected}
-            subscriptionBlocked={Boolean(newSalesBlocked)}
-            onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}
-          />
-        )}
+        <CashierSidebarNavigation groups={footerGroups} footer hasOnlineMenu={hasOnlineMenu}
+          newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
+          handleSidebarNavigation={handleSidebarNavigation}/>
+        {setupMode && <button type="button" className="cashier-sidebar__utility-button" title="Conta e preferências" aria-label="Abrir conta e preferências" onClick={() => setIsOperatorDrawerOpen(true)}><SlidersHorizontal size={20}/></button>}
         <CashierSidebarFooter
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}

@@ -388,3 +388,14 @@ async function seedCashierSession(page: Page, options: { preserveNavigationOnRel
 }
 
 export { mockCashierBackend, seedCashierSession, commands, DESKTOP_BREAKPOINT, cashierConfig };
+
+/** Operator/browser preferences now live in the existing account destination. */
+export async function openCashierPreferences(page: Page) {
+  await page.locator('.cashier-shell').waitFor({state:'visible'});
+  const preferences = page.getByRole('button', {name:'Abrir conta e preferências',exact:true});
+  if (await preferences.isVisible()) { await preferences.click(); return; }
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  if (!await sidebar.isVisible()) await page.getByRole('button',{name:'Abrir menu principal'}).click();
+  await sidebar.locator('[data-navigation-id="assinatura_pix"]').click();
+  await preferences.click();
+}

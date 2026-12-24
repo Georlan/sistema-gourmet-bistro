@@ -234,11 +234,6 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           },
         ],
       },
-    ],
-  },
-  {
-    category: 'Sistema',
-    items: [
       {
         id: 'permissoes_cargos',
         label: 'Equipe',
@@ -255,6 +250,11 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           },
         ],
       },
+    ],
+  },
+  {
+    category: 'Sistema',
+    items: [
       {
         id: 'impressao_salao',
         label: 'Configurações',

@@ -1,3 +1,4 @@
+import {openCashierPreferences} from './fixtures/cashier';
 import { expect, test, type Page } from '@playwright/test';
 
 const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
@@ -115,10 +116,7 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   await expect(reopened.getByLabel('E-MAIL')).toHaveCount(0);
   await expect.poll(() => reopened.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || 'null')?.user?.restaurante_id)).toBe(7);
 
-  if ((reopened.viewportSize()?.width || 1366) < 1024) {
-    await reopened.getByRole('button', { name: 'Abrir menu principal' }).click();
-  }
-  await reopened.getByRole('button', { name: 'Abrir conta e preferências', exact: true }).click();
+  await openCashierPreferences(reopened);
   await reopened.getByRole('button', { name: 'Sair / trocar operador' }).click();
   await expect(reopened.getByLabel('E-MAIL')).toBeVisible();
   await expect.poll(() => encryptedSnapshot(reopened)).toBeNull();

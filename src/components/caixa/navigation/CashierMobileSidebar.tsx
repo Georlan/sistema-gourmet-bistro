@@ -4,6 +4,7 @@ import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal, X } from 'lucide-react';
 import React from 'react';
 import { KomaLogo } from '../../KomaLogo';
+import { StoreSwitchButton } from '../../auth/StoreSwitchButton';
 import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import { SidebarContent, SidebarFooter, SidebarHeader } from '../../ui/sidebar';
 import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
@@ -16,7 +17,7 @@ import { CashierSidebarSearch } from './CashierSearchTrigger';
 import type { useCashierNavigation } from './useCashierNavigation';
 
 type BoundaryProps = CashierSidebarProps &
-  Pick<ReturnType<typeof useCashierNavigation>, 'isMobileSidebarOpen' | 'setIsMobileSidebarOpen'>;
+  Pick<ReturnType<typeof useCashierNavigation>, 'isMobileSidebarOpen' | 'setIsMobileSidebarOpen'> & {unread: number; openChat: () => void};
 
 function readSetupMode(): boolean {
   try {
@@ -30,7 +31,7 @@ function readSetupMode(): boolean {
 export function CashierMobileSidebar({
   isMobileSidebarOpen,
   setIsMobileSidebarOpen,
-  setIsOperatorDrawerOpen,
+  setIsOperatorDrawerOpen, unread, openChat,
   turno,
   turnoLoadState,
   setShowAbrirModal,
@@ -48,6 +49,9 @@ export function CashierMobileSidebar({
 }: BoundaryProps) {
   const swipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const setupMode = readSetupMode();
+  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
+  const mainGroups = groups.filter(group => group.category !== 'Sistema');
+  const footerGroups = groups.filter(group => group.category === 'Sistema');
   const shiftKnown = turnoLoadState === 'loaded';
   const shiftOpen = shiftKnown && turno?.status === 'aberto';
   const shiftClosed = shiftKnown && !turno;
@@ -93,18 +97,6 @@ export function CashierMobileSidebar({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsOperatorDrawerOpen(true);
-                      setIsMobileSidebarOpen(false);
-                    }}
-                    className="cashier-sidebar__utility-button"
-                    title="Conta e preferências"
-                    aria-label="Abrir conta e preferências"
-                  >
-                    <SlidersHorizontal size={20} aria-hidden="true"/>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setIsMobileSidebarOpen(false)}
                     className="cashier-sidebar__utility-button"
                     aria-label="Fechar menu"
@@ -114,37 +106,28 @@ export function CashierMobileSidebar({
                 </div>
               </div>
 
-              {!setupMode && (
-                <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
-                  onNavigate={() => handleSidebarNavigation('financeiro', true)}
-                  onOpenShift={shiftClosed ? () => { setShowAbrirModal(true); setIsMobileSidebarOpen(false); } : undefined} />
-              )}
+              {setupMode ? <CashierOnboardingShortcut mobile /> : <>
+                <CashierSidebarSearch groups={groups} entitlements={entitlements} hasOnlineMenu={hasOnlineMenu}
+                  newSalesBlocked={newSalesBlocked} handleSidebarNavigation={handleSidebarNavigation} closeMobile/>
+                <div className="cashier-sidebar__status-block" aria-label="Estado da loja e do caixa">
+                  <StoreSwitchButton name={restaurantName === 'KÔMA' ? undefined : restaurantName}/>
+                  {hasOnlineMenu && <OnlineOrderEmergencyControl header mobile isWsConnected={isWsConnected}
+                    subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}/>}
+                  <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
+                    onNavigate={() => handleSidebarNavigation('financeiro', true)}
+                    onOpenShift={shiftClosed ? () => { setShowAbrirModal(true); setIsMobileSidebarOpen(false); } : undefined} />
+                </div>
+              </>}
             </SidebarHeader>
 
             <SidebarContent className="cashier-sidebar__content p-2">
-              <div className="mb-2">
-                {setupMode ? (
-                  <CashierOnboardingShortcut mobile />
-                ) : (
-                  <CashierSidebarSearch
-                    groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
-                    entitlements={entitlements}
-                    hasOnlineMenu={hasOnlineMenu}
-                    newSalesBlocked={newSalesBlocked}
-                    handleSidebarNavigation={handleSidebarNavigation}
-                    closeMobile
-                  />
-                )}
-              </div>
               {setupMode && (
                 <div className="mb-2 rounded-xl border border-koma-border bg-koma-raised/40 p-3 text-xs leading-relaxed text-koma-muted">
                   Configure o essencial para o primeiro turno. Vendas e caixa ficam bloqueados até a liberação.
                 </div>
               )}
               <CashierSidebarNavigation
-                groups={setupMode
-                  ? getCashierSetupSidebarGroupsForPlan(planId, entitlements)
-                  : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+                groups={mainGroups} openChat={setupMode ? undefined : () => { setIsMobileSidebarOpen(false); openChat(); }} unread={unread}
                 closeMobile
                 counts={counts} expandActiveChildren
                 hasOnlineMenu={hasOnlineMenu}
@@ -156,14 +139,10 @@ export function CashierMobileSidebar({
             </SidebarContent>
 
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
-              {!setupMode && hasOnlineMenu && (
-                <OnlineOrderEmergencyControl
-                  mobile
-                  isWsConnected={isWsConnected}
-                  subscriptionBlocked={Boolean(newSalesBlocked)}
-                  onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}
-                />
-              )}
+              <CashierSidebarNavigation groups={footerGroups} footer closeMobile hasOnlineMenu={hasOnlineMenu}
+                newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
+                handleSidebarNavigation={handleSidebarNavigation}/>
+              {setupMode && <button type="button" className="cashier-sidebar__utility-button" title="Conta e preferências" aria-label="Abrir conta e preferências" onClick={() => {setIsOperatorDrawerOpen(true);setIsMobileSidebarOpen(false);}}><SlidersHorizontal size={20}/></button>}
               <CashierSidebarFooter
                 restaurantName={restaurantName}
                 restaurantLogo={restaurantLogo}

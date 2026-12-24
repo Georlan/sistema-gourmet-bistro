@@ -2,6 +2,9 @@ import type { LucideIcon } from 'lucide-react';
 
 /* Original KÔMA navigation marks. Shared geometry, no image downloads. */
 const marks: Record<string, string> = {
+  conversas: 'M3 5h18v12H9l-6 4V5ZM7 9h10m-10 4h7',
+  ajuda: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3h.01',
+  aparencia: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1 1 0 0 1 .5-1.8H17a4 4 0 0 0 4-4A9 9 0 0 0 12 3ZM7 10h.01M10 6h.01m5 0h.01m3 4h.01',
   inicio: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z',
   operacao: 'M5 7h14l1 13H4L5 7ZM8 7V5a4 4 0 0 1 8 0v2M8 13h8M9 16h6',
   financeiro: 'M4 8h16v12H4V8ZM7 8V3h10v5M8 12h8M8 16h3m5 0h1M10 5h4',
@@ -17,6 +20,9 @@ const marks: Record<string, string> = {
 
 // A translucent second plane follows the same outline in both themes.
 const planes: Record<keyof typeof marks, string> = {
+  conversas: 'M3 5h18v5H3Z',
+  ajuda: 'M12 3a9 9 0 0 1 9 9h-3a6 6 0 0 0-6-6Z',
+  aparencia: 'M12 3a9 9 0 0 1 9 9h-3a6 6 0 0 0-6-6Z',
   inicio: 'M3 10.5 12 3l9 7.5V15l-9-7.5L3 15Z',
   operacao: 'M5 7h14l.3 4H4.7Z',
   financeiro: 'M4 8h16v5H4Z',
@@ -32,8 +38,8 @@ const planes: Record<keyof typeof marks, string> = {
 
 export function CashierNavigationGlyph({ kind, fallback: Fallback }: { kind: string; fallback: LucideIcon }) {
   const path = marks[kind];
-  if (!path) return <Fallback size={20} aria-hidden="true" />;
-  return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  if (!path) return <Fallback size={20} strokeWidth={1.8} aria-hidden="true" />;
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={planes[kind]} fill="currentColor" fillOpacity=".3" stroke="none" />
     <path d={path} />
