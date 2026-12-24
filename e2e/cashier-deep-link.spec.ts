@@ -237,7 +237,13 @@ test('a different invalid destination invalidates the old pending intent without
   await page.goto(OPERATIONAL_ORIGIN + '/?go=nao_existe');
   await loginQa(page);
   await expect(page.getByText('Link de destino inválido ou indisponível.')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
+  // A fresh session now lands on Hoje, not Vendas; an invalid link must not revive the old intent.
+  await expect(page.getByRole('region', { name: 'Agora', exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => [
+    sessionStorage.getItem('koma_active_tab'),
+    sessionStorage.getItem('koma_active_subtab'),
+    sessionStorage.getItem('koma_pending_go'),
+  ])).toEqual(['inicio', 'resumo', null]);
   await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
 });
 
