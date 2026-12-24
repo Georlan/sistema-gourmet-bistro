@@ -145,7 +145,12 @@ for (const theme of ['dark', 'light'] as const) {
 
       const subnav = page.locator('.cashier-subnav');
       await expect(subnav).toBeVisible();
-      await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(5);
+      const tabs = subnav.locator('.cashier-subnav__button');
+      await expect(tabs).toHaveCount(7);
+      expect(await tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-navigation-id')))).toEqual([
+        'online_perfil', 'online_pedidos', 'online_entrega', 'online_pagamentos',
+        'online_divulgacao', 'online_divulgacao_pixels', 'online_agendamento',
+      ]);
       await expect(subnav.getByRole('button', { name: 'Loja e aparência', exact: true })).toHaveClass(/is-active/);
       await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toHaveCount(0);
       await expect(page.locator('.online-menu-editor__header')).toHaveCount(0);
