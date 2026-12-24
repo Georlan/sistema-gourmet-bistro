@@ -106,8 +106,8 @@ test('falha ao carregar relatórios fica isolada e preserva o carrinho', async (
   await showCart(page);
   await expect(page.locator('#pdv-submit-btn').locator('..').getByText('R$ 42,00', { exact: true })).toBeVisible();
   await navigate(page, 'Relatórios');
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Recarregar página' }).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Continuar nesta tela'}).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Uma atualização do Kôma interrompeu o carregamento de Relatórios' })).toBeVisible();
   await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
@@ -116,8 +116,8 @@ test('falha ao carregar relatórios fica isolada e preserva o carrinho', async (
   await navigate(page, 'Relatórios');
   failReports = false;
   // Reload is an explicit user decision after acknowledging the unsaved draft.
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Recarregar página' }).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Recarregar página'}).click();
   await expect(page.locator('.orders-board')).toBeVisible();
   await navigate(page, 'Relatórios');
   await expect(page.getByText('Recebido no dia do pagamento, menos estornos do período', { exact: true })).toBeVisible();
