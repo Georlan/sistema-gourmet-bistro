@@ -32,7 +32,7 @@ import { useCashierCustomers } from './caixa/customers/useCashierCustomers';
 import { isKdsKitchenOrderEligible, projectKdsTickets } from './caixa/kitchen/kdsProjection';
 import { SubscriptionLoading } from './assinatura/ContractLoading';
 import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
-import { useCashierChat } from './caixa/chat/useCashierChat';
+import { oldestUnreadLabel, useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
 import { CashierMobileBottomBar } from './caixa/navigation/CashierMobileBottomBar';
 import { CashierQaMenuActions } from './caixa/online-menu/CashierQaMenuActions';
@@ -236,7 +236,8 @@ export function CaixaPanel({
     chatUnreadCount,
     chatUnreadStatus,
     chatRealtimeEvent,
-    setChatUnreadCount,
+    refreshChatUnreadCount,
+    oldestUnreadAt,
   } = useCashierChat(apiBaseUrl, authHeaders.Authorization || "");
 
   const {
@@ -754,7 +755,13 @@ export function CaixaPanel({
     const awaiting = bucketCourierDeliveryOrders(deliveryOrders).awaitingPayment.length;
     if (awaiting) todayAlerts.push({ id: 'acerto_entregas', title: awaiting === 1 ? '1 entrega aguardando acerto' : `${awaiting} entregas aguardando acerto`, action: 'vendas_entregas', severity: 'attention', actionLabel: 'Conferir entregas' });
   }
-  if (activeTab === 'inicio' && chatUnreadStatus === 'healthy' && chatUnreadCount > 0) todayAlerts.push({ id: 'conversas', title: chatUnreadCount === 1 ? '1 mensagem não lida' : `${chatUnreadCount} mensagens não lidas`, action: 'hoje_conversas', severity: 'attention', actionLabel: 'Abrir conversas' });
+  if (activeTab === 'inicio' && chatUnreadStatus === 'healthy' && chatUnreadCount > 0) {
+    todayAlerts.push({
+      id: 'conversas', action: 'hoje_conversas', severity: 'attention', actionLabel: 'Abrir conversas',
+      title: oldestUnreadLabel(oldestUnreadAt, nowTimestamp)
+        ?? (chatUnreadCount === 1 ? '1 mensagem não lida' : `${chatUnreadCount} mensagens não lidas`),
+    });
+  }
   if (paymentBlock?.canManageBilling) todayAlerts.push({ id: 'assinatura', title: 'Novas vendas bloqueadas; regularize a assinatura', action: 'assinatura_meu_plano', severity: 'critical' });
   const sidebarOrderCount =
     tableOrdersInProduction.length + activeDeliveryOrdersCount + tableOrdersReady.length;
@@ -1806,7 +1813,8 @@ export function CaixaPanel({
               const target = deliveryOrders.find((o) => o.id === pedidoId);
               if (target) openDeliveryOrderDetails(target);
             },
-            onUnreadCountChange: setChatUnreadCount,
+            totalUnread: chatUnreadCount,
+            onRefreshUnread: refreshChatUnreadCount,
           }}
         />
 

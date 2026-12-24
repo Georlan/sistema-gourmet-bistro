@@ -139,10 +139,12 @@ test('drawer do Caixa protege seleção contra respostas HTTP atrasadas e não i
   assert.match(cashierDrawer, /\{message\.body\}/);
 });
 
-test('Caixa evita POST de leitura quando a conversa já está zerada', () => {
-  assert.match(cashierDrawer, /unreadByConversationRef/);
-  assert.match(cashierDrawer, /if \(!force && \(unreadByConversationRef\.current\.get\(conversationId\) \|\| 0\) <= 0\) return/);
-  assert.match(cashierDrawer, /force: true/);
+test('Caixa só confirma leitura após ação explícita, sem reduzir o total pelo recorte da lista', () => {
+  assert.match(cashierDrawer, /selectedConv.unread_count <= 0/);
+  assert.match(cashierDrawer, /onClick=\{\(\) => void markConversationRead\(\)\}/);
+  assert.equal(cashierDrawer.match(/markConversationRead\(/g)?.length, 1);
+  assert.doesNotMatch(cashierDrawer, /onUnreadCountChange|force: true/);
+  assert.match(cashierDrawer, /through_seq=/);
 });
 
 test('read_update do Caixa não recarrega a thread nem dispara nova marcação de leitura', () => {
@@ -150,7 +152,7 @@ test('read_update do Caixa não recarrega a thread nem dispara nova marcação d
   const readUpdateBlock = cashierDrawer.split("case 'read_update':")[1]?.split('default:')[0] ?? '';
   assert.doesNotMatch(readUpdateBlock, /loadMessages/);
   assert.doesNotMatch(readUpdateBlock, /markConversationRead/);
-  assert.match(cashierDrawer, /background:\s*true,\s*markRead:\s*false/);
+  assert.doesNotMatch(cashierDrawer, /markRead:/);
   assert.match(cashierDrawer, /case 'new_message':/);
   assert.match(cashierDrawer, /items\.some\(\(item\) => item\.id === message\.id\)/);
 });

@@ -251,6 +251,7 @@ def test_chat_messaging_bidirectional_and_read_tracking(client_and_session):
     resp_badge = client.get("/api/caixa/conversas/unread-count", headers=headers_staff)
     assert resp_badge.status_code == 200
     assert resp_badge.json()["total_unread"] == 1
+    assert resp_badge.json()["oldest_unread_at"] == msg_data["created_at"].split("+")[0] + "+00:00"
 
     resp_caixa_msgs = client.get(f"/api/caixa/conversas/{conv.id}/messages", headers=headers_staff)
     assert resp_caixa_msgs.status_code == 200
@@ -267,6 +268,7 @@ def test_chat_messaging_bidirectional_and_read_tracking(client_and_session):
     assert resp_read_again.json()["changed"] is False
     resp_badge_after = client.get("/api/caixa/conversas/unread-count", headers=headers_staff)
     assert resp_badge_after.json()["total_unread"] == 0
+    assert resp_badge_after.json()["oldest_unread_at"] is None
 
     resp_reply = client.post(
         f"/api/caixa/conversas/{conv.id}/messages",
@@ -291,6 +293,27 @@ def test_chat_messaging_bidirectional_and_read_tracking(client_and_session):
     assert len(msgs) == 2
     assert msgs[-1]["sender_type"] == "staff"
     assert "avisamos a cozinha" in msgs[-1]["body"]
+
+
+def test_staff_read_stops_at_displayed_message_and_age_tracks_remaining_unread(client_and_session):
+    client, session = client_and_session
+    _, _, operator, _, _, _ = _seed_data(session)
+    headers = _staff_headers(operator)
+    conv, _ = create_conversation_for_order(session, 1, "comanda-101")
+    first = send_customer_message(session, 1, conv.id, "comanda-101", "Primeira")
+    second = send_customer_message(session, 1, conv.id, "comanda-101", "Ainda não vi")
+    session.commit()
+    endpoint = "/api/caixa/conversas"
+    snapshot = client.get(f"{endpoint}/unread-count", headers=headers).json()
+    assert snapshot["total_unread"] == 2
+    assert datetime.datetime.fromisoformat(snapshot["oldest_unread_at"]).replace(tzinfo=None) == first.created_at.replace(tzinfo=None)
+    response = client.post(f"{endpoint}/{conv.id}/read?through_seq={first.feed_seq}", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["changed"] is True
+    snapshot = client.get(f"{endpoint}/unread-count", headers=headers).json()
+    assert snapshot["total_unread"] == 1
+    assert datetime.datetime.fromisoformat(snapshot["oldest_unread_at"]).replace(tzinfo=None) == second.created_at.replace(tzinfo=None)
+    assert client.get(endpoint, headers=headers).json()[0]["unread_count"] == 1
 
 
 def test_read_watermarks_advance_only_to_observed_opposite_messages(client_and_session):

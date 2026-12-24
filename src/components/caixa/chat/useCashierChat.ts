@@ -14,6 +14,16 @@ import {
 
 export type CashierChatHealth = 'idle' | 'loading' | 'healthy' | 'degraded';
 
+export function oldestUnreadLabel(oldest: number | null, now: number): string | null {
+  if (oldest === null || !Number.isFinite(oldest) || oldest > now) return null;
+  const minutes = Math.floor((now - oldest) / 60000);
+  if (!minutes) return 'Nova mensagem não lida';
+  const duration = minutes < 60 ? `${minutes} min`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} h`
+    : `${Math.floor(minutes / 1440)} d`;
+  return `Não lida mais antiga há ${duration}`;
+}
+
 function reportUnreadFailure(error: unknown) {
   console.warn('Falha ao atualizar não lidas do chat do Caixa:', error);
 }
@@ -28,6 +38,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
   const [chatRealtimeEvent, setChatRealtimeEvent] = useState<CashierChatStreamSnapshot | null>(null);
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [oldestUnreadAt, setOldestUnreadAt] = useState<number | null>(null);
   const [chatUnreadStatus, setChatUnreadStatus] = useState<CashierChatHealth>('idle');
 
   const playChatMessageAlert = useCallback(() => {
@@ -90,6 +101,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     const generation = ++requestGeneration.current;
     if (!authorization) {
       setChatUnreadCount(0);
+      setOldestUnreadAt(null);
       setChatUnreadStatus('idle');
       return;
     }
@@ -114,6 +126,8 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
           throw new Error('Unread count returned an invalid payload.');
         }
         setChatUnreadCount(total);
+        setOldestUnreadAt(total && typeof data.oldest_unread_at === 'string'
+          ? Date.parse(data.oldest_unread_at) : null);
         setChatUnreadStatus('healthy');
       } catch (error) {
         if (generation !== requestGeneration.current) return;
@@ -166,10 +180,17 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
   useEffect(() => {
     if (!authorization) {
       setChatUnreadCount(0);
+      setOldestUnreadAt(null);
       setChatUnreadStatus('idle');
       return;
     }
 
+    // Não reaproveitar o último resumo enquanto outro operador ou loja entra.
+    setChatUnreadCount(0);
+    setOldestUnreadAt(null);
+    setChatUnreadStatus('loading');
+    setChatRealtimeEvent(null);
+    setIsChatDrawerOpen(false);
     // Defer unread badge fetch slightly so it does not compete with critical
     // cashier bootstrap reads (tables/orders/config) when multiple stores open.
     const initialUnreadTimer = window.setTimeout(() => {
@@ -232,13 +253,13 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
           if (event === 'new_message') {
             maybePlayChatMessageAlert(data);
           }
-          // O badge do Caixa só muda com mensagem do cliente ou leitura da equipe.
+          // Encerrar um pedido também pode remover não lidas da fila.
           const affectsCashierUnread = (
             event === 'new_message' && data?.sender_type === 'customer'
           ) || (
             event === 'read_update' && data?.reader === 'staff'
           );
-          if (affectsCashierUnread) {
+          if (affectsCashierUnread || (event === 'status_changed' && ['finalizado', 'recusado', 'cancelado'].includes(String(data?.status)))) {
             void fetchUnread();
           }
         },
@@ -285,7 +306,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     chatUnreadCount,
     chatUnreadStatus,
     chatRealtimeEvent,
-    setChatUnreadCount,
+    oldestUnreadAt,
     refreshChatUnreadCount: fetchUnread,
   };
 }
