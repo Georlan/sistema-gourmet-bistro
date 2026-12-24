@@ -1375,6 +1375,8 @@
 
 /* Status is part of the header surface, rather than a card inside a card. */
 .cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding:0; border:0; gap:2px; }
+/* Single-store identity sits on the brand/wine header in both themes. */
+.cashier-shell .cashier-sidebar__status-block > span[title] { color: var(--kc-chrome-ink); }
 .cashier-shell .cashier-sidebar__header .cashier-shift-card__status { background:transparent; }
 .cashier-shell .cashier-sidebar__header .cashier-shift-card__status:hover { background:var(--kc-chrome-hover, var(--koma-operation-raised)); }
 .cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-shift-card__status:hover { background:var(--kc-closed-hover); }
@@ -1412,7 +1414,8 @@
 
 
 /* Settings expands in the same scroll owner as the navigation, never the fixed footer. */
-.cashier-shell .cashier-sidebar__content .cashier-nav-system { margin-top:auto; padding-top:8px; }
+/* System destinations follow the main stack without jumping when expanded. */
+.cashier-shell .cashier-sidebar__content .cashier-nav-system { margin-top:0; padding-top:0; }
 .cashier-shell .cashier-settings-nav-row { position:relative; display:flex; align-items:center; gap:4px; }
 .cashier-shell .cashier-settings-nav-row > .cashier-nav-item { flex:1; min-width:0; }
 .cashier-shell .cashier-settings-expand { display:grid; place-items:center; flex:0 0 36px; width:36px; height:40px; border-radius:6px; color:var(--kc-chrome-ink); }
@@ -1422,8 +1425,12 @@
 .cashier-shell .cashier-settings-expand svg.is-expanded { transform:rotate(180deg); }
 .cashier-shell .cashier-settings-children { margin-left:20px; padding:2px 0 2px 8px; border-left:1px solid var(--koma-border-default); }
 .cashier-shell .cashier-settings-children .cashier-nav-child { display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%; min-height:36px; padding:6px 8px; border-radius:6px; color:var(--koma-text-primary); text-align:left; font-size:.8rem; }
-.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"] { background:var(--koma-success-bg); color:var(--koma-success-text); font-weight:700; }
-.cashier-shell .cashier-settings-children .cashier-nav-child:hover { background:var(--koma-surface-raised); }
+.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"] { background:var(--kc-chrome-selected); color:var(--kc-chrome-on-selected); font-weight:700; }
+.cashier-shell .cashier-settings-children .cashier-nav-child:hover:not([aria-current="page"]) { background:var(--kc-chrome-operator); color:var(--kc-chrome-ink); }
+/* Change foreground and surface atomically to avoid a low-contrast frame. */
+.cashier-shell .cashier-settings-children .cashier-nav-child { transition-property:none; }
+.cashier-shell .cashier-settings-children .cashier-nav-child:focus-visible { outline:2px solid var(--kc-chrome-selected); outline-offset:-2px; }
+.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"]:focus-visible { outline-color:var(--kc-chrome-on-selected); }
 .cashier-shell .cashier-settings-children .cashier-nav-child small { font-size:.65rem; }
 .cashier-shell [data-collapsible="icon"] :is(.cashier-settings-expand,.cashier-settings-children) { display:none; }
 @media(max-width:1023px) { .cashier-shell .cashier-settings-expand,.cashier-shell .cashier-settings-children .cashier-nav-child { min-height:44px; } }
@@ -1497,4 +1504,11 @@
 @media(max-width:359px) {
   .cashier-shell .cashier-topbar { padding-inline:4px !important; gap:2px !important; }
   .cashier-shell .cashier-topbar > :is(.cashier-topbar__identity,.cashier-topbar__actions) { gap:2px !important; }
+}
+
+/* Equal row rhythm in the mobile drawer; the account/help footer remains
+   independently separated by its own existing border. */
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { gap: 2px; }
+  .cashier-shell .cashier-sidebar--mobile .cashier-nav-item { min-height: 44px; }
 }
