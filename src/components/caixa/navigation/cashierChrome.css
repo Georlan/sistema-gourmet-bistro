@@ -1097,7 +1097,7 @@
   .koma-catalog-menu-header__switch:checked::before { background: Highlight; }
 }
 
-.cashier-shell .cashier-sidebar .cashier-shift-card {border:0!important; background:transparent!important;box-shadow:none!important}
+.cashier-shell .cashier-sidebar .cashier-shift-card:not(.is-closed) {border:0!important; background:transparent!important;box-shadow:none!important}
 .cashier-shell .cashier-sidebar .cashier-footer-pause,
 .cashier-shell .cashier-sidebar .cashier-footer-help,
 .cashier-shell .cashier-sidebar .cashier-operator { border:0!important; background:var(--koma-surface-panel)!important; box-shadow:none!important; }
