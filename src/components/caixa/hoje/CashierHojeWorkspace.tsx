@@ -36,14 +36,14 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
   }
   const showFinance = hasAdvancedReports && summary.data?.financeiro_disponivel !== false && !summary.data?.ativacao;
   return (
-    <div className="min-w-0 space-y-3 sm:space-y-4">
+    <div className="mx-auto min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
       {!initialLoading && <CashierHojeAlertas alerts={alerts.filter(alert => agora.canNavigate?.(alert.action) !== false)} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
       {showFinance && <CashierHojeFinanceiro state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
       {!initialLoading && summary.state === 'error' && !showFinance && !summary.data && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
-      {showFinance && !initialLoading && finance?.mes && <CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} />}
-      {showFinance && !initialLoading && finance?.mes?.origens && finance.mes.pagamentos && <CashierHojeDistribuicao origins={finance.mes.origens} payments={finance.mes.pagamentos} onOpen={(kind, id) => { persistReceiptFocus({kind, id}); onReports(true, true); }} />}
+      {showFinance && !initialLoading && finance?.mes && <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(260px,1fr)]"><CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} />
+        {finance.mes.origens && finance.mes.pagamentos && <CashierHojeDistribuicao origins={finance.mes.origens} payments={finance.mes.pagamentos} onOpen={(kind, id) => { persistReceiptFocus({kind, id}); onReports(true, true); }} />}</div>}
     </div>
   );
 }
