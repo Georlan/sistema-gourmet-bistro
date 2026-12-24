@@ -116,7 +116,7 @@ export function CashierMobileSidebar({
                     subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}/>}
                   <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
                     onNavigate={() => handleSidebarNavigation('financeiro', true)}
-                    />
+                    onOpenShift={shiftClosed ? () => { setShowAbrirModal(true); setIsMobileSidebarOpen(false); } : undefined} />
                 </div>
               </>}
             </SidebarHeader>

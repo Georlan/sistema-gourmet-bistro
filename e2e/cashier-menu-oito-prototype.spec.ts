@@ -32,7 +32,7 @@ test('menu oito áreas e acesso preservado',async({page},info)=>{
   await expect(sidebar.locator('.cashier-sidebar__header')).toHaveCSS('background-color','rgb(11, 62, 50)');
   expect(await sidebar.locator('[data-navigation-id]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-navigation-id')))).toEqual(['inicio','conversas','operacao','financeiro','cardapio','estoque','clientes','relatorios','impressao_salao']);
   await expect(page.locator('.cashier-today')).toContainText('R$');
-  if(desktop) await expect(sidebar.locator('[data-navigation-id="relatorios"]')).toBeInViewport();
+  if(desktop) await expect(sidebar.locator('[data-navigation-id="relatorios"]')).toBeInViewport({ratio:1});
   await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
   if(!desktop) {
     expect(await sidebar.locator('.cashier-sidebar__content').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);

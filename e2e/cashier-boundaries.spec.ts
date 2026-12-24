@@ -201,7 +201,10 @@ test('fechamento confirmado atualiza o turno mesmo se a leitura do resumo falhar
   await page.getByRole('button', { name: 'Fechar caixa', exact: true }).last().click();
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await expect(sidebar).toContainText('Caixa Fechado');
-  await expect(sidebar.getByRole('button', { name: 'Abrir caixa', exact: true })).toBeVisible();
+  const reopen = sidebar.getByRole('button', { name: /Turno atual: Caixa Fechado.*Abrir caixa/i });
+  await expect(reopen).toBeVisible();
+  await reopen.click();
+  await expect(page.getByRole('dialog', {name:'Abrir caixa'})).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
 });
 

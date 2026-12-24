@@ -1429,3 +1429,9 @@
 .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__header { flex-shrink:0; position:static; }
 .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__footer--mobile { position:static; flex-shrink:0; }
 .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { flex:0 0 auto; min-height:auto; overflow:visible; }
+@media (min-width:1024px) and (max-height:700px) {
+  .cashier-shell .cashier-sidebar .cashier-sidebar__content { padding-block:4px !important; }
+  .cashier-shell .cashier-sidebar .cashier-sidebar__footer { padding-block:4px !important; gap:2px !important; }
+  .cashier-shell .cashier-sidebar .cashier-sidebar__header { padding-block:6px !important; gap:4px; }
+  .cashier-shell .cashier-sidebar__header .cashier-search-trigger { min-height:36px; }
+}

@@ -116,7 +116,7 @@ for (const theme of ['dark', 'light'] as const) {
         }
       }
 
-      const salesTabs = ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Histórico'];
+      const salesTabs = ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Acerto', 'Histórico'];
       const subnav = page.locator('.cashier-subnav');
       const subnavButtons = subnav.locator('.cashier-subnav__button');
       await expect(subnavButtons).toHaveCount(salesTabs.length);

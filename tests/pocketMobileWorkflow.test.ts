@@ -274,13 +274,16 @@ test('online menu keeps edit and publish actions in their canonical editor witho
 });
 
 
-test('mobile information architecture mirrors the active section of the horizontal tabs', () => {
+test('mobile menu keeps stable areas and the workspace owns all horizontal subtabs', () => {
   const mobileSidebar = readFileSync(new URL('../src/components/caixa/navigation/CashierMobileSidebar.tsx', import.meta.url), 'utf8');
   const sidebarNavigation = readFileSync(new URL('../src/components/caixa/navigation/CashierSidebarNavigation.tsx', import.meta.url), 'utf8');
   const caixaPanel = readFileSync(new URL('../src/components/CaixaPanel.tsx', import.meta.url), 'utf8');
 
-  assert.match(mobileSidebar, /counts=\{counts\} expandActiveChildren/);
-  assert.match(sidebarNavigation, /expandActiveChildren = true/);
+  assert.match(mobileSidebar, /getCashierPresentationGroups\(groups\)/);
+  assert.doesNotMatch(sidebarNavigation, /expandActiveChildren|cashier-nav-children/);
+  const subnav = readFileSync(new URL('../src/components/caixa/navigation/CashierSubNavigation.tsx', import.meta.url), 'utf8');
+  assert.match(subnav, /getCashierHorizontalItems\(activeTab, planId, entitlements, setupMode, showSalon\)/);
+  assert.match(subnav, /sectionGroup\?\.sections/);
   assert.match(caixaPanel, /<CashierSubNavigation/);
   assert.doesNotMatch(caixaPanel, /cashier-subnav__mobile-select/);
   assert.match(caixaPanel, /entitlements=\{planEntitlements\}/);
