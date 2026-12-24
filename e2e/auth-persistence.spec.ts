@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import {openCashierPreferences} from './fixtures/cashier';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
@@ -344,7 +345,7 @@ test('duas abas de Caixa em restaurantes diferentes e uma de Garçom isolam toke
   for (let index=0;index<2;index++) {
     await tabs[index].bringToFront();
     if ((test.info().project.use.viewport?.width ?? 1366) < 1024) await tabs[index].getByRole('button',{name:'Abrir menu principal'}).click();
-    await tabs[index].getByRole('button',{name:'Equipe',exact:true}).click();
+    await openCashierArea(tabs[index], 'team');
     await expect(tabs[index].getByRole('heading',{name:`Pessoa Teste ${index}`})).toBeVisible();
     await tabs[index].getByRole('button',{name:`Remover Pessoa Teste ${index} da equipe`}).click();
     const confirm = tabs[index].getByRole('alertdialog');

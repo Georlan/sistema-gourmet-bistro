@@ -9,7 +9,7 @@ import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import { SidebarContent, SidebarFooter, SidebarHeader } from '../../ui/sidebar';
 import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
-import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan } from './cashierNavigation';
+import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan, getCashierPresentationGroups } from './cashierNavigation';
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
 import { CashierSidebarFooter } from './CashierSidebarFooter';
 import { CashierSidebarNavigation } from './CashierSidebarNavigation';
@@ -50,8 +50,9 @@ export function CashierMobileSidebar({
   const swipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const setupMode = readSetupMode();
   const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
-  const mainGroups = groups.filter(group => group.category !== 'Sistema');
-  const footerGroups = groups.filter(group => group.category === 'Sistema');
+  const presentation = getCashierPresentationGroups(groups);
+  const mainGroups = presentation.filter(group => group.category !== 'Sistema');
+  const footerGroups = presentation.filter(group => group.category === 'Sistema');
   const shiftKnown = turnoLoadState === 'loaded';
   const shiftOpen = shiftKnown && turno?.status === 'aberto';
   const shiftClosed = shiftKnown && !turno;
@@ -129,7 +130,7 @@ export function CashierMobileSidebar({
               <CashierSidebarNavigation
                 groups={mainGroups} openChat={setupMode ? undefined : () => { setIsMobileSidebarOpen(false); openChat(); }} unread={unread}
                 closeMobile
-                counts={counts} expandActiveChildren
+                counts={counts}
                 hasOnlineMenu={hasOnlineMenu}
                 newSalesBlocked={newSalesBlocked}
                 isSidebarTabActive={isSidebarTabActive}
@@ -142,11 +143,10 @@ export function CashierMobileSidebar({
               <CashierSidebarNavigation groups={footerGroups} footer closeMobile hasOnlineMenu={hasOnlineMenu}
                 newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}/>
-              {setupMode && <button type="button" className="cashier-sidebar__utility-button" title="Conta e preferências" aria-label="Abrir conta e preferências" onClick={() => {setIsOperatorDrawerOpen(true);setIsMobileSidebarOpen(false);}}><SlidersHorizontal size={20}/></button>}
               <CashierSidebarFooter
                 restaurantName={restaurantName}
                 restaurantLogo={restaurantLogo}
-                onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
+                onAccountClick={() => { setIsMobileSidebarOpen(false); setIsOperatorDrawerOpen(true); }}
               />
             </SidebarFooter>
           </aside>

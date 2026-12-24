@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type WebSocketRoute } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -106,6 +107,7 @@ test('online delivery retains unsaved fields across sidebars without replaying r
     if (request.method() === 'GET' && new URL(request.url()).pathname === '/caixa/configuracoes') configReads++;
   });
   const navigate = async (label: string) => {
+    if(label === "Cardápio online") return openCashierArea(page, "online");
     const sidebar = page.locator('.cashier-sidebar:visible');
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await sidebar.getByRole('button', { name: new RegExp(`^${label}(?: [0-9]+)?$`) }).click();
@@ -121,7 +123,7 @@ test('online delivery retains unsaved fields across sidebars without replaying r
   await expect(minimum).toBeVisible();
   await minimum.fill('42');
   const before = configReads;
-  await navigate('Vendas');
+  await navigate('Pedidos');
   await expect(page.locator('.orders-board')).toBeVisible();
   await openDelivery();
   await expect(minimum).toHaveValue('42');

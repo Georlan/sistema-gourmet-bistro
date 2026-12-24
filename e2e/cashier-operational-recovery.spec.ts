@@ -46,7 +46,7 @@ test('contador do chat recupera uma falha temporária sem nova interação', asy
   );
   await page.goto('/?view=caixa');
   await page.bringToFront();
-  const chat = page.locator('#btn-caixa-conversas-drawer');
+  const chat = page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible');
   await expect(chat).toHaveAccessibleName(/2 mensagens não lidas/);
   refreshing = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

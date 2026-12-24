@@ -109,7 +109,7 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('#online-orders-emergency-trigger:visible')).toContainText('Pausada');
 
     // 6) Voltar para Vendas reflete aceite automático "Manual" sincronizado no toggle nativo
-    await page.getByRole('button', { name: /Vendas/ }).first().click();
+    await page.getByRole('button', { name: /Pedidos/ }).first().click();
     await expect(page.locator('.orders-board')).toBeVisible();
     await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'false');
     await expect(vendasToggle).not.toBeChecked();

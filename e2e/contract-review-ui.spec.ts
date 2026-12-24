@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -538,9 +539,9 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await expect(page.getByTestId('koma-billing-trigger')).toHaveCount(0);
     if (page.viewportSize()!.width < 1024) {
       await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
-      await page.locator('.cashier-sidebar--mobile').getByRole('button', { name: 'Conta & assinatura', exact: true }).click();
+      await openCashierArea(page, 'account');
     } else {
-      await page.getByRole('button', { name: 'Conta & assinatura', exact: true }).click();
+      await openCashierArea(page, 'account');
     }
 
     const contratoTabBtn = page.locator('#assinatura_pix-subtab-contrato_documentos');

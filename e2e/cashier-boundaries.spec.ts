@@ -60,7 +60,7 @@ test('mesa preserva formulário após falha e usa os mesmos dados na repetição
   await expect(form).toContainText('Falha controlada de mesa');
   await expect(form.getByPlaceholder('Ex: 31')).toHaveValue('31');
   await form.getByRole('button', { name: 'Cancelar', exact: true }).click();
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Configurações');
   await page.getByRole('button', { name: 'Adicionar mesa', exact: true }).click();
   await expect(form.getByPlaceholder('Ex.: Varanda, Deck ou Mesa VIP')).toHaveValue('Varanda de teste');
@@ -151,7 +151,7 @@ test('taxa compartilhada preserva o percentual entre telas e não altera permiss
   await page.getByRole('spinbutton').fill('12');
   await expect.poll(() => updates.length).toBe(1);
   expect(updates).toEqual([{ taxa_servico_padrao: 12 }]);
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Configurações');
   await page.locator('.cashier-subnav').getByRole('button', { name: 'Atendimento', exact: true }).click();
   await expect(page.getByRole('spinbutton')).toHaveValue('12');
@@ -201,7 +201,10 @@ test('fechamento confirmado atualiza o turno mesmo se a leitura do resumo falhar
   await page.getByRole('button', { name: 'Fechar caixa', exact: true }).last().click();
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await expect(sidebar).toContainText('Caixa Fechado');
-  await expect(sidebar.getByRole('button', { name: 'Abrir caixa', exact: true })).toBeVisible();
+  const reopen = sidebar.getByRole('button', { name: /Turno atual: Caixa Fechado.*Abrir caixa/i });
+  await expect(reopen).toBeVisible();
+  await reopen.click();
+  await expect(page.getByRole('dialog', {name:'Abrir caixa'})).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
 });
 

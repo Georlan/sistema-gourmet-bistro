@@ -40,7 +40,10 @@ for (const [theme, size] of [['light', 'grande'], ['dark', 'gigante']] as const)
     await page.screenshot({ path: test.info().outputPath(`preferencias-${theme}-${size}.png`) });
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
-    const opener = page.getByRole('button', { name: 'Abrir conta e preferências', exact: true });
+    // Mobile closes the sidebar when handing off to the account dialog,
+    // so Escape restores focus to the surviving menu trigger.
+    const desktop = await page.evaluate(() => window.matchMedia('(min-width: 1024px)').matches);
+    const opener = page.getByRole('button', { name: desktop ? 'Abrir conta e preferências' : 'Abrir menu principal', exact: true });
     await expect(opener).toBeFocused();
   });
 }

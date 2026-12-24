@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -54,7 +55,7 @@ test('contrato pendente fora da dock não cobre navegação, busca, produtos ou 
     await initialBilling;
 
     const toolbar = page.locator('.cashier-topbar');
-    const title = toolbar.getByRole('heading', { name: 'Vendas' });
+    const title = toolbar.getByRole('heading', { name: 'Pedidos' });
     const nav = page.locator('.cashier-mobile-bottom-bar');
     const bagButton = page.locator('#pdv-review-btn');
     const search = page.getByPlaceholder('Buscar item, descrição ou código');
@@ -510,7 +511,7 @@ test('atalho compacto de cobrança permanece acessível fora de Vendas sem banne
   await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
 
   // Navega para Cardápio online -> Loja e aparência: zero banner largo, botão compacto acessível e subabas preservadas.
-  await sidebar.getByRole('button', { name: 'Cardápio online', exact: true }).click();
+  await openCashierArea(page, 'online');
   await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
   await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toBeVisible();

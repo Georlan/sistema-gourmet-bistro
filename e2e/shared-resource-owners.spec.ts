@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -19,6 +20,7 @@ async function open(page: Page) {
 }
 
 async function navigate(page: Page, label: string) {
+  if (label === 'Equipe' || label === 'Cardápio online') return openCashierArea(page, label === 'Equipe' ? 'team' : 'online');
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await sidebar.getByRole('button', { name: new RegExp('^' + label + '(?: \\d+)?$') }).click();
@@ -89,7 +91,12 @@ test('catálogo compartilha snapshot e reconcilia ao voltar da aba ou reconectar
 test('cardápio online usa um painel, preserva rascunho e repete publicação após erro', async ({ page }) => {
   await setup(page);
   const paths: string[] = [];
-  page.on('request', request => paths.push(new URL(request.url()).pathname));
+  const configMethods: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    paths.push(path);
+    if (path === '/api/cardapio-digital/config') configMethods.push(request.method());
+  });
   const writes: any[] = [];
   await page.route('**/api/cardapio-digital/config', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: profile });
@@ -103,7 +110,7 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   const name = page.getByPlaceholder('Ex.: Pizzeria Bella Italia');
   await expect(name).toHaveValue(profile.nome);
   await name.fill('Nome atualizado');
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Cardápio online');
   await expect(name).toHaveValue('Nome atualizado');
   await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
@@ -115,7 +122,11 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].nome).toBe('Nome atualizado');
-  expect(paths.filter(path => path === '/api/cardapio-digital/config')).toHaveLength(mountReads + 2);
+  // Authenticated cache/in-flight owner deduplicates even StrictMode mount probes.
+  // Retrying the write must not reload or clone the panel snapshot.
+  expect(configMethods.filter(method => method === 'GET')).toHaveLength(1);
+  expect(configMethods.filter(method => method !== 'GET')).toHaveLength(2);
+  expect(configMethods).toHaveLength(3);
   expect(paths).not.toContain('/caixa/config-cardapio');
 });
 
@@ -221,7 +232,7 @@ test('catálogo administrativo e venda usam o mesmo snapshot sem GET ao trocar d
   await expect(page.getByText(name, { exact: true })).toBeVisible();
   await expect(page.getByText('Produto inativo', { exact: true })).toBeVisible();
   const before = reads;
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
   await expect(page.getByText(name, { exact: true })).toBeVisible();
   await expect(page.getByText('Produto inativo', { exact: true })).toBeHidden();

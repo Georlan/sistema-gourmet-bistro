@@ -949,7 +949,7 @@ export function CaixaPanel({
               >
                 {activeTab === 'inicio' && 'Hoje'}
                 {(activeTab === 'relatorios' || activeTab === 'dashboard') && 'Relatórios'}
-                {activeTab === 'operacao' && 'Vendas'}
+                {activeTab === 'operacao' && 'Pedidos'}
                 {activeTab === 'cardapio' && 'Cardápio'}
                 {activeTab === 'estoque' && 'Estoque'}
                 {activeTab === 'financeiro' && 'Caixa'}
@@ -1001,6 +1001,7 @@ export function CaixaPanel({
                     </span>
                   )}
                 </button>
+
 
                 <button
                   type="button"
@@ -1405,12 +1406,7 @@ export function CaixaPanel({
               }}
             />
 
-            {activeTab === 'assinatura_pix' && <div className="flex justify-end mb-2">
-              <button id="cashier-operator-preferences-trigger" type="button" onClick={() => setIsOperatorDrawerOpen(true)} aria-label="Abrir conta e preferências"
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-koma-border px-3 text-sm font-medium text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
-                <SlidersHorizontal size={20} aria-hidden="true"/> Conta e preferências
-              </button>
-            </div>}
+
             <DeferredCashierSection
               active={activeTab === 'assinatura_pix'}
               label="Assinatura"
@@ -1817,6 +1813,7 @@ export function CaixaPanel({
                 setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
                 activeWaiterNome={activeWaiterNome}
                 handleLogoutOperator={handleLogoutOperator}
+                onOpenSubscription={setupMode ? undefined : () => handleSidebarNavigation('assinatura_pix')}
                 onRefreshOrders={onRefreshOrders}
                 showToast={showToast}
                 restaurantName={String(restauranteConfig?.nome || 'KÔMA')}

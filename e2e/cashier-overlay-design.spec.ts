@@ -54,7 +54,7 @@ test('chat distinguishes a failed list from an empty queue and quick replies foc
   await page.route('**/api/caixa/conversas/chat-demo/feed**', route => route.fulfill({ json: { items: [], has_more: false, oldest_seq: null, latest_seq: null } }));
   await page.route('**/api/caixa/conversas/chat-demo/messages', route => { if (route.request().method() === 'POST') sent++; return route.fulfill({ json: [] }); });
   await page.goto('/?view=caixa');
-  await page.locator('#btn-caixa-conversas-drawer').click();
+  await page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible').click();
   const dialog = page.getByRole('dialog', { name: 'Central de Mensagens dos Pedidos', exact: true });
   await expect(dialog.getByRole('alert')).toContainText('Não foi possível atualizar');
   fails = false;
@@ -71,7 +71,7 @@ test('chat distinguishes a failed list from an empty queue and quick replies foc
   expect(sent).toBe(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#btn-caixa-conversas-drawer')).toBeFocused();
+  await expect(page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible')).toBeFocused();
 });
 
 test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens pendentes', async ({ page }) => {
@@ -84,7 +84,7 @@ test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens
   ] }));
   await page.route(/\/api\/caixa\/conversas\/[^/]+\/feed/, route => route.fulfill({ json: { items: [], has_more: false, oldest_seq: null, latest_seq: null } }));
   await page.goto('/?view=caixa');
-  await page.locator('#btn-caixa-conversas-drawer').click();
+  await page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible').click();
   const dialog = page.getByRole('dialog', { name: 'Central de Mensagens dos Pedidos', exact: true });
   await expect(dialog.getByRole('button', { name: /Pedidos ativos · 1/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Pedido #11/ })).toHaveCount(0);
@@ -120,7 +120,7 @@ test('histórico real é consultado sob demanda, recupera falhas e permanece som
     ], has_more: false } });
   });
   await page.goto('/?view=caixa');
-  const trigger = page.locator('#btn-caixa-conversas-drawer');
+  const trigger = page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible');
   const panel = page.locator('#cashier-chat-panel');
   await trigger.click();
   await expect(panel.getByRole('button', { name: /Pedidos ativos · 1/ })).toBeVisible();
@@ -174,7 +174,7 @@ test('consultar mensagens e arquivadas não confirma leitura nem substitui o tot
     return route.fulfill({ json: { changed: true } });
   });
   await page.goto('/?view=caixa');
-  const trigger = page.locator('#btn-caixa-conversas-drawer');
+  const trigger = page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible');
   await expect(trigger.getByRole('status')).toHaveText('16');
   await trigger.click();
   const panel = page.locator('#cashier-chat-panel');

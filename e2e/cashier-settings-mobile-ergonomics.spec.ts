@@ -49,6 +49,17 @@ async function navigate(page: Page, label: string) {
     await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await expect(page.locator('.cashier-sidebar:visible')).toBeVisible();
   }
+  await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
+  if(label === 'Conta & assinatura') {
+    await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
+    await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
+    return;
+  }
+  if (label === 'Cardápio online' || label === 'Equipe') {
+    await sidebar.getByRole('button',{name:label==='Equipe'?'Configurações':'Cardápio',exact:true}).click();
+    await page.locator('.cashier-subnav').getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();
+    return;
+  }
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${label}(?: \\d+)?$`) }).first().click();
   await expect(page.locator('#mobile-caixa-sidebar')).not.toBeVisible();
 }
@@ -82,7 +93,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(menu).toBeVisible();
       await expect(chat).toBeVisible();
       await expect(fullscreen).toBeVisible();
-      await expect(title).toHaveText('Vendas');
+      await expect(title).toHaveText('Pedidos');
 
       const [menuBox, titleBox, chatBox, fullscreenBox] = await Promise.all([
         rect(page, '#btn-mobile-caixa-sidebar-open'),
@@ -110,7 +121,7 @@ for (const theme of ['dark', 'light'] as const) {
         }
       }
 
-      const salesTabs = ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Histórico'];
+      const salesTabs = ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Acerto', 'Histórico'];
       const subnav = page.locator('.cashier-subnav');
       const subnavButtons = subnav.locator('.cashier-subnav__button');
       await expect(subnavButtons).toHaveCount(salesTabs.length);
@@ -147,6 +158,22 @@ test('topbar acomoda títulos longos de outras áreas sem colisão nem overflow'
     await expect(title).toBeVisible();
     await expect(title).toHaveText(area.expectedHeading);
 
+    const tools = page.getByRole('button',{name:/Ferramentas do cabeçalho/});
+    if (await tools.isVisible()) {
+      const menuBox = await rect(page,'#btn-mobile-caixa-sidebar-open');
+      const titleBox = await rect(page,'.cashier-topbar h2:not(dialog h2)');
+      const toolBox = await tools.boundingBox();
+      expect(intersects(menuBox,titleBox)).toBe(false);
+      expect(titleBox.right).toBeLessThanOrEqual((toolBox?.x ?? 0)+.5);
+      await tools.click();
+      for(const selector of ['#btn-caixa-conversas-drawer','#btn-modo-pdv-fullscreen']) {
+        await expect(page.locator(selector)).toBeVisible();
+        const box=await rect(page,selector);expect(box.width).toBeGreaterThanOrEqual(44);expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+      await page.keyboard.press('Escape');
+      await expectNoHorizontalOverflow(page);
+      continue;
+    }
     const [menuBox, titleBox, chatBox, fullscreenBox] = await Promise.all([
       rect(page, '#btn-mobile-caixa-sidebar-open'),
       rect(page, '.cashier-topbar h2:not(dialog h2)'),
@@ -215,7 +242,7 @@ test('configurações usam somente a navegação canônica vertical + horizontal
 
   const subnav = page.locator('.cashier-subnav');
   await expect(subnav).toBeVisible();
-  await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(7);
+  await expect(subnav.locator('.cashier-subnav__button')).toHaveCount(9);
   await expect(subnav.getByRole('button', { name: 'Mesas', exact: true })).toHaveClass(/is-active/);
   await expect(page.locator('.cashier-settings-tab')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Configurações do Caixa' })).toHaveCount(0);
@@ -293,7 +320,7 @@ test('configurações usam somente a navegação canônica vertical + horizontal
   expect(topbarStyles.border).not.toBe(topbarStyles.background);
 });
 
-test('configurações espelham os mesmos sete destinos no menu vertical e horizontal no notebook', async ({ page }) => {
+test('configurações mantêm nove destinos só na faixa horizontal no notebook', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 800 });
   await openCashier(page, 'dark');
 
@@ -301,15 +328,16 @@ test('configurações espelham os mesmos sete destinos no menu vertical e horizo
   await sidebar.getByRole('button', { name: 'Configurações', exact: true }).click();
 
   const subnav = page.locator('.cashier-subnav');
-  const labels = ['Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial'];
+  const labels = ['Mesas', 'Atendimento', 'Impressão', 'Fiscal', 'Integrações', 'Aparência', 'Implantação inicial', 'Backup', 'Segurança'];
 
   for (const label of labels) {
-    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0);
     await expect(subnav.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
 
   await navigateHorizontal(page, 'Mesas');
-  await expect(sidebar.getByRole('button', { name: 'Mesas', exact: true })).toHaveAttribute('data-active', 'true');
+  await expect(sidebar.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current','page');
+  await expect(subnav.getByRole('button',{name:'Mesas',exact:true})).toHaveAttribute('aria-current','page');
   await expect(page.getByText('Configuração das mesas')).toBeVisible();
   await expect(page.getByText('Mesas por situação', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Mesas prontas para receber', { exact: true })).toHaveCount(0);
@@ -325,7 +353,7 @@ test('menu lateral marca somente a área atual ao trocar de Cardápio online par
     await navigate(page, area);
     await expect(page.locator('.cashier-subnav [aria-current="page"]')).toHaveText(subTab);
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-    await expect(sidebar.getByRole('button', { name: area, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(sidebar.getByRole('button', { name: area === 'Cardápio online' ? 'Cardápio' : area, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(sidebar.locator('[aria-current]')).toHaveCount(1);
   }
 });

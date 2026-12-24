@@ -174,7 +174,7 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', 'light');
     const pendingItemsWarning = page.getByText('Outro item continua em preparo.', { exact: true });
     await expect(pendingItemsWarning).toBeVisible();
-    await expect.poll(() => pendingItemsWarning.evaluate(element => getComputedStyle(element).color)).toBe('rgb(23, 61, 80)');
+    await expect.poll(() => pendingItemsWarning.evaluate(element => getComputedStyle(element).color)).toBe('rgb(146, 64, 14)');
 
     await cashierSubnavButton(page, 'Salão').click();
     const freeTableCard = page.locator('[data-table-status="free"]').first();
@@ -198,20 +198,11 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
     await expect(collapsedSidebar.locator('.cashier-sidebar__logo-wrap--expanded')).toBeHidden();
     await expect(compactLogo.locator('[data-koma-logo="icon"]')).toBeVisible();
 
-    const logoBounds = await compactLogo.evaluate(element => {
+    await expect.poll(() => compactLogo.evaluate(element => {
       const logo = element.getBoundingClientRect();
       const sidebar = element.closest('.cashier-sidebar')?.getBoundingClientRect();
-      return {
-        logoWidth: logo.width,
-        logoLeft: logo.left,
-        logoRight: logo.right,
-        sidebarLeft: sidebar?.left ?? 0,
-        sidebarRight: sidebar?.right ?? 0,
-      };
-    });
-    expect(logoBounds.logoWidth).toBeLessThanOrEqual(35);
-    expect(logoBounds.logoLeft).toBeGreaterThanOrEqual(logoBounds.sidebarLeft - 1);
-    expect(logoBounds.logoRight).toBeLessThanOrEqual(logoBounds.sidebarRight + 1);
+      return Boolean(sidebar && logo.width <= 35 && logo.left >= sidebar.left - 1 && logo.right <= sidebar.right + 1);
+    })).toBe(true);
     await expect(page.locator('#btn-caixa-theme')).toBeVisible();
     await expect(page.locator('#btn-caixa-text-size')).toBeVisible();
   }
@@ -432,7 +423,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   if (await visibleSidebar.isVisible()) {
     const reportShortcuts = visibleSidebar.getByLabel('Atalhos de Relatórios');
     for (const label of ['Visão geral', 'Recebimentos', 'Vendas por produto', 'Desempenho da equipe']) {
-      await expect(reportShortcuts.getByRole('button', { name: label, exact: true })).toBeVisible();
+      await expect(reportShortcuts.getByRole('button', { name: label, exact: true })).toHaveCount(0);
       await expect(reportsSubnav.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
   }
@@ -484,18 +475,19 @@ test('Equipe concentra convites e acessos sem funções ou consultas duplicadas'
   await inviteDialog.getByRole('button', { name: 'Fechar convite' }).click();
 
   const teamSubnav = page.locator('.cashier-subnav');
-  await expect(teamSubnav.getByRole('button')).toHaveCount(3);
+  await expect(teamSubnav.locator('[data-navigation-id]')).toHaveCount(3);
 
   const visibleSidebar = page.locator('.cashier-sidebar:visible');
   if (await visibleSidebar.isVisible()) {
-    const teamShortcuts = visibleSidebar.getByLabel('Atalhos de Equipe');
-    await expect(teamShortcuts.getByRole('button', { name: 'Pessoas', exact: true })).toBeVisible();
-    await expect(teamShortcuts.getByRole('button', { name: 'Funções e acessos', exact: true })).toBeVisible();
-    await expect(teamShortcuts.getByRole('button', { name: 'Entregadores', exact: true })).toBeVisible();
+    await expect(visibleSidebar.getByLabel('Atalhos de Equipe')).toHaveCount(0);
+    await expect(visibleSidebar.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(teamSubnav.getByRole('button', { name: 'Pessoas', exact: true })).toBeVisible();
+    await expect(teamSubnav.getByRole('button', { name: 'Funções e acessos', exact: true })).toBeVisible();
+    await expect(teamSubnav.getByRole('button', { name: 'Entregadores', exact: true })).toBeVisible();
   }
 
   await teamSubnav.getByRole('button', { name: 'Funções e acessos', exact: true }).click();
-  await expect(page.getByLabel('Funções e acessos')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Funções e acessos'})).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Operador de caixa', exact: true })).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Operador Caixa', exact: true })).toHaveCount(0);
   expect(requests.filter(path => path === '/relatorios/cargos-permissoes')).toHaveLength(1);

@@ -2,7 +2,7 @@ import { useActiveMarker } from './useCashierMotion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
-import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
+import { getCashierHorizontalItems, isCashierNavigationActive, getCashierPresentationGroups, getCashierSidebarGroupsForPlan, getCashierSetupSidebarGroupsForPlan } from './cashierNavigation';
 import { isFeaturePending } from '../../../config/panelFeatureStatus';
 
 const catalogShortLabels: Record<string, string> = {
@@ -23,6 +23,8 @@ interface Props {
 }
 
 export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
+  const projection = getCashierPresentationGroups(setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon));
+  const sectionGroup = projection.flatMap(group => group.items).find(item => item.sections?.some(section => section.id === activeTab));
   const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon);
   const scrollRef = useActiveMarker('[aria-current="page"]', true);
   const position = useRef({ userPositioned: false, revealed: 0 });
@@ -117,6 +119,9 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
   if (!items.length) return null;
   return (
     <nav id="cashier-sales-subnav" className={`cashier-subnav cashier-subnav--shared flex shrink-0 border-b border-koma-border${isCatalog ? " koma-menu-navigation" : ""}${activeTab === "operacao" ? " cashier-subnav--sales" : ""}${isPdvContext ? " cashier-subnav--pdv-context" : ""}`} aria-label="Telas desta área">
+      {sectionGroup?.sections && <div className="cashier-nav-section-switch cashier-nav-section-switch--top">
+        {sectionGroup.sections.map(section => <button key={section.id} type="button" aria-pressed={activeTab === section.id} onClick={() => onNavigate(section.id)}>{section.label}</button>)}
+      </div>}
       <button type="button" className={`cashier-subnav__arrow${!edges.left && !edges.right ? ' is-unneeded' : ''}`} aria-label="Ver abas anteriores" disabled={!edges.left} onClick={() => scrollRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}><ChevronLeft size={16} /></button>
       <div ref={scrollRef} className="cashier-subnav__scroll">
         {items.map(item => {

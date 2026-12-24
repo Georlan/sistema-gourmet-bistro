@@ -59,7 +59,7 @@ test('a política lenta não atrasa a revisão nem move os documentos', async ({
   await (await response).finished();
   await expect(page.getByTestId('subscription-policy-loading')).toHaveCount(0);
   expect(Math.abs((await y()) - before)).toBeLessThan(2);
-  if (page.viewportSize()!.width >= 1024) await page.getByRole('button', { name: /^Vendas/ }).click();
+  if (page.viewportSize()!.width >= 1024) await page.getByRole('button', { name: /^Pedidos/ }).click();
   else await page.getByRole('button', { name: 'Pedidos', exact: true }).last().click();
   await expect(page.locator('.orders-toolbar')).toBeVisible();
   await page.getByTestId('koma-contract-trigger').click();

@@ -1,7 +1,11 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 async function navigate(page: Page, area: string) {
+  if (area === 'Equipe' || area === 'Cardápio online' || area === 'Conta & assinatura') {
+    return openCashierArea(page, area === 'Equipe' ? 'team' : area === 'Cardápio online' ? 'online' : 'account');
+  }
   await expect(page.locator('.cashier-shell')).toBeVisible();
   if (!await page.locator('.cashier-sidebar:visible').isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${area}(?: \\d+)?$`) }).first().click();
@@ -20,7 +24,7 @@ for (const width of [360, 390, 1366]) {
     await mockCashierBackend(page);
     await seedCashierSession(page);
     await page.goto('/?view=caixa');
-    const areas = ['Vendas', 'Caixa', 'Cardápio', 'Cardápio online', 'Estoque & compras', 'Relacionamento', 'Relatórios', 'Equipe', 'Configurações', 'Conta & assinatura'];
+    const areas = ['Pedidos', 'Caixa', 'Cardápio', 'Cardápio online', 'Estoque & compras', 'Relacionamento', 'Relatórios', 'Equipe', 'Configurações', 'Conta & assinatura'];
     const baseSizes: Record<string, number> = {};
     for (const [size, scale] of [['padrao', 1], ['grande', 1.2], ['gigante', 1.4]] as const) {
       await setSize(page, size);
@@ -36,7 +40,7 @@ for (const width of [360, 390, 1366]) {
         expect(clipped, `${size} ${area} tab height`).toBe(false);
       }
     }
-    await navigate(page, 'Vendas');
+    await navigate(page, 'Pedidos');
     await page.locator('.cashier-subnav').getByRole('button', { name: 'Novo pedido', exact: true }).click();
     await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
     const add = page.locator('.cashier-pdv-product-actions > button').first();

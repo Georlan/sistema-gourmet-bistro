@@ -389,13 +389,36 @@ async function seedCashierSession(page: Page, options: { preserveNavigationOnRel
 
 export { mockCashierBackend, seedCashierSession, commands, DESKTOP_BREAKPOINT, cashierConfig };
 
+async function ensureCashierSidebar(page: Page) {
+  await page.locator('.cashier-shell').waitFor({ state: 'visible' });
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  // The viewport chooses the breakpoint, not a transient visibility check
+  // while auth or the mobile drawer is mounting.
+  const desktop = await page.evaluate(() => window.matchMedia('(min-width: 1024px)').matches);
+  if (!desktop) {
+    const opener = page.getByRole('button', { name: 'Abrir menu principal', exact: true });
+    await opener.waitFor({ state: 'visible' });
+    // Some journeys already opened the drawer. Its aria-expanded is the
+    // state owner; the animation may still hide the sidebar for a frame.
+    if (await opener.getAttribute('aria-expanded') !== 'true') await opener.click();
+  }
+  await sidebar.waitFor({ state: 'visible' });
+  return sidebar;
+}
+
 /** Operator/browser preferences now live in the existing account destination. */
 export async function openCashierPreferences(page: Page) {
-  await page.locator('.cashier-shell').waitFor({state:'visible'});
-  const preferences = page.getByRole('button', {name:'Abrir conta e preferências',exact:true});
-  if (await preferences.isVisible()) { await preferences.click(); return; }
-  const sidebar = page.locator('.cashier-sidebar:visible');
-  if (!await sidebar.isVisible()) await page.getByRole('button',{name:'Abrir menu principal'}).click();
-  await sidebar.locator('[data-navigation-id="assinatura_pix"]').click();
-  await preferences.click();
+  const sidebar = await ensureCashierSidebar(page);
+  await sidebar.getByRole('button', { name: 'Abrir conta e preferências', exact: true }).click();
+}
+
+export async function openCashierArea(page: Page, area: 'online' | 'team' | 'account') {
+  const sidebar = await ensureCashierSidebar(page);
+  if (area === 'account') {
+    await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
+    await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
+    return;
+  }
+  await sidebar.getByRole('button',{name:area==='team'?'Configurações':'Cardápio',exact:true}).click();
+  await page.locator('.cashier-subnav').getByRole('button',{name:area==='team'?'Equipe':'Loja online',exact:true}).click();
 }

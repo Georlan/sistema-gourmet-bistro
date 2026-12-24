@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, Page, test } from '@playwright/test';
 
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
@@ -71,6 +72,7 @@ async function setup(page: Page, theme: 'dark' | 'light') {
 }
 
 async function navigate(page: Page, label: string) {
+  if (label === 'Equipe' || label === 'Cardápio online') return openCashierArea(page, label === 'Equipe' ? 'team' : 'online');
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) {
     await page.getByRole('button', { name: 'Abrir menu principal' }).click();
@@ -202,14 +204,14 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
 
   const sidebar = page.locator('.cashier-sidebar:visible');
   await expect(sidebar).toBeVisible();
-  await sidebar.getByRole('button', { name: 'Cardápio online', exact: true }).click();
+  await openCashierArea(page, 'online');
   await expect(page.locator('.cashier-topbar h2')).toHaveText(/^Cardápio online$/i);
 
   const subnav = page.locator('.cashier-subnav');
   await expect(subnav).toBeVisible();
 
   for (const label of ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação']) {
-    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0);
     await expect(subnav.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
 

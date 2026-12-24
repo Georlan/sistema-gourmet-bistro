@@ -17,7 +17,7 @@ import {
 } from '../../ui/sidebar';
 import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
-import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan } from './cashierNavigation';
+import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan, getCashierPresentationGroups } from './cashierNavigation';
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
 import { CashierSidebarFooter } from './CashierSidebarFooter';
 import { CashierSidebarNavigation } from './CashierSidebarNavigation';
@@ -56,8 +56,9 @@ export function CashierDesktopSidebar({
   const swipe = useSidebarSwipe(setOpen);
   const setupMode = readSetupMode();
   const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
-  const mainGroups = groups.filter(group => group.category !== 'Sistema');
-  const footerGroups = groups.filter(group => group.category === 'Sistema');
+  const presentation = getCashierPresentationGroups(groups);
+  const mainGroups = presentation.filter(group => group.category !== 'Sistema');
+  const footerGroups = presentation.filter(group => group.category === 'Sistema');
   const shiftKnown = turnoLoadState === 'loaded';
   const shiftOpen = shiftKnown && turno?.status === 'aberto';
   const shiftClosed = shiftKnown && !turno;
@@ -135,11 +136,10 @@ export function CashierDesktopSidebar({
         <CashierSidebarNavigation groups={footerGroups} footer hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}/>
-        {setupMode && <button type="button" className="cashier-sidebar__utility-button" title="Conta e preferências" aria-label="Abrir conta e preferências" onClick={() => setIsOperatorDrawerOpen(true)}><SlidersHorizontal size={20}/></button>}
         <CashierSidebarFooter
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}
-          onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
+          onAccountClick={() => setIsOperatorDrawerOpen(true)}
         />
       </SidebarFooter>
       <div {...swipe} className="cashier-sidebar__rail" role="separator" tabIndex={0}

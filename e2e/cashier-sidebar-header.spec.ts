@@ -53,14 +53,16 @@ for (const state of ['closed', 'open'] as const) {
       const rgba = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
       const header = el.closest('.cashier-sidebar__header')!;
       const base = rgba(getComputedStyle(header).backgroundColor);
+      const card = el.closest('.cashier-shift-card')!;
+      const cardBackground = rgba(getComputedStyle(card).backgroundColor);
       const bgFor = (node: Element) => {
         const [r,g,b,alpha=1] = rgba(getComputedStyle(node).backgroundColor);
-        return [r,g,b].map((v,i)=>v*alpha+base[i]*(1-alpha));
+        return [r,g,b].map((v,i)=>v*alpha+(card.contains(node) && cardBackground[3] !== 0 ? cardBackground[i] : base[i])*(1-alpha));
       };
       const luminance = (rgb:number[])=>rgb.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
       const ratio = (a:number[], b:number[])=> (Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
       return { background: getComputedStyle(header).backgroundColor, red:base[0], green:base[1], alpha:base[3] ?? 1,
-        statusBackground:style.backgroundColor,
+        statusBackground:style.backgroundColor, cardBackground:getComputedStyle(card).backgroundColor,
         minContrast: Math.min(...Array.from(header.querySelectorAll('button')).flatMap(button=>Array.from(button.querySelectorAll('small,strong,svg')).map(child=>ratio(rgba(getComputedStyle(child).color),bgFor(button))))),
         logoContrast: Math.min(ratio([5,196,157],base),ratio([253,253,253],base)),
         controls: Array.from(header.querySelectorAll('button')).map(button=>bgFor(button)),
@@ -68,10 +70,12 @@ for (const state of ['closed', 'open'] as const) {
 
     });
     if (state === 'closed') {
-      expect(paint.red).toBeGreaterThan(paint.green * 1.5);
+      expect(paint.green).toBeGreaterThan(paint.red);
+      expect(paint.cardBackground).toBe('rgb(75, 34, 43)');
       expect(paint.alpha).toBe(1);
       expect(paint.statusBackground).toBe('rgba(0, 0, 0, 0)');
-      expect(paint.controls.every(([r,g])=>r>g)).toBe(true);
+      expect(paint.controls.some(([r,g])=>r>g)).toBe(true);
+      expect(paint.controls.some(([r,g])=>r<g)).toBe(true);
     } else {
       expect(paint.green).toBeGreaterThan(paint.red);
       expect(paint.alpha).toBeGreaterThan(0);
@@ -108,7 +112,7 @@ for (const state of ['closed', 'open'] as const) {
     const b = (await toggle.boundingBox())!;
     expect(b.width).toBeGreaterThanOrEqual(36);
     expect(b.width).toBeLessThanOrEqual(38);
-    await expect(sidebar.getByRole('button',{name:'Abrir conta e preferências'})).toHaveCount(0);
+    await expect(header.getByRole('button',{name:'Abrir conta e preferências'})).toHaveCount(0);
     await toggle.hover();
     await expect(page.getByRole('tooltip')).toHaveText('Recolher menu');
     await toggle.evaluate(el => { for (let i = 0; i < 6; i++) (el as HTMLButtonElement).click(); });

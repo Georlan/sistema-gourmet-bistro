@@ -27,8 +27,8 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
   await expect(history).toBeVisible({ timeout: 20_000 });
   if (page.viewportSize()!.width >= 1024) {
     const children = page.locator('.cashier-nav-children .cashier-nav-child');
-    await expect(children.getByText('Histórico',{exact:true})).toBeVisible();
-    expect(await children.allTextContents()).toEqual(await salesNav.locator('[data-navigation-id]').allTextContents());
+    await expect(children).toHaveCount(0);
+    await expect(salesNav.locator('[data-navigation-id="vendas_historico"]')).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await expect(salesNav.getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
