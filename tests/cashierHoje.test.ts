@@ -78,3 +78,16 @@ test('Agora não conduz o operador à fila bloqueada pelo turno fechado', () => 
   assert.doesNotMatch(closed, /Ver pedidos/);
   assert.doesNotMatch(render({canNavigate: () => false}), /Ver caixa|Ver pedidos/);
 });
+
+import { calendarGoalPace } from '../src/components/caixa/hoje/todayPresentation';
+test('meta referencia dias civis, inclui hora parcial e não projeta sem base', () => {
+  const pace = calendarGoalPace('2026-12-24T12:00:00-03:00', 3910, 10000)!;
+  assert.equal(pace.days,31);
+  assert.equal(pace.elapsed,23.5);
+  assert.ok(Math.abs(pace.expected - 10000 * 23.5/31) < 1e-6);
+  assert.ok(pace.deviation < 0);
+  assert.equal(pace.neededDaily,6090/7.5);
+  assert.ok(Math.abs(pace.projection! - 3910/23.5*31)<1e-6);
+  assert.equal(calendarGoalPace('2027-02-01T04:00:00-03:00',100,5000)?.projection,null);
+  assert.equal(calendarGoalPace('2027-02-01T04:00:00-03:00',100,0),null);
+});
