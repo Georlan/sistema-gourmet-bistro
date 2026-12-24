@@ -40,9 +40,10 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
     label: 'Hoje',
     parent: 'Operação',
     tier: 'P1',
-    status: 'pending',
-    summary: 'Turno e pedidos aguardando aceite disponíveis; indicadores financeiros ainda aguardando a leitura consolidada.',
-    missingRequirement: 'Endpoints consolidados de metas, resumo do dia/mês, origem dos pedidos e progresso de implantação.',
+    status: 'active',
+    summary: 'Turno, fila de aceite e recebimentos do dia disponíveis com dados reais e autorização de relatórios.',
+    missingRequirement: 'Resumo do mês, meta e distribuição de recebimentos continuam em evolução.',
+    activeDestination: { tab: 'inicio', subTab: 'resumo' },
     plannedBlocks: [
       { id: 'vendas_dia_mes', label: 'Vendas do dia e do mês', description: 'Total vendido no período atual com leitura consolidada do servidor.' },
       { id: 'ticket_medio', label: 'Ticket médio', description: 'Média de valor por pedido concluído no período selecionado.' },

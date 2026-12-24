@@ -19,7 +19,7 @@ import {
 
 test('registry contains every required P1, P2 and grouped P3 entry with honest statuses', () => {
   // P1
-  for (const id of ['inicio', 'pix_online', 'treinamento']) {
+  for (const id of ['pix_online', 'treinamento']) {
     assert.equal(isFeaturePending(id), true, `${id} must be pending`);
     assert.equal(getPendingFeatureMeta(id)?.tier, 'P1');
   }
@@ -29,8 +29,9 @@ test('registry contains every required P1, P2 and grouped P3 entry with honest s
     subTab: 'integracoes',
   });
 
-  // Início planned blocks
-  const inicioBlocks = getPendingFeatureMeta('inicio')?.plannedBlocks?.map((b) => b.id) ?? [];
+  // Hoje está ativo; o registro mantém o backlog das faixas futuras.
+  assert.equal(isFeaturePending('inicio'), false);
+  const inicioBlocks = getPanelFeatureMeta('inicio')?.plannedBlocks?.map((b) => b.id) ?? [];
   assert.deepEqual(inicioBlocks, [
     'vendas_dia_mes',
     'ticket_medio',
@@ -123,7 +124,7 @@ test('registry copy contains zero promised dates and zero fake currency/percenta
 });
 
 test('PendingFeaturePlaceholder renders honest pending badge, empty blocks, and zero active buttons', () => {
-  const inicio = getPendingFeatureMeta('inicio');
+  const inicio = getPendingFeatureMeta('pix_online');
   assert.ok(inicio);
 
   const html = renderToStaticMarkup(

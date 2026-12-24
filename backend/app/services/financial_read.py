@@ -282,6 +282,13 @@ def load_period_comparison(
 ) -> tuple[FinancialTotals, int]:
     """Retorna totais agregados via SQL e contagem de Contas sem carregar o snapshot completo."""
     period = resolve_financial_period(db, restaurante_id, start_day, end_day)
+    return load_financial_period_comparison(db, restaurante_id, period)
+
+
+def load_financial_period_comparison(
+    db: Session, restaurante_id: int, period: FinancialPeriod
+) -> tuple[FinancialTotals, int]:
+    """Mesma identidade e mesma agregação de Relatórios com limites explícitos."""
     payments = (
         db.query(Pagamento.metodo, func.sum(Pagamento.valor).label("valor"))
         .outerjoin(
@@ -325,6 +332,35 @@ def load_period_comparison(
         return totals, 0
     return totals, count_period_sales(db, restaurante_id, period)
 
+
+
+def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, object]:
+    """Recebimentos intradiários até um único instante no fuso operacional."""
+    now = get_operational_now()
+    today = now.date()
+    yesterday = today - datetime.timedelta(days=1)
+
+    def through(day: datetime.date, cutoff: datetime.datetime):
+        start, end = _db_bounds(day, day)
+        period = FinancialPeriod(day, day, start, min(end, to_database_utc(cutoff)))
+        totals, count = load_financial_period_comparison(db, restaurante_id, period)
+        net = totals.vendas_liquidas
+        return {"recebido": float(net), "pedidos": count,
+                "ticket_medio": float(money(net / count)) if count else 0.0}
+
+    current = through(today, now)
+    previous = through(yesterday, now - datetime.timedelta(days=1))
+    prior_net = Decimal(str(previous["recebido"]))
+    current_net = Decimal(str(current["recebido"]))
+    change = (round(float((current_net - prior_net) / prior_net * 100), 1)
+              if previous["pedidos"] > 0 and prior_net > 0 else None)
+    return {
+        "hoje": current,
+        "ontem": previous,
+        "variacao_recebido_pct": change,
+        "corte_local": now.isoformat(),
+        "fuso": str(now.tzinfo),
+    }
 
 def _fallback_attendance_map(
     db: Session,

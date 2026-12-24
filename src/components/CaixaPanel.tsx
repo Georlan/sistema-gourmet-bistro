@@ -82,7 +82,7 @@ import './caixa/navigation/cashierTypography.css';
 import { CashierHeaderTools } from './caixa/navigation/CashierHeaderTools';
 import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle';
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
-import { CashierHojeAgora } from './caixa/hoje/CashierHojeAgora';
+import { CashierHojeWorkspace } from './caixa/hoje/CashierHojeWorkspace';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
 import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
@@ -1080,7 +1080,11 @@ export function CaixaPanel({
 
             <div className="contents" inert={isOperationalShiftBlocked}>
             {activeTab === 'inicio' && (
-              <CashierHojeAgora
+              <CashierHojeWorkspace
+                key={billingIdentity}
+                apiBaseUrl={apiBaseUrl}
+                authorization={authHeaders.Authorization || ''}
+                hasAdvancedReports={hasAdvancedReports}
                 shiftState={cashShiftUiState}
                 shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
                 forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}

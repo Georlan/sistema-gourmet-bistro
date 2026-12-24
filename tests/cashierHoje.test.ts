@@ -45,3 +45,29 @@ test('sem pedido aguardando apresenta vazio real e alerta de turno apenas quando
   assert.doesNotMatch(render({ pendingOrders: [] }), /Revisar turno/);
   assert.match(render({ pendingOrders: [], forgottenShift: true }), /Revisar turno/);
 });
+
+import { CashierHojeFinanceiro } from '../src/components/caixa/hoje/CashierHojeFinanceiro';
+const daily = {
+  hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 },
+  ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 },
+  variacao_recebido_pct: 62.5,
+  corte_local: '2026-08-17T12:00:00-03:00',
+  fuso: 'America/Fortaleza',
+};
+
+test('Hoje apresenta valores do servidor e compara até o mesmo horário', () => {
+  const html = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'loaded', data: daily, onRetry: () => {}, onReports: () => {} }));
+  assert.match(html, /130,00/);
+  assert.match(html, /62,5%/);
+  assert.match(html, /12:00/);
+  assert.match(html, /Ticket médio/);
+  assert.match(html, /Ver relatórios/);
+});
+
+test('sem base anterior, não inventa variação; erro oferece nova leitura', () => {
+  const html = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'loaded', data: {...daily, variacao_recebido_pct: null}, onRetry: () => {}, onReports: () => {} }));
+  assert.doesNotMatch(html, /62,5%|0%/);
+  const error = renderToStaticMarkup(React.createElement(CashierHojeFinanceiro, { state: 'error', data: null, onRetry: () => {}, onReports: () => {} }));
+  assert.doesNotMatch(error, /R\$\s*0/);
+  assert.match(error, /Tentar novamente/);
+});
