@@ -19,7 +19,7 @@ from ..database import get_db, require_tenant_id
 from ..domain.orders.errors import InvalidOrderTransitionError, OrderValidationError
 from ..domain.orders.types import OrderStatus, normalize_to_order_status
 from ..models import Comanda, Usuario
-from ..online_order_control_models import OnlineOrderCustomerBlock
+from ..online_order_control_models import OnlineOrderCustomerBlock, OnlineOrderOperationalAudit
 from ..security import require_roles
 from ..services.online_order_control import (
     block_from_order,
@@ -108,6 +108,28 @@ def get_online_order_control(
             result = operational_status(db, rid)
             if db.new or db.dirty or db.deleted:
                 db.commit()
+    # The audit transition, not control.updated_at (also changed by configuration),
+    # identifies the start and actor. Legacy pauses may lack an audit record.
+    result.update(pause_started_at=None, pause_actor=None)
+    if result.get("paused"):
+        event = db.query(OnlineOrderOperationalAudit).filter(
+            OnlineOrderOperationalAudit.restaurante_id == rid,
+            OnlineOrderOperationalAudit.action.in_(
+                ("online_orders_paused", "online_orders_auto_paused", "online_orders_resumed")
+            ),
+        ).order_by(OnlineOrderOperationalAudit.created_at.desc(), OnlineOrderOperationalAudit.id.desc()).first()
+        if event and event.action != "online_orders_resumed" and event.reason == result.get("pause_reason"):
+            stamp = event.created_at
+            if stamp and stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            result["pause_started_at"] = stamp.isoformat() if stamp else None
+            if event.action == "online_orders_auto_paused":
+                result["pause_actor"] = "Automático"
+            elif event.actor_user_id:
+                actor = db.query(Usuario.nome).filter(
+                    Usuario.restaurante_id == rid, Usuario.id == event.actor_user_id,
+                ).first()
+                result["pause_actor"] = actor[0] if actor else None
     return result
 
 

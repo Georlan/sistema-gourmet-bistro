@@ -87,7 +87,7 @@ import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle'
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
 import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
 import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
-import { CashierHojeWorkspace } from './caixa/hoje/CashierHojeWorkspace';
+import { CashierHojeWorkspace, type TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
 import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
@@ -239,6 +239,8 @@ export function CaixaPanel({
     chatRealtimeEvent,
     refreshChatUnreadCount,
     oldestUnreadAt,
+    waitingConversations,
+    oldestWaitingAt,
   } = useCashierChat(apiBaseUrl, authHeaders.Authorization || "");
 
   const {
@@ -303,6 +305,8 @@ export function CaixaPanel({
   const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
 
   const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
+  const todayViewRef=useRef<{identity:string;value:TodayViewState}>({identity:billingIdentity,value:{snapshot:{}}});
+  if(todayViewRef.current.identity!==billingIdentity)todayViewRef.current={identity:billingIdentity,value:{snapshot:{}}};
   const { paymentBlock, onSalesRestriction } = useCashierSalesRestriction(billingIdentity);
   const handleSidebarNavigation = (id: string, closeMobile = false) => {
     if (paymentBlock && id === 'vendas_novo_pedido') return;
@@ -323,6 +327,7 @@ export function CaixaPanel({
   useLayoutEffect(() => {
     if (activeTab !== 'cardapio' || activeSubTab !== 'promocoes') promotionsFocusPending.current = false;
     if (!window.matchMedia('(max-width: 1023px)').matches) return;
+    if (activeTab === 'inicio' && todayViewRef.current.value.scrollTop) return;
     cashierContentRef.current?.scrollTo(0, 0);
     window.scrollTo(0, 0);
   }, [activeTab, activeSubTab]);
@@ -1116,6 +1121,7 @@ export function CaixaPanel({
             {activeTab === 'inicio' && (
               <CashierHojeWorkspace
                 key={billingIdentity}
+                viewState={todayViewRef.current.value}
                 apiBaseUrl={apiBaseUrl}
                 authorization={authHeaders.Authorization || ''}
                 hasAdvancedReports={hasAdvancedReports}
@@ -1124,12 +1130,26 @@ export function CaixaPanel({
                 onOpenShift={() => setShowAbrirModal(true)}
                 shiftState={cashShiftUiState}
                 shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
+                shiftOperator={isTurnoResumoReady ? turnoResumo?.operador_nome ?? undefined : undefined}
+                nowTimestamp={nowTimestamp}
+                queueOldestMinutes={(() => {
+                  const ages=pendingAcceptanceOrders.flatMap(order => {
+                    const timestamp=normalizeOperationalTimestamp(order.created_at || order.criadoEm,nowTimestamp);
+                    return timestamp!==null&&!order.scheduledFor&&!order.ifoodPreparationStartsAt&&timestamp<=nowTimestamp ? [(nowTimestamp-timestamp)/60000] : [];
+                  });
+                  return ages.length?Math.max(...ages):undefined;
+                })()}
+                chatHealth={chatUnreadStatus}
+                unreadCount={chatUnreadCount}
+                unreadAgeLabel={oldestUnreadLabel(oldestUnreadAt,nowTimestamp)}
+                waitingConversations={waitingConversations}
+                waitingSince={oldestWaitingAt}
                 forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}
                 queueState={deliveryOrdersLoadState}
                 pendingOrders={pendingAcceptanceOrders}
-                onNavigate={(id) => { if (id === 'hoje_conversas') setIsChatDrawerOpen(true); else handleSidebarNavigation(id); }}
-                canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements).some(group => group.items.some(item => item.id === id || item.children?.some(child => child.id === id))))}
-                onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); }}
+                onNavigate={(id) => { if (id === 'hoje_conversas') setIsChatDrawerOpen(true); else if(id==='hoje_fila'){handleSidebarNavigation('vendas_pedidos');setIsDrawerOpen(true);} else handleSidebarNavigation(id); }}
+                canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements).some(group => group.items.some(item => item.id === (id==='hoje_fila'?'vendas_pedidos':id) || item.children?.some(child => child.id === (id==='hoje_fila'?'vendas_pedidos':id)))))}
+                onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); void refreshChatUnreadCount(); }}
               />
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (

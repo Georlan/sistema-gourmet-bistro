@@ -27,14 +27,15 @@ test('Agora usa a fila de aceite existente por origem e mostra a duração do tu
   assert.match(html, /Cardápio online/);
   assert.match(html, /Balcão e caixa/);
   assert.match(html, /iFood/);
-  assert.match(html, /Ver pedidos/);
+  assert.match(html, /Atender agora/);
   assert.doesNotMatch(html, /Mapa de construção|Em construção|Treinamento/);
 });
 
 test('Agora não apresenta zeros enquanto o estado inicial carrega ou falha', () => {
   for (const state of ['loading', 'error'] as const) {
     const html = render({ queueState: state });
-    assert.doesNotMatch(html, /Nenhum pedido aguardando|Cardápio online|Caixa aberto/);
+    assert.doesNotMatch(html, /Nenhum pedido aguardando|Cardápio online/);
+    assert.match(html,/Caixa aberto/);
     if (state === 'error') assert.match(html, /Tentar novamente/);
     else assert.match(html, /Carregando/);
   }
@@ -160,4 +161,25 @@ test('entrada única por Tab no dia atual, com pico distinto da seleção e tick
   assert.match(bars[1], /tabindex="0".*Hoje parcial.*aria-pressed="true"/i);
   assert.match(html, /Ticket —/);
   assert.match(html, /motion-safe:duration-200/);
+});
+
+test('Comando confirma quatro estados independentes, pausa tem prioridade e contagem lida não é resposta', () => {
+  const html = render({
+    onlineMenu:true,
+    store:{status:'pausada',label:'Pausada',detail:'Motivo',tone:'warning',tokens:{background:'',border:'',text:'',dot:''},acceptingOrders:false,pauseReason:'Equipe reduzida',pauseUntil:null,opening:null,pauseStartedAt:'2026-12-24T12:00:00Z',pauseActor:'QA'},
+    nowTimestamp:Date.parse('2026-12-24T12:15:00Z'),
+    shiftState:'closed',chatHealth:'healthy',unreadCount:0,waitingConversations:2,
+  });
+  assert.match(html,/Equipe reduzida/); assert.match(html,/15 min/); assert.match(html,/QA/);
+  assert.match(html,/Reabrir loja/); assert.doesNotMatch(html,/Abrir caixa/);
+  assert.match(html,/2 aguardando resposta/); assert.match(html,/0 mensagens não lidas/);
+  for (const label of ['Loja','Caixa','Fila','Conversas']) assert.match(html,new RegExp(label));
+});
+
+test('Conversa lida sem resposta ainda é prioridade; ausência de snapshot não vira zero', () => {
+  const html = render({pendingOrders:[],chatHealth:'healthy',unreadCount:0,waitingConversations:1});
+  assert.match(html,/Atender agora/); assert.match(html,/1 aguardando resposta/);
+  const unknown=render({pendingOrders:[],chatHealth:'degraded',unreadCount:0});
+  assert.doesNotMatch(unknown,/0 mensagens não lidas/);
+  assert.match(unknown,/A confirmar/);
 });
