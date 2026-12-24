@@ -202,7 +202,6 @@ test('curva compara horário e não apresenta realizado futuro', async ({ page }
   await seedCashierSession(page);
   await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
   await page.goto('/?view=caixa');
-  await page.getByText('Ritmo do dia · ver curva acumulada',{exact:true}).click();
   await expect(page.getByRole('img',{name:/Curva de recebimentos acumulados/})).toBeVisible();
   const range=page.getByRole('slider',{name:/Inspecionar horário/});
   await range.focus(); await page.keyboard.press('End');
@@ -292,6 +291,9 @@ test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida
   const month = page.getByRole('region',{name:'O mês',exact:true});
   await month.getByRole('button',{name:/22\/12:/}).click();
   await expect(month.getByRole('status')).toContainText('Turno aberto sem recebimentos');
+  const zeroButton = month.getByRole('button',{name:/22\/12:/});
+  await expect(zeroButton).toHaveAttribute('aria-pressed','true');
+  expect(await zeroButton.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
   const width = await month.getByRole('button',{name:/22\/12:/}).evaluate(el => el.getBoundingClientRect().width);
   expect(width).toBeGreaterThanOrEqual(24);
   await expect(month.getByText(/Faixa natural · dias úteis \(39\)/)).toBeVisible();
@@ -303,7 +305,8 @@ test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida
     await page.screenshot({path:process.env.KOMA_HOJE_SCREENSHOTS + '/mes-' + info.project.name + '.png'});
   }
   await month.getByRole('button',{name:/Contas com recebimento/}).click();
-  await expect(month.getByText(/Limite inferior teórico abaixo de zero/)).toBeVisible();
+  await expect(month.getByText(/Limite inferior teórico abaixo de zero/)).toHaveCount(0);
+  await expect(month.getByText(/A partir de 0 contas/)).toBeVisible();
   await month.getByRole('button',{name:/20\/12:/}).click();
   await expect(month.getByText(/Faixa provisória · fins de semana \(16\)/)).toBeVisible();
   await month.getByRole('button',{name:/Ticket médio/}).click();
@@ -328,7 +331,6 @@ test('ritmo horário mantém o corte fixo e permite inspecionar sem preencher o 
     sessionStorage.setItem('koma_active_subtab','resumo');
   }, info.project.name === 'mobile-390' ? 'light' : 'dark');
   await page.goto('/?view=caixa');
-  await page.getByText('Ritmo do dia · ver curva acumulada',{exact:true}).click();
   const slider=page.getByRole('slider',{name:'Inspecionar horário'});
   await slider.press('ArrowRight');
   await expect(slider).toHaveAttribute('aria-valuetext','13:00');

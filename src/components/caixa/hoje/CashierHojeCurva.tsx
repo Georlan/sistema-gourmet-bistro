@@ -48,7 +48,7 @@ export function CashierHojeCurva({ points, sampleCount }: {points: readonly Paci
       <span>━ Hoje até {hour(now.minuto)} · ┄ Mediana de {sampleCount} dias comparáveis</span>
       <span><strong className="text-koma-foreground">{reading}</strong> · típico {todayMoney(active.mediana)} · faixa {todayMoney(active.p25)} a {todayMoney(active.p75)}</span>
     </div>
-    <div className="relative mx-1 mt-7 mb-7 h-32 sm:h-40">
+    <div className="relative mx-1 mt-7 mb-7 h-20 sm:h-24">
       <svg role="img" aria-label="Curva de recebimentos acumulados, mediana e faixa central histórica"
         className="block h-full w-full" viewBox="0 0 1440 100" preserveAspectRatio="none">
         <line x1="0" x2="1440" y1={y(0)} y2={y(0)} stroke="currentColor" opacity=".5" vectorEffect="non-scaling-stroke"/>
@@ -84,6 +84,6 @@ export function CashierHojeCurva({ points, sampleCount }: {points: readonly Paci
           style={{left:'clamp(0px, calc(' + position(active) + ' - 23px), 100% - 46px)'}}>{hour(active.minuto)}</span>
       </div>
     </div>
-    <p className="text-[11px]">Escala de {todayMoney(low)} a {todayMoney(high)} · faixa central do mesmo dia da semana. Use ← → para navegar e Esc para voltar.</p>
+    <p className="text-[11px]">Escala de {todayMoney(low)} a {todayMoney(high)} · faixa central do mesmo dia da semana.</p>
   </div>;
 }
