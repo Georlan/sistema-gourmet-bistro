@@ -87,6 +87,7 @@ import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle'
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
 import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
 import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
+import { formatShiftDuration } from './caixa/shift/formatShiftDuration';
 import { CashierHojeWorkspace, type TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
@@ -137,13 +138,7 @@ const formatClockTime = (value: unknown) => {
   });
 };
 
-const formatDuration = (minutes: number) => {
-  const safeMinutes = Math.max(0, Number(minutes) || 0);
-  if (safeMinutes < 60) return `${safeMinutes} min`;
-  const hours = Math.floor(safeMinutes / 60);
-  const remainingMinutes = safeMinutes % 60;
-  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}min` : `${hours}h`;
-};
+const formatDuration = (minutes: number) => formatShiftDuration(minutes) ?? '—';
 
 export function CaixaPanel({
   initialDigitalSnapshot,
@@ -945,7 +940,7 @@ export function CaixaPanel({
               <h2
                 aria-hidden={activeTab === 'clientes' || isSidebarTabActive('relatorios_visao_geral') || undefined}
                 role={isSidebarTabActive('estoque_inventario') ? 'presentation' : undefined}
-                className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground truncate"}
+                className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground cashier-topbar__title"}
               >
                 {activeTab === 'inicio' && 'Hoje'}
                 {(activeTab === 'relatorios' || activeTab === 'dashboard') && 'Relatórios'}
@@ -974,12 +969,29 @@ export function CaixaPanel({
               <div ref={billingToolbarRef} className="contents" />
               <CashierHeaderTools
                 key={hasCatalogHeader ? 'catalog' : hasOnlineMenuHeader ? 'online-menu' : 'default'}
-                compact={hasCatalogHeader || hasOnlineMenuHeader}
-                unread={chatUnreadCount}
+                compact={hasCatalogHeader || hasOnlineMenuHeader || !['inicio','operacao','financeiro','cardapio'].includes(activeTab)}
               >
                 <CashierThemeToggle theme={theme} />
                 <CashierTextSizeToggle size={fontSize} onChange={changeFontSize} />
                 <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className={clsx(
+                    'cashier-topbar__control flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border',
+                    isFullscreen
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
+                      : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
+                  )}
+                  title={isFullscreen ? 'Sair do Modo PDV Tela Cheia' : 'Entrar no Modo PDV Tela Cheia'}
+                  aria-label={isFullscreen ? 'Sair do modo PDV em tela cheia' : 'Entrar no modo PDV em tela cheia'}
+                  aria-pressed={isFullscreen}
+                  id="btn-modo-pdv-fullscreen"
+                >
+                  {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                  <span className={"hidden sm:inline"}>{isFullscreen ? 'Sair da Tela Cheia' : 'Modo PDV'}</span>
+                </button>
+              </CashierHeaderTools>
+              <button
                   type="button"
                   onClick={() => setIsChatDrawerOpen(true)}
                   className={clsx(
@@ -1001,26 +1013,6 @@ export function CaixaPanel({
                     </span>
                   )}
                 </button>
-
-
-                <button
-                  type="button"
-                  onClick={toggleFullscreen}
-                  className={clsx(
-                    'cashier-topbar__control flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border',
-                    isFullscreen
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
-                      : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
-                  )}
-                  title={isFullscreen ? 'Sair do Modo PDV Tela Cheia' : 'Entrar no Modo PDV Tela Cheia'}
-                  aria-label={isFullscreen ? 'Sair do modo PDV em tela cheia' : 'Entrar no modo PDV em tela cheia'}
-                  aria-pressed={isFullscreen}
-                  id="btn-modo-pdv-fullscreen"
-                >
-                  {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                  <span className={"hidden sm:inline"}>{isFullscreen ? 'Sair da Tela Cheia' : 'Modo PDV'}</span>
-                </button>
-              </CashierHeaderTools>
             </div>
           </header>
 

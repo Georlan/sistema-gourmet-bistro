@@ -15,6 +15,7 @@ import { CaixaAtividadeRecente, CaixaTurnoResumo } from '../../types';
 import { normalizeOperationalTimestamp } from '../../domain';
 import { CashShiftActionArt } from './CashShiftActionArt';
 import { formatBackendDateTime } from '../../utils/dateTime';
+import { formatShiftDuration } from './shift/formatShiftDuration';
 import { KomaCompactEmptyState } from '../shared/KomaCompactEmptyState';
 import { EstornoModal } from './EstornoModal';
 
@@ -205,7 +206,8 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
     {
       label: 'Recebido no Pix e cartões',
       value: digitalTotal,
-      help: `${formatCurrency(turnoResumo.total_pix)} Pix · ${formatCurrency(turnoResumo.total_cartao)} cartões`,
+      help: '',
+      breakdown: [{label:'Pix',value:turnoResumo.total_pix},{label:'Cartões',value:turnoResumo.total_cartao}],
       icon: WalletCards,
     },
   ];
@@ -265,8 +267,8 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
             <CashShiftActionArt kind="cash" />
           </span>
           <div className="min-w-0">
-            <h2 className="cash-register__title">Caixa aberto</h2>
-            <p className="mt-0.5 truncate text-xs text-koma-muted">{turnoResumo.operador_nome || 'Turno atual'}{turnoResumo.aberto_em ? ` · Aberto em ${formatBackendDateTime(turnoResumo.aberto_em)}` : ''}</p>
+            <h2 className="cash-register__title text-koma-success-text">Caixa aberto</h2>
+            <p className="mt-0.5 text-xs text-koma-muted break-words"><span className="block">{turnoResumo.operador_nome || 'Turno atual'}</span>{turnoResumo.aberto_em && <span className="block">Aberto em {formatBackendDateTime(turnoResumo.aberto_em)}</span>}{formatShiftDuration(turnoResumo.tempo_aberto_minutos)&&<span className="block">Aberto há {formatShiftDuration(turnoResumo.tempo_aberto_minutos)}</span>}</p>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
@@ -276,8 +278,8 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           <button type="button" onClick={onOpenSangriaModal} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-sm font-bold text-rose-800 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:border-rose-500/50 transition-all cursor-pointer shadow-xs">
             <CashShiftActionArt kind="withdraw" /> Retirar dinheiro
           </button>
-          <button type="button" onClick={onNavigateToFechamento} className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 rounded-xl koma-btn-success px-4 py-2.5 sm:py-2 text-sm font-bold transition-all cursor-pointer shadow-sm">
-            <CashShiftActionArt kind="close" /> Fechar caixa
+          <button type="button" onClick={onNavigateToFechamento} className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 rounded-xl cash-shift-close px-4 py-2.5 sm:py-2 text-sm font-bold motion-safe:transition-colors cursor-pointer">
+            <Lock size={17} aria-hidden="true" /> Fechar caixa
           </button>
         </div>
       </section>
@@ -289,7 +291,7 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
               <metric.icon size={13} className="text-emerald-800 dark:text-emerald-300" /> {metric.label}
             </span>
             <strong className="mt-2 block text-base font-bold tabular-nums text-koma-foreground sm:text-xl">{formatCurrency(metric.value)}</strong>
-            <span className="mt-1 block truncate text-xs text-koma-muted" title={metric.help}>{metric.help}</span>
+            {metric.breakdown ? <dl className="mt-2 space-y-1 text-xs text-koma-muted">{metric.breakdown.map(part=><div key={part.label} className="flex flex-wrap items-baseline justify-between gap-x-2"><dt>{part.label}</dt><dd className="font-medium text-koma-foreground tabular-nums [overflow-wrap:anywhere]">{formatCurrency(part.value)}</dd></div>)}</dl> : <span className="mt-1 block text-xs leading-relaxed text-koma-muted">{metric.help}</span>}
           </article>
         ))}
       </section>
@@ -335,7 +337,7 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
               <AlertCircle size={17} className="mt-0.5 shrink-0 text-koma-subtle" />
               <div><h3 className="text-sm font-bold text-koma-foreground">{notice.title}</h3>
                 <p className="mt-1 text-xs text-koma-muted">{notice.description}</p>
-                <button type="button" onClick={notice.onClick} className="mt-2 inline-flex min-h-11 items-center text-sm font-bold text-emerald-800 dark:text-emerald-300">{notice.action}</button>
+                <button type="button" onClick={notice.onClick} className={`mt-2 inline-flex min-h-11 items-center text-sm font-bold ${notice.onClick===onNavigateToFechamento?"cash-shift-close-link":"text-emerald-800 dark:text-emerald-300"}`}>{notice.action}</button>
               </div>
             </div>
           </article>)}

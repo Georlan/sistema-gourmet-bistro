@@ -106,7 +106,7 @@ const CountField: React.FC<CountFieldProps> = ({
           className="min-w-0 flex-1 bg-transparent px-2 py-3 text-lg font-semibold tabular-nums text-koma-foreground outline-none placeholder:text-koma-muted"
         />
       </label>
-      <div className="mt-2 flex min-w-0 items-center justify-between gap-3 text-xs">
+      <div className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-2 text-xs">
         <span className="min-w-0 leading-relaxed text-koma-muted">{help}</span>
         <span className={clsx(
           'shrink-0 font-semibold tabular-nums',
@@ -615,8 +615,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
       </aside>
 
       {showConfirmModal && (
-        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center overflow-y-auto bg-black/80 p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="confirm-closing-title" className="my-8 w-full max-w-md cursor-default rounded-3xl border border-koma-border-subtle bg-koma-panel p-5 shadow-2xl">
+        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-start sm:items-center justify-center overflow-y-auto bg-black/80 p-3 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="confirm-closing-title" className="my-2 sm:my-8 w-full max-w-md cursor-default rounded-2xl sm:rounded-3xl border border-koma-border-subtle bg-koma-panel p-5 shadow-2xl">
             <div className="flex items-start gap-3 border-b border-koma-border pb-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-300 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300"><Lock size={18} /></span>
               <div>
@@ -627,7 +627,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
 
             {closingMode === 'rapida' ? (
               <div className="mt-4 overflow-hidden rounded-2xl border border-koma-border bg-koma-panel text-xs">
-                <div className="grid grid-cols-[1fr_repeat(3,auto)] gap-x-3 border-b border-koma-border px-4 py-2 font-bold uppercase tracking-wider text-koma-muted">
+                <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,1fr))] gap-x-2 border-b border-koma-border px-3 py-2 font-bold uppercase tracking-wider text-koma-muted">
                   <span>Meio</span><span>Registrado</span><span>Informado</span><span>Dif.</span>
                 </div>
                 {[
@@ -637,11 +637,11 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
                 ].map(([label, expected, declared]) => {
                   const rowDifference = Number(declared) - Number(expected);
                   return (
-                    <div key={String(label)} className="grid grid-cols-[1fr_repeat(3,auto)] gap-x-3 border-b border-koma-border px-4 py-2.5 tabular-nums last:border-0">
+                    <div key={String(label)} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,1fr))] gap-x-2 gap-y-1 border-b border-koma-border px-3 py-2.5 tabular-nums last:border-0">
                       <strong className="text-koma-secondary">{label}</strong>
-                      <span className="text-koma-muted">{formatMoney(Number(expected))}</span>
-                      <span className="text-koma-foreground">{formatMoney(Number(declared))}</span>
-                      <span className={Math.abs(rowDifference) < 0.01 ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}>{rowDifference > 0 ? '+' : ''}{formatMoney(rowDifference)}</span>
+                      <span className="flex flex-wrap sm:block justify-between gap-1 text-koma-muted [overflow-wrap:anywhere]"><span className="sm:hidden">Registrado</span>{formatMoney(Number(expected))}</span>
+                      <span className="flex flex-wrap sm:block justify-between gap-1 text-koma-foreground [overflow-wrap:anywhere]"><span className="sm:hidden text-koma-muted">Informado</span>{formatMoney(Number(declared))}</span>
+                      <span className={`flex flex-wrap sm:block justify-between gap-1 [overflow-wrap:anywhere] ${Math.abs(rowDifference)<0.01?'text-koma-success-text':'text-koma-danger-text'}`}><span className="sm:hidden text-koma-muted">Diferença</span><span>{rowDifference>0?'+':''}{formatMoney(rowDifference)}</span></span>
                     </div>
                   );
                 })}
@@ -660,7 +660,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
 
             <div className="mt-4 flex gap-2">
               <button type="button" onClick={() => setShowConfirmModal(false)} disabled={isSubmitting} className="min-h-11 flex-1 rounded-xl border border-koma-border-subtle bg-koma-panel px-3 py-3 text-sm font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50 cursor-pointer">Voltar</button>
-              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-3 py-3 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50 cursor-pointer">
+              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl cash-shift-close px-3 py-3 text-sm font-bold disabled:opacity-50 cursor-pointer">
                 <Check size={15} /> {isSubmitting ? 'Fechando...' : 'Fechar caixa'}
               </button>
             </div>

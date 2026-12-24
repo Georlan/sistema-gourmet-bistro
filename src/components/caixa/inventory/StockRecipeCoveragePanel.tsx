@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, Link2 } from 'lucide-react';
+import './stockCrmActions.css';
 import type { FichaTecnicaProduto, Insumo, Product } from '../../../types';
 import { formatCompactCurrency } from '../cashierPresentation';
 
@@ -32,14 +33,14 @@ export function StockRecipeCoveragePanel({ products, fichas, insumos, onEdit }: 
         <div className="max-w-2xl">
           <p className="orders-eyebrow"><span /> CONSUMO AUTOMÁTICO</p>
           <h3 id="recipe-coverage-title" className="mt-1 flex items-center gap-2 text-sm font-black text-koma-foreground">
-            <Link2 size={16} className="text-emerald-600 dark:text-emerald-300" /> Fichas técnicas sem virar outra planilha
+            <Link2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" /> Fichas técnicas sem virar outra planilha
           </h3>
           <p className="mt-1.5 text-[11px] leading-relaxed text-koma-muted">
             Veja só o que falta ligar às vendas. Quantidade e custo continuam sendo editados no mesmo fluxo de ficha técnica.
           </p>
         </div>
-        <button type="button" className="koma-btn-secondary shrink-0" onClick={onEdit}>
-          <Link2 size={13} /> Editar fichas
+        <button type="button" className="koma-btn-secondary stock-crm-action shrink-0 lg:self-start" onClick={onEdit}>
+          <Link2 size={16} aria-hidden="true" /> Editar fichas
         </button>
       </div>
 

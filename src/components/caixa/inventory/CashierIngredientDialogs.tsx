@@ -1,5 +1,6 @@
 
 import { X } from 'lucide-react';
+import './stockCrmActions.css';
 import MoneyInput from '../../MoneyInput';
 import type { CashierNotice } from '../cashierContracts';
 import type { useCashierIngredientEditor } from './useCashierIngredientEditor';
@@ -166,13 +167,13 @@ export function CashierIngredientDialogs({
                 <button
                   type="button"
                   onClick={() => setShowNewInsumoModal(false)}
-                  className={"flex-1 min-h-11 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"koma-btn-secondary stock-crm-action flex-1 min-h-11 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-workspace-primary stock-crm-action rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Criar Ingrediente
                 </button>
@@ -300,13 +301,13 @@ export function CashierIngredientDialogs({
                 <button
                   type="button"
                   onClick={() => setShowEditInsumoModal(false)}
-                  className={"flex-1 min-h-11 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"koma-btn-secondary stock-crm-action flex-1 min-h-11 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-workspace-primary stock-crm-action rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Salvar Alterações
                 </button>

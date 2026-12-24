@@ -82,7 +82,8 @@ for (const state of ['closed', 'open'] as const) {
     }
     expect(paint.minContrast).toBeGreaterThanOrEqual(4.5);
     expect(paint.logoContrast).toBeGreaterThanOrEqual(3);
-    expect(paint.sidebarBody).not.toBe(paint.background);
+    if (state === 'closed') expect(paint.sidebarBody).not.toBe(paint.background);
+    else expect(paint.sidebarBody).toBe(paint.background);
     if (desktop) {
       const toggle = sidebar.getByRole('button', {name:'Recolher menu'});
       await toggle.click();

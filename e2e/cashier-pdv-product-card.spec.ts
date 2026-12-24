@@ -326,14 +326,15 @@ test('PDV phone sales tabs are always visible, left-aligned and scrollbar-free',
     const strip = nav.locator('.cashier-subnav__scroll');
     await expect(nav).toBeVisible();
     // Entregas faz parte de Vendas; Acerto permanece sinalizado como pendência do roadmap.
-    await expect(nav.locator('.cashier-subnav__button')).toHaveText([
-      'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'AcertoPendente', 'Histórico',
+    await expect.poll(()=>nav.locator('.cashier-subnav__button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')))).toEqual([
+      'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Acerto', 'Histórico',
     ]);
+    await expect(nav.getByRole('button',{name:'Acerto',exact:true})).toContainText('Pendente');
+    await expect(nav.getByRole('button',{name:'Pedidos',exact:true})).toContainText('10');
     await expect(page.getByRole('button', { name: /(?:Mostrar|Ocultar) telas de Vendas/ })).toHaveCount(0);
     await expect(nav.getByRole('button', { name: 'Novo pedido', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // Native touch scrolling remains available, but not the grey track
-    // or the empty arrow gutter before the first destination.
+    // Native touch scrolling plus visible edge controls, without the grey track.
     await expect.poll(() => strip.evaluate(el => el.scrollLeft)).toBe(0);
     const geometry = await strip.evaluate(el => {
       const viewport = el.getBoundingClientRect();
@@ -348,8 +349,17 @@ test('PDV phone sales tabs are always visible, left-aligned and scrollbar-free',
     expect(geometry.leadingGap).toBeLessThanOrEqual(2);
     expect(geometry.track).toBe('none');
 
-    await expect(nav.locator('.cashier-subnav__arrow').first()).toBeHidden();
-    await expect(nav.locator('.cashier-subnav__arrow').last()).toBeHidden();
+    const previous = nav.locator('.cashier-subnav__arrow').first();
+    const next = nav.locator('.cashier-subnav__arrow').last();
+    if (geometry.overflow > 2) {
+      await expect(previous).toBeVisible();
+      await expect(previous).toBeDisabled();
+      await expect(next).toBeVisible();
+      await expect(next).toBeEnabled();
+    } else {
+      await expect(previous).toBeHidden();
+      await expect(next).toBeHidden();
+    }
 
     const maxScroll = await strip.evaluate(el => {
       const max = el.scrollWidth - el.clientWidth;

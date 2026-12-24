@@ -682,9 +682,7 @@
 @media (max-width: 767px) {
   /* Sales already has a swipeable strip: reserve no empty 44px arrow gutter
      before Pedidos, while keeping each actual tab >=44px high. */
-  .cashier-shell .cashier-subnav--sales .cashier-subnav__arrow {
-    display: none;
-  }
+
   .cashier-shell .cashier-subnav--sales {
     gap: 0 !important;
     padding-inline: .5rem !important;
@@ -1432,9 +1430,71 @@
 @media(prefers-reduced-motion:reduce) { .cashier-shell .cashier-settings-expand svg { transition:none; } }
 
 /* Tabs keep their intrinsic width, including badge and large text. Scrolling stays local. */
-.cashier-shell .cashier-subnav:not(.koma-menu-navigation) .cashier-subnav__button { flex:0 0 auto; min-inline-size:max-content; white-space:nowrap; gap:6px; }
+.cashier-shell .cashier-subnav .cashier-subnav__button { flex:0 0 auto; min-inline-size:max-content; white-space:nowrap; gap:6px; }
 .cashier-shell .cashier-subnav__button > :is(.cashier-subnav__label, span:not(.cashier-marker)) { flex-shrink:0; }
 .cashier-shell .cashier-subnav__scroll { padding-block:2px 4px; }
 
 .cashier-shell .cashier-settings-nav-row[data-expanded="true"] { position:sticky; top:0; z-index:2; background:var(--koma-surface-panel); }
-.cashier-shell .cashier-subnav:not(.koma-menu-navigation) .cashier-subnav__scroll { padding-inline-end:3px; }
+.cashier-shell .cashier-subnav .cashier-subnav__scroll { padding-inline:2px; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; }
+
+/* The shell brand is continuous; only the closed turn header signals wine. */
+.cashier-shell .cashier-sidebar {
+  --koma-surface-panel: var(--kc-chrome-brand);
+  --koma-surface-raised: var(--koma-operation-raised);
+  --koma-text-primary: var(--kc-chrome-ink);
+  --koma-text-secondary: var(--kc-chrome-ink);
+  --koma-text-muted: var(--koma-operation-muted);
+  --koma-focus-ring: var(--kc-chrome-selected);
+  background: var(--kc-chrome-brand) !important;
+  color: var(--kc-chrome-ink);
+}
+.cashier-shell .cashier-sidebar :is(.cashier-sidebar__content,.cashier-sidebar__footer) {
+  background: var(--kc-chrome-brand);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state]:not([data-shift-state="closed"]) { background: var(--kc-chrome-brand); }
+.cashier-shell .cashier-sidebar__content .cashier-nav-item:not([data-active="true"]),
+.cashier-shell .cashier-sidebar__content .cashier-nav-child { color: var(--kc-chrome-ink); }
+.cashier-shell .cashier-sidebar .cashier-nav-item:not([data-active="true"]):hover { background: var(--koma-operation-raised); }
+.cashier-shell .cashier-sidebar .cashier-settings-expand { color: var(--kc-chrome-ink); }
+
+/* Intrinsic single track, one shared arrow grammar. Fade is contained inside
+   the fixed gutters, never painted over active or focused text. */
+.cashier-shell .cashier-subnav--shared { gap:0 !important; }
+.cashier-shell .cashier-subnav .cashier-subnav__arrow {
+  position:relative; visibility:visible; flex:0 0 28px;
+  min-height:40px; border:0; border-radius:6px; color:var(--koma-text-primary);
+}
+.cashier-shell .cashier-subnav .cashier-subnav__arrow:disabled { visibility:visible; opacity:.38; pointer-events:none; }
+.cashier-shell .cashier-subnav .cashier-subnav__arrow.is-unneeded { display:none; }
+.cashier-shell .cashier-subnav[data-overflow-left="true"] .cashier-subnav__arrow:first-child::after,
+.cashier-shell .cashier-subnav[data-overflow-right="true"] .cashier-subnav__arrow:last-child::after {
+  content:''; position:absolute; inset-block:3px; width:7px; pointer-events:none;
+}
+.cashier-shell .cashier-subnav[data-overflow-left="true"] .cashier-subnav__arrow:first-child::after {
+  inset-inline-end:0; background:linear-gradient(to right,var(--koma-surface-panel),transparent);
+}
+.cashier-shell .cashier-subnav[data-overflow-right="true"] .cashier-subnav__arrow:last-child::after {
+  inset-inline-start:0; background:linear-gradient(to left,var(--koma-surface-panel),transparent);
+}
+.cashier-shell .cashier-subnav__button:focus-visible { outline-offset:-3px; }
+.cashier-shell .cashier-topbar .cashier-topbar__title {
+  white-space:normal; overflow-wrap:anywhere; text-overflow:clip; overflow:visible; line-height:1.15;
+  min-width:0; flex:1 1 auto;
+}
+.cashier-shell .cashier-topbar__actions > #btn-caixa-conversas-drawer { flex-shrink:0; }
+@media(max-width:767px) {
+  .cashier-shell .cashier-subnav .cashier-subnav__arrow { flex:0 0 44px; min-height:44px; }
+  .cashier-shell .cashier-topbar { height:auto !important; min-height:3.25rem !important; align-items:flex-start; padding-block:4px; }
+  .cashier-shell .cashier-topbar__identity { align-items:center; flex:1 1 0%; min-width:0; min-height:44px; }
+  .cashier-shell .cashier-topbar__actions { align-items:center; justify-content:flex-end; min-height:44px; }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { flex-wrap:wrap; }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__catalog-slot { display:block; flex:0 0 100%; min-width:0; }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__title { flex:1 1 0%; }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .koma-catalog-menu-header { flex-wrap:wrap; }
+  .cashier-shell .cashier-topbar__tools[data-compact='true'] .cashier-topbar__toolset { max-inline-size:calc(100vw - 1.3rem); flex-wrap:wrap; }
+}
+/* Recover only chrome spacing at 320px, not type size or touch targets. */
+@media(max-width:359px) {
+  .cashier-shell .cashier-topbar { padding-inline:4px !important; gap:2px !important; }
+  .cashier-shell .cashier-topbar > :is(.cashier-topbar__identity,.cashier-topbar__actions) { gap:2px !important; }
+}

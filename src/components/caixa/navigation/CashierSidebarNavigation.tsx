@@ -55,7 +55,9 @@ export function CashierSidebarNavigation({
                 const paymentLocked = newSalesBlocked && item.id === 'vendas_novo_pedido';
                 const isActive = isSidebarTabActive(item.id) || Boolean(item.sections?.some(section => isSidebarTabActive(section.id)));
                 const isSettings = item.id === 'impressao_salao';
-                const settingsChildren = isSettings ? item.children?.filter(child => !child.navigationHidden) ?? [] : [];
+                const settingsChildren = isSettings && !closeMobile ? item.children?.filter(child => !child.navigationHidden) ?? [] : [];
+                const onlineState = item.id === 'cardapio_digital' && !isLocked ? online : null;
+                const onlineDescriptionId = onlineState ? `${settingsId}-online-status` : undefined;
                 return (
                   <Fragment key={item.id}><SidebarMenuItem>
                     <div className={isSettings ? 'cashier-settings-nav-row' : undefined} data-expanded={isSettings && settingsExpanded ? 'true' : undefined}>
@@ -65,6 +67,7 @@ export function CashierSidebarNavigation({
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
+                      aria-describedby={onlineDescriptionId}
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
                       data-cashier-tip={item.id === 'operacao' && sidebarOrderCount > 0 ? `${item.label} · ${sidebarOrderCount} pedidos` : (item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && online ? `${item.label} · ${online.label}` : item.label}
                     >
@@ -73,7 +76,7 @@ export function CashierSidebarNavigation({
                       {item.id === 'operacao' && sidebarOrderCount > 0 && (
                         <SidebarMenuBadge>{sidebarOrderCount}</SidebarMenuBadge>
                       )}
-                      {(item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && !isLocked && online && <span className="cashier-nav-status-dot" data-availability-status={online.status} style={{backgroundColor:online.tokens.dot}} aria-hidden="true"/>}
+                      {onlineState && <><span className="cashier-nav-status-dot" data-availability-status={onlineState.status} style={{backgroundColor:onlineState.tokens.dot}} aria-hidden="true"/><span id={onlineDescriptionId} className="sr-only">{onlineState.label}</span></>}
                       {isLocked && (
                         <span className="cashier-nav-plan"><Lock size={9} /><span>Plano</span></span>
                       )}
