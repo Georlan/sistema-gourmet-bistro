@@ -462,6 +462,11 @@ def test_hoje_respects_receipts_refunds_same_hour_and_reporting_identity(monkeyp
         add_account(db, "att-hoje", 901, ["cmd-hoje-a", "cmd-hoje-b"])
         today_payment = add_payment(db, "hoje-pay-a", 901, "cmd-hoje-a", 100, datetime.datetime(2026, 8, 17, 10), allocations=[("cmd-hoje-a", "att-hoje", 100)])
         add_payment(db, "hoje-pay-b", 901, "cmd-hoje-b", 50, datetime.datetime(2026, 8, 17, 14), method="dinheiro", allocations=[("cmd-hoje-b", "att-hoje", 50)])
+        from app.models import Lancamento
+        db.add_all([
+            Lancamento(id="hoje-cmd-launch-a", restaurante_id=TENANT, comanda_id="cmd-hoje-a", garcom_id=ADMIN, origem="cardapio", status="finalizado"),
+            Lancamento(id="hoje-cmd-launch-b", restaurante_id=TENANT, comanda_id="cmd-hoje-b", garcom_id=ADMIN, origem="caixa", status="finalizado"),
+        ])
         add_account(db, "att-ontem", 902, ["cmd-ontem"])
         add_payment(db, "ontem-antes", 901, "cmd-ontem", 80, datetime.datetime(2026, 8, 16, 14))
         add_payment(db, "ontem-depois", 901, "cmd-ontem", 500, datetime.datetime(2026, 8, 16, 16))
@@ -478,11 +483,16 @@ def test_hoje_respects_receipts_refunds_same_hour_and_reporting_identity(monkeyp
     assert result["hoje"]["recebido"] == report["faturamento_total"] == 130
     assert result["hoje"]["pedidos"] == report["total_pedidos"] == 1
     assert result["hoje"]["ticket_medio"] == report["ticket_medio"] == 130
-    assert result["ontem"]["recebido"] == 80
-    assert result["ontem"]["pedidos"] == 1
     assert result["corte_local"].startswith("2026-08-17T12:00:00")
-    assert result["variacao_recebido_pct"] == 62.5
+    assert result["ritmo"]["mediana"] is None
     assert result["fuso"] == str(OPERATIONAL_TIMEZONE)
+    assert result["ativacao"] is None
+    assert sum(row["valor"] for row in result["mes"]["origens"]) == result["mes"]["recebido"]
+    assert {row["id"]: row["valor"] for row in result["mes"]["origens"]} == {"cardapio": 80, "balcao": 50, "desconhecida": 580}
+    assert {row["id"]: row["valor"] for row in result["mes"]["pagamentos"]} == {"pix": 660, "dinheiro": 50}
+    detail = client.get("/comandas/estatisticas/geral?data_inicio=2026-08-01&data_fim=2026-08-17&incluir_origens=true", headers=headers).json()
+    assert {row["id"]: row["liquido"] for row in detail["origens_detalhe"]} == {"cardapio":80, "balcao":50, "desconhecida":580}
+    assert sum(row["liquido"] for row in detail["origens_detalhe"]) == detail["vendas_liquidas"]
 
 
 def test_hoje_without_previous_base_uses_null_and_no_mock_data(monkeypatch):
@@ -494,7 +504,8 @@ def test_hoje_without_previous_base_uses_null_and_no_mock_data(monkeypatch):
     assert result.status_code == 200, result.text
     data = result.json()
     assert data["hoje"] == {"recebido": 0, "pedidos": 0, "ticket_medio": 0}
-    assert data["variacao_recebido_pct"] is None
+    assert data["ritmo"]["mediana"] is None
+    assert data["ativacao"] == {"catalogo": False, "horarios": False, "pagamento": False}
 
 
 def test_hoje_financial_requires_reports_entitlement_and_role():
@@ -506,7 +517,10 @@ def test_hoje_financial_requires_reports_entitlement_and_role():
         db.close()
     client = TestClient(app)
     headers = auth_headers(client)
-    assert client.get("/relatorios/hoje", headers=headers).status_code == 403
+    restricted = client.get("/relatorios/hoje", headers=headers)
+    assert restricted.status_code == 200
+    assert restricted.json()["financeiro_disponivel"] is False
+    assert "hoje" not in restricted.json() and "mes" not in restricted.json()
     db = TestingSessionLocal()
     try:
         db.query(Restaurante).filter_by(id=TENANT).update({"plano": "bistro"})
@@ -542,3 +556,54 @@ def test_hoje_month_is_calendar_month_and_goal_is_optional(monkeypatch):
     assert result["mes"]["variacao_recebido_pct"] == 150
     assert result["mes"]["meta"] == {"valor": 200, "percentual": 50}
     assert sum(row["total"] for row in result["mes"]["dias"]) == 100
+
+
+def test_hoje_operation_has_tenant_scoped_stock_without_false_activation():
+    from app.models import Insumo
+    db = TestingSessionLocal()
+    try:
+        db.add(Restaurante(id=TENANT + 1, nome="Outro tenant sintético", plano="bistro"))
+        db.flush()
+        db.add_all([
+            Insumo(id="hoje-stock-low", restaurante_id=TENANT, nome="Insumo QA", estoque_atual=1, estoque_minimo=2),
+            Insumo(id="hoje-stock-good", restaurante_id=TENANT, nome="Insumo QA bom", estoque_atual=5, estoque_minimo=2),
+            Insumo(id="hoje-stock-other", restaurante_id=TENANT + 1, nome="Outro QA", estoque_atual=0, estoque_minimo=2),
+        ])
+        db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    response = client.get("/relatorios/hoje", headers=auth_headers(client))
+    assert response.status_code == 200, response.text
+    assert response.json()["alertas"] == [{"id":"estoque_minimo","quantidade":1}]
+    assert response.json()["ativacao"] is not None
+
+
+def test_hoje_pacing_uses_only_same_weekday_same_local_hour(monkeypatch):
+    from app.services import financial_read
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+    now = datetime.datetime(2026, 8, 17, 12, 0, tzinfo=OPERATIONAL_TIMEZONE)
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: now)
+    db = TestingSessionLocal()
+    try:
+        add_turn(db, 998, datetime.datetime(2026, 7, 1, 12))
+        add_account(db, "att-ritmo", 998, ["cmd-ritmo"])
+        for index, value in enumerate([70, 90, 110, 130], 1):
+            day = now.date() - datetime.timedelta(weeks=index)
+            add_payment(db, f"ritmo-{index}", 998, "cmd-ritmo", value, datetime.datetime.combine(day, datetime.time(14)))
+            # Same weekday but later than 12h local; must be excluded.
+            add_payment(db, f"ritmo-tarde-{index}", 998, "cmd-ritmo", 1000, datetime.datetime.combine(day, datetime.time(16)))
+            # Sunday, not a comparable day.
+            add_payment(db, f"ritmo-domingo-{index}", 998, "cmd-ritmo", 500, datetime.datetime.combine(day - datetime.timedelta(days=1), datetime.time(14)))
+        db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    response = client.get("/relatorios/hoje", headers=auth_headers(client))
+    assert response.status_code == 200, response.text
+    pacing = response.json()["ritmo"]
+    assert pacing["amostras"] == 4
+    assert pacing["mediana"] == 100
+    assert pacing["p25"] == 85
+    assert pacing["p75"] == 115
+    assert pacing["metodo"] == "mesmo_dia_semana_mesmo_horario"

@@ -82,6 +82,8 @@ import './caixa/navigation/cashierTypography.css';
 import { CashierHeaderTools } from './caixa/navigation/CashierHeaderTools';
 import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle';
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
+import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
+import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
 import { CashierHojeWorkspace } from './caixa/hoje/CashierHojeWorkspace';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
@@ -736,6 +738,19 @@ export function CaixaPanel({
       ),
     [deliveryOrders],
   );
+  const todayAlerts: TodayAlert[] = [];
+  if (activeTab === 'inicio' && deliveryOrdersLoadState === 'loaded') {
+    const delayed = pendingAcceptanceOrders.filter(order => {
+      const timestamp = normalizeOperationalTimestamp(order.created_at || order.criadoEm, nowTimestamp);
+      if (timestamp === null || order.scheduledFor || order.ifoodPreparationStartsAt) return false;
+      const urgency = getCardUrgency(Math.max(0, Math.floor((nowTimestamp - timestamp) / 60000)), nowTimestamp);
+      return urgency.kind === 'late' || urgency.kind === 'old';
+    }).length;
+    const divergence = deliveryOrders.filter(order => order.hasSyncDivergence).length;
+    if (delayed) todayAlerts.push({ id: 'aceite_atrasado', title: `${delayed} pedidos aguardando aceite há mais de 25 min`, action: 'vendas_pedidos', severity: 'critical' });
+    if (divergence) todayAlerts.push({ id: 'integracao', title: `${divergence} pedidos com divergência de integração`, action: 'vendas_pedidos', severity: 'attention' });
+  }
+  if (paymentBlock?.canManageBilling) todayAlerts.push({ id: 'assinatura', title: 'Novas vendas bloqueadas; regularize a assinatura', action: 'assinatura_meu_plano', severity: 'critical' });
   const sidebarOrderCount =
     tableOrdersInProduction.length + activeDeliveryOrdersCount + tableOrdersReady.length;
   const handleOpenSalonTableOrder = (tableId: number) => {
@@ -1085,6 +1100,8 @@ export function CaixaPanel({
                 apiBaseUrl={apiBaseUrl}
                 authorization={authHeaders.Authorization || ''}
                 hasAdvancedReports={hasAdvancedReports}
+                onlineMenu={hasOnlineMenu}
+                operationalAlerts={todayAlerts}
                 shiftState={cashShiftUiState}
                 shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
                 forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}

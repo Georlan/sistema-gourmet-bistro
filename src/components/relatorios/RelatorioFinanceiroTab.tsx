@@ -5,12 +5,14 @@ import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { PeriodoCalendarioModal } from './PeriodoCalendarioModal';
 import { ReportActionBar } from './ReportActionBar';
-import { useSharedReportPeriod } from './useSharedReportPeriod';
+import { clearReceiptFocus, readReceiptFocus, useSharedReportPeriod } from './useSharedReportPeriod';
 
 interface RelatorioFinanceiroTabProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
 }
+
+import { receiptLabels } from '../caixa/hoje/CashierHojeDistribuicao';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const formatMoney = (value: number | null | undefined) => money.format(Number(value) || 0);
@@ -21,6 +23,8 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
   authHeaders,
 }) => {
   const { dataInicio, dataFim, applyPeriod } = useSharedReportPeriod();
+  const [receiptFocus] = useState(readReceiptFocus);
+  const focusScrolled = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [stats, setStats] = useState<any>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -37,7 +41,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
     setErrorMsg(null);
     try {
       const nextStats = await fetchReportJson<any>(
-        `${apiBaseUrl}/comandas/estatisticas/geral?data_inicio=${dataInicio}&data_fim=${dataFim}`,
+        `${apiBaseUrl}/comandas/estatisticas/geral?data_inicio=${dataInicio}&data_fim=${dataFim}&incluir_origens=true`,
         authHeaders,
         controller.signal,
       );
@@ -58,6 +62,17 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
   }, [fetchFinanceiroData]);
 
   useReportRealtimeRefresh(fetchFinanceiroData);
+  useEffect(() => {
+    if (!stats || !receiptFocus || focusScrolled.current) return;
+    const heading = receiptFocus.kind === 'origem' ? 'receipt-origins-heading' : 'payment-methods-heading';
+    const element = document.getElementById(heading);
+    if (element) {
+      focusScrolled.current = true;
+      clearReceiptFocus();
+      element.scrollIntoView({ block: 'start' });
+      element.focus({ preventScroll: true });
+    }
+  }, [stats, receiptFocus]);
 
   const gross = Number(stats?.vendas_brutas || 0);
   const refunds = Number(stats?.estornos || 0);
@@ -145,7 +160,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
       <section className="overflow-hidden rounded-3xl border border-koma-border bg-koma-panel shadow-xs" aria-labelledby="payment-methods-heading">
         <div className="flex flex-col gap-1 border-b border-koma-border p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
           <div>
-            <h3 id="payment-methods-heading" className="flex items-center gap-2 font-serif text-sm font-bold text-koma-foreground">
+            <h3 id="payment-methods-heading" tabIndex={-1} className="flex items-center gap-2 font-serif text-sm font-bold text-koma-foreground">
               <WalletCards size={16} className="text-emerald-700 dark:text-emerald-300" aria-hidden="true" /> Conciliação por meio de pagamento
             </h3>
             <p className="mt-1 text-[11px] text-koma-muted">Participação no líquido do período com conferência direta de bruto e estornos.</p>
@@ -157,7 +172,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
           {methods.map((method) => {
             const share = net > 0 ? Math.max(0, Math.min(100, (method.net / net) * 100)) : 0;
             return (
-              <article key={method.key} className="grid gap-3 p-4 transition-colors hover:bg-koma-raised/40 sm:grid-cols-[minmax(8rem,0.8fr)_minmax(12rem,2fr)_repeat(3,minmax(7rem,0.8fr))] sm:items-center sm:px-5">
+              <article key={method.key} className={`grid gap-3 p-4 hover:bg-koma-raised/40 sm:grid-cols-[minmax(8rem,0.8fr)_minmax(12rem,2fr)_repeat(3,minmax(7rem,0.8fr))] sm:items-center sm:px-5 ${receiptFocus?.kind === 'pagamento' && receiptFocus.id === method.key ? 'bg-koma-raised' : ''}`}>
                 <div className="flex items-center justify-between sm:block">
                   <strong className="text-xs text-koma-foreground">{method.name}</strong>
                   <span className="font-mono tabular-nums text-[11px] font-bold text-koma-muted sm:hidden">{share.toFixed(0)}%</span>
@@ -181,6 +196,23 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
           <span className="font-mono tabular-nums">{formatMoney(gross)} − {formatMoney(refunds)} = {formatMoney(net)}</span>
         </div>
       </section>
+
+      {Array.isArray(stats?.origens_detalhe) && (
+        <section className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel" aria-labelledby="receipt-origins-heading">
+          <h3 id="receipt-origins-heading" tabIndex={-1} className="border-b border-koma-border px-4 py-3 text-sm font-semibold">Recebimentos por origem</h3>
+          <p className="px-4 py-2 text-xs text-koma-muted">Alocações financeiras do período; origem não comprovada permanece identificada como desconhecida.</p>
+          <div className="divide-y divide-koma-border">
+            {stats.origens_detalhe.map((row: {id:string;bruto:number;estornos:number;liquido:number}) => (
+              <article key={row.id} className={`grid grid-cols-2 gap-2 px-4 py-3 tabular-nums sm:grid-cols-4 ${receiptFocus?.kind === 'origem' && receiptFocus.id === row.id ? 'bg-koma-raised' : ''}`}>
+                <strong className="text-sm text-koma-foreground">{receiptLabels[row.id] ?? 'Outros'}</strong>
+                <span className="text-xs text-koma-secondary">Bruto <strong className="block text-sm text-koma-foreground">{formatMoney(row.bruto)}</strong></span>
+                <span className="text-xs text-koma-secondary">Estornos <strong className="block text-sm text-koma-foreground">{formatMoney(row.estornos)}</strong></span>
+                <span className="text-xs text-koma-secondary">Líquido <strong className="block text-sm text-koma-foreground">{formatMoney(row.liquido)}</strong></span>
+              </article>))}
+            {!stats.origens_detalhe.length && <p className="px-4 py-3 text-sm text-koma-muted">Nenhuma origem de recebimento neste período.</p>}
+          </div>
+        </section>
+      )}
 
       <div className="flex items-start gap-2 rounded-2xl border border-koma-border bg-koma-panel p-3.5 text-[11px] leading-relaxed text-koma-muted">
         <AlertCircle size={14} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />

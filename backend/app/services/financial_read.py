@@ -19,6 +19,8 @@ from ..timezone_utils import (
     to_operational_local_time,
 )
 from .financeiro import FinancialTotals, money, totais_financeiros
+from .today_breakdown import monthly_receipt_breakdown
+from .today_pacing import load_weekday_pacing
 
 
 @dataclass(frozen=True)
@@ -136,7 +138,7 @@ def _refunds_in_period(db: Session, restaurante_id: int, period: FinancialPeriod
             (Comanda.id == Pagamento.comanda_id)
             & (Comanda.restaurante_id == Pagamento.restaurante_id),
         )
-        .options(load_only(PagamentoEstorno.id, PagamentoEstorno.valor,
+        .options(load_only(PagamentoEstorno.id, PagamentoEstorno.pagamento_id, PagamentoEstorno.valor,
                            PagamentoEstorno.metodo, PagamentoEstorno.criado_em))
         .filter(PagamentoEstorno.restaurante_id == restaurante_id,
                 PagamentoEstorno.criado_em >= period.start_utc,
@@ -338,7 +340,6 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
     """Recebimentos intradiários e do mês até um único instante no fuso operacional."""
     now = get_operational_now()
     today = now.date()
-    yesterday = today - datetime.timedelta(days=1)
 
     def through(start_day: datetime.date, cutoff: datetime.datetime) -> FinancialPeriod:
         end_day = cutoff.date()
@@ -356,11 +357,17 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
         return (round(float((current_net - prior_net) / prior_net * 100), 1)
                 if previous["pedidos"] > 0 and prior_net > 0 else None)
 
-    previous = summary(*load_financial_period_comparison(db, restaurante_id, through(yesterday, now - datetime.timedelta(days=1))))
     month_start = today.replace(day=1)
     snapshot = load_financial_period_snapshot(db, restaurante_id, through(month_start, now))
     days = daily_financial_rows(snapshot)
     today_row = next((row for row in days if row["data"] == today.isoformat()), None)
+    if days:
+        by_day = {row["data"]: row for row in days}
+        days = [
+            by_day.get(day.isoformat(), {"data": day.isoformat(), "bruto": 0.0, "estornos": 0.0, "total": 0.0, "quantidade_pedidos": 0})
+            for offset in range((today - month_start).days + 1)
+            for day in [month_start + datetime.timedelta(days=offset)]
+        ]
     today_net = money(today_row["total"]) if today_row else Decimal("0.00")
     today_count = int(today_row["quantidade_pedidos"]) if today_row else 0
     current = {"recebido": float(today_net), "pedidos": today_count,
@@ -376,14 +383,14 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
                  .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id).scalar())
     return {
         "hoje": current,
-        "ontem": previous,
-        "variacao_recebido_pct": delta(current, previous),
         "corte_local": now.isoformat(),
         "fuso": str(now.tzinfo),
+        "ritmo": load_weekday_pacing(db, restaurante_id, now),
         "mes": {
             **month,
             "inicio": month_start.isoformat(),
             "dias": days,
+            **monthly_receipt_breakdown(db, restaurante_id, snapshot),
             "variacao_recebido_pct": delta(month, previous_month),
             "meta": {"valor": float(goal), "percentual": round(float(snapshot.totals.vendas_liquidas / goal * 100), 1)} if goal > 0 else None,
         },

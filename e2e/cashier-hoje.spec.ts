@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza',
-mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', variacao_recebido_pct: 20, meta: { valor: 500, percentual: 86 }, dias: [
+const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza', ritmo: {amostras:4,mediana:80,p25:60,p75:100,metodo:'mesmo_dia_semana_mesmo_horario'}, financeiro_disponivel: true, ativacao: null, alertas: [{id:'estoque_minimo',quantidade:2}],
+mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', variacao_recebido_pct: 20, meta: { valor: 500, percentual: 86 }, origens: [{id:'cardapio',valor:330,percentual:76.7},{id:'balcao',valor:100,percentual:23.3}], pagamentos: [{id:'pix',valor:330,percentual:76.7},{id:'dinheiro',valor:100,percentual:23.3}], dias: [
   { data: '2026-08-15', total: 100, quantidade_pedidos: 1 },
   { data: '2026-08-16', total: 200, quantidade_pedidos: 2 },
   { data: '2026-08-17', total: 130, quantidade_pedidos: 1 },
@@ -20,15 +20,23 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
     sessionStorage.setItem('koma_active_subtab', 'mapa');
   });
   await page.goto('/?view=caixa');
-  const agora = page.getByRole('region', { name: 'Agora' });
+  const agora = page.getByRole('region', { name: 'Agora', exact: true });
   await expect(agora.getByText('Caixa aberto', { exact: true })).toBeVisible();
-  await expect(agora.getByText('Nenhum pedido aguardando aceite', { exact: true })).toBeVisible();
+  await expect(agora.getByLabel('Nenhum pedido aguardando aceite', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText('Recebido hoje')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Hoje', exact: true }).getByText(/62,5%/)).toBeVisible();
+  const ticket = page.getByRole('region',{name:'Hoje',exact:true}).getByText('Ticket médio',{exact:true});
+  if (info.project.name === 'mobile-360') {
+    const box = await ticket.locator('..').boundingBox();
+    const bottomNav = await page.getByRole('navigation',{name:'Navegação móvel principal'}).boundingBox();
+    expect(box && bottomNav && box.y + box.height <= bottomNav.y).toBeTruthy();
+  }
   const month = page.getByRole('region', { name: 'O mês', exact: true });
   await expect(month.getByRole('button', { name: /Contas com recebimento/ })).toBeVisible();
   await month.getByRole('button', { name: /Contas com recebimento/ }).click();
   await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
+  await expect(page.getByRole('region', {name:'Origem e pagamento'}).getByText('Pix', {exact:true})).toBeVisible();
+  await expect(page.getByRole('region', {name:'Atenção agora'}).getByText('2 ingredientes com estoque baixo')).toBeVisible();
   await month.getByRole('button', { name: '17/08: 1', exact: true }).click();
   await expect(month.getByText('17/08 ·', { exact: false })).toBeVisible();
   await month.getByRole('button', { name: /Recebido no mês/ }).click();
@@ -65,10 +73,43 @@ test('Hoje não exibe zero antes de confirmar a fila e oferece retentativa', asy
     sessionStorage.setItem('koma_active_subtab', 'resumo');
   });
   await page.goto('/?view=caixa');
-  const agora = page.getByRole('region', { name: 'Agora' });
+  const agora = page.getByRole('region', { name: 'Agora', exact: true });
   await expect(agora.getByRole('alert')).toBeVisible();
-  await expect(agora.getByText('Nenhum pedido aguardando aceite')).toHaveCount(0);
+  await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toHaveCount(0);
   shouldFail = false;
   await agora.getByRole('button', { name: 'Tentar novamente' }).click();
-  await expect(agora.getByText('Nenhum pedido aguardando aceite')).toBeVisible();
+  await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toBeVisible();
+});
+
+test('loja nova vê ativação, e plano sem relatórios não recebe cifras', async ({ page }, info) => {
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json: {financeiro_disponivel:false,ativacao:{catalogo:false,horarios:false,pagamento:false},alertas:[]}}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo');});
+  await page.goto('/?view=caixa');
+  await expect(page.getByRole('heading',{name:'Prepare seu primeiro pedido'})).toBeVisible();
+  await expect(page.getByText('Recebido hoje, após estornos',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'O mês',exact:true})).toHaveCount(0);
+});
+
+test('Origem abre Recebimentos no mês e destaca a origem correta', async ({ page }, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
+  let found = false;
+  await page.route('**/comandas/estatisticas/geral?*', route => {
+    const url = new URL(route.request().url());
+    found = url.searchParams.get('data_inicio') === '2026-08-01' && url.searchParams.get('data_fim') === '2026-08-17' && url.searchParams.get('incluir_origens') === 'true';
+    return route.fulfill({json:{vendas_brutas:450,estornos:20,vendas_liquidas:430,total_pedidos:4,ticket_medio:107.5,origens_detalhe:[{id:'cardapio',bruto:350,estornos:20,liquido:330}],breakdown_pagamentos:{pix:330,dinheiro:100},breakdown_bruto:{pix:350,dinheiro:100},breakdown_estornos:{pix:20},dia_operacional_inicio:'2026-08-01',dia_operacional_fim:'2026-08-17'}});
+  });
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo');});
+  await page.goto('/?view=caixa');
+  await page.getByRole('region',{name:'Origem e pagamento'}).getByRole('button',{name:'Ver recebimentos do mês: Cardápio online'}).click();
+  await expect(page.getByRole('heading',{name:'Recebimentos por origem'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recebimentos por origem'}).getByText('Cardápio online')).toBeVisible();
+  expect(found).toBeTruthy();
 });

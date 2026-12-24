@@ -20,6 +20,11 @@ export function CashierHojeMes({ month, previous, onReports }: { month: Month; p
   const max = Math.max(1, ...rows.map(row => Math.abs(metricValue(row, metric))));
   const hasNegative = rows.some(row => metricValue(row, metric) < 0);
   const metricLabels = { recebido: 'Recebido', pedidos: 'Contas com recebimento', ticket: 'Ticket médio' };
+  const recent = rows.slice(-14);
+  const sparkValues = recent.map(row => row.total);
+  const minSpark = Math.min(0, ...sparkValues);
+  const maxSpark = Math.max(0, ...sparkValues);
+  const spark = recent.length === 14 && maxSpark > minSpark ? sparkValues.map((value, index) => `${index * 100 / 13},${28 - (value - minSpark) / (maxSpark - minSpark) * 26}`).join(' ') : null;
 
   return (
     <section aria-labelledby="hoje-month-title" className="min-w-0 space-y-2">
@@ -31,10 +36,11 @@ export function CashierHojeMes({ month, previous, onReports }: { month: Month; p
         <div className="grid grid-cols-2 lg:grid-cols-3">
           {([{ id: 'recebido', label: 'Recebido no mês', value: month.recebido }, { id: 'pedidos', label: 'Contas com recebimento', value: month.pedidos }, { id: 'ticket', label: 'Ticket médio', value: month.ticket_medio }] as const).map((kpi, index) => (
             <button key={kpi.id} type="button" aria-pressed={metric === kpi.id} onClick={() => { setMetric(kpi.id); setSelected(null); }}
-              className={`min-w-0 min-h-16 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px] ${index === 0 ? 'col-span-2 lg:col-span-1' : 'border-t border-koma-border lg:border-t-0'} ${index === 2 ? 'border-l' : ''} ${index === 1 ? 'lg:border-l' : ''} ${metric === kpi.id ? 'bg-koma-raised' : 'hover:bg-koma-card'}`}>
+              className={`min-w-0 min-h-16 px-3 py-2.5 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px] ${index === 0 ? 'col-span-2 lg:col-span-1' : 'border-t border-koma-border lg:border-t-0'} ${index === 2 ? 'border-l' : ''} ${index === 1 ? 'lg:border-l' : ''} ${metric === kpi.id ? 'bg-koma-raised' : 'hover:bg-koma-card'}`}>
               <span className="block text-xs text-koma-secondary">{kpi.label}</span>
               <span className="mt-0.5 block text-xl font-semibold tabular-nums text-koma-foreground">{price(kpi.value, kpi.id)}</span>
-              {kpi.id === 'recebido' && month.variacao_recebido_pct !== null && previous && <span className="block text-xs text-koma-secondary"><strong className={month.variacao_recebido_pct < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}>{delta.format(month.variacao_recebido_pct)}%</strong> vs. mês anterior até {dayLabel(previous.fim)}</span>}
+              {kpi.id === 'recebido' && spark && <svg aria-label="Recebimentos dos últimos 14 dias" role="img" width="100" height="28" viewBox="0 0 100 30" className="mt-1 text-koma-secondary"><polyline points={spark} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" /></svg>}
+              {kpi.id === 'recebido' && month.variacao_recebido_pct !== null && previous && <span className="block text-xs text-koma-secondary"><strong className="text-koma-foreground">{delta.format(month.variacao_recebido_pct)}%</strong> vs. mês anterior até {dayLabel(previous.fim)}</span>}
             </button>
           ))}
         </div>
@@ -50,7 +56,7 @@ export function CashierHojeMes({ month, previous, onReports }: { month: Month; p
           {rows.length ? <div role="group" aria-label={`${metricLabels[metric]} por dia do mês`} className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
             {rows.map(row => {
               const v = metricValue(row, metric);
-              return <button key={row.data} type="button" onFocus={() => setSelected(row.data)} onClick={() => setSelected(row.data)} title={`${dayLabel(row.data)} · ${price(v, metric)}`} aria-label={`${dayLabel(row.data)}: ${price(v, metric)}`} aria-pressed={active?.data === row.data} className="flex min-w-7 flex-1 flex-col items-center justify-end focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
+              return <button key={row.data} type="button" onFocus={() => setSelected(row.data)} onClick={() => setSelected(row.data)} title={`${dayLabel(row.data)} · ${price(v, metric)}`} aria-label={`${dayLabel(row.data)}: ${price(v, metric)}`} aria-pressed={active?.data === row.data} className="flex min-w-7 max-w-12 flex-1 flex-col items-center justify-end focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
                 <span aria-hidden="true" className="relative block h-24 w-full border-b border-koma-border">
                   <span className={`absolute left-0.5 right-0.5 rounded-[2px] ${v < 0 ? 'bg-rose-500' : peak?.data === row.data ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-emerald-800 dark:bg-emerald-700'}`} style={{ height: `${Math.abs(v) / max * (hasNegative ? 48 : 100)}%`, ...(v < 0 ? { top: '50%' } : { bottom: hasNegative ? '50%' : 0 }) }} />
                   {hasNegative && <span className="absolute left-0 right-0 top-1/2 border-t border-koma-border" />}

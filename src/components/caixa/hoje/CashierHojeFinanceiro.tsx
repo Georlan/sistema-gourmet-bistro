@@ -1,17 +1,26 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
+import type { Activation } from './CashierHojeAtivacao';
+import type { OperationAlert } from './CashierHojeAlertas';
+import type { ReceiptDistribution } from './CashierHojeDistribuicao';
 
-export type TodaySummary = {
+export type TodayOperation = {
+  financeiro_disponivel?: boolean;
+  ativacao?: Activation | null;
+  alertas?: OperationAlert[];
+};
+export type TodaySummary = TodayOperation & {
   hoje: { recebido: number; pedidos: number; ticket_medio: number };
-  ontem: { recebido: number; pedidos: number; ticket_medio: number };
-  variacao_recebido_pct: number | null;
   corte_local: string;
   fuso: string;
+  ritmo?: { amostras: number; mediana: number | null; p25: number | null; p75: number | null; metodo: string };
   mes?: {
     recebido: number; pedidos: number; ticket_medio: number;
     inicio: string; variacao_recebido_pct: number | null;
     dias: { data: string; total: number; quantidade_pedidos: number }[];
     meta: { valor: number; percentual: number } | null;
+    origens?: ReceiptDistribution[];
+    pagamentos?: ReceiptDistribution[];
   };
   mes_anterior?: { recebido: number; pedidos: number; ticket_medio: number; fim: string };
 };
@@ -24,13 +33,37 @@ interface Props {
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const variation = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 
+function Rhythm({ data, time }: { data: TodaySummary; time: string | undefined }) {
+  const ritmo = data.ritmo;
+  if (!ritmo || ritmo.mediana === null || ritmo.p25 === null || ritmo.p75 === null || ritmo.amostras < 4) {
+    return <p className="mt-1 text-xs text-koma-secondary">Aprendendo seu ritmo. Ainda não há quatro dias comparáveis.</p>;
+  }
+  const current = data.hoje.recebido;
+  const baseline = ritmo.mediana;
+  const delta = baseline > 0 ? 100 * (current - baseline) / baseline : null;
+  const measurable = current >= 0 && ritmo.p25 >= 0 && ritmo.p75 > 0 && baseline > 0;
+  const max = measurable ? Math.max(current, ritmo.p75, baseline) : 1;
+  return <div className="mt-1.5 space-y-1">
+    <p className="text-xs text-koma-secondary"><strong className="text-koma-foreground">{currency.format(baseline)}</strong> ritmo até {time} · {ritmo.amostras} dias</p>
+    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} className="relative h-3 overflow-hidden rounded-sm bg-koma-raised">
+      <span className="absolute inset-y-0 bg-koma-border" style={{ left: `${ritmo.p25 / max * 100}%`, width: `${(ritmo.p75 - ritmo.p25) / max * 100}%` }} />
+      <span className="absolute left-0 top-[4px] h-[5px] bg-koma-foreground" style={{ width: `${current / max * 100}%` }} />
+      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-emerald-600 dark:bg-emerald-400" style={{ left: `${baseline / max * 100}%` }} />
+    </div>}
+    <p className="text-xs text-koma-secondary">{delta === null ? 'Comparação percentual não aplicável.' : `${variation.format(delta)}% vs. mediana`} · mesmo dia da semana</p>
+  </div>;
+}
+
 export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props) {
   const time = data?.corte_local.slice(11, 16);
   return (
     <section aria-labelledby="hoje-financeiro-title" className="min-w-0 space-y-2">
       <header className="flex items-center justify-between gap-2">
         <h3 id="hoje-financeiro-title" className="text-lg font-bold text-koma-foreground">Hoje</h3>
-        {data && <span className="text-xs text-koma-secondary">Até {time}</span>}
+        <div className="flex items-center gap-2">
+          {data && <span className="text-xs text-koma-secondary">Até {time}</span>}
+          <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
+        </div>
       </header>
       {state === 'error' && !data ? (
         <div role="alert" className="min-h-28 rounded-lg border border-koma-border bg-koma-panel p-4">
@@ -43,9 +76,9 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
         <article className="rounded-lg border border-koma-border bg-koma-panel p-0">
           <div className="grid min-w-0 grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="col-span-2 min-w-0 px-3 py-2.5 lg:col-span-1">
-              <p className="text-xs font-medium text-koma-secondary">Recebido hoje</p>
+              <p className="text-xs font-medium text-koma-secondary">Recebido hoje, após estornos</p>
               <p className="mt-0.5 font-bold tabular-nums text-2xl leading-tight text-koma-foreground sm:text-3xl">{currency.format(data.hoje.recebido)}</p>
-              {data.variacao_recebido_pct !== null && <p className="mt-1 text-xs text-koma-secondary"><strong className={data.variacao_recebido_pct < 0 ? 'text-rose-700 dark:text-rose-300' : data.variacao_recebido_pct > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-koma-foreground'}>{variation.format(data.variacao_recebido_pct)}%</strong> vs. ontem até {time}</p>}
+              <Rhythm data={data} time={time} />
             </div>
             <div className="min-w-0 border-t border-koma-border px-3 py-2.5 lg:border-l lg:border-t-0">
               <p className="text-xs text-koma-secondary">Pedidos com recebimento</p>
@@ -56,11 +89,10 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
               <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{currency.format(data.hoje.ticket_medio)}</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border px-3">
-            <p className="text-xs text-koma-secondary">{state === 'error' ? 'Última leitura disponível' : 'Recebimentos descontados os estornos.'}</p>
-            {state === 'error' && <button type="button" onClick={onRetry} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm">Tentar novamente</button>}
-            <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-koma-foreground hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={15} aria-hidden="true" /></button>
-          </div>
+          {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border px-3">
+            <p className="text-xs text-koma-secondary">Última leitura disponível.</p>
+            <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border px-3 text-sm">Tentar novamente</button>
+          </div>}
         </article>
       )}
     </section>
