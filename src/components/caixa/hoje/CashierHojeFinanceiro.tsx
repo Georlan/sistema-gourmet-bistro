@@ -66,19 +66,16 @@ function Rhythm({ data, time }: { data: TodaySummary; time: string | undefined }
 const Curve = React.lazy(() => import('./CashierHojeCurva').then(m => ({default:m.CashierHojeCurva})));
 
 function Pacing({ data }: {data: TodaySummary}) {
-  const [open, setOpen] = React.useState(false);
   const rhythm = data.ritmo;
   const points = rhythm?.curva_horaria ?? rhythm?.curva;
   if (!rhythm || rhythm.amostras < 4 || !points || points.length < 2) return null;
-  return <details open={open} onToggle={e => setOpen(e.currentTarget.open)} className="group px-3">
-    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-koma-foreground">
-      <span>Ritmo do dia · ver curva acumulada</span>
-      <span className="text-koma-secondary">{open?'Recolher':'Abrir'}</span>
-    </summary>
-    {open && <React.Suspense fallback={<p className="min-h-48 text-xs text-koma-secondary" role="status">Carregando curva…</p>}>
+  if (data.hoje.pedidos === 0 && data.hoje.recebido === 0) return null;
+  return <section aria-label="Ritmo acumulado do dia" className="border-t border-koma-border-subtle px-3 pt-2">
+    <h4 className="mb-1 text-xs font-semibold text-koma-foreground">Ritmo acumulado</h4>
+    <React.Suspense fallback={<div className="my-2 h-28 rounded-sm bg-koma-raised" role="status" aria-label="Carregando curva" />}>
       <Curve points={points} sampleCount={rhythm.amostras} />
-    </React.Suspense>}
-  </details>;
+    </React.Suspense>
+  </section>;
 }
 
 export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports }: Props) {
@@ -92,7 +89,7 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
         <div className="flex items-center gap-1 sm:gap-3">
           {data && <div className="flex flex-col items-end text-[11px] tabular-nums text-koma-secondary sm:flex-row sm:gap-3">
             <time dateTime={data.corte_local} title={data.fuso}>Corte {data.corte_local.slice(8,10)}/{data.corte_local.slice(5,7)} às {time}</time>
-            {lastRead && <time dateTime={lastRead.toISOString()} title={lastRead.toLocaleString('pt-BR') + ' · hora do dispositivo'}>Leitura às {lastRead.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time>}
+            {lastRead && <time className={state === 'error' ? undefined : 'sr-only'} dateTime={lastRead.toISOString()} title={lastRead.toLocaleString('pt-BR') + ' · hora do dispositivo'}>Leitura às {lastRead.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time>}
           </div>}
           <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
         </div>

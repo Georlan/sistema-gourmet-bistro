@@ -121,7 +121,7 @@ export function MonthlyGoal({ month, cutoff, previous }: {
       ? 'a meta seria atingida' : `faltariam ${todayMoney(remaining - scenarios.typical)}`}. Cenários de fechamento de {todayMoney(actual + scenarios.low)} a {todayMoney(actual + scenarios.high)}.</p>}
     <details className="text-koma-secondary">
       <summary className="min-h-6 cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
-        Como ler a meta{projection !== null ? ' e a estimativa hachurada' : ''}
+        Sobre os cálculos
       </summary>
       <p>A barra sólida mostra o recebido, a linha tracejada marca o ritmo pelo calendário e o contorno indica a meta. Um dia de ritmo equivale a {todayMoney(target / pace.days)}. Da esquerda para a direita, as faixas indicam atraso acima de um dia, atraso de até um dia e resultado no ritmo ou acima.</p>
       <p className="mt-1">Os desvios partem do centro, com a mesma escala em reais. N/A indica base nula ou negativa.</p>

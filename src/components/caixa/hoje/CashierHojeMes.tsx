@@ -65,8 +65,10 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
   const natural = active && metric !== 'ticket' ? naturalVariation(history,partialDate,active.data,metric) : null;
   const limits = natural?.limits;
   const values = rows.map(row => metricValue(row,metric) ?? 0);
-  const min = Math.min(0, ...values, limits?.belowDomain ? 0 : limits?.lower ?? 0);
-  const levels = limits ? [limits.upper, limits.mean, ...(limits.belowDomain ? [] : [limits.lower])] : [];
+  // Preserve negative observed receipts; do not extend the axis merely for a theoretical negative limit.
+  const visualLower = limits ? Math.max(0, limits.lower) : 0;
+  const min = Math.min(0, ...values);
+  const levels = limits ? [limits.upper, Math.max(min, limits.mean), visualLower] : [];
   const max = Math.max(0, ...values, limits?.upper ?? 0);
   const y = (value:number) => 100 - (value-min) / (max-min || 1) * 100;
   const zero = y(0);
@@ -111,7 +113,6 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
       <div className="border-t border-koma-border-subtle p-3 sm:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <h4 className="text-sm font-semibold text-koma-foreground">{metricLabels[metric]} por dia{metric !== 'pedidos' && ' (R$)'}</h4>
-          <span className="text-xs text-koma-secondary">Toque ou use ← →</span>
         </div>
         {reading && <div id={detailId} aria-live={preview ? 'off' : 'polite'} aria-atomic="true" role={preview ? 'tooltip' : 'status'}
           className="mt-1 flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-xs tabular-nums text-koma-secondary sm:min-h-12 sm:text-sm">
@@ -146,11 +147,11 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
               aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
               aria-label={`${describe(row)}${outside ? ' · ' + outside : ''}`}
               aria-describedby={reading.data === row.data ? detailId : undefined} aria-pressed={selectedRow}
-              className={`relative flex min-w-6 flex-[1_0_max(28px,1.875rem)] xl:flex-[1_0_max(24px,1.5rem)] flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] ${selectedRow?'bg-koma-raised':''}`}>
+              className={`relative flex min-w-6 flex-[1_0_max(28px,1.875rem)] xl:flex-[1_0_max(24px,1.5rem)] flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)]`}>
               <span aria-hidden="true" className="relative block h-40 sm:h-48 2xl:h-56 w-full border-b border-koma-border-subtle">
                 {v === null ? <span className="absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full border border-koma-secondary" style={{top:`calc(${zero}% - 6px)`}}/>
-                  : v === 0 ? <span className={`absolute left-1/2 w-[60%] max-w-8 -translate-x-1/2 border-t border-koma-secondary ${!partial && !confirmed(row)?'border-dotted':'border-solid'}`} style={{top:`calc(${zero}% - 1px)`}}/>
-                  : <span className={`absolute left-1/2 w-[60%] max-w-8 -translate-x-1/2 rounded-[2px] ${partial?'border border-dashed border-koma-secondary bg-koma-raised':selectedRow?'bg-koma-foreground' :'bg-koma-secondary opacity-65'}`}
+                  : v === 0 ? <span className={`absolute left-1/2 w-[60%] max-w-8 -translate-x-1/2 border-t ${selectedRow ? 'border-koma-foreground border-t-2' : 'border-koma-secondary'} ${!partial && !confirmed(row)?'border-dotted':'border-solid'}`} style={{top:`calc(${zero}% - 1px)`}}/>
+                  : <span className={`absolute left-1/2 w-[60%] max-w-8 -translate-x-1/2 rounded-[2px] motion-safe:transition-[height,top] motion-safe:duration-200 motion-safe:ease-out ${partial?'border border-dashed border-koma-secondary bg-koma-raised':selectedRow?'bg-koma-foreground ring-1 ring-koma-foreground' :'bg-koma-secondary opacity-65'}`}
                     style={{height:`${Math.abs(y(v)-zero)}%`, top:`${Math.min(zero,y(v))}%`}}/>}
                 {min < 0 && <span className="absolute inset-x-0 border-t border-koma-border-strong" style={{top:`${zero}%`}}/>}
                 {comparableDay(row) && levels.map((level,i)=><span key={i} className={`absolute left-0 right-0 opacity-45 border-t ${i===1?'border-koma-foreground':'border-dashed border-koma-secondary'}`} style={{top:`${y(level)}%`}}/>)}
@@ -163,7 +164,7 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
           })}
         </div></div>:<p className="py-4 text-sm text-koma-secondary">Nenhum recebimento registrado neste mês.</p>}
         {rows.length > 0 && <details className="mt-2 text-xs text-koma-secondary">
-          <summary className="cursor-pointer py-2">Como ler o gráfico</summary>
+          <summary className="cursor-pointer py-1">Legenda</summary>
           <p>
           * Hoje parcial{peak && peak.data !== partialDate && confirmed(peak) ? ' · ◇ maior valor' : ''} · {metric === 'ticket' ? 'círculo = sem ticket' : 'traço = zero · pontos = abertura não confirmada'}
         </p></details>}
@@ -171,12 +172,11 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
           {limits ? <>
             <div className="flex flex-wrap gap-x-4 gap-y-2 tabular-nums">
               <strong>Faixa {limits.provisional ? 'provisória' : 'natural'} · {groupLabel} ({natural.count})</strong>
-              {limits.belowDomain ? <span>Limite inferior teórico abaixo de zero</span> :
-                <span>┄ {metric==='pedidos' ? 'A partir de ' + integer.format(Math.ceil(limits.lower)) + ' contas' : 'Inferior ' + price(limits.lower,metric)}</span>}
+              <span>┄ {metric==='pedidos' ? 'A partir de ' + integer.format(Math.ceil(visualLower)) + ' contas' : (limits.lower < 0 ? 'Base visual ' : 'Inferior ') + price(visualLower,metric)}</span>
               <span>━ Média {metric==='pedidos'?limits.mean.toLocaleString('pt-BR',{maximumFractionDigits:1}):price(limits.mean,metric)}</span>
               <span>┄ {metric==='pedidos' ? 'Até ' + integer.format(Math.floor(limits.upper)) + ' contas' : 'Superior ' + price(limits.upper,metric)}</span>
             </div>
-            <p className="mt-2">Linhas nos dias comparáveis. {limits.provisional ? '○ indica valor fora da faixa provisória.' : 'O sinal ! indica um dia fora da faixa.'}</p>
+            <p className="sr-only">Linhas nos dias comparáveis. {limits.provisional ? '○ indica valor fora da faixa provisória.' : 'O sinal ! indica um dia fora da faixa.'}</p>
           </> : natural.count >= 15
             ? <p>Sem variação entre os {natural.count} {groupLabel} observados. Limites indisponíveis.</p>
             : <p>Aprendendo a variação dos {groupLabel} · {natural.count} de 15 dias com atividade confirmada.</p>}

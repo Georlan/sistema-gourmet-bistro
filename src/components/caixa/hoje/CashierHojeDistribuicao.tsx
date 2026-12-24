@@ -31,7 +31,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
             {todayMoney(entry.valor)}
             {showShares && <span className="inline-block w-[4rem] text-xs font-medium text-koma-secondary">{percent.format(entry.percentual!)}%</span>}
           </span>
-          {showShares && <span aria-hidden="true" className="col-span-full h-1 overflow-hidden rounded-sm bg-koma-raised">
+          {showShares && entry.percentual !== 100 && <span aria-hidden="true" className="col-span-full h-1 overflow-hidden rounded-sm bg-koma-raised">
             <span className="block h-full rounded-sm bg-koma-secondary opacity-70" style={{width: `${entry.percentual}%`}} />
           </span>}
         </button>
