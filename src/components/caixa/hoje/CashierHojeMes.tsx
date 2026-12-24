@@ -10,7 +10,7 @@ type Metric = 'recebido' | 'pedidos' | 'ticket';
 type Month = NonNullable<TodaySummary['mes']>;
 const pct = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const metricValue = (row: Month['dias'][number], metric: Metric) => metric === 'pedidos' ? row.quantidade_pedidos : metric === 'ticket' ? (row.quantidade_pedidos ? row.total / row.quantidade_pedidos : null) : row.total;
-const price = (value: number | null, metric: Metric) => value === null ? '—' : metric === 'pedidos' ? integer.format(value) : moeda.format(value);
+const price = (value: number | null, metric: Metric) => value === null ? '—' : metric === 'pedidos' ? integer.format(value) : todayMoney(value);
 const dayLabel = (date: string) => date.slice(8, 10) + '/' + date.slice(5, 7);
 
 function MonthGoal({ month, cutoff }: {month: Month; cutoff: string}) {
@@ -55,12 +55,12 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
         <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={15} aria-hidden="true" /></button>
       </header>
       <div className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
-        <div className="grid grid-cols-2 lg:grid-cols-3">
-          {([{ id: 'recebido', label: 'Recebido no mês', value: month.recebido }, { id: 'pedidos', label: 'Contas com recebimento', value: month.pedidos }, { id: 'ticket', label: 'Ticket médio', value: month.pedidos ? month.ticket_medio : null }] as const).map((kpi, index) => (
+        <div className="grid grid-cols-3 divide-x divide-koma-border">
+          {([{ id: 'recebido', label: 'Recebido no mês', value: month.recebido }, { id: 'pedidos', label: 'Contas com recebimento', value: month.pedidos }, { id: 'ticket', label: 'Ticket médio', value: month.pedidos ? month.ticket_medio : null }] as const).map(kpi => (
             <button key={kpi.id} type="button" aria-pressed={metric === kpi.id} onClick={() => { setMetric(kpi.id); setSelected(active?.data ?? null); }}
-              className={`min-w-0 min-h-16 px-3 py-2.5 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px] ${index === 0 ? 'col-span-2 lg:col-span-1' : 'border-t border-koma-border lg:border-t-0'} ${index === 2 ? 'border-l' : ''} ${index === 1 ? 'lg:border-l' : ''} ${metric === kpi.id ? 'bg-koma-raised' : 'hover:bg-koma-card'}`}>
+              className={`min-w-0 min-h-20 px-2.5 py-2 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px]  ${metric === kpi.id ? 'bg-koma-raised' : 'hover:bg-koma-card'}`}>
               <span className="block text-xs text-koma-secondary">{kpi.label}</span>
-              <span className="mt-0.5 block text-xl font-semibold tabular-nums text-koma-foreground">{price(kpi.value, kpi.id)}</span>
+              <span className="mt-0.5 block text-sm sm:text-lg font-semibold tabular-nums text-koma-foreground">{price(kpi.value, kpi.id)}</span>
               {kpi.id === 'recebido' && month.variacao_recebido_pct !== null && previous && <span className="block text-xs text-koma-secondary"><strong className={month.variacao_recebido_pct < 0 ? 'text-koma-danger-text' : month.variacao_recebido_pct > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-koma-foreground'}>{delta.format(month.variacao_recebido_pct)}%</strong> vs. mês anterior até {dayLabel(previous.fim)}</span>}
             </button>
           ))}
