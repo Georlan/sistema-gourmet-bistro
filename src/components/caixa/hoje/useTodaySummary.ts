@@ -16,6 +16,7 @@ function isSummary(value: unknown): value is TodayResponse {
   if (data.financeiro_disponivel === false) return !('hoje' in data) && !('mes' in data);
   const valid = (row: TodaySummary['hoje'] | undefined) => Boolean(row && Number.isFinite(row.recebido) && Number.isInteger(row.pedidos) && row.pedidos >= 0 && Number.isFinite(row.ticket_medio));
   if (data.ritmo !== undefined && (!Number.isInteger(data.ritmo.amostras) || data.ritmo.amostras < 0 || ![data.ritmo.mediana,data.ritmo.p25,data.ritmo.p75].every(value => value === null || Number.isFinite(value)))) return false;
+  if (data.ritmo?.curva !== undefined && (!Array.isArray(data.ritmo.curva) || data.ritmo.curva.length > 8 || !data.ritmo.curva.every((row, index, rows) => row && Number.isInteger(row.minuto) && row.minuto >= 0 && row.minuto <= 1440 && (index === 0 || row.minuto > rows[index-1].minuto) && [row.mediana, row.p25, row.p75].every(Number.isFinite) && (row.recebido === null || Number.isFinite(row.recebido))))) return false;
   if (data.mes !== undefined && (!valid(data.mes) || typeof data.mes.inicio !== 'string'
     || !Array.isArray(data.mes.dias) || !data.mes.dias.every(row => typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos))
     || (data.mes.meta !== null && (!data.mes.meta || !Number.isFinite(data.mes.meta.valor) || !Number.isFinite(data.mes.meta.percentual))))) return false;

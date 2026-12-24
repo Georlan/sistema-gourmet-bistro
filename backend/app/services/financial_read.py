@@ -385,7 +385,9 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
         "hoje": current,
         "corte_local": now.isoformat(),
         "fuso": str(now.tzinfo),
-        "ritmo": load_weekday_pacing(db, restaurante_id, now),
+        "ritmo": load_weekday_pacing(db, restaurante_id, now,
+            [(p.criado_em, money(p.valor)) for p in snapshot.payments]
+            + [(r.criado_em, -money(r.valor)) for r in snapshot.refunds]),
         "mes": {
             **month,
             "inicio": month_start.isoformat(),
