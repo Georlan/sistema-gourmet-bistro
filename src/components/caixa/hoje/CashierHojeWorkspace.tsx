@@ -52,10 +52,10 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
     agora.onNavigate(detail ? 'relatorios_financeiro' : 'relatorios_visao_geral');
   };
   const alerts = [...operationalAlerts];
-  if (summary.state === 'loaded') for (const entry of summary.data?.alertas ?? []) {
-    if (entry.id === 'estoque_minimo') alerts.push({ id: entry.id, title: `${entry.quantidade} ingredientes com estoque baixo`, severity: 'attention', action: 'estoque_ingredientes' });
-    if (entry.id === 'contas_pagar') alerts.push({ id: entry.id, title: `${entry.quantidade} parcelas a pagar vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras' });
-    if (entry.id === 'contas_receber') alerts.push({ id: entry.id, title: `${entry.quantidade} contas a receber vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras' });
+  for (const entry of summary.data?.alertas ?? []) {
+    if (entry.id === 'estoque_minimo') alerts.push({ id: entry.id, title: `${entry.quantidade} ingredientes com estoque baixo`, severity: 'attention', action: 'estoque_ingredientes', actionLabel: 'Conferir estoque' });
+    if (entry.id === 'contas_pagar') alerts.push({ id: entry.id, title: `${entry.quantidade} parcelas a pagar vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras', actionLabel: 'Conferir contas' });
+    if (entry.id === 'contas_receber') alerts.push({ id: entry.id, title: `${entry.quantidade} contas a receber vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras', actionLabel: 'Conferir contas' });
   }
   const showFinance = hasAdvancedReports && summary.data?.financeiro_disponivel !== false && !summary.data?.ativacao;
   return (
@@ -63,8 +63,8 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
       {!initialLoading && <CashierHojeAlertas alerts={alerts.flatMap(alert => { const resolved = resolveTodayAlert(alert, agora.shiftState, agora.canNavigate); return resolved ? [resolved] : []; })} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
-      {showFinance && <CashierHojeFinanceiro state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
-      {!initialLoading && summary.state === 'error' && !showFinance && !summary.data && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
+      {showFinance && <CashierHojeFinanceiro readAt={summary.readAt} state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
+      {!initialLoading && summary.state === 'error' && !showFinance && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
       {showFinance && initialLoading && <div className={analyticsGrid}><AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" /><AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution /></div>}
       {showFinance && !initialLoading && finance?.mes && <div className={analyticsGrid}><FeatureErrorBoundary label="O mês"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" />}><CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} /></React.Suspense></FeatureErrorBoundary>
         {finance.mes.origens && finance.mes.pagamentos && <FeatureErrorBoundary label="Origem e pagamento"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution />}><CashierHojeDistribuicao origins={finance.mes.origens} payments={finance.mes.pagamentos} onOpen={(kind, id) => { persistReceiptFocus({kind, id}); onReports(true, true); }} /></React.Suspense></FeatureErrorBoundary>}</div>}

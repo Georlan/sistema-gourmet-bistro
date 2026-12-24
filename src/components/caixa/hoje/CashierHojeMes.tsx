@@ -135,7 +135,7 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
               aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
               aria-label={`${describe(row)}${outside ? ' · ' + outside : ''}`}
               aria-describedby={reading.data === row.data ? detailId : undefined} aria-pressed={selectedRow}
-              className={`relative flex min-w-6 max-w-14 flex-[1_0_max(28px,1.875rem)] flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] ${selectedRow?'bg-koma-raised':''}`}>
+              className={`relative flex min-w-6 max-w-14 flex-[1_0_max(28px,1.875rem)] xl:flex-[1_0_max(24px,1.5rem)] flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] ${selectedRow?'bg-koma-raised':''}`}>
               <span aria-hidden="true" className="relative block h-28 w-full border-b border-koma-border">
                 {v === null ? <span className="absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full border border-koma-secondary" style={{top:`calc(${zero}% - 6px)`}}/>
                   : v === 0 ? <span className={`absolute left-[16%] right-[16%] border-t border-koma-secondary ${!partial && !confirmed(row)?'border-dotted':'border-solid'}`} style={{top:`calc(${zero}% - 1px)`}}/>

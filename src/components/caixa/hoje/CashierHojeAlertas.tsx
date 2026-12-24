@@ -5,9 +5,15 @@ export type TodayAlert = { id: string; title: string; action: string; actionLabe
 
 export function resolveTodayAlert(alert: TodayAlert, shift: 'open' | 'closed' | 'loading' | 'error', canNavigate: (id: string) => boolean = () => true): TodayAlert | null {
   if (!canNavigate(alert.action)) return null;
-  if (alert.action === 'vendas_pedidos' && shift === 'closed') {
-    return canNavigate('caixa_turno_atual') ? {...alert, action:'caixa_turno_atual', actionLabel:'Abrir caixa', impact:'O turno precisa estar aberto para operar a fila.'} : null;
+  if (alert.action === 'vendas_pedidos' && shift !== 'open') {
+    return canNavigate('caixa_turno_atual') ? {...alert, action:'caixa_turno_atual', actionLabel:shift==='closed'?'Abrir caixa':'Conferir turno', impact:'O turno precisa estar aberto para operar a fila.'} : null;
   }
+  if (alert.action === 'vendas_pedidos') return {...alert, actionLabel:'Conferir pedidos',
+    impact:alert.id==='integracao'?'Disponibilidade desconhecida. Confira antes de avançar.':'O cliente ainda aguarda a confirmação.'};
+  if (alert.id === 'acerto_entregas') return {...alert, impact:'O repasse ainda precisa de conferência.'};
+  if (alert.id === 'contas_pagar') return {...alert, impact:'Confira o saldo antes de pagar.'};
+  if (alert.id === 'contas_receber') return {...alert, impact:'Os valores ainda estão em aberto.'};
+  if (alert.id === 'estoque_minimo') return {...alert, impact:'Revise a necessidade de reposição.'};
   return alert;
 }
 

@@ -289,3 +289,94 @@ test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida
   await month.getByRole('button',{name:/Ticket médio/}).click();
   await expect(month.getByText(/Faixa provisória/)).toHaveCount(0);
 });
+
+test('ritmo horário mantém o corte fixo e permite inspecionar sem preencher o futuro', async ({page},info) => {
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  const curva_horaria = Array.from({length:25}, (_, i) => ({
+    minuto:60*i, mediana:i*10, p25:i*8, p75:i*14, recebido:i > 12 ? null : i*11,
+  }));
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:{
+    ...fixture, hoje:{recebido:132,pedidos:1,ticket_medio:132},
+    ritmo:{...fixture.ritmo, mediana:120,p25:96,p75:168,curva_horaria},
+  }}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(theme => {
+    localStorage.setItem('@koma:theme',theme);
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  }, info.project.name === 'mobile-390' ? 'light' : 'dark');
+  await page.goto('/?view=caixa');
+  await page.getByText('Ritmo do dia · ver curva acumulada',{exact:true}).click();
+  const slider=page.getByRole('slider',{name:'Inspecionar horário'});
+  await slider.press('ArrowRight');
+  await expect(slider).toHaveAttribute('aria-valuetext','13:00');
+  await expect(page.getByText('Hoje —',{exact:true})).toBeVisible();
+  await expect(page.getByText('Agora 12:00')).toBeVisible();
+  const box = await slider.boundingBox();
+  const graph = await page.getByRole('img',{name:/Curva de recebimentos/}).boundingBox();
+  expect(box?.width).toEqual(graph?.width);
+  const position = {x:Math.round(box!.width/4),y:35};
+  if (info.project.name==='desktop-1366') await slider.hover({position});
+  else await slider.tap({position});
+  await expect(slider).toHaveAttribute('aria-valuetext','06:00');
+  await expect(page.getByText('Agora 12:00')).toBeVisible();
+  if (process.env.KOMA_HOJE_SCREENSHOTS) {
+    await mkdir(process.env.KOMA_HOJE_SCREENSHOTS,{recursive:true});
+    await page.screenshot({path:process.env.KOMA_HOJE_SCREENSHOTS + '/ritmo-' + info.project.name + '.png'});
+  }
+  await slider.press('Escape');
+  await expect(slider).toHaveAttribute('aria-valuetext','12:00');
+});
+
+test('erro na leitura de Hoje permite nova tentativa sem simular zero', async ({page},info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  let fail = true;
+  await page.route('**/relatorios/hoje', route => fail ? route.fulfill({status:503}) : route.fulfill({json:fixture}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
+  await page.goto('/?view=caixa');
+  const day = page.getByRole('region', {name:'Hoje',exact:true});
+  await expect(day.getByRole('alert')).toBeVisible();
+  await expect(day).not.toContainText(/R\$\s*0/);
+  fail = false;
+  await day.getByRole('button',{name:'Tentar novamente'}).click();
+  await expect(day).toContainText(/R\$\s*130/);
+  await expect(page.getByRole('region',{name:'O mês',exact:true})).toBeVisible();
+});
+
+test('corte e última leitura sobrevivem a falha de atualização e à reconexão', async ({page},info) => {
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  let fail = false;
+  await page.route('**/relatorios/hoje', route => fail ? route.fulfill({status:503}) : route.fulfill({json:fixture}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  });
+  await page.goto('/?view=caixa');
+  const day = page.getByRole('region', {name:'Hoje',exact:true});
+  await expect(day).toContainText('Corte 17/08 às 12:00');
+  const read = day.getByText(/Leitura às/);
+  const stamp = await read.getAttribute('datetime');
+  expect(stamp).toBeTruthy();
+  fail = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_cash_updated')));
+  const stale = day.getByText(/Falha ao atualizar/);
+  await expect(stale).toBeVisible();
+  await expect(read).toHaveAttribute('datetime', stamp!);
+  await expect(day).toContainText(/R\$\s*130/);
+  await expect(page.getByText('2 ingredientes com estoque baixo')).toBeVisible();
+  fail = false;
+  await day.getByRole('button',{name:'Tentar novamente'}).click();
+  await expect(read).not.toHaveAttribute('datetime', stamp!);
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await expect(stale).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(stale).toHaveCount(0);
+});

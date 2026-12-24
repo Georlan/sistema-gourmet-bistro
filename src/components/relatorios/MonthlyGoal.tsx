@@ -112,7 +112,7 @@ export function MonthlyGoal({ month, cutoff, previous }: {
       <div><p className="text-koma-secondary">Necessário por dia</p>
         <strong className="text-sm">{remaining === 0 ? 'Meta atingida' : todayMoney(neededDaily)}</strong>
       </div>
-      {accounts !== null && <div className="col-span-2 flex flex-wrap gap-x-1 @xl:col-span-1 @xl:block">
+      {accounts !== null && <div className="col-span-2 flex flex-wrap items-baseline justify-between gap-x-3 @xl:col-span-1 @xl:block">
         <p className="text-koma-secondary">Ticket do mês de {todayMoney(ticket)}</p>
         <strong className="text-sm">{accounts.toLocaleString('pt-BR')} {accounts === 1 ? 'conta' : 'contas'} por dia</strong>
       </div>}
