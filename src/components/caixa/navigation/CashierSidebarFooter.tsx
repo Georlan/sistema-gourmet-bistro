@@ -19,7 +19,7 @@ type Props = Pick<CashierSidebarProps, 'restaurantName' | 'restaurantLogo'> & { 
 export function CashierSidebarFooter({ restaurantName, restaurantLogo, onRestaurantClick }: Props) {
   return (
     <>
-      <StoreSwitchButton />
+      <StoreSwitchButton name={restaurantName} />
       <button
         type="button"
         onClick={openCustomerSupport}
@@ -37,7 +37,7 @@ export function CashierSidebarFooter({ restaurantName, restaurantLogo, onRestaur
         <span className="cashier-operator__avatar" aria-hidden="true">
           {restaurantLogo ? <img src={restaurantLogo} alt="" width="40" height="40" loading="lazy" decoding="async" /> : <KomaLogo size="sm" variant="dark" contextualWordmark={false} alt="" />}
         </span>
-        <span className="cashier-operator__copy"><strong>{restaurantName || 'Restaurante'}</strong></span>
+        <span className="cashier-operator__copy"><strong>Aparência</strong></span>
         <ChevronRight className="cashier-operator__arrow" size={16} aria-hidden="true" />
       </button>
     </>

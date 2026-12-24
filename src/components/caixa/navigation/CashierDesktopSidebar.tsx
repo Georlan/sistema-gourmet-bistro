@@ -1,3 +1,6 @@
+import { useShellMotion } from './useCashierMotion';
+import { RailTooltip } from './RailTooltip';
+import { MessageSquare, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import clsx from 'clsx';
 import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal } from 'lucide-react';
@@ -17,9 +20,9 @@ import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan } f
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
 import { CashierSidebarFooter } from './CashierSidebarFooter';
 import { CashierSidebarNavigation } from './CashierSidebarNavigation';
-import { CashierSidebarSearch } from './CashierSidebarSearch';
+import { CashierSidebarSearch } from './CashierSearchTrigger';
 
-type BoundaryProps = CashierSidebarProps;
+type BoundaryProps = CashierSidebarProps & {onToday: boolean; unread: number; openChat: () => void};
 
 function readSetupMode(): boolean {
   try {
@@ -42,12 +45,13 @@ export function CashierDesktopSidebar({
   newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
-  sidebarOrderCount,
+  sidebarOrderCount, counts, onToday, unread, openChat,
   handleSidebarNavigation,
   restaurantName,
   restaurantLogo,
 }: BoundaryProps) {
-  const { open, setOpen } = useSidebar();
+  const { open, setOpen, isMobile } = useSidebar();
+  const rail = useShellMotion(open);
   const swipe = useSidebarSwipe(setOpen);
   const setupMode = readSetupMode();
   const shiftKnown = turnoLoadState === 'loaded';
@@ -61,14 +65,20 @@ export function CashierDesktopSidebar({
         ? 'Estado indisponível'
         : 'Sincronizando caixa';
 
+  if (isMobile) return setupMode ? null : <CashierSidebarSearch shortcutOnly
+    groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+    entitlements={entitlements} hasOnlineMenu={hasOnlineMenu} newSalesBlocked={newSalesBlocked}
+    handleSidebarNavigation={handleSidebarNavigation}/>;
+
   return (
     <Sidebar
-      collapsible="icon"
+      ref={rail} collapsible="icon"
       className="cashier-sidebar hidden lg:flex flex-col justify-between shrink-0"
     >
+      <RailTooltip rail={rail} collapsed={!open}/>
       <SidebarHeader {...swipe} className="cashier-sidebar__header cashier-sidebar__drag-surface p-3.5">
         <div className="cashier-sidebar__brand-row">
-          <div className="cashier-sidebar__brand">
+          <button type="button" aria-expanded={open} aria-label={open ? 'Recolher menu' : 'Expandir menu'} onClick={() => setOpen(!open)} className="cashier-sidebar__brand group/brand">
             <span className="cashier-sidebar__logo-wrap cashier-sidebar__logo-wrap--expanded">
               <KomaLogo size="md" withText variant="dark" />
             </span>
@@ -79,7 +89,8 @@ export function CashierDesktopSidebar({
               <KomaLogo size="md" variant="dark" contextualWordmark={false} alt="" />
             </span>
             {setupMode && <span className="cashier-sidebar__brand-copy"><small>Configuração inicial</small></span>}
-          </div>
+            {open ? <PanelLeftClose size={15} className="ml-1"/> : <PanelLeftOpen size={14} className="sr-only"/>}
+          </button>
           <button
             type="button"
             onClick={() => setIsOperatorDrawerOpen(true)}
@@ -105,13 +116,16 @@ export function CashierDesktopSidebar({
                 <strong>{shiftLabel}</strong>
               </span>
             </button>
-            {shiftClosed && (
+            {shiftClosed && !onToday && (
               <button type="button" onClick={() => setShowAbrirModal(true)} className="cashier-shift-card__action is-open">
                 Abrir caixa
               </button>
             )}
           </div>
         )}
+        {!open && !setupMode && <button className="cashier-rail-chat relative grid size-10 place-items-center" type="button" aria-label={'Conversas · ' + unread + ' não lidas'} onClick={openChat}>
+          <MessageSquare size={17}/>{unread > 0 && <span className="absolute right-0 top-0 rounded-full bg-koma-foreground px-1 text-[10px] text-koma-panel">{unread}</span>}
+        </button>}
       </SidebarHeader>
 
       <SidebarContent className="cashier-sidebar__content p-2">
@@ -140,7 +154,7 @@ export function CashierDesktopSidebar({
           hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked}
           isSidebarTabActive={isSidebarTabActive}
-          sidebarOrderCount={sidebarOrderCount}
+          counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}
         />
       </SidebarContent>

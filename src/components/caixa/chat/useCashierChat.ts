@@ -121,13 +121,14 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
         }
         const data = await response.json();
         if (generation !== requestGeneration.current) return;
-        const total = data?.total_unread;
+        const total = data?.active_unread ?? data?.total_unread;
+        const first = data?.active_unread == null ? data?.oldest_unread_at : data.oldest_active_at;
         if (!Number.isSafeInteger(total) || total < 0) {
           throw new Error('Unread count returned an invalid payload.');
         }
         setChatUnreadCount(total);
-        setOldestUnreadAt(total && typeof data.oldest_unread_at === 'string'
-          ? Date.parse(data.oldest_unread_at) : null);
+        setOldestUnreadAt(total && typeof first === 'string'
+          ? Date.parse(first) : null);
         setChatUnreadStatus('healthy');
       } catch (error) {
         if (generation !== requestGeneration.current) return;
@@ -259,7 +260,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
           ) || (
             event === 'read_update' && data?.reader === 'staff'
           );
-          if (affectsCashierUnread || (event === 'status_changed' && ['finalizado', 'recusado', 'cancelado'].includes(String(data?.status)))) {
+          if (affectsCashierUnread || event === 'status_changed') {
             void fetchUnread();
           }
         },

@@ -398,7 +398,8 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   ]) {
     const sidebar = page.locator('.cashier-sidebar:visible');
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-    const search = sidebar.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
+    await sidebar.getByRole('button',{name:'Buscar tela ou função'}).click();
+    const search = page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
     await search.fill(query);
     await search.press('Enter');
     await expect(active).toHaveText(expectedLabel);

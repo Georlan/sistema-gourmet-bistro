@@ -11,6 +11,7 @@ interface Props {
   onNavigate: (navigationId: string) => void;
   canNavigate?: (navigationId: string) => boolean;
   onRetry: () => void;
+  onOpenShift?: () => void;
 }
 
 const channels = ['Cardápio online', 'Balcão e caixa', 'iFood', '99Food', 'Keeta', 'WhatsApp', 'SmartPOS', 'Salão', 'Outros'] as const;
@@ -38,7 +39,7 @@ function durationLabel(minutes: number | undefined) {
 }
 
 /** Uses the existing authoritative shift and complete first-acceptance queue; no extra request or polling. */
-export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenShift, queueState, pendingOrders, onNavigate, canNavigate = () => true, onRetry }: Props) {
+export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenShift, queueState, pendingOrders, onNavigate, canNavigate = () => true, onRetry, onOpenShift }: Props) {
   const failed = shiftState === 'error' || queueState === 'error';
   const loading = shiftState === 'loading' || queueState === 'loading';
   const duration = durationLabel(shiftDurationMinutes);
@@ -50,7 +51,7 @@ export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenSh
 
   return (
     <section className="min-w-0 space-y-2" aria-labelledby="hoje-agora-title">
-      <h3 id="hoje-agora-title" className="text-lg font-bold text-koma-foreground">Agora</h3>
+      <h3 id="hoje-agora-title" className="sr-only">Agora</h3>
       {failed ? (
         <div role="alert" className="min-h-36 rounded-lg border border-koma-border bg-koma-panel p-4">
           <p className="text-sm font-semibold text-koma-foreground">Não foi possível confirmar o caixa e os pedidos.</p>
@@ -67,8 +68,8 @@ export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenSh
               <button type="button" className={actionClass} onClick={() => onNavigate('caixa_turno_atual')}>Revisar turno</button>
             </div>
           )}
-          <div className={`grid min-w-0 overflow-hidden rounded-lg border border-koma-border bg-koma-panel divide-y divide-koma-border md:divide-x md:divide-y-0 ${shiftState === 'open' ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]' : ''}`}>
-            <article className={`flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 ${shiftState === 'closed' ? 'md:sr-only' : ''}`}>
+          <div className={`grid min-w-0 overflow-hidden rounded-lg border border-koma-border bg-koma-panel divide-y divide-koma-border md:divide-x md:divide-y-0 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]`}>
+            <article className={`flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4`}>
               <div className="min-w-0">
                 <p className="flex items-center gap-2 text-sm font-bold text-koma-foreground"><Wallet size={16} aria-hidden="true" /> {shiftState === 'open' ? 'Caixa aberto' : 'Caixa fechado'}</p>
                 {shiftState === 'open' && duration && <p className="text-xs text-koma-secondary">Aberto há {duration}</p>}
@@ -81,7 +82,7 @@ export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenSh
                   {pendingOrders.length > 0 && <p className="text-xs font-medium text-koma-secondary">Pedidos aguardando aceite</p>}
                   <p className="mt-0.5 text-sm font-bold tabular-nums text-koma-foreground" aria-label={pendingOrders.length ? undefined : 'Nenhum pedido aguardando aceite'}>{pendingOrders.length ? pendingOrders.length : 'Fila de aceite vazia'}</p>
                 </div>
-                {shiftState === 'open' && canNavigate('vendas_pedidos') ? <button type="button" className={actionClass} onClick={() => onNavigate('vendas_pedidos')}>Ver pedidos <ArrowRight size={15} aria-hidden="true" /></button> : shiftState === 'closed' && canNavigate('caixa_turno_atual') ? <button type="button" className={actionClass} onClick={() => onNavigate('caixa_turno_atual')}>Abrir caixa para operar <ArrowRight size={15} aria-hidden="true" /></button> : null}
+                {shiftState === 'open' && canNavigate('vendas_pedidos') ? <button type="button" className={actionClass} onClick={() => onNavigate('vendas_pedidos')}>Ver pedidos <ArrowRight size={15} aria-hidden="true" /></button> : shiftState === 'closed' && canNavigate('caixa_turno_atual') ? <button type="button" className={actionClass} onClick={onOpenShift ?? (() => onNavigate('caixa_turno_atual'))}>Abrir caixa <ArrowRight size={15} aria-hidden="true" /></button> : null}
               </div>
               {pendingOrders.length > 0 && (
                 <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-koma-border pt-2 text-sm text-koma-secondary">

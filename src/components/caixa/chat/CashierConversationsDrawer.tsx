@@ -724,12 +724,12 @@ export function CashierConversationsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-sm animate-fade-in"
+      className="fixed inset-0 z-50 flex justify-end bg-koma-overlay"
       id="cashier-chat-overlay"
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div
-        className="ko-chat flex h-full w-full max-w-5xl flex-col bg-koma-canvas text-koma-foreground border-l border-koma-border shadow-2xl animate-scale-up"
+        className="ko-chat flex h-full w-full max-w-5xl flex-col bg-koma-canvas text-koma-foreground border-l border-koma-border cashier-slide-right"
         role="dialog"
         aria-modal="true"
         aria-label="Central de Mensagens dos Pedidos"

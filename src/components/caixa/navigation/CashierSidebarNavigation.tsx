@@ -1,3 +1,4 @@
+import { useActiveMarker } from './useCashierMotion';
 import clsx from 'clsx';
 import { Lock } from 'lucide-react';
 import {
@@ -16,7 +17,7 @@ import { isFeaturePending } from '../../../config/panelFeatureStatus';
 
 type Props = Pick<
   CashierSidebarProps,
-  'hasOnlineMenu' | 'newSalesBlocked' | 'isSidebarTabActive' | 'sidebarOrderCount' | 'handleSidebarNavigation'
+  'hasOnlineMenu' | 'newSalesBlocked' | 'isSidebarTabActive' | 'sidebarOrderCount' | 'counts' | 'handleSidebarNavigation'
 > & {
   groups: readonly CashierNavigationGroup[];
   closeMobile?: boolean;
@@ -29,13 +30,14 @@ export function CashierSidebarNavigation({
   hasOnlineMenu,
   newSalesBlocked = false,
   isSidebarTabActive,
-  sidebarOrderCount,
+  sidebarOrderCount, counts = {},
   handleSidebarNavigation,
   closeMobile = false,
   expandActiveChildren = true,
 }: Props) {
+  const root = useActiveMarker('.cashier-nav-item[data-active="true"]');
   return (
-    <>
+    <div ref={root} className="shrink-0">
       {groups.map((group) => (
         <SidebarGroup key={group.category}>
           <SidebarGroupLabel className="cashier-nav-group-label">{group.category}</SidebarGroupLabel>
@@ -54,10 +56,10 @@ export function CashierSidebarNavigation({
                       isActive={isActive}
                       aria-current={isActive ? 'page' : undefined}
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
-                      className="cashier-nav-item"
+                      className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
                     >
-                      <span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
+                      {isActive && <span className="cashier-marker" aria-hidden="true"/>}<span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
                       <span className="cashier-nav-label">{item.label}</span>
                       {item.id === 'operacao' && sidebarOrderCount > 0 && (
                         <SidebarMenuBadge>{sidebarOrderCount}</SidebarMenuBadge>
@@ -77,14 +79,14 @@ export function CashierSidebarNavigation({
                         className="cashier-nav-children ml-6 mt-1 space-y-0.5 border-l border-koma-border pl-2 group-data-[collapsible=icon]:hidden"
                         aria-label={`Atalhos de ${item.label}`}
                       >
-                        {item.children.filter((child) => !child.navigationHidden && !child.sidebarHidden).map((child) => {
+                        {item.children.filter((child) => !child.navigationHidden).map((child) => {
                           const childLocked = newSalesBlocked && child.id === 'vendas_novo_pedido';
                           const childPending = Boolean(child.pendingFeatureId && isFeaturePending(child.pendingFeatureId));
                           const childActive = isSidebarTabActive(child.id);
-                          const childCount = child.badge === 'orders' ? sidebarOrderCount : 0;
+                          const childCount = counts[child.id];
                           return (
                             <button
-                              key={child.id}
+                              key={child.id} aria-label={child.label}
                               type="button"
                               disabled={childLocked}
                               title={childLocked ? 'Bloqueado por falta de pagamento' : undefined}
@@ -99,7 +101,7 @@ export function CashierSidebarNavigation({
                             >
                               {childLocked ? <Lock aria-hidden="true" size={12} className="shrink-0" /> : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />}
                               <span className="min-w-0 flex-1 truncate">{child.label}</span>
-                              {childCount > 0 && (
+                              {childCount !== undefined && (
                                 <span className="rounded-full bg-koma-raised px-1.5 py-0.5 font-mono text-[8px] text-koma-muted">
                                   {childCount}
                                 </span>
@@ -121,6 +123,6 @@ export function CashierSidebarNavigation({
           </SidebarGroupContent>
         </SidebarGroup>
       ))}
-    </>
+    </div>
   );
 }

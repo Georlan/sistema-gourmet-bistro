@@ -1,3 +1,5 @@
+import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
+import { todayMoney } from './todayPresentation';
 import React from 'react';
 import { persistReceiptFocus, persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
@@ -43,6 +45,7 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
     void loadDistribution().catch(() => null);
   }, [hasAdvancedReports]);
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
+  const store = useOnlineStatus(finance?.corte_local);
   const initialLoading = (!summary.data && summary.state === 'loading') || agora.shiftState === 'loading' || agora.queueState === 'loading';
   const onReports = (monthly: boolean, detail = false) => {
     if (finance) {
@@ -57,13 +60,34 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
     if (entry.id === 'contas_pagar') alerts.push({ id: entry.id, title: `${entry.quantidade} parcelas a pagar vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras', actionLabel: 'Conferir contas' });
     if (entry.id === 'contas_receber') alerts.push({ id: entry.id, title: `${entry.quantidade} contas a receber vencidas ou com vencimento hoje`, severity: 'attention', action: 'relatorios_contas_financeiras', actionLabel: 'Conferir contas' });
   }
+  const resolved = alerts.flatMap(alert => {
+    const target = resolveTodayAlert(alert, agora.shiftState, agora.canNavigate);
+    return target ? [target] : [];
+  });
+  const priority = (alert: TodayAlert) => alert.id === 'conversas' || alert.severity === 'critical';
+  const month = finance?.mes;
+  const goal = month?.meta?.valor;
   const showFinance = hasAdvancedReports && summary.data?.financeiro_disponivel !== false && !summary.data?.ativacao;
   return (
-    <div className="mx-auto min-w-0 max-w-[1560px] space-y-3 sm:space-y-4">
+    <div className="cashier-today mx-auto min-w-0 max-w-[1560px] space-y-2 sm:space-y-3">
+      {(onlineMenu || (month && goal && goal > 0)) ? <div className="flex min-h-11 items-center justify-between gap-2 text-xs">
+        {onlineMenu && <button type="button" disabled={!agora.canNavigate?.('online_pedidos')} onClick={() => agora.onNavigate('online_pedidos')}
+          className="inline-flex min-h-11 items-center gap-2 font-semibold" title={store?.detail}>
+          <span aria-hidden="true" className="size-2 rounded-full bg-koma-muted" style={{backgroundColor:store?.tokens.dot}}/>
+          <span>Loja · {store?.opening ? 'Abre às ' + store.opening : store?.label ?? 'A confirmar'}</span>
+          {store?.status === 'pausada' && store.pauseUntil && Number.isFinite(Date.parse(store.pauseUntil)) &&
+            <span>até {new Date(store.pauseUntil).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:finance?.fuso})}</span>}
+        </button>}
+        {showFinance && !initialLoading && month && goal != null && goal > 0 && <button type="button"
+          className="min-h-11 text-right tabular-nums text-koma-secondary" onClick={() => document.getElementById('hoje-goal')?.focus()}>
+          <span className="inline">Mês </span><strong className="text-koma-foreground">{todayMoney(month.recebido)}</strong> <span className="block sm:inline">Meta {todayMoney(goal)} · {Math.floor(month.recebido / goal * 100)}%</span>
+        </button>}
+      </div> : null}
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
-      {!initialLoading && <CashierHojeAlertas alerts={alerts.flatMap(alert => { const resolved = resolveTodayAlert(alert, agora.shiftState, agora.canNavigate); return resolved ? [resolved] : []; })} onNavigate={agora.onNavigate} />}
+      {!initialLoading && <CashierHojeAlertas alerts={resolved.filter(priority)} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
       {showFinance && <CashierHojeFinanceiro readAt={summary.readAt} state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
+      {!initialLoading && <CashierHojeAlertas alerts={resolved.filter(alert => !priority(alert))} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.state === 'error' && !showFinance && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border-subtle px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
       {showFinance && initialLoading && <div className={analyticsGrid}><AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" /><AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution /></div>}
       {showFinance && !initialLoading && finance?.mes && <div className={analyticsGrid}><FeatureErrorBoundary label="O mês"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" />}><CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} /></React.Suspense></FeatureErrorBoundary>

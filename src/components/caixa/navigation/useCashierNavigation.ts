@@ -238,7 +238,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
 
     const previousOverflow = document.body.style.overflow;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsMobileSidebarOpen(false);
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]')) setIsMobileSidebarOpen(false);
     };
 
     document.body.style.overflow = 'hidden';

@@ -31,7 +31,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
             {todayMoney(entry.valor)}
             {showShares && <span className="inline-block w-[4rem] text-xs font-medium text-koma-secondary">{percent.format(entry.percentual!)}%</span>}
           </span>
-          {showShares && <span aria-hidden="true" className="col-span-full h-1 overflow-hidden rounded-sm bg-koma-raised">
+          {showShares && entries.length > 1 && entry.percentual !== 100 && <span aria-hidden="true" className="col-span-full h-1 overflow-hidden rounded-sm bg-koma-raised">
             <span className="block h-full rounded-sm bg-koma-secondary opacity-70" style={{width: `${entry.percentual}%`}} />
           </span>}
         </button>
@@ -41,12 +41,12 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
   </section>;
 }
 export function CashierHojeDistribuicao({ origins, payments, onOpen }: { origins: readonly ReceiptDistribution[]; payments: readonly ReceiptDistribution[]; onOpen: (kind: 'origem' | 'pagamento', id?: string) => void }) {
-  return <section className="min-w-0 space-y-2 xl:col-start-2 xl:row-start-1" aria-labelledby="hoje-distribution-title">
+  return <section className="min-w-0 space-y-2 xl:flex xl:flex-col xl:col-start-2 xl:row-start-1" aria-labelledby="hoje-distribution-title">
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-1">
       <h3 id="hoje-distribution-title" className="text-lg font-bold text-koma-foreground">Origem e pagamento</h3>
-      <span className="text-xs text-koma-secondary">Mês · maior valor primeiro</span>
+      <span className="text-xs text-koma-secondary">Neste mês</span>
     </div>
-    <div className="grid overflow-hidden rounded-lg border border-koma-border-subtle bg-koma-panel divide-y divide-koma-border md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
+    <div className="grid overflow-hidden rounded-lg border border-koma-border-subtle bg-koma-panel divide-y divide-koma-border md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-1 xl:flex-1 xl:content-evenly xl:divide-x-0 xl:divide-y">
       <List title="De onde vem" entries={origins} onOpen={id => onOpen('origem', id)} />
       <List title="Como pagam" entries={payments} onOpen={id => onOpen('pagamento', id)} />
     </div>

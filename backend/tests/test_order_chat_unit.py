@@ -674,3 +674,22 @@ def test_any_existing_closed_at_is_read_only_for_customer_and_staff(client_and_s
     )
     assert resp_staff.status_code == 409
     assert "encerrado" in resp_staff.json()["detail"].lower()
+
+
+def test_terminal_order_keeps_history_without_alert(client_and_session):
+    client, session = client_and_session
+    _, _, operator, _, _, _ = _seed_data(session)
+    conv, _ = create_conversation_for_order(session, 1, "comanda-101")
+    send_customer_message(session, 1, conv.id, "comanda-101", "Olá")
+    session.commit()
+    url = "/api/caixa/conversas/unread-count"
+    headers = _staff_headers(operator)
+    snapshot = client.get(url, headers=headers).json()
+    assert snapshot["active_unread"] == 1
+    assert snapshot["oldest_active_at"] == snapshot["oldest_unread_at"]
+    conv.comanda.delivery_status = "finalizado"
+    session.commit()
+    snapshot = client.get(url, headers=headers).json()
+    assert snapshot["active_unread"] == 0
+    assert snapshot["oldest_active_at"] is None
+    assert snapshot["total_unread"] == 1

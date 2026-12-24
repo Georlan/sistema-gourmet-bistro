@@ -3,19 +3,15 @@ import clsx from 'clsx';
 import '../navigation/cashierSidebarFooter.css';
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronRight,
-  Clock3,
   Loader2,
-  PauseCircle,
   RefreshCw,
-  ShieldAlert,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../../config/api';
 import {
   deriveOnlineAvailability,
-  type OnlineAvailabilityStatus,
+  nextOpeningToday,
 } from '../../../domain/onlineAvailability';
 import { getOperatorAccessToken } from '../../../utils/authSession';
 import {
@@ -58,41 +54,13 @@ export interface OnlineOrderEmergencyControlProps {
   onNavigateToSettings?: () => void;
 }
 
-function StatusIcon({ status }: { status: OnlineAvailabilityStatus }) {
-  switch (status) {
-    case 'bloqueada_assinatura':
-      return <ShieldAlert size={16} className="shrink-0" aria-hidden="true" />;
-    case 'pausada':
-      return <PauseCircle size={16} className="shrink-0" aria-hidden="true" />;
-    case 'fechada_horario':
-      return <Clock3 size={16} className="shrink-0" aria-hidden="true" />;
-    case 'aberta':
-    default:
-      return <CheckCircle2 size={16} className="shrink-0" aria-hidden="true" />;
-  }
-}
-
 /**
  * Indicador somente-leitura do estado único de disponibilidade na barra lateral.
  * Pausa, reabertura e aceite automático são editados apenas em Horários e pedidos.
  */
-export function OnlineOrderEmergencyControl({
-  mobile = false,
-  isWsConnected = false,
-  subscriptionBlocked = false,
-  onNavigateToSettings,
-}: OnlineOrderEmergencyControlProps) {
-  const [desktopViewport, setDesktopViewport] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
-  const visibleOwner = mobile ? !desktopViewport : desktopViewport;
+// One source for the rail, mobile menu and Hoje, including when the menu is closed.
+function useAvailability(visibleOwner: boolean, isWsConnected: boolean, subscriptionBlocked: boolean) {
   const [pauseDeadlineReached, setPauseDeadlineReached] = useState(false);
-
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 1024px)');
-    const update = () => setDesktopViewport(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-
   const [statusData, setStatusData] = useState<OperationalStatus | null>(null);
   const [menuConfig, setMenuConfig] = useState<MenuScheduleSnapshot | null>(null);
   const [authorized, setAuthorized] = useState(true);
@@ -218,7 +186,37 @@ export function OnlineOrderEmergencyControl({
     ],
   );
 
-  if (!authorized || !visibleOwner) return null;
+  return { authorized, statusData, statusLoading, setStatusLoading, loadStatus, availability, menuConfig };
+}
+
+const Availability = React.createContext<ReturnType<typeof useAvailability> | null>(null);
+
+export function AvailabilityProvider({enabled, isWsConnected, subscriptionBlocked, children}: React.PropsWithChildren<{
+  enabled: boolean; isWsConnected: boolean; subscriptionBlocked: boolean;
+}>) {
+  const model = useAvailability(enabled, isWsConnected, subscriptionBlocked);
+  return <Availability.Provider value={enabled ? model : null}>{children}</Availability.Provider>;
+}
+
+export function useOnlineStatus(cutoff?: string) {
+  const model = React.useContext(Availability);
+  if (!model?.authorized || !model.statusData?.counts) return null;
+  const opening = model.availability.status === 'fechada_horario' && model.menuConfig?.origem_disponibilidade === 'schedule'
+    ? nextOpeningToday(model.menuConfig.horarios_funcionamento, cutoff) : null;
+  return {...model.availability, opening};
+}
+
+export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
+  const model = React.useContext(Availability);
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = () => setDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  if (!model?.authorized || desktop === mobile) return null;
+  const {statusData, statusLoading, setStatusLoading, loadStatus, availability} = model;
 
   if (!statusData || !statusData.counts) {
     return (
@@ -283,7 +281,7 @@ export function OnlineOrderEmergencyControl({
       data-high-demand={highDemand}
     >
       <div className="flex items-center gap-2.5">
-        <StatusIcon status={availability.status} />
+        <span className="size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
         <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
           <strong className="cashier-footer-pause__title">
             {availability.label}
