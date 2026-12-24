@@ -6,6 +6,7 @@ import {
   deriveOnlineAvailability,
   isPauseActive,
   isScheduleOpenNow,
+  nextOpeningToday,
 } from '../src/domain/onlineAvailability';
 
 // Quarta-feira, 2026-12-23 às 14:00 (horário local)
@@ -199,4 +200,12 @@ test('todos os estados usam tokens --koma-* e rótulos canônicos distintos', ()
     }
   }
   assert.equal(labels.size, 4);
+});
+
+test('próxima abertura respeita o corte da loja, intervalos e dias sem agenda', () => {
+  const hours = {'Segunda a sexta': '11:00 - 14:00, 18:30 - 22:00'};
+  assert.equal(nextOpeningToday(hours, '2026-12-23T10:00:00-03:00'), '11:00');
+  assert.equal(nextOpeningToday(hours, '2026-12-23T15:00:00-03:00'), '18:30');
+  assert.equal(nextOpeningToday(hours, '2026-12-27T10:00:00-03:00'), null);
+  assert.equal(nextOpeningToday(hours), null);
 });

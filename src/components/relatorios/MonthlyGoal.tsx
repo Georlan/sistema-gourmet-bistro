@@ -33,7 +33,7 @@ function GoalBullet({ actual, target, expected, dailyPace, projection }: {
   });
   const projected = projection === null ? '' : ', projeção linear ' + todayMoney(projection);
   return (
-    <div role="img" className="relative h-6 rounded-sm border border-koma-border"
+    <div role="img" title={'Um dia de ritmo: ' + todayMoney(dailyPace)} className="relative h-6 rounded-sm border border-koma-border"
       aria-label={`Realizado ${todayMoney(actual)}, ritmo esperado ${todayMoney(expected)}, meta ${todayMoney(target)}${projected}`}>
       <span className="absolute inset-y-0 bg-koma-foreground opacity-20" style={segment(min, nearPace)}/>
       <span data-layer="near-pace" className="absolute inset-y-0 bg-koma-foreground opacity-10" style={segment(nearPace, expected)}/>
@@ -114,23 +114,11 @@ export function MonthlyGoal({ month, cutoff, previous }: {
       </div>
       {accounts !== null && <div className="col-span-2 flex flex-wrap items-baseline justify-between gap-x-3 @xl:col-span-1 @xl:block">
         <p className="text-koma-secondary">Ticket do mês de {todayMoney(ticket)}</p>
-        <strong className="text-sm">{accounts.toLocaleString('pt-BR')} {accounts === 1 ? 'conta' : 'contas'} por dia</strong>
+        <strong className="text-sm" title="Usamos o ticket médio do mês e arredondamos para cima.">{accounts.toLocaleString('pt-BR')} {accounts === 1 ? 'conta' : 'contas'} por dia</strong>
       </div>}
     </div>
     {scenarios && remaining > 0 && <p>Com o ritmo típico de cada dia da semana, {scenarios.typical >= remaining
       ? 'a meta seria atingida' : `faltariam ${todayMoney(remaining - scenarios.typical)}`}. Cenários de fechamento de {todayMoney(actual + scenarios.low)} a {todayMoney(actual + scenarios.high)}.</p>}
-    <details className="text-koma-secondary">
-      <summary className="min-h-6 cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
-        Sobre os cálculos
-      </summary>
-      <p>A barra sólida mostra o recebido, a linha tracejada marca o ritmo pelo calendário e o contorno indica a meta. Um dia de ritmo equivale a {todayMoney(target / pace.days)}. Da esquerda para a direita, as faixas indicam atraso acima de um dia, atraso de até um dia e resultado no ritmo ou acima.</p>
-      <p className="mt-1">Os desvios partem do centro, com a mesma escala em reais. N/A indica base nula ou negativa.</p>
-      <p className="mt-1">{remaining > 0 && <>Faltam {todayMoney(remaining)}. A média necessária inclui a fração restante de hoje. </>}
-        {accounts !== null && <>Dividimos o valor necessário por dia pelo ticket médio exato do mês. Arredondamos para cima o número de contas. </>}
-        A projeção mantém o ritmo em dias corridos após sete dias completos com atividade no mês. Feriados, fechamentos e horários podem mudar o resultado.</p>
-      {remaining > 0 && <p className="mt-1">{scenarios
-        ? 'Os cenários somam os quartis e a mediana de cada dia da semana nas últimas oito semanas, com hoje proporcional ao tempo restante. A faixa é descritiva, sem probabilidade atribuída.'
-        : 'Para comparar os dias da semana, precisamos de oito semanas com atividade comprovada nas datas comparáveis e sete dias ativos neste mês.'}</p>}
-    </details>
+
   </section>;
 }

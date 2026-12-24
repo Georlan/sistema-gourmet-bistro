@@ -1,3 +1,4 @@
+import { useActiveMarker } from './useCashierMotion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
@@ -23,7 +24,7 @@ interface Props {
 
 export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
   const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useActiveMarker('[aria-current="page"]', true);
   const position = useRef({ userPositioned: false, revealed: 0 });
   useEffect(() => { position.current = { userPositioned: false, revealed: 0 }; }, [activeTab, activeSubTab]);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -122,7 +123,8 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
           const locked = newSalesBlocked && item.id === 'vendas_novo_pedido';
           const pending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
-          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} data-locked={locked ? 'true' : undefined} className={`cashier-subnav__button${selected ? ' is-active' : ''}${locked ? ' is-locked' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
+          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} data-locked={locked ? 'true' : undefined} className={`cashier-subnav__button${selected ? ' is-active' : ''}${locked ? ' is-locked' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={item.label} onClick={() => onNavigate(item.id)}>
+            {selected && <span className="cashier-marker" aria-hidden="true"/>}
             {isCatalog && catalogShortLabels[item.id] ? (
               <>
                 <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>

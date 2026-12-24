@@ -145,7 +145,7 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   await seedCashierSession(page);
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
   await page.goto('/?view=caixa');
-  const entry = page.getByRole('region',{name:'Atenção agora'}).getByRole('button',{name:/19 mensagens não lidas/});
+  const entry = page.getByRole('region',{name:'Prioridades'}).getByRole('button',{name:/19 mensagens não lidas/});
   await expect(entry).toBeVisible();
   failed = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -202,6 +202,7 @@ test('curva compara horário e não apresenta realizado futuro', async ({ page }
   await seedCashierSession(page);
   await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
   await page.goto('/?view=caixa');
+  await expect(page.getByRole('slider',{name:'Inspecionar horário'})).toBeVisible();
   await expect(page.getByRole('img',{name:/Curva de recebimentos acumulados/})).toBeVisible();
   expect(await page.locator('.cashier-content').evaluate(el=>el.scrollTop)).toBe(0);
   const range=page.getByRole('slider',{name:/Inspecionar horário/});
@@ -294,10 +295,10 @@ test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida
   await expect(month.getByRole('status')).toContainText('Turno aberto sem recebimentos');
   const zeroButton = month.getByRole('button',{name:/22\/12:/});
   await expect(zeroButton).toHaveAttribute('aria-pressed','true');
-  expect(await zeroButton.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  await expect(zeroButton).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   const width = await month.getByRole('button',{name:/22\/12:/}).evaluate(el => el.getBoundingClientRect().width);
   expect(width).toBeGreaterThanOrEqual(24);
-  await expect(month.getByText(/Faixa natural · dias úteis \(39\)/)).toBeVisible();
+  await expect(month.getByText(/Faixa típica · dias úteis/)).toBeVisible();
   await month.getByRole('button',{name:/23\/12:/}).click();
   await expect(month.getByRole('status')).toContainText('abertura não confirmada');
   if (process.env.KOMA_HOJE_SCREENSHOTS) {
@@ -306,12 +307,16 @@ test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida
     await page.screenshot({path:process.env.KOMA_HOJE_SCREENSHOTS + '/mes-' + info.project.name + '.png'});
   }
   await month.getByRole('button',{name:/Contas com recebimento/}).click();
-  await expect(month.getByText(/Limite inferior teórico abaixo de zero/)).toHaveCount(0);
-  await expect(month.getByText(/A partir de 0 contas/)).toBeVisible();
+  await expect(month.getByText(/Limite inferior teórico|Inferior -/)).toHaveCount(0);
+  await expect(month.getByText(/^0 a .*média/)).toBeVisible();
+  const zero = month.getByRole('button',{name:/23\/12:/});
+  await expect(zero.locator('[data-day-bar]')).toHaveCSS('height', '0px');
+  await expect(zero).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.getByRole('slider',{name:'Inspecionar horário'})).toHaveCount(0);
   await month.getByRole('button',{name:/20\/12:/}).click();
-  await expect(month.getByText(/Faixa provisória · fins de semana \(16\)/)).toBeVisible();
+  await expect(month.getByText(/Referência inicial · fins de semana/)).toBeVisible();
   await month.getByRole('button',{name:/Ticket médio/}).click();
-  await expect(month.getByText(/Faixa provisória/)).toHaveCount(0);
+  await expect(month.getByText(/Referência inicial/)).toHaveCount(0);
 });
 
 test('ritmo horário mantém o corte fixo e permite inspecionar sem preencher o futuro', async ({page},info) => {
@@ -332,6 +337,7 @@ test('ritmo horário mantém o corte fixo e permite inspecionar sem preencher o 
     sessionStorage.setItem('koma_active_subtab','resumo');
   }, info.project.name === 'mobile-390' ? 'light' : 'dark');
   await page.goto('/?view=caixa');
+  await expect(page.getByRole('slider',{name:'Inspecionar horário'})).toBeVisible();
   const slider=page.getByRole('slider',{name:'Inspecionar horário'});
   await slider.press('ArrowRight');
   await expect(slider).toHaveAttribute('aria-valuetext','13:00');
@@ -384,7 +390,7 @@ test('corte e última leitura sobrevivem a falha de atualização e à reconexã
   });
   await page.goto('/?view=caixa');
   const day = page.getByRole('region', {name:'Hoje',exact:true});
-  await expect(day).toContainText('Corte 17/08 às 12:00');
+  await expect(day).toContainText('Até 17/08 às 12:00');
   const read = day.getByText(/Leitura às/);
   const stamp = await read.getAttribute('datetime');
   expect(stamp).toBeTruthy();
@@ -402,4 +408,65 @@ test('corte e última leitura sobrevivem a falha de atualização e à reconexã
   await expect(stale).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(stale).toHaveCount(0);
+});
+
+test('Relance mantém prioridades, status do trilho e busca por teclado', async ({page},info) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:{
+    ...fixture, hoje:{recebido:0,pedidos:0,ticket_medio:0},
+    mes:{...fixture.mes,recebido:300,pedidos:3,ticket_medio:100,meta:{valor:500,percentual:60},dias:[...fixture.mes.dias.slice(0,2),{data:'2026-08-17',total:0,quantidade_pedidos:0}],origens:[{id:'cardapio',valor:300,percentual:100}],pagamentos:[{id:'pix',valor:300,percentual:100}]}
+  }}));
+  await page.route('**/api/online-orders/control', route => route.fulfill({json:{
+    paused:true,counts:{active:0},level:'paused'
+  }}));
+  await page.route('**/caixa/turno/atual', route => route.fulfill({json:null}));
+  await page.route('**/caixa/turno-atual/resumo', route => route.fulfill({json:null}));
+  await page.route('**/api/caixa/conversas/unread-count', route => route.fulfill({json:{
+    total_unread:15, active_unread:2, oldest_active_at:new Date(Date.now()-1200000).toISOString()
+  }}));
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  });
+  await page.goto('/?view=caixa');
+  const today = page.locator('.cashier-today');
+  await expect(today.getByText(/Loja · Pausada/)).toBeInViewport();
+  await expect(page.getByRole('button',{name:/^Abrir caixa/})).toHaveCount(1);
+  await expect(today.getByText(/Não lida mais antiga/)).toBeInViewport();
+  await expect(today.getByText(/Meta R/)).toBeInViewport();
+  await expect(today.getByText(/vs. típico/)).toBeInViewport();
+  await expect(today.getByRole('slider')).toHaveCount(0);
+  await expect(today.getByRole('region',{name:'De onde vem'}).locator('[style*="width: 100%"]')).toHaveCount(0);
+  const capture = async (name:string) => {
+    if (process.env.KOMA_HOJE_SCREENSHOTS) {
+      await mkdir(process.env.KOMA_HOJE_SCREENSHOTS,{recursive:true});
+      await page.screenshot({path:process.env.KOMA_HOJE_SCREENSHOTS+'/'+name+'-'+info.project.name+'.png', animations:'disabled'});
+    }
+  };
+  await capture('prioridades');
+  if (page.viewportSize()!.width >= 1024) {
+    await page.getByRole('button',{name:'Recolher menu'}).click();
+    const sidebar = page.locator('.cashier-sidebar:visible');
+    await expect(sidebar.getByRole('button',{name:/Conversas · 2/})).toBeVisible();
+    await expect(sidebar.getByRole('button',{name:/Turno atual/})).toBeVisible();
+    await expect(sidebar.locator('#online-orders-emergency-trigger')).toBeVisible();
+    await sidebar.getByRole('button',{name:'Buscar tela ou função'}).hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Buscar tela ou função');
+    await capture('trilho');
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Expandir menu'})).toBeVisible();
+  }
+  const trigger = page.locator('#btn-caixa-conversas-drawer');
+  await trigger.focus();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('combobox',{name:'Pesquisar funções do KÔMA'});
+  await expect(search).toBeFocused();
+  await expect(page.getByText('Ações',{exact:true})).toBeVisible();
+  await capture('paleta');
+  await search.press('Escape');
+  await expect(trigger).toBeFocused();
+  await today.getByRole('button',{name:'Abrir caixa'}).click();
+  await expect(page.getByRole('dialog',{name:'Abrir caixa'})).toBeVisible();
 });

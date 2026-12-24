@@ -8,16 +8,28 @@ import { getOperatorSession } from '../../utils/authSession';
 import { authRequestErrorMessage } from '../../utils/authRequest';
 import { canSwitchStore, commitStoreSwitch, getStoreIndex, requestStoreSwitch, type StoreIndex, type StoreSwitchSession } from '../../utils/storeSwitch';
 
-export function StoreSwitchButton() {
+export function StoreSwitchButton({name}: {name?: string}) {
   const [open, setOpen] = useState(false);
   const session = getOperatorSession('caixa');
-  if (!session || sessionStorage.getItem('koma_support_session') || String(session.user.id).startsWith('support:') || !canSwitchStore(session.user.role || session.user.cargo)) return null;
+  const token = session && !sessionStorage.getItem('koma_support_session') && !String(session.user.id).startsWith('support:') &&
+    canSwitchStore(session.user.role || session.user.cargo) ? session.token : null;
+  const [single, setSingle] = useState<string | null | undefined>();
+  useEffect(() => {
+    setSingle(undefined);
+    if (!token) return;
+    const request = new AbortController();
+    getStoreIndex(API_BASE_URL, token, request.signal).then(index => {
+      if (!request.signal.aborted) setSingle(index.units.some(unit => unit.id !== index.current.id) ? null : index.current.nome);
+    }).catch(() => { if (!request.signal.aborted) setSingle(null); });
+    return () => request.abort();
+  }, [token]);
+  if (!token || single !== null) return (single || name) ? <span title={single || name} className="truncate px-3 text-xs text-koma-secondary group-data-[collapsible=icon]:hidden">{single || name}</span> : null;
   return <>
     <button type="button" onClick={() => setOpen(true)} title="Minhas lojas" aria-label="Minhas lojas"
       className="flex w-full items-center gap-2 rounded-xl border border-koma-border bg-koma-raised/40 px-3 py-2.5 text-left text-xs font-bold text-koma-foreground hover:bg-koma-raised group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
       <Store size={16} className="shrink-0 text-koma-accent" /><span className="group-data-[collapsible=icon]:hidden">Minhas lojas</span>
     </button>
-    {open && createPortal(<StoreSwitchDialog sourceToken={session.token} onClose={() => setOpen(false)} />, document.body)}
+    {open && createPortal(<StoreSwitchDialog sourceToken={token} onClose={() => setOpen(false)} />, document.body)}
   </>;
 }
 

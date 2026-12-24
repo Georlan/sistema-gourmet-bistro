@@ -83,12 +83,18 @@ test('digital hints remain owned during a slow cashier module download', async (
   try {
     await page.goto('/?view=caixa');
     await expect.poll(() => moduleRequested).toBe(true);
+    await expect.poll(() => reads).toBeGreaterThan(0);
     const before = reads;
+    await page.evaluate(() => window.addEventListener('koma_orders_updated', () => {
+      (window as any).__moduleHint = true;
+    }, {once:true}));
     socket.send(JSON.stringify({ event: 'new_delivery_order' }));
-    await expect.poll(() => reads).toBeGreaterThan(before);
+    await page.waitForFunction(() => (window as any).__moduleHint === true);
     await expect(page.locator('.orders-board')).toHaveCount(0);
+    // After publication, useCashierBootstrap delegates the pending hint to consume().
     release();
     await expect(page.locator('.orders-board')).toBeVisible();
+    await expect.poll(() => reads).toBeGreaterThan(before);
   } finally { release(); }
 });
 
@@ -111,7 +117,7 @@ test('online delivery retains unsaved fields across sidebars without replaying r
   await page.goto('/?view=caixa');
   await expect(page.locator('.orders-board')).toBeVisible();
   await openDelivery();
-  const minimum = page.getByRole('spinbutton', { name: /Pedido mínimo \(R\$\)/ });
+  const minimum = page.getByRole('spinbutton', { name: /Pedido mínimo para entrega \(R\$\)/ });
   await expect(minimum).toBeVisible();
   await minimum.fill('42');
   const before = configReads;
@@ -136,6 +142,7 @@ test('couriers load when opening Deliveries even before the first delivery arriv
   if ((page.viewportSize()?.width ?? 1366) < 1024) {
     await page.locator('#btn-mobile-caixa-sidebar-open').click();
   }
+  await page.getByRole('button', { name: 'Buscar tela ou função' }).click();
   const search = page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
   await search.fill('entregas');
   await page.getByRole('option').filter({ hasText: /Entregas/i }).first().click();

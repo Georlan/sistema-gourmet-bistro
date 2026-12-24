@@ -38,7 +38,7 @@ export function CashierHojeCurva({ points, sampleCount }: {points: readonly Paci
   const reading = 'Hoje ' + (active.recebido === null ? '—' : todayMoney(active.recebido));
   return <div className="pb-2 text-xs tabular-nums text-koma-secondary">
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-      <span>━ Hoje até {hour(now.minuto)} · ┄ Mediana de {sampleCount} dias comparáveis</span>
+      <span>━ Hoje até {hour(now.minuto)} · ┄ Típico ({sampleCount} dias)</span>
       <span><strong className="text-koma-foreground">{reading}</strong> · típico {todayMoney(active.mediana)} · faixa {todayMoney(active.p25)} a {todayMoney(active.p75)}</span>
     </div>
     <div className="relative mx-1 mt-7 mb-7 h-20 sm:h-24">
@@ -77,6 +77,6 @@ export function CashierHojeCurva({ points, sampleCount }: {points: readonly Paci
           style={{left:'clamp(0px, calc(' + position(active) + ' - 23px), 100% - 46px)'}}>{hour(active.minuto)}</span>
       </div>
     </div>
-    <p className="text-[11px]">Escala de {todayMoney(low)} a {todayMoney(high)} · faixa central do mesmo dia da semana.</p>
+    <p className="text-[11px]">Escala de {todayMoney(low)} a {todayMoney(high)}</p>
   </div>;
 }

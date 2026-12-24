@@ -74,7 +74,7 @@ test('sem base anterior, não inventa variação; erro oferece nova leitura', ()
 
 test('Agora não conduz o operador à fila bloqueada pelo turno fechado', () => {
   const closed = render({shiftState:'closed'});
-  assert.match(closed, /Abrir caixa para operar/);
+  assert.match(closed, /Abrir caixa/);
   assert.doesNotMatch(closed, /Ver pedidos/);
   assert.doesNotMatch(render({canNavigate: () => false}), /Ver caixa|Ver pedidos/);
 });

@@ -329,3 +329,20 @@ export function deriveOnlineAvailability(input: OnlineAvailabilityInput): Online
     pauseUntil: null,
   };
 }
+
+
+/** Use the store-local cutoff, never the browser clock or an assumed opening hour. */
+export function nextOpeningToday(schedule: unknown, cutoff?: string): string | null {
+  if (!cutoff || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(cutoff)) return null;
+  const day = (new Date(cutoff.slice(0,10) + 'T12:00Z').getUTCDay() + 6) % 7;
+  const now = Number(cutoff.slice(11,13)) * 60 + Number(cutoff.slice(14,16));
+  let next = 1440;
+  for (const [days, hours] of extractScheduleEntries(schedule)) {
+    if (!parseDays(days).has(day)) continue;
+    for (const [start] of parseHours(hours) ?? []) {
+      if (start > now) next = Math.min(start, next);
+    }
+  }
+  if (next === 1440) return null;
+  return String(Math.floor(next/60)).padStart(2,'0') + ':' + String(next%60).padStart(2,'0');
+}

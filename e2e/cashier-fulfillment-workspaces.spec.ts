@@ -358,6 +358,7 @@ async function openFulfillmentWorkspace(page: Page, name: 'retiradas' | 'entrega
   if ((page.viewportSize()?.width ?? 1366) < 1024) {
     await page.locator('#btn-mobile-caixa-sidebar-open').click();
   }
+  await page.getByRole('button', { name: 'Buscar tela ou função' }).click();
   const search = page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
   await search.fill(name);
   await page.getByRole('option').filter({ hasText: new RegExp(name, 'i') }).first().click();
@@ -489,6 +490,7 @@ test('Retirada continua aceita e avisa se a via de produção não entrou na fil
   if ((page.viewportSize()?.width ?? 1366) < 1024) {
     await page.locator('#btn-mobile-caixa-sidebar-open').click();
   }
+  await page.getByRole('button', { name: 'Buscar tela ou função' }).click();
   await page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' }).fill('pedidos');
   await page.getByRole('option').filter({ hasText: /^Pedidos/ }).first().click();
   await showStage(page, 'Retiradas');

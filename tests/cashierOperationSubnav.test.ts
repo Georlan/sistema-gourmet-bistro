@@ -7,7 +7,7 @@ import { getCashierNavigationItem } from '../src/components/caixa/navigation/cas
 test('operation horizontal tabs mirror Navigation Tree v2 children', () => {
   const operation = getCashierNavigationItem('operacao');
   const history = operation?.children?.find(child => child.id === 'vendas_historico');
-  assert.equal(history?.sidebarHidden, true);
+  assert.ok(history && !('sidebarHidden' in history));
   assert.notEqual(history?.navigationHidden, true);
   assert.deepEqual(
     operation?.children?.map((child) => [child.id, child.label, child.target.subTab]),

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { Lock, Search } from 'lucide-react';
 import React, { useEffect, useId, useMemo, useState } from 'react';
@@ -10,20 +11,21 @@ import {
   type CashierFunctionSearchEntry,
 } from './cashierFunctionSearch';
 
-type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'newSalesBlocked' | 'handleSidebarNavigation'> & {
+export type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'newSalesBlocked' | 'handleSidebarNavigation'> & {
   groups: readonly CashierNavigationGroup[];
   entitlements?: SubscriptionEntitlements;
   closeMobile?: boolean;
 };
 
-export function CashierSidebarSearch({
+export default function CashierSidebarSearch({
+  onDismiss,
   groups,
   entitlements,
   hasOnlineMenu,
   newSalesBlocked = false,
   handleSidebarNavigation,
   closeMobile = false,
-}: Props) {
+}: Props & {onDismiss: () => void}) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const resultsId = useId();
@@ -32,21 +34,56 @@ export function CashierSidebarSearch({
     () => buildCashierFunctionSearchEntries(groups, hasOnlineMenu, { includeUpgradeEntries: true, entitlements }),
     [groups, hasOnlineMenu, entitlements],
   );
-  const results = useMemo(() => searchCashierFunctions(entries, query), [entries, query]);
-  const hasQuery = query.trim().length > 0;
-
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [visible, setVisible] = useState(false);
+  React.useLayoutEffect(() => {
+    try {
+      const ids = JSON.parse(sessionStorage.getItem('koma:recent-functions') || '[]');
+      if (Array.isArray(ids)) setRecent(ids.slice(0, 4));
+    } catch { setRecent([]); }
+    setVisible(true);
+    dialog.current?.showModal();
+    dialog.current?.querySelector('input')?.focus();
+  }, []);
+  const groupsByType = useMemo(() => {
+    if (!visible) return [];
+    if (query.trim()) return [{ label: 'Resultados', items: searchCashierFunctions(entries, query) }];
+    const available = entries.filter(entry => !entry.upgradePlanLabel);
+    const latest = recent.flatMap(id => available.filter(entry => entry.id === id));
+    const remaining = available.filter(entry => !recent.includes(entry.id));
+    const isAction = (entry: CashierFunctionSearchEntry) =>
+      ['vendas_novo_pedido', 'caixa_turno_atual', 'online_pedidos', 'caixa_fechamento'].includes(entry.navigationId);
+    return [
+      { label: 'Recentes', items: latest },
+      { label: 'Ações', items: remaining.filter(isAction) },
+      { label: 'Navegação', items: remaining.filter(entry => !isAction(entry)) },
+    ];
+  }, [visible, entries, query, recent]);
+  const results = groupsByType.flatMap(group => group.items);
+  const active = results[activeIndex]?.id;
+  useEffect(() => { setActiveIndex(0); }, [query, results.length]);
   useEffect(() => {
-    setActiveIndex(0);
-  }, [query, results.length]);
+    if (active) document.getElementById(resultsId + '-' + active)?.scrollIntoView({block:'nearest'});
+  }, [active, resultsId]);
 
   const openResult = (entry: CashierFunctionSearchEntry) => {
     if (newSalesBlocked && entry.navigationId === 'vendas_novo_pedido') return;
+    try {
+      sessionStorage.setItem('koma:recent-functions', JSON.stringify([entry.id, ...recent.filter(id => id !== entry.id)].slice(0, 4)));
+    } catch { /* A busca permanece disponível sem armazenamento. */ }
+    dialog.current?.close();
     handleSidebarNavigation(entry.navigationId, closeMobile);
     setQuery('');
   };
 
   return (
-    <div className="group-data-[collapsible=icon]:hidden">
+    <>
+      {createPortal(<dialog ref={dialog} className="cashier-command fixed mx-auto mt-[10dvh] w-[min(34rem,94vw)] rounded-lg border border-koma-border bg-koma-panel p-2 text-koma-foreground backdrop:bg-koma-overlay"
+        aria-label="Buscar no Kôma" onClose={onDismiss} onKeyDown={event => {
+          if (event.key === 'Escape') event.stopPropagation();
+        }}
+        onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <div className="relative">
         <Search
           size={14}
@@ -73,32 +110,35 @@ export function CashierSidebarSearch({
               openResult(results[activeIndex]);
               return;
             }
-            if (event.key === 'Escape') setQuery('');
+            if (event.key === 'Escape') { event.preventDefault(); dialog.current?.close(); }
           }}
           placeholder="Buscar tela ou função..."
           aria-label="Pesquisar funções do KÔMA"
           role="combobox"
           aria-autocomplete="list"
-          aria-expanded={hasQuery}
-          aria-controls={hasQuery ? resultsId : undefined}
-          aria-activedescendant={hasQuery && results[activeIndex] ? `${resultsId}-${results[activeIndex].id}` : undefined}
-          className="h-9 w-full rounded-xl border border-koma-border bg-koma-raised/40 pl-9 pr-3 text-[11px] font-semibold text-koma-foreground outline-none transition placeholder:text-koma-muted focus:border-emerald-500/50 focus:bg-koma-raised focus:ring-2 focus:ring-emerald-500/10"
+          aria-expanded={visible}
+          aria-controls={visible ? resultsId : undefined}
+          aria-activedescendant={visible && results[activeIndex] ? `${resultsId}-${results[activeIndex].id}` : undefined}
+          className="h-11 w-full rounded-lg border border-koma-border bg-koma-raised/40 pl-9 pr-12 text-sm font-semibold text-koma-foreground outline-none transition placeholder:text-koma-muted focus:border-emerald-500/50 focus:bg-koma-raised focus:ring-2 focus:ring-emerald-500/10"
         />
+        <button type="button" className="absolute right-0 top-0 size-11 text-xl" aria-label="Fechar busca" onClick={() => dialog.current?.close()}>×</button>
       </div>
 
-      {hasQuery && (
+      {visible && (
         <div
           id={resultsId}
           role="listbox"
           aria-label="Resultados da pesquisa de funções"
-          className="mt-1.5 overflow-hidden rounded-xl border border-koma-border bg-koma-panel shadow-xl"
+          className="mt-1.5 max-h-[65dvh] overflow-y-auto overscroll-contain"
         >
           {results.length > 0 ? (
             results.map((entry, index) => {
               const active = index === activeIndex;
               const locked = newSalesBlocked && entry.navigationId === 'vendas_novo_pedido';
               return (
-                <button
+                <React.Fragment key={entry.id}>
+                {groupsByType.map(group => group.items[0] === entry && <p key={group.label} role="presentation" className="px-3 pt-3 pb-1 text-xs text-koma-secondary">{group.label}</p>)}
+                <button tabIndex={-1}
                   id={`${resultsId}-${entry.id}`}
                   key={entry.id}
                   type="button"
@@ -106,7 +146,7 @@ export function CashierSidebarSearch({
                   aria-selected={active}
                   disabled={locked}
                   title={locked ? 'Bloqueado por falta de pagamento' : undefined}
-                  onMouseEnter={() => setActiveIndex(index)}
+                  onMouseMove={() => setActiveIndex(index)}
                   onClick={() => openResult(entry)}
                   className={clsx(
                     'flex w-full items-center justify-between gap-2 min-h-11 px-3 py-2 text-left transition-colors',
@@ -128,11 +168,11 @@ export function CashierSidebarSearch({
                   </span>
                   {locked && <Lock aria-hidden="true" size={14} className="shrink-0 text-koma-muted" />}
                   {active && !locked && (
-                    <span className="shrink-0 rounded-md border border-koma-border bg-koma-panel px-1.5 py-0.5 text-[8px] font-bold text-koma-muted">
+                    <span className="hidden sm:inline shrink-0 rounded-md border border-koma-border bg-koma-panel px-1.5 py-0.5 text-[8px] font-bold text-koma-muted">
                       Enter
                     </span>
                   )}
-                </button>
+                </button></React.Fragment>
               );
             })
           ) : (
@@ -140,6 +180,7 @@ export function CashierSidebarSearch({
           )}
         </div>
       )}
-    </div>
+      </dialog>, document.body)}
+    </>
   );
 }

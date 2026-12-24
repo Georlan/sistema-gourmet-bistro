@@ -1,3 +1,4 @@
+import { trapOverlayTab } from '../../shared/trapOverlayTab';
 import clsx from 'clsx';
 import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal, X } from 'lucide-react';
@@ -11,7 +12,7 @@ import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan } f
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
 import { CashierSidebarFooter } from './CashierSidebarFooter';
 import { CashierSidebarNavigation } from './CashierSidebarNavigation';
-import { CashierSidebarSearch } from './CashierSidebarSearch';
+import { CashierSidebarSearch } from './CashierSearchTrigger';
 import type { useCashierNavigation } from './useCashierNavigation';
 
 type BoundaryProps = CashierSidebarProps &
@@ -40,7 +41,7 @@ export function CashierMobileSidebar({
   newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
-  sidebarOrderCount,
+  sidebarOrderCount, counts,
   handleSidebarNavigation,
   restaurantName,
   restaurantLogo,
@@ -58,6 +59,12 @@ export function CashierMobileSidebar({
         ? 'Estado indisponível'
         : 'Sincronizando caixa';
 
+  React.useEffect(() => {
+    if (!isMobileSidebarOpen) return;
+    const trigger = document.getElementById('btn-mobile-caixa-sidebar-open');
+    document.querySelector<HTMLButtonElement>('#mobile-caixa-sidebar [aria-label="Fechar menu"]')?.focus();
+    return () => { if (!document.querySelector('dialog[open]')) trigger?.focus(); };
+  }, [isMobileSidebarOpen]);
   return (
     <>
       {isMobileSidebarOpen && (
@@ -69,10 +76,13 @@ export function CashierMobileSidebar({
           <aside
             {...swipe}
             id="mobile-caixa-sidebar"
+            onKeyDown={event => {
+              if (event.currentTarget.contains(event.target as Node)) trapOverlayTab(event);
+            }}
             role="dialog"
             aria-modal="true"
             aria-label="Menu principal"
-            className="cashier-sidebar cashier-sidebar--mobile relative w-[17rem] max-w-[88vw] flex flex-col justify-between shrink-0 h-full z-10 shadow-2xl overflow-y-auto"
+            className="cashier-sidebar cashier-sidebar--mobile relative w-[17rem] max-w-[88vw] flex flex-col justify-between shrink-0 h-full z-10 border-r border-koma-border overflow-y-auto"
           >
             <SidebarHeader className="cashier-sidebar__header p-3">
               <div className="cashier-sidebar__brand-row">
@@ -159,7 +169,7 @@ export function CashierMobileSidebar({
                   ? getCashierSetupSidebarGroupsForPlan(planId, entitlements)
                   : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
                 closeMobile
-                expandActiveChildren={showSalon && isSidebarTabActive('vendas_pedidos')}
+                counts={counts} expandActiveChildren
                 hasOnlineMenu={hasOnlineMenu}
                 newSalesBlocked={newSalesBlocked}
                 isSidebarTabActive={isSidebarTabActive}

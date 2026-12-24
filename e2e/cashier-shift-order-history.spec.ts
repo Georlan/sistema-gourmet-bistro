@@ -25,7 +25,11 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
   const salesNav = page.getByRole('navigation', { name: 'Telas desta área' });
   const history = salesNav.getByRole('button', { name: 'Histórico', exact: true });
   await expect(history).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('.cashier-nav-children').getByRole('button', { name: 'Histórico', exact: true })).toHaveCount(0);
+  if (page.viewportSize()!.width >= 1024) {
+    const children = page.locator('.cashier-nav-children .cashier-nav-child');
+    await expect(children.getByText('Histórico',{exact:true})).toBeVisible();
+    expect(await children.allTextContents()).toEqual(await salesNav.locator('[data-navigation-id]').allTextContents());
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await expect(salesNav.getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.orders-board')).toBeVisible();

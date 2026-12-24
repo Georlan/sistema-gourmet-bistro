@@ -595,16 +595,14 @@
   .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button,.cashier-topbar__control > svg,.cashier-theme-toggle__symbols svg,.cashier-sidebar__rail > span { transition: none; }
   .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button:hover,.cashier-topbar__control:hover > svg { transform: none; }
 }
-/* Both the occupied width and its fixed content follow the pointer. */
-[data-kc-dragging] > div { width: var(--kc-sidebar-drag-width) !important; transition: none !important; }
-[data-kc-dragging] { user-select: none; }
-
-/* Clip a stable layout while dragging: never squeeze full labels into an icon rail. */
-[data-kc-dragging] .cashier-sidebar > [data-sidebar="sidebar"] { width: var(--kc-sidebar-content-width); min-width: var(--kc-sidebar-content-width); overflow: hidden; }
-[data-kc-dragging] .cashier-sidebar { overflow: clip; }
-.cashier-shell [data-collapsible="icon"] .cashier-sidebar__utility-button,
-.cashier-shell [data-collapsible="icon"] .cashier-shift-card,
-.cashier-shell [data-collapsible="icon"] .cashier-sidebar__footer #online-orders-emergency-trigger { display: none; }
+/* Reflow once on release. Only translate the preview during a drag. */
+.cashier-shell [data-collapsible] > div { transition: none !important; }
+[data-kc-dragging] { user-select:none; }
+[data-kc-dragging] .cashier-sidebar, [data-kc-dragging] ~ .cashier-main { transform:translateX(var(--kc-drag-x)); }
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__copy,
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__action,
+.cashier-shell [data-collapsible="icon"] .cashier-nav-label,
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__footer #online-orders-emergency-trigger .min-w-0 { display:none; }
 .cashier-shell [data-collapsible="icon"] .cashier-sidebar__content { overflow-x: hidden; }
 .cashier-shell [data-collapsible="icon"] .cashier-operator__copy { display: none; }
 
@@ -1098,3 +1096,61 @@
   .cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:checked { border: 2px solid Highlight; }
   .koma-catalog-menu-header__switch:checked::before { background: Highlight; }
 }
+
+.cashier-shell .cashier-sidebar .cashier-shift-card {border:0!important; background:transparent!important;box-shadow:none!important}
+.cashier-shell .cashier-sidebar .cashier-footer-pause,
+.cashier-shell .cashier-sidebar .cashier-footer-help,
+.cashier-shell .cashier-sidebar .cashier-operator { border:0!important; background:var(--koma-surface-panel)!important; box-shadow:none!important; }
+.cashier-shell .cashier-sidebar :is(.cashier-footer-help,.cashier-operator) {color:var(--koma-text-primary)!important}
+.cashier-shell .cashier-sidebar .cashier-footer-pause {color:var(--koma-text-primary)!important}
+.cashier-shell [data-collapsible="icon"] :is(.cashier-sidebar__header,.cashier-sidebar__content,.cashier-sidebar__footer) {padding:6px!important;gap:4px}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__brand-row {flex-direction:column}
+.cashier-shell [data-collapsible="icon"] :is(.cashier-search-trigger,.cashier-shift-card,.cashier-footer-pause,.cashier-rail-chat,.cashier-shift-card__status,.cashier-sidebar__brand,.cashier-nav-item) {display:flex!important;align-items:center;justify-content:center;padding:0!important;min-height:40px;width:100%!important}
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot {width:10px;height:10px}
+.cashier-shell [data-collapsible="icon"] [data-sidebar="group-label"] {display:none}
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"], .cashier-shell .cashier-subnav__button {position:relative;overflow:visible;box-shadow:none!important}
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"][data-active="true"], .cashier-shell .cashier-subnav__button.is-active {
+  background:var(--koma-surface-raised)!important;color:var(--koma-text-primary)!important;
+  border-color:transparent!important;box-shadow:none!important;border-radius:8px;
+}
+.cashier-shell .cashier-nav-item[data-active="true"] .cashier-nav-icon {color:inherit}
+.cashier-marker {position:absolute;pointer-events:none;background:currentColor;border-radius:2px;z-index:1}
+.cashier-nav-item .cashier-marker {left:0;top:22%;bottom:22%;width:3px}
+.cashier-subnav__button .cashier-marker {bottom:0;left:8px;right:8px;height:2px}
+.cashier-options,#mobile-caixa-sidebar,#cashier-chat-panel {box-shadow:none!important}
+.cashier-account-backdrop {backdrop-filter:none!important}
+[data-koma-theme="dark"] .cashier-today { --koma-surface-panel:#1e2727; --koma-surface-raised:#354343; --koma-border-subtle:#354242; --koma-border-default:#475656; --koma-text-secondary:#cad3d1 }
+[data-koma-theme="light"] .cashier-today { --koma-surface-panel:#fff; --koma-surface-raised:#edf1f2; --koma-border-subtle:#dce2e3; --koma-text-secondary:#435151 }
+.cashier-today {color:var(--koma-text-primary)}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__utility-button {display:flex!important}
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__status::before {content:""; width:16px;height:12px;border:1px solid currentColor;border-radius:3px}
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__status {position:relative}
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot {position:absolute;right:4px;bottom:9px}
+.cashier-shell .cashier-sidebar__header {border-radius:0}
+
+.cashier-today [aria-busy="true"]:not([class*="min-h-"]) {min-height:80px}
+@keyframes cashier-appear {from{opacity:0}to{opacity:1}}
+@keyframes cashier-pulse {from{opacity:.46}to{opacity:.9}}
+@keyframes cashier-left {from{transform:translateX(-100%)}to{transform:none}}
+@keyframes cashier-right {from{transform:translateX(100%)}to{transform:none}}
+@media (prefers-reduced-motion:no-preference) {
+  .cashier-today [aria-busy="true"] { animation:cashier-pulse 1.6s 200ms ease-in-out alternate infinite;opacity:0 }
+  .cashier-today article,.cashier-today section:not(:has([aria-busy="true"])),.cashier-command[open],.cashier-account-backdrop,#cashier-chat-overlay {animation:cashier-appear 160ms ease-out}
+  .cashier-options,#mobile-caixa-sidebar {animation:cashier-left 200ms ease-out}
+  #cashier-chat-panel {animation:cashier-right 200ms ease-out}
+}
+
+.cashier-shell .cashier-sidebar:not(.cashier-sidebar--mobile)::before {
+ content:''; position:absolute; top:0; bottom:0; right:100%; width:var(--sidebar-width);
+ background:var(--koma-surface-panel); pointer-events:none;
+}
+@media (prefers-reduced-motion:reduce) {
+  .cashier-shell [data-sidebar],.cashier-shell .cashier-sidebar *,.cashier-shell .cashier-today * {animation:none!important;transition:none!important}
+}
+
+.cashier-shell .cashier-today .bg-koma-panel { background-color: var(--koma-surface-panel) }
+.cashier-shell .cashier-today .bg-koma-raised { background-color: var(--koma-surface-raised) }
+.cashier-shell .cashier-today .text-koma-secondary { color:var(--koma-text-secondary) }
+.cashier-shell .cashier-today .border-koma-border-subtle { border-color:var(--koma-border-subtle) }
+.cashier-shell .cashier-today .border-koma-border { border-color:var(--koma-border-default) }
+.cashier-shell .cashier-sidebar__footer :is(.cashier-operator,.cashier-footer-help,.cashier-footer-pause):hover { transform:none; background:var(--koma-surface-raised)!important }

@@ -1,3 +1,4 @@
+import { AvailabilityProvider } from './caixa/online-menu/OnlineOrderEmergencyControl';
 import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
@@ -756,7 +757,7 @@ export function CaixaPanel({
     if (awaiting) todayAlerts.push({ id: 'acerto_entregas', title: awaiting === 1 ? '1 entrega aguardando acerto' : `${awaiting} entregas aguardando acerto`, action: 'vendas_entregas', severity: 'attention', actionLabel: 'Conferir entregas' });
   }
   if (activeTab === 'inicio' && chatUnreadCount > 0) {
-    todayAlerts.push({
+    todayAlerts.unshift({
       id: 'conversas', action: 'hoje_conversas', severity: 'attention', actionLabel: 'Abrir conversas',
       impact: chatUnreadStatus === 'healthy' ? undefined : 'Contagem desatualizada. Confira as conversas.',
       title: oldestUnreadLabel(oldestUnreadAt, nowTimestamp)
@@ -766,6 +767,8 @@ export function CaixaPanel({
   if (paymentBlock?.canManageBilling) todayAlerts.push({ id: 'assinatura', title: 'Novas vendas bloqueadas; regularize a assinatura', action: 'assinatura_meu_plano', severity: 'critical' });
   const sidebarOrderCount =
     tableOrdersInProduction.length + activeDeliveryOrdersCount + tableOrdersReady.length;
+  const navigationCounts: Record<string, number> = { cardapio_produtos: apiProdutos.length, cardapio_preparo: apiCategorias.length };
+  if (sidebarOrderCount > 0) navigationCounts.vendas_pedidos = sidebarOrderCount;
   const handleOpenSalonTableOrder = (tableId: number) => {
     setPdvOrderType('dine_in');
     setPdvTargetMesaId(tableId);
@@ -866,7 +869,8 @@ export function CaixaPanel({
           {toastData.msg}
         </div>
       )}
-      <SidebarProvider className="contents">
+      <AvailabilityProvider enabled={!setupMode && hasOnlineMenu} isWsConnected={isWsConnected} subscriptionBlocked={Boolean(paymentBlock)}>
+      <SidebarProvider className="contents" defaultOpen={!document.cookie.split('; ').includes('sidebar_state=false')}>
         {!isMobileSidebarOpen && <div {...mobileMenuEdgeSwipe} className="cashier-sidebar__edge lg:hidden" aria-hidden="true" />}
         {isMobileSidebarOpen && (
           <FeatureErrorBoundary label="Menu principal">
@@ -885,7 +889,7 @@ export function CaixaPanel({
                 hasOnlineMenu={hasOnlineMenu}
                 isWsConnected={isWsConnected}
                 isSidebarTabActive={isSidebarTabActive}
-                sidebarOrderCount={sidebarOrderCount}
+                sidebarOrderCount={sidebarOrderCount} counts={navigationCounts}
                 handleSidebarNavigation={handleSidebarNavigation}
                 restaurantName={String(restauranteConfig?.nome || 'KÔMA')}
                 restaurantLogo={String(restauranteConfig?.logo_url || '')}
@@ -895,6 +899,7 @@ export function CaixaPanel({
         )}
 
         <CashierDesktopSidebar
+          onToday={activeTab === 'inicio'} unread={chatUnreadCount} openChat={() => setIsChatDrawerOpen(true)}
           newSalesBlocked={Boolean(paymentBlock)}
           setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
           turno={turno}
@@ -906,7 +911,7 @@ export function CaixaPanel({
           hasOnlineMenu={hasOnlineMenu}
           isWsConnected={isWsConnected}
           isSidebarTabActive={isSidebarTabActive}
-          sidebarOrderCount={sidebarOrderCount}
+          sidebarOrderCount={sidebarOrderCount} counts={navigationCounts}
           handleSidebarNavigation={handleSidebarNavigation}
           restaurantName={String(restauranteConfig?.nome || 'KÔMA')}
           restaurantLogo={String(restauranteConfig?.logo_url || '')}
@@ -1068,7 +1073,7 @@ export function CaixaPanel({
             showSalon={showSalon}
             setupMode={setupMode}
             onNavigate={handleSidebarNavigation}
-            counts={{ cardapio_produtos: apiProdutos.length, cardapio_preparo: apiCategorias.length }}
+            counts={navigationCounts}
           />
 
           <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
@@ -1115,6 +1120,7 @@ export function CaixaPanel({
                 hasAdvancedReports={hasAdvancedReports}
                 onlineMenu={hasOnlineMenu}
                 operationalAlerts={todayAlerts}
+                onOpenShift={() => setShowAbrirModal(true)}
                 shiftState={cashShiftUiState}
                 shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
                 forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}
@@ -1832,6 +1838,7 @@ export function CaixaPanel({
         />
 
       </SidebarProvider>
+      </AvailabilityProvider>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, text, update
+from sqlalchemy import case, func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -864,13 +864,22 @@ def list_caixa_conversations(
 
 def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any]:
     """Mesmo conjunto e instante para o total e a primeira mensagem ainda não lida."""
-    total, oldest = (
-        db.query(func.count(OrderMessage.id), func.min(OrderMessage.created_at))
+    # Terminal orders can remain readable without closed_at. Keep history
+    # in the global total, but never page the cashier for those messages.
+    active = func.lower(func.trim(func.coalesce(Comanda.delivery_status, ""))).notin_(TERMINAL_CHAT_STATUSES)
+    total, oldest, pending, first_pending = (
+        db.query(
+            func.count(OrderMessage.id),
+            func.min(OrderMessage.created_at),
+            func.count(case((active, OrderMessage.id))),
+            func.min(case((active, OrderMessage.created_at))),
+        )
         .join(OrderConversation, OrderConversation.id == OrderMessage.conversation_id)
+        .join(OrderConversation.comanda)
         .filter(
             OrderConversation.restaurante_id == restaurante_id,
             OrderConversation.closed_at.is_(None),
-            OrderConversation.comanda.has(Comanda.restaurante_id == restaurante_id),
+            Comanda.restaurante_id == restaurante_id,
             OrderMessage.restaurante_id == restaurante_id,
             OrderMessage.sender_type == "customer",
             or_(
@@ -882,7 +891,14 @@ def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any
     )
     if oldest is not None and oldest.tzinfo is None:
         oldest = oldest.replace(tzinfo=datetime.timezone.utc)
-    return {"total_unread": int(total), "oldest_unread_at": oldest.isoformat() if oldest else None}
+    if first_pending is not None and first_pending.tzinfo is None:
+        first_pending = first_pending.replace(tzinfo=datetime.timezone.utc)
+    return {
+        "total_unread": int(total),
+        "oldest_unread_at": oldest.isoformat() if oldest else None,
+        "active_unread": int(pending),
+        "oldest_active_at": first_pending.isoformat() if first_pending else None,
+    }
 
 
 def get_caixa_unread_summary(db: Session, restaurante_id: int) -> int:

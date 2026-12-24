@@ -1,6 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 
-/** Preview width directly on the existing sidebar; commit state only on release. */
+/** Preview displacement directly on the existing sidebar; commit state only on release. */
 export function useSidebarSwipe(setOpen: (open: boolean) => void) {
   const start = useRef<{ id: number; x: number; y: number; width: number; minWidth: number; maxWidth: number; owner: HTMLElement | null; mobile: HTMLElement | null; frame: number; dx: number; releasing: boolean } | null>(null);
   const clear = () => {
@@ -8,8 +8,7 @@ export function useSidebarSwipe(setOpen: (open: boolean) => void) {
     if (!origin) return;
     cancelAnimationFrame(origin.frame);
     origin.owner?.removeAttribute('data-kc-dragging');
-    origin.owner?.style.removeProperty('--kc-sidebar-drag-width');
-    origin.owner?.style.removeProperty('--kc-sidebar-content-width');
+    origin.owner?.style.removeProperty('--kc-drag-x');
     if (origin.mobile) origin.mobile.style.removeProperty('transform');
     start.current = null;
   };
@@ -39,8 +38,7 @@ export function useSidebarSwipe(setOpen: (open: boolean) => void) {
         if (start.current !== origin) return;
         if (origin.owner) {
           const width = Math.max(origin.minWidth, Math.min(origin.maxWidth, origin.width + origin.dx));
-          origin.owner.style.setProperty('--kc-sidebar-content-width', `${origin.width - 1}px`);
-          origin.owner.style.setProperty('--kc-sidebar-drag-width', `${width}px`);
+          origin.owner.style.setProperty('--kc-drag-x', `${width - origin.width}px`);
           origin.owner.setAttribute('data-kc-dragging', '');
         } else if (origin.mobile) origin.mobile.style.transform = `translateX(${Math.min(0, origin.dx)}px)`;
       });

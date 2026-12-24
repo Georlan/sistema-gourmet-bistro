@@ -39,8 +39,7 @@ export type CashierNavigationChild = {
   requiredAnyFeatures?: readonly SubscriptionFeatureId[];
   /** Kept for legacy routes and function search, but not shown as a sixth destination. */
   navigationHidden?: boolean;
-  /** Horizontal workspace destination, not duplicated in the sidebar shortcuts. */
-  sidebarHidden?: boolean;
+
   /** Links this child to the central pending/active feature registry. */
   pendingFeatureId?: string;
 };
@@ -102,8 +101,8 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'vendas_cozinha', label: 'Cozinha', target: { tab: 'operacao', subTab: 'kds' } },
           { id: 'vendas_retiradas', navigationHidden: true, label: 'Retiradas', target: { tab: 'operacao', subTab: 'retiradas' } },
           { id: 'vendas_entregas', label: 'Entregas', target: { tab: 'operacao', subTab: 'entregas' } },
-          { id: 'vendas_rastreio_acerto', label: 'Acerto', sidebarHidden: true, target: { tab: 'operacao', subTab: 'rastreio_acerto' }, pendingFeatureId: 'rastreio_acerto' },
-          { id: 'vendas_historico', label: 'Histórico', sidebarHidden: true, searchAliases: ['histórico do turno', 'pedidos concluídos', 'pedidos cancelados'], target: { tab: 'operacao', subTab: 'historico_pedidos' } },
+          { id: 'vendas_rastreio_acerto', label: 'Acerto', target: { tab: 'operacao', subTab: 'rastreio_acerto' }, pendingFeatureId: 'rastreio_acerto' },
+          { id: 'vendas_historico', label: 'Histórico', searchAliases: ['histórico do turno', 'pedidos concluídos', 'pedidos cancelados'], target: { tab: 'operacao', subTab: 'historico_pedidos' } },
         ],
       },
       {

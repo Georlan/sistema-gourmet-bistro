@@ -5,6 +5,7 @@ async function openMenu(page: import('@playwright/test').Page) {
   if ((page.viewportSize()?.width ?? 1366) < 1024) {
     await page.locator('#btn-mobile-caixa-sidebar-open').click();
   }
+  await page.getByRole('button', { name: 'Buscar tela ou função' }).click();
   return page.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
 }
 

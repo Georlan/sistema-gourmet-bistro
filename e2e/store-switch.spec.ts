@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const API_ORIGIN = 'http://127.0.0.1:8000';
-async function openStore(page: Page, storeId = 1) {
+async function openStore(page: Page, storeId = 1, single?: string) {
   await page.addInitScript(({ storeId }) => {
     if (sessionStorage.getItem('multistore-fixture-seeded')) return;
     const user = { id: `admin-${storeId}`, nome: `Admin ${storeId}`, role: 'admin', restaurante_id: storeId };
@@ -22,7 +22,8 @@ async function openStore(page: Page, storeId = 1) {
     reads.push({ path, token });
     const id = token.includes('store-2-token') ? 2 : storeId;
     let body: unknown = [];
-    if (path === '/auth/lojas') body = { current: { id, nome: `Loja ${id}` }, network: { id: 'rede-demo', nome: 'Rede Demo' }, units: [{ id: id === 2 ? 1 : 2, nome: id === 2 ? 'Matriz' : 'Filial Centro' }] };
+    if (path === '/auth/lojas' && single) body = { current:{ id, nome:single }, network: single === 'Matriz' ? { id:'rede-demo',nome:'Rede Demo' } : null, units:[] };
+    else if (path === '/auth/lojas') body = { current: { id, nome: `Loja ${id}` }, network: { id: 'rede-demo', nome: 'Rede Demo' }, units: [{ id: id === 2 ? 1 : 2, nome: id === 2 ? 'Matriz' : 'Filial Centro' }] };
     else if (path === '/caixa/configuracoes') body = { restaurante_id: id, nome: `Loja ${id}`, taxa_servico_ativa: false, taxa_servico_padrao: 0 };
     else if (path === '/api/onboarding/status') body = { onboarding: { releaseState: 'released' } };
     else if (path === '/produtos/catalogo') body = { categorias: [], produtos: [] };
@@ -76,22 +77,17 @@ test('rede lista unidades autorizadas e troca sem outro login, preservando outra
   expect(requests).toEqual(['Bearer store-1-token', 'Bearer store-1-token', 'Bearer store-1-token']);
 });
 
-test('loja independente explica o vínculo e não oferece login livre', async ({ page }) => {
-  await openStore(page);
-  await page.route(`${API_ORIGIN}/auth/lojas`, route => route.fulfill({ json: { current: { id: 1, nome: 'Loja independente' }, network: null, units: [] } }));
-  const dialog = await openSwitch(page);
-  await expect(dialog.getByText('Esta loja ainda não está vinculada a uma rede.', { exact: false })).toBeVisible();
-  await expect(dialog.getByRole('textbox')).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Confirmar troca' })).toHaveCount(0);
-});
-
-test('rede sem permissão não confunde a loja com uma unidade independente', async ({ page }) => {
-  await openStore(page);
-  await page.route(`${API_ORIGIN}/auth/lojas`, route => route.fulfill({ json: { current: { id: 1, nome: 'Matriz' }, network: { id: 'rede-demo', nome: 'Rede Demo' }, units: [] } }));
-  const dialog = await openSwitch(page);
-  await expect(dialog.getByText('Você ainda não tem acesso autorizado a outra unidade desta rede.', { exact: false })).toBeVisible();
-  await expect(dialog.getByText('Loja independente', { exact: true })).toHaveCount(0);
-});
+for (const name of ['Matriz','Loja independente']) {
+  test('identifica a única loja acessível sem oferecer troca: ' + name, async ({page}) => {
+    await openStore(page, 1, name);
+    await expect(page.locator('.cashier-main')).toBeVisible();
+    const menu = page.getByRole('button',{name:'Abrir menu principal',exact:true});
+    if (await menu.isVisible()) await menu.click();
+    await expect(page.locator('.cashier-sidebar:visible').getByText(name,{exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Minhas lojas'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Confirmar troca'})).toHaveCount(0);
+  });
+}
 
 test('fechar durante a consulta cancela a troca tardia', async ({ page }) => {
   await openStore(page);
