@@ -1,14 +1,10 @@
-/* Reading/control hierarchy, using the courier's forest/mint/blue family. */
-.orders-workspace { --koma-warning-bg: #a7cfe8; --koma-warning-text: #15394f; --koma-warning-border: #79afcb; }
-[data-koma-theme="light"] .orders-workspace { --koma-warning-bg: #d1e6ee; --koma-warning-text: #173d50; --koma-warning-border: #83acbd; }
+/* Reading/control hierarchy. Warning colors use the semantic foundation. */
 .orders-workspace .orders-card__number .orders-card__table-label { font-family: var(--koma-font-body); font-size: .65rem; font-weight: 550; line-height: 1.1; color: #0b3e32; }
 .orders-workspace .orders-card__age.is-normal { color: var(--koma-text-muted); }
 .orders-workspace .orders-card__age.is-attention { color: var(--koma-text-primary); font-weight: 600; }
-.orders-workspace .orders-card__age.is-late { color: #cae7f6; font-weight: 650; text-decoration: underline; text-decoration-color: #8cb8cc; text-underline-offset: 3px; }
-[data-koma-theme="light"] .orders-workspace .orders-card__age.is-late { color: #23526a; }
+.orders-workspace .orders-card__age.is-late { color: var(--koma-warning-text); font-weight: 650; text-decoration: underline; text-decoration-color: var(--koma-warning-text); text-underline-offset: 3px; }
 .orders-workspace .orders-card__partial { background: var(--koma-warning-bg); border-color: var(--koma-warning-border); color: var(--koma-warning-text); font-weight: 500; }
-.orders-workspace .orders-payment-note { color: #bfe4f6; }
-[data-koma-theme="light"] .orders-workspace .orders-payment-note { color: #173d50; }
+.orders-workspace .orders-payment-note { color: var(--koma-text-secondary); }
 .orders-workspace .orders-card__state:is([data-state="producao"],[data-state="aceito"],[data-state="bill"])::before { background: #a7cfe8; }
 [data-koma-theme="light"] .orders-workspace .orders-card__state:is([data-state="producao"],[data-state="aceito"],[data-state="bill"])::before { background: #31576c; }
 .orders-workspace .orders-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem; border-radius: 1rem; backdrop-filter: none; box-shadow: none !important; border: 0; background: transparent; }

@@ -5,7 +5,7 @@ import { LucideIcon } from 'lucide-react';
 export interface KomaEmptyStateProps {
   icon?: LucideIcon | React.ReactNode;
   title: string;
-  titleAs?: 'h4' | 'p';
+  titleAs?: 'h2' | 'h4' | 'p';
   description?: string;
   action?: React.ReactNode | {
     label: string;

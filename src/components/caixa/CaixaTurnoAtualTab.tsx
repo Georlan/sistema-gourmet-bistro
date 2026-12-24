@@ -15,6 +15,7 @@ import { CaixaAtividadeRecente, CaixaTurnoResumo } from '../../types';
 import { normalizeOperationalTimestamp } from '../../domain';
 import { CashShiftActionArt } from './CashShiftActionArt';
 import { formatBackendDateTime } from '../../utils/dateTime';
+import { KomaEmptyState } from '../shared/KomaEmptyState';
 import { EstornoModal } from './EstornoModal';
 
 interface CaixaTurnoAtualTabProps {
@@ -178,21 +179,12 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
 
   if (!isTurnoAberto) {
     return (
-      <section className="rounded-[18px] border border-koma-border bg-koma-panel px-5 py-10 text-center animate-fade-in">
-        <Lock size={22} className="mx-auto text-koma-muted" />
-        <h2 className="mt-3 text-sm font-bold text-koma-foreground">Caixa fechado</h2>
-        <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-koma-muted">
-          Informe o dinheiro inicial para abrir o caixa.
-        </p>
-        {onOpenNovoTurnoModal && (
-          <button
-            type="button"
-            onClick={onOpenNovoTurnoModal}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl koma-btn-success px-5 py-2.5 text-sm font-bold uppercase tracking-wider shadow-xs cursor-pointer"
-          >
-            <DollarSign size={14} /> Abrir caixa
-          </button>
-        )}
+      <section className="rounded-lg border border-koma-border bg-koma-panel">
+        <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={Lock}
+          title="Caixa fechado" titleAs="h2" description="Informe o dinheiro inicial para abrir o caixa."
+          action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">
+            <DollarSign size={14} aria-hidden="true" /> Abrir caixa
+          </button>} />
       </section>
     );
   }
@@ -302,8 +294,8 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
         ))}
       </section>
 
-      <section className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.75fr)]">
-        <article className="overflow-hidden rounded-[18px] border border-koma-border bg-koma-panel">
+      <section className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[repeat(12,minmax(0,1fr))]">
+        <article className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel xl:col-span-8">
           <header className="flex items-center justify-between gap-3 border-b border-koma-border px-4 py-3 sm:px-5">
             <div className="flex items-center gap-2">
               <History size={15} className="text-emerald-800 dark:text-emerald-300" />
@@ -317,15 +309,13 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           {activities.length > 0 ? (
             <ul>{activities.map(activity => <ActivityRow key={activity.id} activity={activity} onRefund={setRefundPaymentId} />)}</ul>
           ) : (
-            <div className="flex min-h-48 flex-col items-center justify-center px-5 text-center">
-              <History size={22} className="text-koma-muted" />
-              <strong className="mt-3 text-sm text-koma-subtle">O turno ainda não teve movimentações</strong>
-              <span className="mt-1 text-xs text-koma-muted">Vendas recebidas, devoluções, entradas e retiradas aparecerão aqui.</span>
-            </div>
+            <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={History}
+              title="O turno ainda não teve movimentações" titleAs="p"
+              description="Vendas recebidas, devoluções, entradas e retiradas aparecerão aqui." />
           )}
         </article>
 
-        <div className="space-y-3">
+        <div className="space-y-3 xl:col-span-4">
           <article className="rounded-[18px] border border-koma-border bg-koma-panel p-4">
             <div className="flex items-center gap-2 border-b border-koma-border pb-3">
               <Banknote size={15} className="text-emerald-800 dark:text-emerald-300" />
@@ -333,9 +323,9 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
             </div>
             <dl className="mt-3 space-y-2.5 text-sm">
               <div className="flex justify-between gap-3 text-koma-subtle"><dt>Saldo inicial</dt><dd className="shrink-0 whitespace-nowrap tabular-nums text-koma-foreground">{formatCurrency(turnoResumo.saldo_inicial)}</dd></div>
-              <div className="flex justify-between gap-3 text-koma-subtle"><dt>Recebido em dinheiro, após devoluções</dt><dd className={`shrink-0 whitespace-nowrap tabular-nums ${turnoResumo.total_dinheiro < 0 ? 'text-rose-800 dark:text-rose-300' : 'text-koma-foreground'}`}>{turnoResumo.total_dinheiro >= 0 ? '+' : '−'} {formatCurrency(Math.abs(turnoResumo.total_dinheiro))}</dd></div>
+              <div className="flex justify-between gap-3 text-koma-subtle"><dt>Recebido em dinheiro, após devoluções</dt><dd className={`shrink-0 whitespace-nowrap tabular-nums ${turnoResumo.total_dinheiro < 0 ? 'text-koma-danger-text' : 'text-koma-foreground'}`}>{turnoResumo.total_dinheiro >= 0 ? '+' : '−'} {formatCurrency(Math.abs(turnoResumo.total_dinheiro))}</dd></div>
               <div className="flex justify-between gap-3 text-koma-subtle"><dt>Dinheiro adicionado</dt><dd className="shrink-0 whitespace-nowrap tabular-nums text-koma-foreground">+ {formatCurrency(turnoResumo.total_suprimentos)}</dd></div>
-              <div className="flex justify-between gap-3 text-koma-subtle"><dt>Dinheiro retirado</dt><dd className="shrink-0 whitespace-nowrap tabular-nums text-rose-800 dark:text-rose-300">− {formatCurrency(turnoResumo.total_sangrias)}</dd></div>
+              <div className="flex justify-between gap-3 text-koma-subtle"><dt>Dinheiro retirado</dt><dd className="shrink-0 whitespace-nowrap tabular-nums text-koma-foreground">− {formatCurrency(turnoResumo.total_sangrias)}</dd></div>
               <div className="flex items-end justify-between gap-3 border-t border-koma-border pt-3"><dt className="font-bold text-koma-secondary">Esperado no caixa</dt><dd className="text-base font-bold tabular-nums text-emerald-800 dark:text-emerald-300">{formatCurrency(turnoResumo.saldo_esperado_dinheiro)}</dd></div>
             </dl>
           </article>

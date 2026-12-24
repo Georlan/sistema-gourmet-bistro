@@ -17,6 +17,7 @@ import {
 import { CaixaTurnoResumo, FechamentoCaixaResult } from '../../types';
 import { imprimirComprovanteFechamento } from '../../config/caixaService';
 import { formatBackendDateTime } from '../../utils/dateTime';
+import { KomaEmptyState } from '../shared/KomaEmptyState';
 import { MoneyInput } from '../MoneyInput';
 import { buildWhatsAppShiftReceipt, shareDigitalReceipt } from './digital-receipt/digitalReceipt';
 
@@ -418,15 +419,13 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
 
   if (!isTurnoAberto) {
     return (
-      <section className="rounded-3xl border border-koma-border bg-koma-panel p-8 text-center">
-        <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-koma-border-subtle bg-koma-panel text-koma-subtle"><Lock size={22} /></span>
-        <h2 className="mt-4 text-base font-bold text-koma-foreground">Nenhum turno aberto</h2>
-        <p className="mx-auto mt-2 max-w-lg text-sm leading-relaxed text-koma-muted">Abra o caixa para registrar vendas, movimentações e realizar a conferência ao final do expediente.</p>
-        {onOpenNovoTurnoModal && (
-          <button type="button" onClick={onOpenNovoTurnoModal} className="mt-5 inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-600 hover:bg-emerald-500">
-            <DollarSign size={15} /> Abrir caixa
-          </button>
-        )}
+      <section className="rounded-lg border border-koma-border bg-koma-panel">
+        <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={Lock}
+          title="Nenhum turno aberto" titleAs="h2"
+          description="Abra o caixa para registrar vendas, movimentações e realizar a conferência ao final do expediente."
+          action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">
+            <DollarSign size={14} aria-hidden="true" /> Abrir caixa
+          </button>} />
       </section>
     );
   }

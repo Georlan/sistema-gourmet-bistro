@@ -1306,3 +1306,46 @@
 .cashier-shell [data-collapsible="icon"] .cashier-sidebar__footer { gap:2px !important; }
 .cashier-shell .cashier-sidebar__header[data-shift-state] .cashier-sidebar__status-block #online-orders-emergency-trigger,
 .cashier-shell .cashier-sidebar__header[data-shift-state] .cashier-sidebar__status-block .cashier-shift-card__status { border-color: transparent !important; }
+
+
+/* Shared content axis; leave specialized POS, salon and kitchen layout intact. */
+.cashier-shell .cashier-content--aligned {
+  --kc-workspace-gutter: 16px;
+  max-width: 1680px;
+  margin-inline: auto;
+  padding-inline: var(--kc-workspace-gutter) !important;
+}
+.cashier-shell .cashier-content--aligned .cashier-today { width: 100%; max-width: none; margin-inline: 0; }
+.cashier-online-form-view { width: 100%; max-width: 72rem; }
+@media (max-width: 767px) {
+  .cashier-shell .cashier-content--aligned { --kc-workspace-gutter: 12px; }
+}
+.cashier-shell .cashier-subnav__button.is-active {
+  background: var(--koma-accent-soft);
+  border-color: var(--koma-accent-border);
+  color: var(--koma-accent-text);
+  border-radius: 8px;
+}
+.cashier-shell .cashier-subnav__button:not(.is-active) { border-radius: 8px; }
+.cashier-shell .koma-workspace-primary {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--koma-action-text);
+  background: var(--koma-action-bg);
+  text-transform: none;
+  cursor: pointer;
+  transition: background-color 140ms ease-out;
+}
+.cashier-shell .koma-workspace-primary:hover { background: var(--koma-action-hover); }
+.cashier-shell .koma-workspace-primary:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
+.cashier-shell .koma-workspace-empty { min-height: 128px; padding: 16px; }
+.cashier-shell .koma-workspace-empty > div:first-child { background: transparent; border: 0; box-shadow: none; margin-bottom: 0; }
+.cashier-shell .orders-column__body > .koma-workspace-empty { width: 100%; }

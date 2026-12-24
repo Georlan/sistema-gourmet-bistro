@@ -26,6 +26,7 @@ import {
 import { PeriodoCalendarioModal } from './PeriodoCalendarioModal';
 import { VendasDetalhesDrawer, VendaDetalheItem } from './VendasDetalhesDrawer';
 import { MoneyInput } from '../MoneyInput';
+import { KomaEmptyState } from '../shared/KomaEmptyState';
 import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { ReportActionBar } from './ReportActionBar';
@@ -302,7 +303,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
           <article className={clsx('rounded-2xl border p-4', quickRead.hasPrevious && quickRead.revenueDelta < 0 ? 'border-rose-500/30 bg-rose-500/10' : 'border-koma-border bg-koma-panel')}>
             <div className="flex items-start gap-3">
               {quickRead.revenueDelta !== null && quickRead.revenueDelta !== 0 && (quickRead.revenueDelta < 0
-                ? <TrendingDown size={17} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-300" />
+                ? <TrendingDown size={17} className="mt-0.5 shrink-0 text-koma-danger-text" />
                 : <TrendingUp size={17} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" />)}
               <div>
                 <strong className="block text-xs text-koma-foreground">
@@ -350,19 +351,19 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
       {!data && !hasError && <ReportDataLoading label="Carregando relatório" />}
       {data && <>
       {/* Visão Gráfica: Evolução Diária & Horários de Pico */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+        <div className="bg-koma-panel border border-koma-border p-4 rounded-lg space-y-4 lg:col-span-6">
           <div className="flex flex-wrap justify-between items-center gap-3 border-b border-koma-border pb-3">
             <div className="flex items-center gap-2">
               <TrendingUp size={16} className="text-emerald-700 dark:text-emerald-400" />
                 <span className="font-serif font-bold text-sm text-koma-foreground">{dailyMetric === 'faturamento' ? 'Recebimentos líquidos por dia' : 'Contas com recebimento por dia'}</span>
             </div>
             <div className="flex gap-1" role="group" aria-label="Métrica diária">
-              {([['faturamento', 'Recebido'], ['pedidos', 'Contas']] as const).map(([metric, label]) => <button key={metric} type="button" aria-pressed={dailyMetric === metric} onClick={() => setDailyMetric(metric)} className={clsx('cursor-pointer rounded-lg px-2 py-1 text-xs font-bold', dailyMetric === metric ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'text-koma-muted hover:bg-koma-raised')}>{label}</button>)}
+              {([['faturamento', 'Recebido'], ['pedidos', 'Contas']] as const).map(([metric, label]) => <button key={metric} type="button" aria-pressed={dailyMetric === metric} onClick={() => setDailyMetric(metric)} className={clsx('cursor-pointer rounded-lg px-2 py-1 text-xs font-bold', dailyMetric === metric ? 'bg-[var(--koma-accent-soft)] text-[var(--koma-accent-text)]' : 'text-koma-muted hover:bg-koma-raised')}>{label}</button>)}
             </div>
           </div>
 
-          <div className="h-64 w-full pt-2">
+          <div className={clsx("w-full pt-2", vendasPorDiaChartData.length > 0 && "h-64")}>
             {vendasPorDiaChartData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={vendasPorDiaChartData} margin={{ top: 10, right: 10, left: 12, bottom: 0 }}>
@@ -374,19 +375,19 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full flex items-center justify-center text-xs text-koma-muted">Sem dados no período</div>
+              <KomaEmptyState variant="compact" className="koma-workspace-empty" title="Sem dados no período" titleAs="p" />
             )}
           </div>
         </div>
 
-        <div className="bg-koma-panel border border-koma-border p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl space-y-4 shadow-xs">
+        <div className="bg-koma-panel border border-koma-border p-4 rounded-lg space-y-4 lg:col-span-6">
           <div className="flex items-center gap-2 border-b border-koma-border pb-3">
             <Clock size={16} className="text-emerald-700 dark:text-emerald-400" />
             <span className="font-serif font-bold text-sm text-koma-foreground">Entrada de pedidos por horário</span>
           </div>
 
           <p className="text-xs text-koma-muted">Pela entrada, incluindo pedidos abertos e depois cancelados. Cada pedido conta uma vez.</p>
-          <div className="h-64 w-full pt-2">
+          <div className={clsx("w-full pt-2", horariosPicoChartData.length > 0 && "h-64")}>
             {horariosPicoChartData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={horariosPicoChartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
@@ -398,7 +399,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full flex items-center justify-center text-xs text-koma-muted">Nenhum pedido registrado nos horários</div>
+              <KomaEmptyState variant="compact" className="koma-workspace-empty" title="Nenhum pedido registrado nos horários" titleAs="p" />
             )}
           </div>
         </div>

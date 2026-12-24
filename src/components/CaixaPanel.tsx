@@ -1077,7 +1077,7 @@ export function CaixaPanel({
             counts={navigationCounts}
           />
 
-          <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
+          <div ref={cashierContentRef} tabIndex={-1} className={clsx("cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative", (activeTab === "inicio" || activeTab === "financeiro" || activeTab === "relatorios" || activeTab === "cardapio_digital" || (activeTab === "operacao" && activeSubTab === "pedidos")) && "cashier-content--aligned")}>
             {isOperationalShiftBlocked && (
               <div data-testid="cashier-shift-blocker" className={"cashier-shift-blocker absolute inset-0 bg-koma-page z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
                 <div className={clsx('p-4 bg-koma-panel rounded-full border', cashShiftUiState === 'closed' ? 'border-koma-warning-border text-koma-warning-text' : 'border-koma-border text-koma-muted')}>
@@ -1100,7 +1100,7 @@ export function CaixaPanel({
                   </p>
                 </div>
                 {cashShiftUiState === 'closed' && (
-                  <button type="button" onClick={() => setShowAbrirModal(true)} className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-5 py-2.5 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer">
+                  <button type="button" onClick={() => setShowAbrirModal(true)} className="koma-workspace-primary">
                     Abrir caixa
                   </button>
                 )}
