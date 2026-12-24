@@ -16,23 +16,23 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
   const showShares = ordered.some(row => row.valor > 0) && ordered.every(row =>
     row.valor >= 0 && row.percentual !== null && row.percentual >= 0 && row.percentual <= 100);
   return <section className="min-w-0" aria-label={title}>
-    <div className="flex items-center justify-between gap-2 border-b border-koma-border px-3 py-2">
+    <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-1">
       <h4 className="text-sm font-semibold text-koma-foreground">{title}</h4>
       <button type="button" onClick={() => onOpen()} className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver detalhe <ArrowRight size={13} aria-hidden="true" /></button>
     </div>
-    {entries.length ? <ul className="divide-y divide-koma-border tabular-nums">
+    {entries.length ? <ul className="space-y-1 pb-2 tabular-nums">
       {ordered.map(entry => <li key={entry.id}>
         <button type="button" onClick={() => onOpen(entry.id)}
           aria-label={`Ver recebimentos do mês: ${receiptLabels[entry.id] ?? 'Outros'}`}
           aria-describedby={`${prefix}-${entry.id}`}
-          className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2 text-left text-sm hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)]">
+          className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-4 py-3 text-left text-sm hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)]">
           <span className="min-w-0 break-words text-koma-foreground">{receiptLabels[entry.id] ?? 'Outros'}</span>
           <span id={`${prefix}-${entry.id}`} className="text-right text-koma-foreground">
             {todayMoney(entry.valor)}
             {showShares && <span className="inline-block w-[4rem] text-xs font-medium text-koma-secondary">{percent.format(entry.percentual!)}%</span>}
           </span>
-          {showShares && <span aria-hidden="true" className="col-span-full h-1.5 overflow-hidden rounded-sm bg-koma-raised">
-            <span className="block h-full rounded-sm bg-koma-secondary" style={{width: `${entry.percentual}%`}} />
+          {showShares && <span aria-hidden="true" className="col-span-full h-1 overflow-hidden rounded-sm bg-koma-raised">
+            <span className="block h-full rounded-sm bg-koma-secondary opacity-70" style={{width: `${entry.percentual}%`}} />
           </span>}
         </button>
       </li>)}
@@ -46,7 +46,7 @@ export function CashierHojeDistribuicao({ origins, payments, onOpen }: { origins
       <h3 id="hoje-distribution-title" className="text-lg font-bold text-koma-foreground">Origem e pagamento</h3>
       <span className="text-xs text-koma-secondary">Mês · maior valor primeiro</span>
     </div>
-    <div className="grid overflow-hidden rounded-lg border border-koma-border bg-koma-panel divide-y divide-koma-border md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
+    <div className="grid overflow-hidden rounded-lg border border-koma-border-subtle bg-koma-panel divide-y divide-koma-border md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
       <List title="De onde vem" entries={origins} onOpen={id => onOpen('origem', id)} />
       <List title="Como pagam" entries={payments} onOpen={id => onOpen('pagamento', id)} />
     </div>

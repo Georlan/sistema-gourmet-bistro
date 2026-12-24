@@ -367,7 +367,7 @@ def test_read_watermarks_advance_only_to_observed_opposite_messages(client_and_s
 
 def test_terminal_status_closes_chat_immediately_for_both_sides_and_hot_path(client_and_session):
     client, session = client_and_session
-    _rest_a, _rest_b, user_a, _user_b, _comanda_a, _comanda_b = _seed_data(session)
+    _rest_a, _rest_b, user_a, user_b, _comanda_a, _comanda_b = _seed_data(session)
     conv, raw_token = create_conversation_for_order(session, 1, "comanda-101")
     session.commit()
     headers_staff = _staff_headers(user_a)
@@ -433,11 +433,49 @@ def test_terminal_status_closes_chat_immediately_for_both_sides_and_hot_path(cli
     assert list_caixa_conversations(session, 1) == []
     assert get_caixa_unread_summary(session, 1) == 0
 
+    archive_url = "/api/caixa/conversas?archived=true"
+    archive = client.get(archive_url, headers=headers_staff)
+    assert archive.status_code == 200
+    [entry] = archive.json()
+    assert entry["id"] == conv.id
+    assert entry["closed_at"] and entry["unread_count"] == 0
+    assert entry["last_message"]["body"] == "Mensagem antes do encerramento"
+    assert client.get(archive_url, headers=_staff_headers(user_b)).json() == []
+    feed_url = f"/api/caixa/conversas/{conv.id}/feed"
+    assert client.get(feed_url, headers=_staff_headers(user_b)).status_code == 404
+    assert len(client.get(feed_url, headers=headers_staff).json()["items"]) == 5
+    read = client.post(f"/api/caixa/conversas/{conv.id}/read", headers=headers_staff)
+    assert read.json()["changed"] is False
+    session.refresh(conv)
+    assert conv.staff_last_read_at is None
+
     history = client.get(f"/api/cardapio/pedidos/acompanhar/{raw_token}/messages")
     assert history.status_code == 200
     assert len(history.json()) == 5
     assert sum(item["kind"] == "message" for item in history.json()) == 1
     assert sum(item["kind"] == "order_event" for item in history.json()) == 4
+
+
+@pytest.mark.parametrize("terminal", ["finalizado", "recusado"])
+def test_legacy_terminal_keeps_unread_until_explicit_action_without_reopening(client_and_session, terminal):
+    client, session = client_and_session
+    _, _, user, _, order, _ = _seed_data(session)
+    conv, token = create_conversation_for_order(session, 1, order.id)
+    session.commit()
+    assert client.post(f"/api/cardapio/pedidos/acompanhar/{token}/messages",
+                       json={"body": "Pergunta anterior"}).status_code == 200
+    order.delivery_status = terminal
+    session.commit()
+    headers = _staff_headers(user)
+    url = f"/api/caixa/conversas/{conv.id}"
+    [entry] = client.get("/api/caixa/conversas", headers=headers).json()
+    assert entry["status_pedido"] == terminal and entry["closed_at"] is None
+    assert client.get("/api/caixa/conversas?archived=true", headers=headers).json() == []
+    assert client.get(f"{url}/feed", headers=headers).status_code == 200
+    assert client.post(f"{url}/messages", headers=headers, json={"body": "Resposta tardia"}).status_code == 409
+    assert get_caixa_unread_summary(session, 1) == 1
+    assert client.post(f"{url}/read", headers=headers).json()["changed"] is True
+    assert get_caixa_unread_summary(session, 1) == 0
 
 
 def test_human_message_idempotency_reuses_existing_row(client_and_session):

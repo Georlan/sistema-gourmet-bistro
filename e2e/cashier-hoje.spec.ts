@@ -64,13 +64,17 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
 test('Hoje não exibe zero antes de confirmar a fila e oferece retentativa', async ({ page }, info) => {
   test.skip(!['mobile-360', 'mobile-390', 'desktop-1366'].includes(info.project.name));
   await mockCashierBackend(page);
-  await page.route('**/relatorios/hoje', route => route.fulfill({ json: fixture }));
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await seedCashierSession(page);
   let shouldFail = true;
+  let release!: () => void;
+  const summaryPending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/relatorios/hoje', async route => {
+    await summaryPending;
+    await route.fulfill({ json: fixture });
+  });
   await page.route('**/comandas/delivery/ativos', async route => {
     if (shouldFail) {
-      await new Promise(resolve => setTimeout(resolve, 700));
       await route.fulfill({ status: 503, json: { detail: 'indisponível' } });
       return;
     }
@@ -82,6 +86,14 @@ test('Hoje não exibe zero antes de confirmar a fila e oferece retentativa', asy
   });
   await page.goto('/?view=caixa');
   const agora = page.getByRole('region', { name: 'Agora', exact: true });
+  // Let bootstrap finish. Hold only the summary so the pending state is
+  // observable even when the queue immediately returns 503.
+  try {
+    await expect(agora.getByRole('status', { name: 'Carregando caixa e pedidos' })).toBeVisible();
+    await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toHaveCount(0);
+  } finally {
+    release();
+  }
   await expect(agora.getByRole('alert')).toBeVisible();
   await expect(agora.getByLabel('Nenhum pedido aguardando aceite')).toHaveCount(0);
   shouldFail = false;
@@ -126,13 +138,21 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
   await mockCashierBackend(page);
   await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
-  await page.route('**/api/caixa/conversas/unread-count', route => route.fulfill({json:{total_unread:19}}));
+  let failed = false;
+  await page.route('**/api/caixa/conversas/unread-count', route => failed
+    ? route.fulfill({status:503}) : route.fulfill({json:{total_unread:19}}));
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await seedCashierSession(page);
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
   await page.goto('/?view=caixa');
   const entry = page.getByRole('region',{name:'Atenção agora'}).getByRole('button',{name:/19 mensagens não lidas/});
   await expect(entry).toBeVisible();
+  failed = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(entry).toContainText('Contagem desatualizada');
+  failed = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(entry).not.toContainText('Contagem desatualizada');
   await entry.click();
   await expect(page.getByRole('dialog',{name:'Central de Mensagens dos Pedidos'})).toBeVisible();
 });

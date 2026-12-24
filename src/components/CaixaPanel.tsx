@@ -755,9 +755,10 @@ export function CaixaPanel({
     const awaiting = bucketCourierDeliveryOrders(deliveryOrders).awaitingPayment.length;
     if (awaiting) todayAlerts.push({ id: 'acerto_entregas', title: awaiting === 1 ? '1 entrega aguardando acerto' : `${awaiting} entregas aguardando acerto`, action: 'vendas_entregas', severity: 'attention', actionLabel: 'Conferir entregas' });
   }
-  if (activeTab === 'inicio' && chatUnreadStatus === 'healthy' && chatUnreadCount > 0) {
+  if (activeTab === 'inicio' && chatUnreadCount > 0) {
     todayAlerts.push({
       id: 'conversas', action: 'hoje_conversas', severity: 'attention', actionLabel: 'Abrir conversas',
+      impact: chatUnreadStatus === 'healthy' ? undefined : 'Contagem desatualizada. Confira as conversas.',
       title: oldestUnreadLabel(oldestUnreadAt, nowTimestamp)
         ?? (chatUnreadCount === 1 ? '1 mensagem não lida' : `${chatUnreadCount} mensagens não lidas`),
     });

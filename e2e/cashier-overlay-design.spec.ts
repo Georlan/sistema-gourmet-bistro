@@ -77,6 +77,7 @@ test('chat distinguishes a failed list from an empty queue and quick replies foc
 test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens pendentes', async ({ page }) => {
   await mockCashierBackend(page); await seedCashierSession(page);
   const base = { tipo_pedido: 'Delivery', total_pedido: 35, unread_count: 0, updated_at: new Date().toISOString(), last_message: null };
+  await page.route('**/api/caixa/conversas?archived=true', route => route.fulfill({ json: [] }));
   await page.route('**/api/caixa/conversas', route => route.fulfill({ json: [
     { ...base, id: 'active', pedido_id: 'active', numero_pedido: 10, cliente_nome: 'Ativo', status_pedido: 'producao', closed_at: null },
     { ...base, id: 'closed', pedido_id: 'closed', numero_pedido: 11, cliente_nome: 'Encerrado', status_pedido: 'finalizado', closed_at: new Date().toISOString(), unread_count: 1 },
@@ -89,6 +90,62 @@ test('contador de pedidos ativos exclui conversas encerradas mesmo com mensagens
   await expect(dialog.getByRole('button', { name: /Pedido #11/ })).toHaveCount(0);
   await dialog.getByRole('button', { name: /Arquivadas · 1/ }).click();
   await expect(dialog.getByRole('button', { name: /Pedido #11/ })).toBeVisible();
+});
+
+test('histórico real é consultado sob demanda, recupera falhas e permanece somente leitura', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  const created = new Date().toISOString();
+  const base = { tipo_pedido: 'Delivery', total_pedido: 35, unread_count: 0, updated_at: created, closed_at: null, last_message: null };
+  let archives = 0;
+  let feeds = 0;
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('/api/caixa/conversas/')) writes.push(request.url());
+  });
+  await page.route('**/api/caixa/conversas', route => route.fulfill({ json: [
+    { ...base, id: 'a', pedido_id: 'a', numero_pedido: 10, cliente_nome: 'Ativo', status_pedido: 'producao' },
+    { ...base, id: 'b', pedido_id: 'b', numero_pedido: 12, cliente_nome: 'Legado', status_pedido: 'concluído', unread_count: 1 },
+  ] }));
+  await page.route('**/api/caixa/conversas?archived=true', route => {
+    if (++archives === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: [
+      { ...base, id: 'c', pedido_id: 'c', numero_pedido: 13, cliente_nome: 'Histórico', status_pedido: 'finalizado', closed_at: created },
+    ] });
+  });
+  await page.route('**/api/caixa/conversas/c/feed**', route => {
+    if (++feeds === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: { items: [
+      { id: 'm', conversation_id: 'c', pedido_id: 'c', sender_type: 'customer', body: 'Mensagem arquivada', created_at: created, seq: 1 },
+    ], has_more: false } });
+  });
+  await page.goto('/?view=caixa');
+  const trigger = page.locator('#btn-caixa-conversas-drawer');
+  const panel = page.locator('#cashier-chat-panel');
+  await trigger.click();
+  await expect(panel.getByRole('button', { name: /Pedidos ativos · 1/ })).toBeVisible();
+  expect(archives).toBe(0);
+  await panel.getByRole('button', { name: /Arquivadas/ }).click();
+  await expect(panel.getByRole('alert')).toContainText('atualizar as arquivadas');
+  await expect(panel.getByRole('button', { name: /Pedido #12/ })).toBeVisible();
+  await panel.getByRole('button', { name: 'Atualizar conversas' }).click();
+  await expect(panel.getByRole('button', { name: /Arquivadas · 2.*1 não lida/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /Pedido #10/ })).toHaveCount(0);
+  await panel.getByRole('button', { name: /Pedido #13/ }).click();
+  await expect(panel.getByRole('alert')).toContainText('atualizar as mensagens');
+  await panel.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(panel.getByText('Mensagem arquivada')).toBeVisible();
+  await expect(panel.getByText(/somente para leitura/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Marcar como lida' })).toHaveCount(0);
+  await expect(panel.getByRole('textbox', { name: 'Responder ao cliente' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Atualizar conversas' }).click();
+  await expect.poll(() => archives).toBeGreaterThanOrEqual(3);
+  await expect(panel.getByText('Mensagem arquivada')).toBeVisible();
+  await panel.getByRole('button', { name: 'Fechar conversas' }).click();
+  await trigger.click();
+  await expect(panel.getByRole('button', { name: /Pedido #10/ })).toBeVisible();
+  await expect(panel.locator('h3')).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test('consultar mensagens e arquivadas não confirma leitura nem substitui o total global', async ({ page }) => {
@@ -138,4 +195,10 @@ test('consultar mensagens e arquivadas não confirma leitura nem substitui o tot
   await expect(mark).toHaveCount(0);
   expect(throughSeq).toBe('7');
   expect(reads).toBe(2);
+  const input = panel.getByRole('textbox', { name: 'Responder ao cliente' });
+  await input.fill('Rascunho sem envio');
+  await panel.getByRole('button', { name: 'Fechar conversas' }).click();
+  await trigger.click();
+  await panel.getByRole('button', { name: /Pedido #10/ }).click();
+  await expect(input).toHaveValue('Rascunho sem envio');
 });

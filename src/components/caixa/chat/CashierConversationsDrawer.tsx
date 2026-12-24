@@ -79,6 +79,7 @@ interface CaixaFeedPage {
 
 interface FetchConversationsOptions {
   background?: boolean;
+  archived?: boolean;
 }
 
 interface LoadMessagesOptions {
@@ -173,6 +174,7 @@ const TERMINAL_CHAT_STATUSES = new Set([
   'cancelado',
   'cancelada',
   'cancelled',
+  'canceled',
 ]);
 
 const normalizeStatus = (value: string) => value
@@ -190,7 +192,7 @@ const conversationStatusLabel = (conversation: CaixaConversationItem) => {
     return 'Concluído';
   }
   if (['recusado', 'recusada', 'rejected'].includes(normalizedStatus)) return 'Recusado';
-  if (['cancelado', 'cancelada', 'cancelled'].includes(normalizedStatus)) return 'Cancelado';
+  if (['cancelado', 'cancelada', 'cancelled', 'canceled'].includes(normalizedStatus)) return 'Cancelado';
 
   const projectionStatus = normalizedStatus === 'saiu_para_entrega' ? 'transito' : normalizedStatus;
   const projected = getCashierDeliveryStatusLabel(projectionStatus, fulfillment);
@@ -245,7 +247,12 @@ export function CashierConversationsDrawer({
   realtimeHealth = 'idle',
   draftScope = 'default',
 }: CashierConversationsDrawerProps) {
-  const [conversations, setConversations] = useState<CaixaConversationItem[]>([]);
+  const [queue, setQueue] = useState<CaixaConversationItem[]>([]);
+  const [archive, setArchive] = useState<CaixaConversationItem[] | null>(null);
+  const [loadingArchive, setLoadingArchive] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const [messagesError, setMessagesError] = useState('');
+  const archiveGenerationRef = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messageState, setMessageState] = useState<MessageState>({ conversationId: null, items: [] });
   const [loadingList, setLoadingList] = useState(true);
@@ -280,7 +287,19 @@ export function CashierConversationsDrawer({
     pruneCashierDrafts(draftScope);
   }, [draftScope]);
 
+  // Fila e histórico são recortes independentes. Pedidos terminais legados sem
+  // closed_at continuam na resposta da fila até a confirmação explícita de leitura.
+  const conversations = useMemo(() => {
+    if (!archive?.length) return queue;
+    const closedIds = new Set(archive.map(item => item.id));
+    return [...queue.filter(item => !closedIds.has(item.id)), ...archive];
+  }, [queue, archive]);
   const activeCount = conversations.filter((conversation) => !isArchivedConversation(conversation)).length;
+  const archivedCount = conversations.length - activeCount;
+  const queueUnknown = (loadingList || listError) && !queue.length;
+  const archivePartial = archive === null || archive.length >= 150 || queue.length >= 150 || Boolean(listError || archiveError);
+  const listBusy = loadingList || (showArchive && loadingArchive);
+  const visibleError = listError || (showArchive && archiveError);
 
   const sortedConversations = useMemo(() => conversations
     .filter(conversation => isArchivedConversation(conversation) === showArchive)
@@ -315,6 +334,9 @@ export function CashierConversationsDrawer({
     selectedIdRef.current = null;
     messageGenerationRef.current += 1;
     messageAbortRef.current?.abort();
+    visibleMessageLoadRef.current = false;
+    setLoadingMessages(false);
+    setMessagesError('');
     setSelectedId(null);
     setMessageState({ conversationId: null, items: [] });
     setReplyText('');
@@ -354,33 +376,33 @@ export function CashierConversationsDrawer({
     });
   }, []);
 
-  const fetchConversations = useCallback(async ({ background = false }: FetchConversationsOptions = {}) => {
+  const fetchConversations = useCallback(async ({ background = false, archived = false }: FetchConversationsOptions = {}) => {
     if (!authorization) return;
-    const generation = ++listGenerationRef.current;
+    const request = archived ? archiveGenerationRef : listGenerationRef;
+    const generation = ++request.current;
+    const setLoading = archived ? setLoadingArchive : setLoadingList;
+    const setError = archived ? setArchiveError : setListError;
     try {
-      if (!background) setLoadingList(true);
-      const response = await fetch(`${API_BASE_URL}/api/caixa/conversas`, {
+      if (!background) setLoading(true);
+      const response = await fetch(`${API_BASE_URL}/api/caixa/conversas${archived ? '?archived=true' : ''}`, {
         headers: { Authorization: authorization },
         cache: 'no-store',
       });
       if (!response.ok) throw new Error(`Falha ao listar conversas (${response.status}).`);
       const data: CaixaConversationItem[] = await response.json();
-      if (generation !== listGenerationRef.current) return;
-      if (!Array.isArray(data)) throw new Error('Resposta inválida.');
-      setConversations(data);
-      setListError('');
-      const currentSelection = selectedIdRef.current;
-      if (currentSelection && !data.some((conversation) => conversation.id === currentSelection)) {
-        clearSelection();
-      }
+      if (generation !== request.current) return;
+      if (!Array.isArray(data) || (archived && data.some(item => !item.closed_at))) throw new Error('Resposta inválida.');
+      if (archived) setArchive(data);
+      else setQueue(data);
+      setError('');
     } catch (error) {
-      if (generation !== listGenerationRef.current) return;
-      setListError('Não foi possível atualizar as conversas. Tente atualizar novamente.');
+      if (generation !== request.current) return;
+      setError(archived ? 'Não foi possível atualizar as arquivadas. Tente atualizar novamente.' : 'Não foi possível atualizar as conversas. Tente atualizar novamente.');
       console.warn('Erro ao listar conversas do Caixa:', error);
     } finally {
-      if (generation === listGenerationRef.current) setLoadingList(false);
+      if (generation === request.current) setLoading(false);
     }
-  }, [authorization, clearSelection]);
+  }, [authorization]);
 
   const markConversationRead = async () => {
     if (!authorization || !selectedConv || selectedConv.closed_at || selectedConv.unread_count <= 0 || !latestCustomer) return;
@@ -419,6 +441,7 @@ export function CashierConversationsDrawer({
 
     if (!background && selectedIdRef.current === conversationId) {
       visibleMessageLoadRef.current = true;
+      setMessagesError('');
       setLoadingMessages(true);
       setMessageState((current) => current.conversationId === conversationId
         ? current
@@ -455,6 +478,7 @@ export function CashierConversationsDrawer({
         || selectedIdRef.current !== conversationId
       ) return;
 
+      setMessagesError('');
       setMessageState((current) => {
         const existing = background && current.conversationId === conversationId ? current.items : [];
         const byId = new Map(existing.map((item) => [item.id, item]));
@@ -468,6 +492,9 @@ export function CashierConversationsDrawer({
       if (!background) window.setTimeout(() => scrollToBottom(false), 50);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        if (generation === messageGenerationRef.current && selectedIdRef.current === conversationId) {
+          setMessagesError('Não foi possível atualizar as mensagens.');
+        }
         console.warn('Erro ao carregar mensagens da conversa:', error);
       }
     } finally {
@@ -499,9 +526,21 @@ export function CashierConversationsDrawer({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      clearSelection();
+      setSearchQuery('');
+      setShowArchive(false);
+      return;
+    }
     void fetchConversations();
-  }, [isOpen, fetchConversations]);
+    return () => { listGenerationRef.current++; };
+  }, [isOpen, fetchConversations, clearSelection]);
+
+  useEffect(() => {
+    if (!isOpen || !showArchive) return;
+    void fetchConversations({ archived: true });
+    return () => { archiveGenerationRef.current++; };
+  }, [isOpen, showArchive, fetchConversations]);
 
   useEffect(() => {
     if (!isOpen || !selectedId) return;
@@ -509,26 +548,21 @@ export function CashierConversationsDrawer({
     void loadMessages(selectedId);
   }, [draftScope, isOpen, selectedId, loadMessages]);
 
-  useEffect(() => {
+  function editReply(body: string) {
     if (!selectedId) return;
-    const timer = window.setTimeout(() => {
-      const body = replyText;
-      if (!body.trim()) {
-        removeCashierDraft(draftScope, selectedId);
-        return;
-      }
-      try {
-        localStorage.setItem(
-          cashierDraftKey(draftScope, selectedId),
-          JSON.stringify({
-            body,
-            expiresAt: Date.now() + CASHIER_CHAT_DRAFT_TTL_MS,
-          }),
-        );
-      } catch {}
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [draftScope, replyText, selectedId]);
+    setReplyText(body);
+    if (!body.trim()) {
+      removeCashierDraft(draftScope, selectedId);
+      return;
+    }
+    try {
+      localStorage.setItem(
+        cashierDraftKey(draftScope, selectedId),
+        JSON.stringify({ body, expiresAt: Date.now() + CASHIER_CHAT_DRAFT_TTL_MS }),
+      );
+    } catch {}
+  }
+
 
   const appendRealtimeMessage = useCallback((data: Record<string, unknown> | null) => {
     const eventConversationId = typeof data?.conversation_id === 'string' ? data.conversation_id : null;
@@ -654,7 +688,7 @@ export function CashierConversationsDrawer({
         setReplyText('');
         window.setTimeout(() => scrollToBottom(true), 50);
       }
-      setConversations((current) => current.map((conversation) => (
+      setQueue((current) => current.map((conversation) => (
         conversation.id === targetConversationId
           ? {
               ...conversation,
@@ -728,13 +762,17 @@ export function CashierConversationsDrawer({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => { void fetchConversations(); void onRefreshUnread(); }}
-              disabled={loadingList}
+              onClick={() => {
+                void fetchConversations();
+                if (showArchive) void fetchConversations({ archived: true });
+                void onRefreshUnread();
+              }}
+              disabled={listBusy}
               className="p-2 rounded-xl border border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground transition disabled:opacity-50"
               title="Atualizar conversas"
               aria-label="Atualizar conversas"
             >
-              <RefreshCw size={16} className={clsx(loadingList && 'animate-spin text-emerald-400')} />
+              <RefreshCw size={16} className={clsx(listBusy && 'animate-spin text-emerald-400')} />
             </button>
             <button
               type="button"
@@ -748,7 +786,7 @@ export function CashierConversationsDrawer({
           </div>
         </div>
 
-        {listError && <p className="ko-chat__error" role="alert">{listError}</p>}
+        {visibleError && <p className="ko-chat__error" role="alert">{visibleError}</p>}
         <div className="flex-1 flex overflow-hidden">
           <div
             className={clsx(
@@ -758,8 +796,8 @@ export function CashierConversationsDrawer({
           >
             <div className="shrink-0 border-b border-koma-border bg-koma-panel px-3 py-2 backdrop-blur space-y-2">
               <div className="flex items-center justify-between rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-[10px] font-bold text-koma-secondary">
-                <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)} className="cashier-pdv-payment-option">Pedidos ativos · {(loadingList || listError) && !conversations.length ? '—' : activeCount}</button>
-                <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)} className="cashier-pdv-payment-option">Arquivadas · {(loadingList || listError) && !conversations.length ? '—' : conversations.length - activeCount}
+                <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)} className="cashier-pdv-payment-option">Pedidos ativos · {queueUnknown ? '—' : activeCount}{queue.length >= 150 && '+'}</button>
+                <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)} className="cashier-pdv-payment-option">Arquivadas{(!archivePartial || archivedCount > 0) && ` · ${archivedCount}${archivePartial ? '+' : ''}`}
                   {archivedUnread > 0 && <span className="block text-koma-secondary">{archivedUnread} {archivedUnread === 1 ? 'não lida' : 'não lidas'}</span>}
                 </button>
               </div>
@@ -780,7 +818,7 @@ export function CashierConversationsDrawer({
               {sortedConversations.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center p-6 text-center text-koma-muted text-xs">
                   <img src="/brand/cashier/chat-pair-v1.svg" alt="" width="80" height="60" className="mb-3" />
-                  <p>{loadingList ? 'Carregando conversas…' : listError ? 'A fila não pôde ser atualizada.' : searchQuery ? 'Nenhuma conversa encontrada.' : showArchive ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ativa no momento.'}</p>
+                  <p>{listBusy ? 'Carregando conversas…' : visibleError ? 'A lista não pôde ser atualizada.' : searchQuery ? 'Nenhuma conversa encontrada.' : showArchive ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ativa no momento.'}</p>
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-800/70">
@@ -898,6 +936,10 @@ export function CashierConversationsDrawer({
                   </div>
                 )}
                 <div ref={chatScrollRef} className="ko-chat__messages flex-1 p-4 overflow-y-auto space-y-3 scroll-smooth">
+                  {messagesError && <div role="alert" className="text-xs text-koma-danger-text">
+                    {messagesError}{' '}
+                    <button type="button" className="min-h-11 underline" onClick={() => void loadMessages(selectedConv.id)}>Tentar novamente</button>
+                  </div>}
                   {messageState.conversationId === selectedId && messageState.hasMore && (
                     <button type="button" onClick={() => void loadOlderMessages()}
                       className="mx-auto block rounded-lg border border-koma-border px-3 py-1.5 text-[10px] font-semibold text-koma-secondary hover:border-emerald-500/60">
@@ -906,7 +948,7 @@ export function CashierConversationsDrawer({
                   )}
                   {loadingMessages ? (
                     <div className="h-full flex items-center justify-center"><div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" /></div>
-                  ) : messages.length === 0 ? (
+                  ) : messages.length === 0 && !messagesError ? (
                     <div className="h-full flex flex-col items-center justify-center text-koma-muted text-xs text-center p-4">
                       <MessageSquare size={24} className="opacity-30 mb-2" />
                       <p>Nenhuma mensagem registrada para este pedido.</p>
@@ -950,7 +992,7 @@ export function CashierConversationsDrawer({
                             <button
                               key={reply}
                               type="button"
-                              onClick={() => { setReplyText(reply); replyInputRef.current?.focus(); }}
+                              onClick={() => { editReply(reply); replyInputRef.current?.focus(); }}
                               disabled={sending}
                               className="shrink-0 rounded-full border border-koma-border bg-koma-panel px-3 py-1.5 text-[10px] font-semibold text-koma-secondary transition hover:border-emerald-500/60 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
                               title={`Usar resposta: ${reply}`}
@@ -975,7 +1017,7 @@ export function CashierConversationsDrawer({
                             ref={replyInputRef}
                             aria-label="Responder ao cliente"
                             value={replyText}
-                            onChange={(event) => setReplyText(event.target.value)}
+                            onChange={(event) => editReply(event.target.value)}
                             onKeyDown={handleReplyKeyDown}
                             placeholder="Responder ao cliente..."
                             maxLength={1000}
