@@ -80,15 +80,10 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
     items: [
       {
         id: 'inicio',
-        label: 'Início',
+        label: 'Hoje',
         icon: Home,
         target: { tab: 'inicio', subTab: 'resumo' },
         pendingFeatureId: 'inicio',
-        children: [
-          { id: 'inicio_resumo', label: 'Resumo', target: { tab: 'inicio', subTab: 'resumo' }, pendingFeatureId: 'inicio' },
-          { id: 'inicio_mapa', label: 'Mapa de construção', target: { tab: 'inicio', subTab: 'mapa' } },
-          { id: 'inicio_treinamento', label: 'Treinamento', target: { tab: 'inicio', subTab: 'treinamento' }, pendingFeatureId: 'treinamento' },
-        ],
       },
       {
         id: 'operacao',
@@ -579,7 +574,7 @@ export function normalizeCashierNavigationState(
   savedTab?: string | null,
   savedSubTab?: string | null,
 ): CashierNavigationTarget {
-  const rawTab = (savedTab || 'operacao').trim();
+  const rawTab = (savedTab || 'inicio').trim();
   const rawSubTab = (savedSubTab || '').trim();
   if (rawSubTab === 'cardapio_bloqueios' && (rawTab === 'cardapio_digital' || rawTab === 'config_cardapio' || rawTab === 'configuracoes_cardapio')) {
     return { tab: 'clientes', subTab: 'bloqueios' };
@@ -589,6 +584,7 @@ export function normalizeCashierNavigationState(
     : TAB_ALIASES[rawTab] ?? (VALID_TABS.has(rawTab as CashierTab) ? rawTab as CashierTab : 'operacao');
   const parent = CASHIER_PARENT_ITEMS.find((item) => item.target.tab === tab);
   const defaultSubTab = parent?.target.subTab ?? 'pedidos';
+  if (tab === 'inicio') return { tab, subTab: 'resumo' };
   const normalizedSubTab = SUBTAB_ALIASES[tab]?.[rawSubTab] ?? (rawSubTab || defaultSubTab);
 
   if (parent?.children?.length) {

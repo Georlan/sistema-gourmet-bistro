@@ -43,7 +43,7 @@ export function useCashierRealtime({
   // Reconcile once when the operator comes back instead of waiting for another
   // socket invalidation or introducing a second polling loop.
   useEffect(() => {
-    if (activeTab !== 'operacao') return;
+    if (activeTab !== 'operacao' && activeTab !== 'inicio') return;
 
     let lastResumeRefreshAt = 0;
     const reconcileOnResume = () => {
@@ -76,7 +76,7 @@ export function useCashierRealtime({
   // Contingência apenas quando o WebSocket estiver indisponível. Com a conexão
   // saudável, os eventos são a fonte de verdade e não há polling concorrente.
   useEffect(() => {
-    if (isWsConnected || activeTab !== 'operacao') return;
+    if (isWsConnected || (activeTab !== 'operacao' && activeTab !== 'inicio')) return;
     const refreshIfVisible = () => {
       if (!document.hidden && navigator.onLine) {
         fetchTurno();

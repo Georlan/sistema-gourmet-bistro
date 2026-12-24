@@ -24,7 +24,7 @@ import {
 import { normalizeOperationalTimestamp } from '../domain/operationalTime';
 import { clearOperatorSession } from '../utils/authSession';
 import { waitForInstalledOperatorSessionWrite } from '../utils/installedOperatorSession';
-import type { CaixaPanelProps, CashierTab } from './caixa/cashierContracts';
+import type { CaixaPanelProps } from './caixa/cashierContracts';
 import { formatCompactCurrency } from './caixa/cashierPresentation';
 import { useCashierCatalog } from './caixa/catalog/useCashierCatalog';
 import { useCheckoutController } from './caixa/checkout/useCheckoutController';
@@ -82,6 +82,7 @@ import './caixa/navigation/cashierTypography.css';
 import { CashierHeaderTools } from './caixa/navigation/CashierHeaderTools';
 import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle';
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
+import { CashierHojeAgora } from './caixa/hoje/CashierHojeAgora';
 import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
 import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
@@ -907,7 +908,7 @@ export function CaixaPanel({
                 role={isSidebarTabActive('estoque_inventario') ? 'presentation' : undefined}
                 className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground truncate"}
               >
-                {activeTab === 'inicio' && 'Início'}
+                {activeTab === 'inicio' && 'Hoje'}
                 {(activeTab === 'relatorios' || activeTab === 'dashboard') && 'Relatórios'}
                 {activeTab === 'operacao' && 'Vendas'}
                 {activeTab === 'cardapio' && 'Cardápio'}
@@ -1079,13 +1080,14 @@ export function CaixaPanel({
 
             <div className="contents" inert={isOperationalShiftBlocked}>
             {activeTab === 'inicio' && (
-              <PanelPendingRoadmapView
-                section={activeSubTab === 'mapa' ? 'mapa' : activeSubTab === 'treinamento' ? 'treinamento' : 'resumo'}
-                entitlements={planEntitlements}
-                onOpenActiveDestination={(tab, subTab) => {
-                  setActiveTab(tab as CashierTab);
-                  setActiveSubTab(subTab);
-                }}
+              <CashierHojeAgora
+                shiftState={cashShiftUiState}
+                shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
+                forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}
+                queueState={deliveryOrdersLoadState}
+                pendingOrders={pendingAcceptanceOrders}
+                onNavigate={handleSidebarNavigation}
+                onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); }}
               />
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (
