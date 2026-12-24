@@ -198,3 +198,40 @@ test('intelligence has four shared-read tabs, category matrix, explainable oppor
     }
   }
 });
+
+test('finance and overview reserve loading space without false zero or empty state', async ({ page }, info) => {
+  test.skip(!['mobile-390', 'desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'relatorios');
+    sessionStorage.setItem('koma_active_subtab', 'financeiro');
+  });
+  let releaseFinance!: () => void;
+  const financeBarrier = new Promise<void>(resolve => { releaseFinance = resolve; });
+  await page.route('**/comandas/estatisticas/geral?*', async route => {
+    await financeBarrier;
+    await route.fulfill({json: { vendas_liquidas: 125.50, vendas_brutas: 125.50, estornos: 0, total_pedidos: 2, ticket_medio: 62.75, faturamento_hoje: 125.50, breakdown_pagamentos:{pix:125.50}, breakdown_bruto:{pix:125.50}, breakdown_estornos:{}, origens_detalhe:[] }});
+  });
+  await page.goto('/?view=caixa');
+  await expect(page.getByRole('status', {name:'Carregando recebimentos'})).toBeVisible();
+  await expect(page.getByText('0 contas recebidas',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Conciliação por meio de pagamento'})).toHaveCount(0);
+  releaseFinance();
+  await expect(page.getByRole('heading',{name:'Conciliação por meio de pagamento'})).toBeVisible();
+  await expect(page.getByText('2 contas recebidas',{exact:true})).toBeVisible();
+  let releaseOverview!: () => void;
+  const overviewBarrier = new Promise<void>(resolve => { releaseOverview = resolve; });
+  await page.route('**/relatorios/visao-geral?*', async route => {
+    await overviewBarrier;
+    await route.fulfill({json:{faturamento_total:0,total_pedidos:0,ticket_medio:0,clientes_ativos:0,meta_mensal:0,vendas_por_dia:[],entrada_pedidos_por_hora:[]}});
+  });
+  await page.getByRole('button',{name:'Visão geral',exact:true}).last().click();
+  await expect(page.getByRole('status',{name:'Carregando relatório'})).toBeVisible();
+  await expect(page.getByText('Sem dados no período',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Definir Meta Mensal'})).toHaveCount(0);
+  releaseOverview();
+  await expect(page.getByText('Sem dados no período',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Definir Meta Mensal'})).toBeVisible();
+});

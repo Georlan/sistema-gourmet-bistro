@@ -5,6 +5,7 @@ import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { PeriodoCalendarioModal } from './PeriodoCalendarioModal';
 import { ReportActionBar } from './ReportActionBar';
+import { ReportDataLoading } from './ReportDataLoading';
 import { clearReceiptFocus, readReceiptFocus, useSharedReportPeriod } from './useSharedReportPeriod';
 
 interface RelatorioFinanceiroTabProps {
@@ -25,8 +26,10 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
   const { dataInicio, dataFim, applyPeriod } = useSharedReportPeriod();
   const [receiptFocus] = useState(readReceiptFocus);
   const focusScrolled = useRef(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [stats, setStats] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const reportScope = JSON.stringify([apiBaseUrl, authHeaders.Authorization, dataInicio, dataFim]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; value: any } | null>(null);
+  const stats = snapshot?.scope === reportScope ? snapshot.value : null;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showCalendarModal, setShowCalendarModal] = useState(false);
   const requestRef = useRef(0);
@@ -45,7 +48,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
         authHeaders,
         controller.signal,
       );
-      if (requestRef.current === requestId) setStats(nextStats);
+      if (requestRef.current === requestId) setSnapshot({ scope: reportScope, value: nextStats });
     } catch (error) {
       if (controller.signal.aborted) return;
       console.error(error);
@@ -53,10 +56,9 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
     } finally {
       if (requestRef.current === requestId) setIsLoading(false);
     }
-  }, [apiBaseUrl, authHeaders, dataFim, dataInicio]);
+  }, [apiBaseUrl, authHeaders, dataFim, dataInicio, reportScope]);
 
   useEffect(() => {
-    setStats(null);
     void fetchFinanceiroData();
     return () => { requestRef.current += 1; reportAbortRef.current?.abort(); };
   }, [fetchFinanceiroData]);
@@ -106,10 +108,10 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
         accent="por período"
         description={`Pagamentos aprovados e estornos conciliados pela data do evento financeiro (${operationalRange}) — independente do fechamento de turno do Caixa.`}
         metrics={[
-          { label: 'recebido após estornos', value: formatMoney(net) },
-          { label: 'pagamentos aprovados', value: formatMoney(gross) },
-          { label: 'valor devolvido', value: formatMoney(refunds), valueClassName: refunds > 0 ? 'text-rose-700 dark:text-rose-300' : undefined },
-          { label: 'média por conta', value: formatMoney(netAverageTicket) },
+          { label: 'recebido após estornos', value: stats ? formatMoney(net) : '—' },
+          { label: 'pagamentos aprovados', value: stats ? formatMoney(gross) : '—' },
+          { label: 'valor devolvido', value: stats ? formatMoney(refunds) : '—', valueClassName: refunds > 0 ? 'text-rose-700 dark:text-rose-300' : undefined },
+          { label: 'média por conta', value: stats && totalAccounts ? formatMoney(netAverageTicket) : '—' },
         ]}
       />
 
@@ -139,24 +141,26 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
       </section>
 
       <ReportActionBar info={(
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+        stats ? <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
           <span><strong className="text-koma-foreground">{totalAccounts}</strong> {totalAccounts === 1 ? 'conta recebida' : 'contas recebidas'}</span>
           <span>Hoje: <strong className="text-emerald-700 dark:text-emerald-300">{formatMoney(todayNet)}</strong></span>
           {hasPrevious && <span className={netDelta < 0 ? 'font-bold text-rose-700 dark:text-rose-300' : 'font-bold text-emerald-700 dark:text-emerald-300'}>Recebido {netDelta >= 0 ? '+' : ''}{netDelta.toLocaleString('pt-BR')}% vs. período anterior</span>}
-        </div>
+        </div> : <span>{errorMsg ? 'Recebimentos indisponíveis' : 'Carregando recebimentos…'}</span>
       )}>
           <ReportPeriodButton inicio={dataInicio} fim={dataFim} onClick={() => setShowCalendarModal(true)} />
           <button type="button" onClick={() => void fetchFinanceiroData()} className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl border border-koma-border bg-koma-raised p-2 text-koma-subtle transition-all hover:text-koma-foreground" title="Atualizar relatório" aria-label="Atualizar relatório financeiro">
-            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
+            <RefreshCw size={14} className={isLoading ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
           </button>
       </ReportActionBar>
 
       {errorMsg && (
         <div role="alert" className="flex items-center gap-2 rounded-2xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
-          <AlertCircle size={16} className="shrink-0" aria-hidden="true" /> {errorMsg}
+          <AlertCircle size={16} className="shrink-0" aria-hidden="true" /> {errorMsg}{stats && ' Última leitura disponível.'}
         </div>
       )}
 
+      {!stats && !errorMsg && <ReportDataLoading label="Carregando recebimentos" variant="receipts" />}
+      {stats && <>
       <section className="overflow-hidden rounded-3xl border border-koma-border bg-koma-panel shadow-xs" aria-labelledby="payment-methods-heading">
         <div className="flex flex-col gap-1 border-b border-koma-border p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
           <div>
@@ -219,6 +223,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
         <span><strong className="text-koma-foreground">Sobre o valor exibido:</strong> taxas da maquininha, antecipação e delivery ainda não são descontadas automaticamente. O total reflete pagamentos aprovados menos devoluções registradas no período.</span>
       </div>
 
+      </>}
       {showCalendarModal && (
         <PeriodoCalendarioModal
           onClose={() => setShowCalendarModal(false)}

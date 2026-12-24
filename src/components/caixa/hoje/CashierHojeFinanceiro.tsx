@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
+import { todayMoney } from './todayPresentation';
 import type { Activation } from './CashierHojeAtivacao';
 import type { OperationAlert } from './CashierHojeAlertas';
 import type { ReceiptDistribution } from './CashierHojeDistribuicao';
@@ -39,18 +40,19 @@ function Rhythm({ data, time }: { data: TodaySummary; time: string | undefined }
     return <p className="mt-1 text-xs text-koma-secondary">Aprendendo seu ritmo. Ainda não há quatro dias comparáveis.</p>;
   }
   const current = data.hoje.recebido;
+  const weekday = ['domingos','segundas','terças','quartas','quintas','sextas','sábados'][new Date(`${data.corte_local.slice(0,10)}T12:00:00Z`).getUTCDay()] ?? 'datas comparáveis';
   const baseline = ritmo.mediana;
   const delta = baseline > 0 ? 100 * (current - baseline) / baseline : null;
   const measurable = current >= 0 && ritmo.p25 >= 0 && ritmo.p75 > 0 && baseline > 0;
   const max = measurable ? Math.max(current, ritmo.p75, baseline) : 1;
-  return <div className="mt-1.5 space-y-1">
-    <p className="text-xs text-koma-secondary"><strong className="text-koma-foreground">{currency.format(baseline)}</strong> ritmo até {time} · {ritmo.amostras} dias</p>
-    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} className="relative h-3 overflow-hidden rounded-sm bg-koma-raised">
+  return <div className="space-y-1 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(100px,0.75fr)_auto] lg:items-center lg:gap-3 lg:space-y-0">
+    <p className="text-xs text-koma-secondary">Típico <strong className="text-koma-foreground">{todayMoney(baseline)}</strong> até {time} · {ritmo.amostras} {weekday}</p>
+    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana das últimas ${ritmo.amostras} ${weekday} com recebimentos ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} title={`Faixa típica de ${todayMoney(ritmo.p25)} a ${todayMoney(ritmo.p75)} nas datas com recebimentos`} className="relative h-3 overflow-hidden rounded-sm bg-koma-raised">
       <span className="absolute inset-y-0 bg-koma-border" style={{ left: `${ritmo.p25 / max * 100}%`, width: `${(ritmo.p75 - ritmo.p25) / max * 100}%` }} />
       <span className="absolute left-0 top-[4px] h-[5px] bg-koma-foreground" style={{ width: `${current / max * 100}%` }} />
       <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-emerald-600 dark:bg-emerald-400" style={{ left: `${baseline / max * 100}%` }} />
     </div>}
-    <p className="text-xs text-koma-secondary">{delta === null ? 'Comparação percentual não aplicável.' : `${variation.format(delta)}% vs. mediana`} · mesmo dia da semana</p>
+    <p className="text-xs text-koma-secondary">{delta === null ? 'Comparação percentual não aplicável.' : `${variation.format(delta)}% vs. mediana`} · com recebimentos</p>
   </div>;
 }
 
@@ -71,14 +73,13 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
           <button type="button" onClick={onRetry} className="mt-2 min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold">Tentar novamente</button>
         </div>
       ) : !data ? (
-        <div role="status" className="min-h-28 rounded-lg border border-koma-border bg-koma-panel p-4 text-sm text-koma-secondary">Carregando recebimentos…</div>
+        <div role="status" aria-busy="true" aria-label="Carregando recebimentos" className="grid grid-cols-2 lg:grid-cols-3 divide-x divide-koma-border rounded-lg border border-koma-border bg-koma-panel"><span className="sr-only">Carregando recebimentos…</span>{[0,1,2].map(key => <div key={key} aria-hidden="true" className={`space-y-2 p-3 ${key===0?'col-span-2 lg:col-span-1':''}`}><div className="h-3 w-2/3 rounded bg-koma-raised"/><div className="h-6 w-full max-w-32 rounded bg-koma-raised"/></div>)}</div>
       ) : (
         <article className="rounded-lg border border-koma-border bg-koma-panel p-0">
           <div className="grid min-w-0 grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="col-span-2 min-w-0 px-3 py-2.5 lg:col-span-1">
               <p className="text-xs font-medium text-koma-secondary">Recebido hoje, após estornos</p>
-              <p className="mt-0.5 font-bold tabular-nums text-2xl leading-tight text-koma-foreground sm:text-3xl">{currency.format(data.hoje.recebido)}</p>
-              <Rhythm data={data} time={time} />
+              <p className="mt-0.5 font-bold tabular-nums text-2xl leading-tight text-koma-foreground sm:text-3xl">{todayMoney(data.hoje.recebido)}</p>
             </div>
             <div className="min-w-0 border-t border-koma-border px-3 py-2.5 lg:border-l lg:border-t-0">
               <p className="text-xs text-koma-secondary">Pedidos com recebimento</p>
@@ -86,9 +87,10 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
             </div>
             <div className="min-w-0 border-l border-t border-koma-border px-3 py-2.5 lg:border-t-0">
               <p className="text-xs text-koma-secondary">Ticket médio</p>
-              <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{currency.format(data.hoje.ticket_medio)}</p>
+              <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{data.hoje.pedidos ? todayMoney(data.hoje.ticket_medio) : '—'}</p>
             </div>
           </div>
+          <div className="border-t border-koma-border px-3 py-1.5"><Rhythm data={data} time={time} /></div>
           {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border px-3">
             <p className="text-xs text-koma-secondary">Última leitura disponível.</p>
             <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border px-3 text-sm">Tentar novamente</button>

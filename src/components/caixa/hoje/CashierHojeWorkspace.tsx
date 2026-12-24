@@ -38,7 +38,7 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
   return (
     <div className="min-w-0 space-y-3 sm:space-y-4">
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
-      {!initialLoading && <CashierHojeAlertas alerts={alerts} onNavigate={agora.onNavigate} />}
+      {!initialLoading && <CashierHojeAlertas alerts={alerts.filter(alert => agora.canNavigate?.(alert.action) !== false)} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
       {showFinance && <CashierHojeFinanceiro state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
       {!initialLoading && summary.state === 'error' && !showFinance && !summary.data && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
