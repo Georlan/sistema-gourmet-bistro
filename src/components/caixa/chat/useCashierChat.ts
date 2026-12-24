@@ -263,9 +263,10 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
           if (event === 'new_message') {
             maybePlayChatMessageAlert(data);
           }
+          // Uma resposta da equipe altera a espera, ainda que não altere a leitura.
           // Encerrar um pedido também pode remover não lidas da fila.
           const affectsCashierUnread = (
-            event === 'new_message' && data?.sender_type === 'customer'
+            event === 'new_message' && (data?.sender_type === 'customer' || data?.sender_type === 'staff')
           ) || (
             event === 'read_update' && data?.reader === 'staff'
           );

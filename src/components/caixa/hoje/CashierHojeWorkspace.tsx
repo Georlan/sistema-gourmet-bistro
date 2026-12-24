@@ -29,6 +29,17 @@ function AnalyticsPlaceholder({ label, className, distribution = false }: { labe
     </div>
   </div>;
 }
+// Mirror the compact goal: amount/status, bullet, comparisons and daily rates.
+function GoalPlaceholder() {
+  return <div role="status" aria-label="Carregando meta" aria-busy="true" className="min-h-[244px] space-y-3 p-3">
+    <div aria-hidden="true" className="flex items-center justify-between gap-2"><span className="h-6 w-36 rounded bg-koma-raised"/><span className="h-4 w-20 rounded bg-koma-raised"/></div>
+    <div aria-hidden="true" className="h-3 w-44 rounded bg-koma-raised"/>
+    <div aria-hidden="true" className="h-6 rounded-sm bg-koma-raised"/>
+    <div aria-hidden="true" className="h-3 w-4/5 rounded bg-koma-raised"/>
+    <div aria-hidden="true" className="h-3 w-2/3 rounded bg-koma-raised"/>
+    <div aria-hidden="true" className="grid grid-cols-2 gap-3 border-t border-koma-border pt-2">{[0,1,2,3].map(i=><div key={i} className="space-y-1"><span className="block h-3 w-20 rounded bg-koma-raised"/><span className="block h-4 w-24 rounded bg-koma-raised"/></div>)}</div>
+  </div>;
+}
 const analyticsGrid = 'grid min-w-0 gap-4 xl:gap-6 xl:grid-cols-[minmax(0,1fr)_clamp(19rem,23vw,25rem)]';
 
 type AgoraProps = React.ComponentProps<typeof CashierHojeAgora>;
@@ -103,10 +114,10 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
       {!initialLoading && summary.data?.ativacao && <React.Suspense fallback={<div role='status' aria-label='Carregando ativação' className='h-28 rounded-lg border border-koma-border bg-koma-panel'/>}><CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} /></React.Suspense>}
       {showFinance && <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-start">
         <FeatureErrorBoundary label="Hoje"><React.Suspense fallback={<section aria-label="Hoje"><h3 className="mb-2 text-lg font-bold">Hoje</h3><div role="status" aria-label="Carregando recebimentos" aria-busy="true" className="h-44 rounded-lg border border-koma-border bg-koma-panel p-3"><div className="h-4 w-32 rounded bg-koma-raised"/><div className="mt-3 h-8 w-44 rounded bg-koma-raised"/><div className="mt-4 h-8 w-full rounded bg-koma-raised"/></div></section>}><CashierHojeFinanceiro readAt={summary.readAt} state={summary.state} data={finance} storeClosed={store?.status === 'fechada_horario' || store?.status === 'pausada'} opening={store?.opening} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} /></React.Suspense></FeatureErrorBoundary>
-        {month && <section aria-labelledby="hoje-goal-heading" id="hoje-goal" tabIndex={-1} className="min-w-0 space-y-2">
+        {(month || initialLoading) && <section aria-labelledby="hoje-goal-heading" id="hoje-goal" tabIndex={-1} className="min-w-0 space-y-2">
           <header className="flex min-h-11 items-center justify-between gap-2"><h3 id="hoje-goal-heading" className="text-lg sm:text-xl font-bold tracking-tight text-koma-foreground">O mês · Meta</h3></header>
-          <div className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
-            {goal && goal>0 ? <FeatureErrorBoundary label="Meta"><React.Suspense fallback={<div role="status" aria-label="Carregando meta" aria-busy="true" className="h-40 p-3"/>}><MonthlyGoal month={month} cutoff={finance!.corte_local} previous={finance?.mes_anterior} compact/></React.Suspense></FeatureErrorBoundary> : <p className="p-3 text-sm text-koma-secondary">Defina uma meta de recebimentos em Relatórios para acompanhar o ritmo.</p>}
+          <div className={`overflow-hidden rounded-lg border border-koma-border bg-koma-panel ${initialLoading || (goal && goal>0) ? 'min-h-[244px]' : ''}`}>
+            {initialLoading ? <GoalPlaceholder/> : month && goal && goal>0 ? <FeatureErrorBoundary label="Meta"><React.Suspense fallback={<GoalPlaceholder/>}><MonthlyGoal month={month} cutoff={finance!.corte_local} previous={finance?.mes_anterior} compact/></React.Suspense></FeatureErrorBoundary> : <p className="p-3 text-sm text-koma-secondary">Defina uma meta de recebimentos em Relatórios para acompanhar o ritmo.</p>}
           </div>
         </section>}
       </div>}
