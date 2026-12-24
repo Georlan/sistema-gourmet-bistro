@@ -187,3 +187,21 @@ test('curva compara horário e não apresenta realizado futuro', async ({ page }
   await expect(page.getByText('Hoje —',{exact:true})).toBeVisible();
   await expect(range).toHaveAttribute('aria-valuetext','24:00');
 });
+
+test('Hoje reserva a faixa mensal e de origem desde o primeiro carregamento', async ({page}, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/relatorios/hoje', async route => { await gate; await route.fulfill({json:fixture}); });
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
+  try {
+    await page.goto('/?view=caixa', {waitUntil:'domcontentloaded'});
+    await expect(page.getByRole('status',{name:'Carregando o mês'})).toBeVisible();
+    await expect(page.getByRole('status',{name:'Carregando origem e pagamento'})).toBeVisible();
+    await expect(page.getByText('R$ 0,00',{exact:true})).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.getByRole('region',{name:'O mês',exact:true})).toBeVisible();
+});
