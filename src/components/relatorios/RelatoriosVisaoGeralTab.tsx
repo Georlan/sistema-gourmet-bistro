@@ -73,7 +73,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
 
   // Modals & Drawers
   const [showCalendarModal, setShowCalendarModal] = useState(false);
-  const [showVendasDrawer, setShowVendasDrawer] = useState(false);
+  const [vendasDrawerScope, setVendasDrawerScope] = useState<string | null>(null);
   const [editingMeta, setEditingMeta] = useState(false);
   const [newMetaInput, setNewMetaInput] = useState<number | ''>('');
 
@@ -83,6 +83,8 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
   const [hasError, setHasError] = useState(false);
   const [vendasDetalhes, setVendasDetalhes] = useState<VendaDetalheItem[]>([]);
   const [isLoadingVendas, setIsLoadingVendas] = useState(false);
+  const [hasVendasError, setHasVendasError] = useState(false);
+  const vendasAbortRef = useRef<AbortController | null>(null);
   const requestRef = useRef(0);
   const reportAbortRef = useRef<AbortController | null>(null);
 
@@ -110,22 +112,30 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
   }, [apiBaseUrl, authHeaders, dataFim, dataInicio]);
 
   const fetchVendasDetalhes = async (inicio: string, fim: string) => {
+    vendasAbortRef.current?.abort();
+    const controller = new AbortController();
+    vendasAbortRef.current = controller;
+    setVendasDetalhes([]);
+    setHasVendasError(false);
     setIsLoadingVendas(true);
     try {
       const res = await fetch(
         `${apiBaseUrl}/relatorios/vendas-detalhes?data_inicio=${inicio}&data_fim=${fim}`,
-        { headers: authHeaders }
+        { headers: authHeaders, signal: controller.signal },
       );
-      if (res.ok) {
-        const json = await res.json();
-        setVendasDetalhes(json);
-      }
+      if (!res.ok) throw new Error(`Falha ao carregar vendas (${res.status}).`);
+      const json: VendaDetalheItem[] = await res.json();
+      if (!controller.signal.aborted) setVendasDetalhes(json);
     } catch (err) {
-      console.error('Erro ao buscar detalhes das vendas:', err);
+      if (!controller.signal.aborted) setHasVendasError(true);
     } finally {
-      setIsLoadingVendas(false);
+      if (!controller.signal.aborted) setIsLoadingVendas(false);
     }
   };
+  useEffect(() => {
+    setVendasDrawerScope(null);
+    return () => vendasAbortRef.current?.abort();
+  }, [reportScope]);
 
   useEffect(() => {
     void fetchVisaoGeral();
@@ -256,7 +266,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
             type="button"
             disabled={!data || hasError}
             onClick={() => {
-              setShowVendasDrawer(true);
+              setVendasDrawerScope(reportScope);
               fetchVendasDetalhes(dataInicio, dataFim);
             }}
             className="px-3.5 py-2 bg-emerald-500/15 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
@@ -557,11 +567,13 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         />
       )}
 
-      {showVendasDrawer && (
+      {vendasDrawerScope === reportScope && (
         <VendasDetalhesDrawer
-          onClose={() => setShowVendasDrawer(false)}
+          onClose={() => { vendasAbortRef.current?.abort(); setVendasDrawerScope(null); }}
           vendas={vendasDetalhes}
           isLoading={isLoadingVendas}
+          hasError={hasVendasError}
+          onRetry={() => void fetchVendasDetalhes(dataInicio, dataFim)}
           dataInicio={dataInicio}
           dataFim={dataFim}
         />
