@@ -19,6 +19,7 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
     const enter = (event: Event) => {
       const button = (event.target as Element).closest<HTMLElement>('button,[role="separator"]');
       if (!button || button === current) return;
+      if (event.type === 'focusin' && !button.matches(':focus-visible')) return;
       hide();
       current = button;
       title = button.title;
@@ -31,11 +32,13 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
       }, performance.now() < warmUntil || event.type === 'focusin' ? 0 : 300);
     };
     const leave = (event: Event) => {
-      if (current?.contains((event as MouseEvent).relatedTarget as Node | null)) return;
+      const next = (event as MouseEvent).relatedTarget;
+      if (next instanceof Node && current?.contains(next)) return;
       if (warmUntil === Infinity) warmUntil = performance.now()+300;
       hide();
     };
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') hide(); };
+    root.addEventListener('pointerdown',hide);
     root.addEventListener('pointerover',enter);
     root.addEventListener('focusin',enter);
     root.addEventListener('pointerout',leave);
@@ -44,6 +47,7 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
     root.addEventListener('keydown',escape);
     return () => {
       hide();
+      root.removeEventListener('pointerdown',hide);
       root.removeEventListener('pointerover',enter);
       root.removeEventListener('focusin',enter);
       root.removeEventListener('pointerout',leave);

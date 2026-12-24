@@ -1,6 +1,6 @@
 import { useShellMotion } from './useCashierMotion';
 import { RailTooltip } from './RailTooltip';
-import { MessageSquare, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { MessageSquare, PanelLeftClose, PanelLeftOpen, Wallet } from 'lucide-react';
 import clsx from 'clsx';
 import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal } from 'lucide-react';
@@ -98,7 +98,7 @@ export function CashierDesktopSidebar({
             title="Conta e preferências"
             aria-label="Abrir conta e preferências"
           >
-            <SlidersHorizontal size={15} />
+            <SlidersHorizontal size={20} aria-hidden="true" />
           </button>
         </div>
 
@@ -110,6 +110,7 @@ export function CashierDesktopSidebar({
               className="cashier-shift-card__status flex-1 bg-transparent border-0 p-0 text-left cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
               aria-label={`Turno atual: ${shiftLabel}. Ir para Caixa`}
             >
+              {!open && <Wallet size={21} aria-hidden="true" />}
               <span className="cashier-shift-card__dot" aria-hidden="true" />
               <span className="cashier-shift-card__copy">
                 <small>Turno atual</small>
@@ -124,7 +125,7 @@ export function CashierDesktopSidebar({
           </div>
         )}
         {!open && !setupMode && <button className="cashier-rail-chat relative grid size-10 place-items-center" type="button" aria-label={'Conversas · ' + unread + ' não lidas'} onClick={openChat}>
-          <MessageSquare size={17}/>{unread > 0 && <span className="absolute right-0 top-0 rounded-full bg-koma-foreground px-1 text-[10px] text-koma-panel">{unread}</span>}
+          <MessageSquare size={20} aria-hidden="true"/>{unread > 0 && <span className="absolute right-0 top-0 rounded-full bg-koma-foreground px-1 text-[10px] text-koma-panel">{unread}</span>}
         </button>}
       </SidebarHeader>
 

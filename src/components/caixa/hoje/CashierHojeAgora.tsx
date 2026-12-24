@@ -80,9 +80,9 @@ export function CashierHojeAgora({ shiftState, shiftDurationMinutes, forgottenSh
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {pendingOrders.length > 0 && <p className="text-xs font-medium text-koma-secondary">Pedidos aguardando aceite</p>}
-                  <p className="mt-0.5 text-sm font-bold tabular-nums text-koma-foreground" aria-label={pendingOrders.length ? undefined : 'Nenhum pedido aguardando aceite'}>{pendingOrders.length ? pendingOrders.length : 'Fila de aceite vazia'}</p>
+                  <p className={pendingOrders.length ? "text-lg font-bold tabular-nums text-koma-foreground" : "text-sm font-medium text-koma-secondary"} aria-label={pendingOrders.length ? undefined : 'Nenhum pedido aguardando aceite'}>{pendingOrders.length ? pendingOrders.length : 'Fila de aceite vazia'}</p>
                 </div>
-                {shiftState === 'open' && canNavigate('vendas_pedidos') ? <button type="button" className={actionClass} onClick={() => onNavigate('vendas_pedidos')}>Ver pedidos <ArrowRight size={15} aria-hidden="true" /></button> : shiftState === 'closed' && canNavigate('caixa_turno_atual') ? <button type="button" className={actionClass} onClick={onOpenShift ?? (() => onNavigate('caixa_turno_atual'))}>Abrir caixa <ArrowRight size={15} aria-hidden="true" /></button> : null}
+                {shiftState === 'open' && canNavigate('vendas_pedidos') ? <button type="button" className={actionClass} onClick={() => onNavigate('vendas_pedidos')}>Ver pedidos <ArrowRight size={15} aria-hidden="true" /></button> : shiftState === 'closed' && canNavigate('caixa_turno_atual') ? <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--koma-action-bg)] px-3 py-2 text-sm font-semibold text-[var(--koma-action-text)] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]" onClick={onOpenShift ?? (() => onNavigate('caixa_turno_atual'))}>Abrir caixa <ArrowRight size={15} aria-hidden="true" /></button> : null}
               </div>
               {pendingOrders.length > 0 && (
                 <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-koma-border pt-2 text-sm text-koma-secondary">

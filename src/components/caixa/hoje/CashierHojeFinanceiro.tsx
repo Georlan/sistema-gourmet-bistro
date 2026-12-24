@@ -84,13 +84,13 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
   return (
     <section aria-labelledby="hoje-financeiro-title" className="min-w-0 space-y-2">
       <header className="flex items-center justify-between gap-2">
-        <h3 id="hoje-financeiro-title" className="text-lg font-bold text-koma-foreground">Hoje</h3>
+        <h3 id="hoje-financeiro-title" className="text-lg sm:text-xl font-bold tracking-tight text-koma-foreground">Hoje</h3>
         <div className="flex items-center gap-1 sm:gap-3">
-          {data && <div className="flex flex-col items-end text-[11px] tabular-nums text-koma-secondary sm:flex-row sm:gap-3">
+          {data && <div className="flex flex-col items-end text-[11px] sm:text-xs tabular-nums text-koma-secondary sm:flex-row sm:gap-3">
             <time dateTime={data.corte_local} title={data.fuso}>Até {data.corte_local.slice(8,10)}/{data.corte_local.slice(5,7)} às {time}</time>
             {lastRead && <time className={state === 'error' ? undefined : 'sr-only'} dateTime={lastRead.toISOString()} title={lastRead.toLocaleString('pt-BR') + ' · hora do dispositivo'}>Leitura às {lastRead.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time>}
           </div>}
-          <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
+          <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs sm:text-sm font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
         </div>
       </header>
       {state === 'error' && !data ? (
@@ -103,20 +103,20 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
       ) : (
         <article className="rounded-lg border border-koma-border-subtle bg-koma-panel p-0">
           <div className="grid min-w-0 grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
-            <div className="col-span-2 min-w-0 px-3 py-2.5 lg:col-span-1">
-              <p className="text-xs font-medium text-koma-secondary">Recebido hoje, após estornos</p>
-              <p className={`mt-0.5 font-bold tabular-nums leading-tight text-koma-foreground ${quiet?'text-base':'text-2xl sm:text-3xl'}`}>{quiet ? 'Sem recebimentos' : todayMoney(data.hoje.recebido)}</p>
+            <div className="col-span-2 min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 lg:col-span-1">
+              <p className="text-xs sm:text-sm font-medium text-koma-secondary">Recebido hoje, após estornos</p>
+              <p className={`mt-1 font-bold tracking-tight tabular-nums sm:leading-8 text-koma-foreground ${quiet?'text-lg sm:text-xl':'text-2xl sm:text-3xl'}`}>{quiet ? 'Sem recebimentos' : todayMoney(data.hoje.recebido)}</p>
             </div>
-            <div className="min-w-0 border-t border-koma-border-subtle px-3 py-2.5 lg:border-l lg:border-t-0">
-              <p className="text-xs text-koma-secondary">Pedidos com recebimento</p>
-              <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{data.hoje.pedidos}</p>
+            <div className="min-w-0 border-t border-koma-border-subtle px-3 py-2.5 sm:px-4 sm:py-3 lg:border-l lg:border-t-0">
+              <p className="min-h-8 min-[390px]:min-h-0 text-xs font-medium sm:text-sm text-koma-secondary">Pedidos com recebimento</p>
+              <p className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums text-koma-foreground">{data.hoje.pedidos}</p>
             </div>
-            <div className="min-w-0 border-l border-t border-koma-border-subtle px-3 py-2.5 lg:border-t-0">
-              <p className="text-xs text-koma-secondary">Ticket médio</p>
-              <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{data.hoje.pedidos ? todayMoney(data.hoje.ticket_medio) : '—'}</p>
+            <div className="min-w-0 border-l border-t border-koma-border-subtle px-3 py-2.5 sm:px-4 sm:py-3 lg:border-t-0">
+              <p className="min-h-8 min-[390px]:min-h-0 text-xs font-medium sm:text-sm text-koma-secondary">Ticket médio</p>
+              <p className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight tabular-nums text-koma-foreground">{data.hoje.pedidos ? todayMoney(data.hoje.ticket_medio) : '—'}</p>
             </div>
           </div>
-          <div className="border-t border-koma-border-subtle px-3 py-1.5"><Rhythm data={data} time={time} /></div>
+          <div className="border-t border-koma-border-subtle px-3 py-2 sm:px-4"><Rhythm data={data} time={time} /></div>
           <FeatureErrorBoundary label="Ritmo do dia"><Pacing data={data} /></FeatureErrorBoundary>
           {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border-subtle px-3">
             <p className="text-xs text-koma-secondary">Falha ao atualizar. Exibindo a última leitura.</p>

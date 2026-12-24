@@ -70,7 +70,7 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
   const showFinance = hasAdvancedReports && summary.data?.financeiro_disponivel !== false && !summary.data?.ativacao;
   return (
     <div className="cashier-today mx-auto min-w-0 max-w-[1560px] space-y-2 sm:space-y-3">
-      {(onlineMenu || (month && goal && goal > 0)) ? <div className="flex min-h-11 items-center justify-between gap-2 text-xs">
+      {(onlineMenu || (month && goal && goal > 0)) ? <div className="flex min-h-11 items-center justify-between gap-2 text-xs sm:text-sm">
         {onlineMenu && <button type="button" disabled={!agora.canNavigate?.('online_pedidos')} onClick={() => agora.onNavigate('online_pedidos')}
           className="inline-flex min-h-11 items-center gap-2 font-semibold" title={store?.detail}>
           <span aria-hidden="true" className="size-2 rounded-full bg-koma-muted" style={{backgroundColor:store?.tokens.dot}}/>
@@ -80,7 +80,7 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
         </button>}
         {showFinance && !initialLoading && month && goal != null && goal > 0 && <button type="button"
           className="min-h-11 text-right tabular-nums text-koma-secondary" onClick={() => document.getElementById('hoje-goal')?.focus()}>
-          <span className="inline">Mês </span><strong className="text-koma-foreground">{todayMoney(month.recebido)}</strong> <span className="block sm:inline">Meta {todayMoney(goal)} · {Math.floor(month.recebido / goal * 100)}%</span>
+          <span className="inline">Mês </span><strong className="text-koma-foreground">{todayMoney(month.recebido)}</strong> <span className="block sm:ml-3 sm:inline">Meta {todayMoney(goal)} · {Math.floor(month.recebido / goal * 100)}%</span>
         </button>}
       </div> : null}
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
