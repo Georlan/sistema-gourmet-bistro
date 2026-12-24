@@ -77,9 +77,6 @@
   --koma-danger-border: rgba(239, 68, 68, 0.30);
   --koma-danger-text: #fca5a5;
   --koma-danger-hover: rgba(239, 68, 68, 0.22);
-  /* Solid danger uses the established red family, with enough contrast for light ink. */
-  --koma-danger-solid: #b91c1c;
-  --koma-danger-solid-hover: #991b1b;
 
   --koma-warning-bg: rgba(245, 158, 11, 0.12);
   --koma-warning-border: rgba(245, 158, 11, 0.30);

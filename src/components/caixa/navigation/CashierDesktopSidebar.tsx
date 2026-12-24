@@ -76,7 +76,7 @@ export function CashierDesktopSidebar({
       className="cashier-sidebar hidden lg:flex flex-col justify-between shrink-0"
     >
       <RailTooltip rail={rail} collapsed={!open}/>
-      <SidebarHeader data-koma-theme="dark" {...swipe} className="cashier-sidebar__header cashier-sidebar__drag-surface p-3.5">
+      <SidebarHeader data-koma-theme="dark" data-shift-state={!setupMode && shiftClosed ? 'closed' : !setupMode && shiftOpen ? 'open' : 'neutral'} {...swipe} className="cashier-sidebar__header cashier-sidebar__drag-surface p-3.5">
         <div className="cashier-sidebar__brand-row">
           <div className="cashier-sidebar__brand group/brand">
             <span className="cashier-sidebar__logo-wrap cashier-sidebar__logo-wrap--expanded">
