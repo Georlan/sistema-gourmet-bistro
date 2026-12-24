@@ -9,13 +9,6 @@ const position = (point: PacingPoint) => point.minuto / 1440 * 100 + '%';
 export function CashierHojeCurva({ points, sampleCount }: {points: readonly PacingPoint[]; sampleCount: number}) {
   const [selection, setSelection] = useState<number | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
-  const plot = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => {
-    const el = plot.current;
-    if (el && el.getBoundingClientRect().bottom > window.innerHeight - 88) {
-      el.scrollIntoView({block:'center', behavior:'instant'});
-    }
-  }, []);
   const lastActual = points.reduce((last, p, i) => p.recebido === null ? last : i, -1);
   if (points.length < 2 || sampleCount < 4 || lastActual < 0) return null;
 
@@ -43,7 +36,7 @@ export function CashierHojeCurva({ points, sampleCount }: {points: readonly Paci
     setSelection(points[Math.max(0, Math.min(points.length - 1, i))].minuto);
   }
   const reading = 'Hoje ' + (active.recebido === null ? '—' : todayMoney(active.recebido));
-  return <div ref={plot} className="pb-2 text-xs tabular-nums text-koma-secondary">
+  return <div className="pb-2 text-xs tabular-nums text-koma-secondary">
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <span>━ Hoje até {hour(now.minuto)} · ┄ Mediana de {sampleCount} dias comparáveis</span>
       <span><strong className="text-koma-foreground">{reading}</strong> · típico {todayMoney(active.mediana)} · faixa {todayMoney(active.p25)} a {todayMoney(active.p75)}</span>

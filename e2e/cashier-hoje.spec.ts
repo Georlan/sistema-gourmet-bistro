@@ -203,6 +203,7 @@ test('curva compara horário e não apresenta realizado futuro', async ({ page }
   await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
   await page.goto('/?view=caixa');
   await expect(page.getByRole('img',{name:/Curva de recebimentos acumulados/})).toBeVisible();
+  expect(await page.locator('.cashier-content').evaluate(el=>el.scrollTop)).toBe(0);
   const range=page.getByRole('slider',{name:/Inspecionar horário/});
   await range.focus(); await page.keyboard.press('End');
   await expect(page.getByText('Hoje —',{exact:true})).toBeVisible();
