@@ -206,3 +206,34 @@ test('Hoje reserva a faixa mensal e de origem desde o primeiro carregamento', as
   } finally { release(); }
   await expect(page.getByRole('region',{name:'O mês',exact:true})).toBeVisible();
 });
+
+test('a seta assume a leitura mesmo com o ponteiro parado e o dia segue ao trocar de métrica', async ({page}, info) => {
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
+  await page.goto('/?view=caixa');
+  const month = page.getByRole('region', {name:'O mês',exact:true});
+  const bar = (day:string) => month.getByRole('button',{name:new RegExp(day + '/08:')});
+  if (info.project.name === 'desktop-1366') {
+    await bar('15').focus();
+    await bar('17').hover();
+    await expect(month.getByRole('tooltip')).toContainText('17/08');
+    await page.keyboard.press('ArrowRight');
+    await expect(bar('16')).toBeFocused();
+    await expect(month.getByRole('tooltip')).toHaveCount(0);
+  } else {
+    await bar('16').tap();
+  }
+  await expect(month.getByRole('status')).toContainText('16/08');
+  await expect(month.getByRole('status')).toContainText(/200,00.*2 contas.*100,00/);
+  await month.getByRole('button',{name:/Ticket médio/}).click();
+  await expect(bar('16')).toHaveAttribute('aria-pressed','true');
+  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toHaveCount(0);
+  await bar('16').press('End');
+  await expect(month.getByRole('status')).toContainText('Hoje parcial');
+  await bar('17').press('Home');
+  await expect(month.getByRole('status')).toContainText('15/08');
+});
