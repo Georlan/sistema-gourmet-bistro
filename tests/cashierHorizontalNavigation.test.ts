@@ -8,8 +8,12 @@ test('every workspace shares horizontal destinations with the sidebar, including
   for (const capabilities of [enabled, { ...enabled, printing: false, waiter_app: false, inventory: false, advanced_reports: false }]) {
     for (const setup of [false, true]) {
       const groups = setup ? getCashierSetupSidebarGroupsForPlan('premium', capabilities) : getCashierSidebarGroupsForPlan('premium', capabilities);
-      for (const item of groups.flatMap(group => group.items)) {
-        assert.deepEqual(getCashierHorizontalItems(item.id, 'premium', capabilities, setup), (item.children ?? []).filter(child => !child.navigationHidden));
+      const parents = groups.flatMap(group => group.items);
+      for (const item of parents) {
+        const expected = ['impressao_salao','permissoes_cargos'].includes(item.id)
+          ? ['impressao_salao','permissoes_cargos'].flatMap(id => parents.find(parent=>parent.id===id)?.children ?? [])
+          : item.children ?? [];
+        assert.deepEqual(getCashierHorizontalItems(item.id, 'premium', capabilities, setup), expected.filter(child => !child.navigationHidden));
       }
     }
   }

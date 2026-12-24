@@ -419,6 +419,6 @@ export async function openCashierArea(page: Page, area: 'online' | 'team' | 'acc
     await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
     return;
   }
-  await sidebar.getByRole('button',{name:area==='team'?'Configurações':'Cardápio',exact:true}).click();
-  await page.locator('.cashier-subnav').getByRole('button',{name:area==='team'?'Equipe':'Loja online',exact:true}).click();
+  await sidebar.getByRole('button',{name:area==='team'?'Configurações':'Cardápio online',exact:true}).click();
+  if(area==='team') await page.locator('.cashier-subnav').getByRole('button',{name:'Pessoas',exact:true}).click();
 }

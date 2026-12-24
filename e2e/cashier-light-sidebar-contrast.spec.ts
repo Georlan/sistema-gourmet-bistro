@@ -60,12 +60,16 @@ test('sidebar do Caixa mantém controles persistentes legíveis no tema claro', 
   expect(await contrastRatio(emergency)).toBeGreaterThanOrEqual(4.5);
 
   const help = page.getByRole('button', { name: 'Abrir ajuda e feedback' });
-  const appearance = page.getByRole('button', { name: /^Aparência de / });
+  const appearance = page.getByRole('button', { name: 'Abrir conta e preferências', exact: true });
   for (const control of [help, appearance]) {
     await expect(control).toBeVisible();
     expect(await contrastRatio(control)).toBeGreaterThanOrEqual(4.5);
   }
   await appearance.click();
+  await expect(page.getByRole('dialog', { name: 'Conta e preferências' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('.cashier-sidebar:visible').getByRole('button',{name:'Configurações',exact:true}).click();
+  await page.locator('.cashier-subnav').getByRole('button',{name:'Aparência',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Aparência deste caixa' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Tamanho do texto do caixa' })).toBeVisible();
 });

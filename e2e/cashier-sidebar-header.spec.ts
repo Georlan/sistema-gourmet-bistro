@@ -70,12 +70,12 @@ for (const state of ['closed', 'open'] as const) {
 
     });
     if (state === 'closed') {
-      expect(paint.green).toBeGreaterThan(paint.red);
+      expect(paint.background).toBe('rgb(75, 34, 43)');
+      expect(paint.red).toBeGreaterThan(paint.green * 1.5);
       expect(paint.cardBackground).toBe('rgb(75, 34, 43)');
       expect(paint.alpha).toBe(1);
       expect(paint.statusBackground).toBe('rgba(0, 0, 0, 0)');
-      expect(paint.controls.some(([r,g])=>r>g)).toBe(true);
-      expect(paint.controls.some(([r,g])=>r<g)).toBe(true);
+      expect(paint.controls.every(([r,g])=>r>g)).toBe(true);
     } else {
       expect(paint.green).toBeGreaterThan(paint.red);
       expect(paint.alpha).toBeGreaterThan(0);

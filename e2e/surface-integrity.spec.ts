@@ -129,15 +129,13 @@ test('official operational navigation opens every registered screen', async ({ p
     expect(entry, `Missing registered navigation ${id}`).toBeDefined();
     if (id === 'vendas_novo_pedido') continue;
     const parent = entry!.parent;
-    const visualParent = parent === 'cardapio_digital' ? 'cardapio' : parent === 'permissoes_cargos' ? 'impressao_salao' : parent;
+    const visualParent = parent === 'permissoes_cargos' ? 'impressao_salao' : parent;
     if (parent === 'assinatura_pix') {
       await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
       await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
     } else {
       await sidebar.locator(`[data-navigation-id="${visualParent}"]`).click();
-      if (parent === 'cardapio_digital' || parent === 'permissoes_cargos') {
-        await page.locator('.cashier-subnav').getByRole('button',{name:parent==='cardapio_digital'?'Loja online':'Equipe',exact:true}).click();
-      }
+      if (parent === 'permissoes_cargos' && !entry!.child) await page.locator('.cashier-subnav').getByRole('button',{name:'Pessoas',exact:true}).click();
       await expect(sidebar.locator('[aria-current]'), id).toHaveAttribute('data-navigation-id', visualParent);
     }
     if(entry!.child) {

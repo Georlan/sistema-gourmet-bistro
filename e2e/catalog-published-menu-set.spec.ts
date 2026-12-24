@@ -287,8 +287,8 @@ test('cabeçalho comporta nomes longos, muitos cardápios, utilitários e abas i
   }
   await expect(theme).toBeVisible();
   await expect(textSize).toBeVisible();
-  if ((page.viewportSize()?.width ?? 0) < 1024) await expect(chat).toBeVisible();
-  else { await expect(chat).toBeHidden(); await expect(page.locator("[data-cashier-chat-entry]:visible")).toBeVisible(); }
+  await expect(chat).toBeVisible();
+  await expect(page.locator('[data-cashier-chat-entry]')).toHaveCount(0);
   await expect(fullscreen).toBeVisible();
   if (narrow) {
     await theme.focus();
@@ -322,7 +322,7 @@ test('cabeçalho comporta nomes longos, muitos cardápios, utilitários e abas i
   await expect(tools).toBeHidden();
   await expect(theme).toBeVisible();
   await expect(textSize).toBeVisible();
-  if ((page.viewportSize()?.width ?? 0) < 1024) await expect(chat).toBeVisible();
-  else { await expect(chat).toBeHidden(); await expect(page.locator("[data-cashier-chat-entry]:visible")).toBeVisible(); }
+  await expect(chat).toBeVisible();
+  await expect(page.locator('[data-cashier-chat-entry]')).toHaveCount(0);
   await expect(fullscreen).toBeVisible();
 });

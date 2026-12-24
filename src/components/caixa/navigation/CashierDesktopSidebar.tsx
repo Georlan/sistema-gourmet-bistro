@@ -46,7 +46,7 @@ export function CashierDesktopSidebar({
   newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
-  sidebarOrderCount, counts, onToday, unread, openChat,
+  sidebarOrderCount, counts, onToday,
   handleSidebarNavigation,
   restaurantName,
   restaurantLogo,
@@ -123,19 +123,20 @@ export function CashierDesktopSidebar({
           </div>
         )}
         <CashierSidebarNavigation
-          groups={mainGroups} openChat={setupMode ? undefined : openChat} unread={unread}
+          groups={mainGroups}
           hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked}
           isSidebarTabActive={isSidebarTabActive}
           counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}
         />
-      </SidebarContent>
-
-      <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
-        <CashierSidebarNavigation groups={footerGroups} footer hasOnlineMenu={hasOnlineMenu}
+      <CashierSidebarNavigation groups={footerGroups} footer expandSidebar={() => setOpen(true)} hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}/>
+            </SidebarContent>
+
+      <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
+
         <CashierSidebarFooter
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}

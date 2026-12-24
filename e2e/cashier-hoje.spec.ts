@@ -473,7 +473,9 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
     expect(listBox && panelBox && listBox.y - panelBox.y <= 2).toBeTruthy();
     await page.getByRole('button',{name:'Recolher menu'}).click();
     const sidebar = page.locator('.cashier-sidebar:visible');
-    await expect(sidebar.getByRole('button',{name:/Conversas · 2/})).toBeVisible();
+    await expect(sidebar.getByRole('button',{name:/Conversas · 2/})).toHaveCount(0);
+    await expect(page.locator('#btn-caixa-conversas-drawer')).toBeVisible();
+    await expect(page.locator('#btn-caixa-conversas-drawer')).toContainText('2');
     await expect(sidebar.getByRole('button',{name:/Turno atual/})).toBeVisible();
     await expect(sidebar.locator('#online-orders-emergency-trigger')).toBeVisible();
     await sidebar.getByRole('button',{name:'Buscar tela ou função'}).hover();
