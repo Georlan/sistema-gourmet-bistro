@@ -108,3 +108,82 @@ for (const theme of ['dark', 'light']) {
     await capture('vazio');
   });
 }
+
+test('Hoje respeita o tema, o eixo do menu e a área de clique de preferências', async ({page}, info) => {
+  const desktop = page.viewportSize()!.width >= 1024;
+  const dir = process.env.KOMA_HOJE_SCREENSHOTS;
+  const capture = async (name: string) => {
+    if (!dir) return;
+    await mkdir(dir, {recursive:true});
+    await page.mouse.move(0, 0);
+    await page.screenshot({path: dir + '/' + name + '-' + info.project.name + '.png', animations:'disabled'});
+  };
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.route('**/api/caixa/conversas/unread-count', route => route.fulfill({json:{total_unread:0}}));
+  await page.route('**/api/online-orders/control', route => route.fulfill({json:{paused:true, counts:{active:0}, level:'paused'}}));
+  await page.route('**/caixa/turno/atual', route => route.fulfill({json:null}));
+  await page.route('**/caixa/turno-atual/resumo', route => route.fulfill({json:null}));
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:{
+    ...live, hoje: empty.hoje, ritmo:{...live.ritmo, curva:[]},
+    mes:{...live.mes, dias: dias.map((row,i) => i === dias.length-1 ? {...row, total:0, quantidade_pedidos:0} : row),
+      origens:[share('cardapio',100)], pagamentos:[share('pix',60),share('dinheiro',40)]},
+  }}));
+  await page.addInitScript(() => {
+    localStorage.setItem('@koma:theme','dark');
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  });
+  await page.goto('/?view=caixa');
+  const today = page.locator('.cashier-today');
+  await expect(today.getByText('Sem recebimentos')).toBeVisible();
+  await expect(today.getByText('Pix')).toBeVisible();
+  await expect(today.getByText(/Loja · Pausada/)).toBeVisible();
+  const panel = await page.locator('.cashier-shell').evaluate(el => getComputedStyle(el).getPropertyValue('--koma-surface-panel'));
+  expect(panel.trim()).toBeTruthy();
+  expect(await today.evaluate(el => getComputedStyle(el).getPropertyValue('--koma-surface-panel'))).toBe(panel);
+  await capture('inicio');
+  const month = today.locator('button[aria-pressed]').filter({hasText:/Recebido no mês|Contas com recebimento|Ticket médio/});
+  await expect(month).toHaveCount(3);
+  const tops = await month.evaluateAll(items => items.map(item => item.children[1].getBoundingClientRect().top));
+  expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(1);
+  const marker = today.locator('span[aria-hidden="true"].row-start-1.row-end-3');
+  const markerBox = await marker.boundingBox();
+  const selectedBox = await month.first().boundingBox();
+  expect(Math.abs(markerBox!.y + markerBox!.height - selectedBox!.y - selectedBox!.height)).toBeLessThanOrEqual(1);
+  if (!desktop) {
+    await month.first().evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+    await capture('mes');
+    return;
+  }
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  await sidebar.getByRole('button',{name:'Recolher menu'}).click();
+  const prefs = sidebar.getByRole('button',{name:'Abrir conta e preferências'});
+  await expect(prefs).toBeVisible();
+  await prefs.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Abrir conta e preferências');
+  await capture('menu');
+  const icons = sidebar.locator([
+    '.cashier-sidebar__utility-button svg', '.cashier-shift-card__status svg', '.cashier-rail-chat svg',
+    '.cashier-search-trigger svg', '.cashier-nav-icon svg', '#online-orders-emergency-trigger svg:visible',
+    '.cashier-operator svg:visible',
+  ].join(','));
+  const offsets = await icons.evaluateAll(items => items.map(icon => {
+    const rail = icon.closest('.cashier-sidebar')!.getBoundingClientRect();
+    const box = icon.getBoundingClientRect();
+    return Math.abs(box.left + box.width/2 - (rail.left + rail.width/2));
+  }));
+  expect(offsets.length).toBeGreaterThan(6);
+  expect(Math.max(...offsets), JSON.stringify(offsets)).toBeLessThanOrEqual(1);
+  const box = await prefs.boundingBox();
+  for (const x of [3, box!.width-3]) {
+    await prefs.click({position:{x, y:box!.height/2}});
+    await expect(page.locator('.cashier-account-dialog')).toBeVisible();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(prefs).toBeFocused();
+  }
+  await sidebar.getByRole('button',{name:'Expandir menu'}).click();
+  await expect(sidebar.getByRole('button',{name:'Recolher menu'})).toBeVisible();
+});

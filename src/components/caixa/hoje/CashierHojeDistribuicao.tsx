@@ -17,7 +17,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
     row.valor >= 0 && row.percentual !== null && row.percentual >= 0 && row.percentual <= 100);
   return <section className="min-w-0" aria-label={title}>
     <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-1">
-      <h4 className="text-sm font-semibold text-koma-foreground">{title}</h4>
+      <h4 className="text-sm sm:text-base font-semibold text-koma-foreground">{title}</h4>
       <button type="button" onClick={() => onOpen()} className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver detalhe <ArrowRight size={13} aria-hidden="true" /></button>
     </div>
     {entries.length ? <ul className="space-y-1 pb-2 tabular-nums">
@@ -27,7 +27,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
           aria-describedby={`${prefix}-${entry.id}`}
           className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-4 py-3 text-left text-sm hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)]">
           <span className="min-w-0 break-words text-koma-foreground">{receiptLabels[entry.id] ?? 'Outros'}</span>
-          <span id={`${prefix}-${entry.id}`} className="text-right text-koma-foreground">
+          <span id={`${prefix}-${entry.id}`} className="text-right font-semibold text-koma-foreground">
             {todayMoney(entry.valor)}
             {showShares && <span className="inline-block w-[4rem] text-xs font-medium text-koma-secondary">{percent.format(entry.percentual!)}%</span>}
           </span>
@@ -43,7 +43,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
 export function CashierHojeDistribuicao({ origins, payments, onOpen }: { origins: readonly ReceiptDistribution[]; payments: readonly ReceiptDistribution[]; onOpen: (kind: 'origem' | 'pagamento', id?: string) => void }) {
   return <section className="min-w-0 space-y-2 xl:self-start xl:col-start-2 xl:row-start-1" aria-labelledby="hoje-distribution-title">
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-1">
-      <h3 id="hoje-distribution-title" className="text-lg font-bold text-koma-foreground">Origem e pagamento</h3>
+      <h3 id="hoje-distribution-title" className="text-lg sm:text-xl font-bold tracking-tight text-koma-foreground">Origem e pagamento</h3>
       <span className="text-xs text-koma-secondary">Neste mês</span>
     </div>
     <div className="grid overflow-hidden rounded-lg border border-koma-border-subtle bg-koma-panel divide-y divide-koma-border md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-1 xl:content-start xl:divide-x-0 xl:divide-y">

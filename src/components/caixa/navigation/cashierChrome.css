@@ -109,7 +109,7 @@
   border-color: #4f8a75;
   background: #205b47;
   color: var(--kc-chrome-ink);
-  box-shadow: inset 0 1px 0 #77a89133, 0 2px 0 #052d23;
+  box-shadow: none;
 }
 .cashier-shell .cashier-sidebar__utility-button:hover { background: #2a6b54; }
 .cashier-shell .cashier-shift-card {
@@ -155,7 +155,7 @@
   background: var(--kc-chrome-selected) !important;
   border-color: var(--kc-chrome-selected) !important;
   color: var(--kc-chrome-on-selected) !important;
-  box-shadow: inset 0 1px 0 #ffffff55, 0 2px 0 #356e5c !important;
+  box-shadow: none !important;
 }
 .cashier-shell .cashier-nav-icon {
   width: 2rem;
@@ -585,7 +585,7 @@
   .cashier-theme-toggle:hover .cashier-theme-toggle__symbols[data-theme="light"] .cashier-theme-toggle__sun { opacity: 1; transform: rotate(0) scale(1); }
 }
 .cashier-sidebar__drag-surface { touch-action: pan-y; cursor: ew-resize; }
-.cashier-sidebar__rail { position: absolute; inset-block: 0; right: -10px; width: 20px; z-index: 30; display: flex; align-items: center; justify-content: center; cursor: ew-resize; touch-action: none; }
+.cashier-sidebar__rail { position: absolute; inset-block: 0; right: -4px; width: 8px; z-index: 30; display: flex; align-items: center; justify-content: center; cursor: ew-resize; touch-action: none; }
 .cashier-sidebar__rail > span { height: 42px; width: 4px; border-radius: 4px; background: var(--koma-border-strong); transition: height 150ms ease, background-color 150ms ease; }
 .cashier-sidebar__rail:hover > span,.cashier-sidebar__rail:focus-visible > span { height: 64px; background: var(--koma-accent-text); }
 .cashier-sidebar__rail:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: -3px; border-radius: .5rem; }
@@ -1103,29 +1103,59 @@
 .cashier-shell .cashier-sidebar .cashier-operator { border:0!important; background:var(--koma-surface-panel)!important; box-shadow:none!important; }
 .cashier-shell .cashier-sidebar :is(.cashier-footer-help,.cashier-operator) {color:var(--koma-text-primary)!important}
 .cashier-shell .cashier-sidebar .cashier-footer-pause {color:var(--koma-text-primary)!important}
-.cashier-shell [data-collapsible="icon"] :is(.cashier-sidebar__header,.cashier-sidebar__content,.cashier-sidebar__footer) {padding:6px!important;gap:4px}
-.cashier-shell [data-collapsible="icon"] .cashier-sidebar__brand-row {flex-direction:column}
-.cashier-shell [data-collapsible="icon"] :is(.cashier-search-trigger,.cashier-shift-card,.cashier-footer-pause,.cashier-rail-chat,.cashier-shift-card__status,.cashier-sidebar__brand,.cashier-nav-item) {display:flex!important;align-items:center;justify-content:center;padding:0!important;min-height:40px;width:100%!important}
-.cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot {width:10px;height:10px}
-.cashier-shell [data-collapsible="icon"] [data-sidebar="group-label"] {display:none}
-.cashier-shell .cashier-sidebar [data-sidebar="menu-button"], .cashier-shell .cashier-subnav__button {position:relative;overflow:visible;box-shadow:none!important}
-.cashier-shell .cashier-sidebar [data-sidebar="menu-button"][data-active="true"], .cashier-shell .cashier-subnav__button.is-active {
-  background:var(--koma-surface-raised)!important;color:var(--koma-text-primary)!important;
-  border-color:transparent!important;box-shadow:none!important;border-radius:8px;
+/* Keep a single axis through the header, scrolling navigation and footer. */
+.cashier-shell [data-collapsible="icon"] :is(.cashier-sidebar__header, .cashier-sidebar__content, .cashier-sidebar__footer) {
+  padding: 6px !important;
+  gap: 4px;
+  scrollbar-width: none;
 }
-.cashier-shell .cashier-nav-item[data-active="true"] .cashier-nav-icon {color:inherit}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__brand-row {
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.cashier-shell [data-collapsible="icon"] :is(
+  .cashier-sidebar__brand, .cashier-sidebar__utility-button, .cashier-shift-card,
+  .cashier-shift-card__status, .cashier-rail-chat, .cashier-search-trigger,
+  .cashier-nav-item, #online-orders-emergency-trigger, .cashier-footer-help, .cashier-operator
+) {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 0;
+  width: 100% !important;
+  height: 40px !important;
+  min-height: 40px;
+  margin-inline: auto;
+  padding: 0 !important;
+  border-radius: 10px;
+}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__logo-wrap--compact {
+  border: none !important;
+  background: transparent !important;
+}
+.cashier-shell [data-collapsible="icon"] :is(.cashier-shift-card__status, .cashier-footer-pause) { position: relative; }
+.cashier-shell [data-collapsible="icon"] :is(.cashier-shift-card__dot, .cashier-store-dot) {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 10px;
+  height: 10px;
+  outline: 2px solid var(--koma-surface-panel);
+  box-shadow: none;
+}
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot { outline-color: var(--kc-chrome-brand); }
+.cashier-shell [data-collapsible="icon"] .is-closed .cashier-shift-card__dot { background: #ffdc81; }
+.cashier-shell [data-collapsible="icon"] [data-sidebar="group-label"] { display: none; }
+.cashier-shell [data-collapsible="icon"] :is(.cashier-rail-chat, .cashier-shift-card__status):hover { background: #205b47; }
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"], .cashier-shell .cashier-subnav__button {position:relative;overflow:visible;box-shadow:none!important}
 .cashier-marker {position:absolute;pointer-events:none;background:currentColor;border-radius:2px;z-index:1}
-.cashier-nav-item .cashier-marker {left:0;top:22%;bottom:22%;width:3px}
+.cashier-nav-item .cashier-marker {left:3px;top:25%;bottom:25%;width:3px}
 .cashier-subnav__button .cashier-marker {bottom:0;left:8px;right:8px;height:2px}
 .cashier-options,#mobile-caixa-sidebar,#cashier-chat-panel {box-shadow:none!important}
 .cashier-account-backdrop {backdrop-filter:none!important}
-[data-koma-theme="dark"] .cashier-today { --koma-surface-panel:#1e2727; --koma-surface-raised:#354343; --koma-border-subtle:#354242; --koma-border-default:#475656; --koma-text-secondary:#cad3d1 }
-[data-koma-theme="light"] .cashier-today { --koma-surface-panel:#fff; --koma-surface-raised:#edf1f2; --koma-border-subtle:#dce2e3; --koma-text-secondary:#435151 }
-.cashier-today {color:var(--koma-text-primary)}
-.cashier-shell [data-collapsible="icon"] .cashier-sidebar__utility-button {display:flex!important}
-.cashier-shell [data-collapsible="icon"] .cashier-shift-card__status::before {content:""; width:16px;height:12px;border:1px solid currentColor;border-radius:3px}
-.cashier-shell [data-collapsible="icon"] .cashier-shift-card__status {position:relative}
-.cashier-shell [data-collapsible="icon"] .cashier-shift-card__dot {position:absolute;right:4px;bottom:9px}
+.cashier-today { color: var(--koma-text-primary); }
 .cashier-shell .cashier-sidebar__header {border-radius:0}
 
 .cashier-today [aria-busy="true"]:not([class*="min-h-"]) {min-height:80px}
@@ -1148,9 +1178,4 @@
   .cashier-shell [data-sidebar],.cashier-shell .cashier-sidebar *,.cashier-shell .cashier-today * {animation:none!important;transition:none!important}
 }
 
-.cashier-shell .cashier-today .bg-koma-panel { background-color: var(--koma-surface-panel) }
-.cashier-shell .cashier-today .bg-koma-raised { background-color: var(--koma-surface-raised) }
-.cashier-shell .cashier-today .text-koma-secondary { color:var(--koma-text-secondary) }
-.cashier-shell .cashier-today .border-koma-border-subtle { border-color:var(--koma-border-subtle) }
-.cashier-shell .cashier-today .border-koma-border { border-color:var(--koma-border-default) }
 .cashier-shell .cashier-sidebar__footer :is(.cashier-operator,.cashier-footer-help,.cashier-footer-pause):hover { transform:none; background:var(--koma-surface-raised)!important }

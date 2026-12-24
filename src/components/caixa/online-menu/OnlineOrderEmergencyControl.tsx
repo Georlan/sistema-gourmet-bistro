@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Loader2,
   RefreshCw,
+  Store,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../../config/api';
@@ -240,7 +241,7 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
       >
         <div className="flex items-center gap-2.5">
           {statusLoading ? <Loader2 size={17} className="animate-spin" /> : <RefreshCw size={17} />}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
             <strong className="cashier-footer-pause__title">
               {statusLoading ? 'Sincronizando cardápio online' : 'Estado do cardápio indisponível'}
             </strong>
@@ -281,7 +282,8 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
       data-high-demand={highDemand}
     >
       <div className="flex items-center gap-2.5">
-        <span className="size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
+        <Store size={21} className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
+        <span className="cashier-store-dot size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
         <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
           <strong className="cashier-footer-pause__title">
             {availability.label}

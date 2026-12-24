@@ -15,11 +15,27 @@ const marks: Record<string, string> = {
   assinatura_pix: 'M4 5h16v14H4V5ZM4 10h16M8 15h4m5 0h1',
 };
 
+// A translucent second plane follows the same outline in both themes.
+const planes: Record<keyof typeof marks, string> = {
+  inicio: 'M3 10.5 12 3l9 7.5V15l-9-7.5L3 15Z',
+  operacao: 'M5 7h14l.3 4H4.7Z',
+  financeiro: 'M4 8h16v5H4Z',
+  cardapio: 'M5 4h10v4h4v1H5Z',
+  cardapio_digital: 'M7 6h10v10H7Z',
+  estoque: 'M3 7l9-4 9 4h-6v5l-3-2-3 2V7Z',
+  clientes: 'M3 20v-2a5 5 0 0 1 10 0v2Z',
+  relatorios: 'M8 16v-5h3v5ZM14 16V6h3v10Z',
+  permissoes_cargos: 'M4 20v-3a6 6 0 0 1 12 0v3Z',
+  impressao_salao: 'M5 4h6v4H5ZM13 10h6v4h-6ZM5 16h6v4H5Z',
+  assinatura_pix: 'M4 5h16v5H4Z',
+};
+
 export function CashierNavigationGlyph({ kind, fallback: Fallback }: { kind: string; fallback: LucideIcon }) {
   const path = marks[kind];
   if (!path) return <Fallback size={20} aria-hidden="true" />;
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={planes[kind]} fill="currentColor" fillOpacity=".3" stroke="none" />
     <path d={path} />
   </svg>;
 }
