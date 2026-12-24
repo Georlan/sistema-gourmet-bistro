@@ -447,6 +447,10 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
   };
   await capture('prioridades');
   if (page.viewportSize()!.width >= 1024) {
+    const distribution = today.getByRole('region',{name:'Origem e pagamento'});
+    const firstList = distribution.getByRole('region',{name:'De onde vem'});
+    const [listBox,panelBox] = await Promise.all([firstList.boundingBox(),firstList.locator('..').boundingBox()]);
+    expect(listBox && panelBox && listBox.y - panelBox.y <= 2).toBeTruthy();
     await page.getByRole('button',{name:'Recolher menu'}).click();
     const sidebar = page.locator('.cashier-sidebar:visible');
     await expect(sidebar.getByRole('button',{name:/Conversas · 2/})).toBeVisible();
