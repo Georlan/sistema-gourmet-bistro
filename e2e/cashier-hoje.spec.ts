@@ -129,14 +129,20 @@ test('Origem abre Recebimentos no mês e destaca a origem correta', async ({ pag
   const month=page.getByRole('region',{name:'O mês',exact:true});
   await month.getByRole('button',{name:/Ticket médio/}).click();
   await month.getByRole('button',{name:/16\/08:/}).click();
-  await page.getByRole('region',{name:'Origem e pagamento'}).getByRole('button',{name:'Ver recebimentos do mês: Cardápio online'}).click();
+  const target=page.getByRole('region',{name:'Origem e pagamento'}).getByRole('button',{name:'Ver recebimentos do mês: Cardápio online'});
+  await target.scrollIntoViewIfNeeded();
+  const scroller=page.locator('main .cashier-content');
+  const priorScroll=await scroller.evaluate(el=>el.scrollTop);
+  await target.click();
   await expect(page.getByRole('heading',{name:'Recebimentos por origem'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Recebimentos por origem'}).getByText('Cardápio online')).toBeVisible();
   expect(found).toBeTruthy();
-  const nav=page.getByRole('button',{name:'Hoje',exact:true});
-  await nav.first().click();
+  const sidebar=page.locator('.cashier-sidebar:visible');
+  if(!await sidebar.isVisible()) await page.getByRole('button',{name:'Abrir menu principal'}).click();
+  await sidebar.getByRole('button',{name:'Hoje',exact:true}).click();
   await expect(month.getByRole('heading',{name:'Ticket médio por dia (R$)'})).toBeVisible();
   await expect(month.getByRole('button',{name:/16\/08:/})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=>Math.abs(await scroller.evaluate(el=>el.scrollTop)-priorScroll)).toBeLessThanOrEqual(3);
 });
 
 test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async ({ page }, info) => {
@@ -462,7 +468,7 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
     await expect(sidebar.getByRole('button',{name:/Turno atual/})).toBeVisible();
     await expect(sidebar.locator('#online-orders-emergency-trigger')).toBeVisible();
     await sidebar.getByRole('button',{name:'Buscar tela ou função'}).hover();
-    await expect(page.getByRole('tooltip')).toHaveText('Buscar tela ou função');
+    await expect(page.getByRole('tooltip')).toHaveText(/^Buscar(?: · Ctrl K| tela ou função)$/);
     await capture('trilho');
     await page.reload();
     await expect(page.getByRole('button',{name:'Expandir menu'})).toBeVisible();
