@@ -5,7 +5,9 @@ import { openOperationalScenario } from './fixtures/operational';
 async function openAccount(page: Page) {
   await expect(page.locator('.cashier-shell')).toBeVisible();
   await openCashierPreferences(page);
-  return page.getByRole('dialog', { name: 'Conta e preferências' });
+  const dialog = page.getByRole('dialog', { name: 'Conta e preferências' });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
 for (const width of [320, 360, 390, 430, 768, 834, 1024, 1366, 1920]) {

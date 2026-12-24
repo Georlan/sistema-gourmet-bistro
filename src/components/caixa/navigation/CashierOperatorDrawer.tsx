@@ -26,18 +26,25 @@ export function CashierOperatorDrawer({
   const [feedback, setFeedback] = useState('');
   const [syncFeedback, setSyncFeedback] = useState('');
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const restoreFocus = useRef(true);
   const titleId = useId();
   useEffect(() => {
     if (!isOperatorDrawerOpen) return;
     const dialog = dialogRef.current;
-    const previousFocus = document.activeElement as HTMLElement | null;
+    restoreFocus.current = true;
+    const previousFocus = document.getElementById('cashier-operator-preferences-trigger') ?? document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (dialog && !dialog.open) dialog.showModal();
     return () => {
       dialog?.close(); document.body.style.overflow = previousOverflow;
-      if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus();
-      else document.getElementById('btn-mobile-caixa-sidebar-open')?.focus();
+      // A backdrop pointer event can reset the browser's focus after close.
+      // Restore on the following frame, except when handing off to support.
+      requestAnimationFrame(() => {
+        if (!restoreFocus.current) return;
+        if (previousFocus?.isConnected && previousFocus !== document.body && !dialog?.contains(previousFocus)) previousFocus.focus();
+        else document.getElementById('btn-mobile-caixa-sidebar-open')?.focus();
+      });
     };
   }, [isOperatorDrawerOpen]);
   const close = () => setIsOperatorDrawerOpen(false);
@@ -82,7 +89,7 @@ export function CashierOperatorDrawer({
           }}><RefreshCw size={16} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Atualizando pedidos…' : 'Atualizar pedidos'}</button>
           {syncFeedback && <p role="status" className="cashier-options__feedback">{syncFeedback}</p>}
         </section>
-        <button type="button" className="cashier-options__help" onClick={() => { close(); openCustomerSupport(); }}><CircleHelp size={21} /><span>Ajuda e feedback</span><span aria-hidden="true">›</span></button>
+        <button type="button" className="cashier-options__help" onClick={() => { restoreFocus.current = false; close(); openCustomerSupport(); }}><CircleHelp size={21} /><span>Ajuda e feedback</span><span aria-hidden="true">›</span></button>
       </div>
       <footer className="cashier-options__footer"><LoginButton onClick={handleLogoutOperator} className="cashier-options__logout">Sair / trocar operador</LoginButton></footer>
     </section>
