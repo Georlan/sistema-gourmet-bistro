@@ -35,7 +35,8 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await expect(month.getByRole('button', { name: /Contas com recebimento/ })).toBeVisible();
   await month.getByRole('button', { name: /Contas com recebimento/ }).click();
   await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
-  await expect(month.getByRole('region', { name: 'Ritmo da meta mensal' })).toHaveCount(0);
+  await expect(month.getByRole('region', { name: 'Ritmo da meta mensal' })).toBeVisible();
+  await expect(month.getByRole('group',{name:'Contas com recebimento por dia do mês'}).getByText(/Meta/)).toHaveCount(0);
   await expect(page.getByRole('region', {name:'Origem e pagamento'}).getByText('Pix', {exact:true})).toBeVisible();
   await expect(page.getByRole('region', {name:'Atenção agora'}).getByText('2 ingredientes com estoque baixo')).toBeVisible();
   await month.getByRole('button', { name: '17/08: 1 · Hoje parcial', exact: true }).click();
@@ -231,9 +232,60 @@ test('a seta assume a leitura mesmo com o ponteiro parado e o dia segue ao troca
   await expect(month.getByRole('status')).toContainText(/200,00.*2 contas.*100,00/);
   await month.getByRole('button',{name:/Ticket médio/}).click();
   await expect(bar('16')).toHaveAttribute('aria-pressed','true');
-  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toHaveCount(0);
+  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toContainText('Meta de recebimentos');
+  await expect(month.getByRole('group').locator('button[tabindex="0"]')).toHaveCount(1);
   await bar('16').press('End');
   await expect(month.getByRole('status')).toContainText('Hoje parcial');
   await bar('17').press('Home');
   await expect(month.getByRole('status')).toContainText('15/08');
+});
+
+test('XmR usa oito semanas e diferencia turno sem venda de abertura desconhecida', async ({page}, info) => {
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  const historico = Array.from({length:56}, (_,i) => {
+    const data = new Date(Date.UTC(2026,11,24-56+i)).toISOString().slice(0,10);
+    const count = data.endsWith('-22') ? 0 : 3 + (i * 13) % 17;
+    return {data, total: count * 20, quantidade_pedidos: count, aberto: true};
+  }).filter(row => row.data !== '2026-12-23');
+  const dias = [...historico.filter(row => row.data >= '2026-12-01'),
+    {data:'2026-12-23', total:0, quantidade_pedidos:0},
+    {data:'2026-12-24', total:0, quantidade_pedidos:0}];
+  const recebido = dias.reduce((s,d)=>s+d.total,0);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:{
+    ...fixture, corte_local:'2026-12-24T03:41:00-03:00', alertas:[], mes_anterior:{recebido:6100,pedidos:305,ticket_medio:20,fim:'2026-11-24'},
+    hoje:{recebido:0,pedidos:0,ticket_medio:0},
+    ritmo:{amostras:8,mediana:0,p25:0,p75:0,metodo:'mesmo_dia_semana_mesmo_horario',curva:[]},
+    mes:{...fixture.mes, inicio:'2026-12-01', recebido, pedidos:recebido/20, ticket_medio:20,
+      historico, dias, meta:{valor:10000,percentual:recebido/100},variacao_recebido_pct:null,
+      origens:[{id:'cardapio',valor:recebido,percentual:100}],
+      pagamentos:[{id:'dinheiro',valor:recebido*.4,percentual:40},{id:'pix',valor:recebido*.6,percentual:60}]},
+  }}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(theme => {
+    localStorage.setItem('@koma:theme',theme);
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  }, info.project.name==='mobile-390'?'light':'dark');
+  await page.goto('/?view=caixa');
+  const month = page.getByRole('region',{name:'O mês',exact:true});
+  await month.getByRole('button',{name:/22\/12:/}).click();
+  await expect(month.getByRole('status')).toContainText('Turno aberto sem recebimentos');
+  const width = await month.getByRole('button',{name:/22\/12:/}).evaluate(el => el.getBoundingClientRect().width);
+  expect(width).toBeGreaterThanOrEqual(24);
+  await expect(month.getByText(/Faixa natural · dias úteis \(39\)/)).toBeVisible();
+  await month.getByRole('button',{name:/23\/12:/}).click();
+  await expect(month.getByRole('status')).toContainText('abertura não confirmada');
+  if (process.env.KOMA_HOJE_SCREENSHOTS) {
+    await mkdir(process.env.KOMA_HOJE_SCREENSHOTS,{recursive:true});
+    await month.evaluate(el => el.scrollIntoView({block:'start'}));
+    await page.screenshot({path:process.env.KOMA_HOJE_SCREENSHOTS + '/mes-' + info.project.name + '.png'});
+  }
+  await month.getByRole('button',{name:/Contas com recebimento/}).click();
+  await expect(month.getByText(/Limite inferior teórico abaixo de zero/)).toBeVisible();
+  await month.getByRole('button',{name:/20\/12:/}).click();
+  await expect(month.getByText(/Faixa provisória · fins de semana \(16\)/)).toBeVisible();
+  await month.getByRole('button',{name:/Ticket médio/}).click();
+  await expect(month.getByText(/Faixa provisória/)).toHaveCount(0);
 });

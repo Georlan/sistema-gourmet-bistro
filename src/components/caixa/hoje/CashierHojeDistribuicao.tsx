@@ -1,3 +1,4 @@
+import { todayMoney } from './todayPresentation';
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
 
@@ -7,7 +8,6 @@ export const receiptLabels: Readonly<Record<string, string>> = {
   '99food': '99Food', keeta: 'Keeta', whatsapp: 'WhatsApp', api: 'API',
   desconhecida: 'Origem não identificada', dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão',
 };
-const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const percent = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 function List({ title, entries, onOpen }: { title: string; entries: readonly ReceiptDistribution[]; onOpen: (id?: string) => void }) {
@@ -28,7 +28,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
           className="grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2 text-left text-sm hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)]">
           <span className="min-w-0 break-words text-koma-foreground">{receiptLabels[entry.id] ?? 'Outros'}</span>
           <span id={`${prefix}-${entry.id}`} className="text-right text-koma-foreground">
-            {money.format(entry.valor)}
+            {todayMoney(entry.valor)}
             {showShares && <span className="inline-block w-[4rem] text-xs font-medium text-koma-secondary">{percent.format(entry.percentual!)}%</span>}
           </span>
           {showShares && <span aria-hidden="true" className="col-span-full h-1.5 overflow-hidden rounded-sm bg-koma-raised">
@@ -41,7 +41,7 @@ function List({ title, entries, onOpen }: { title: string; entries: readonly Rec
   </section>;
 }
 export function CashierHojeDistribuicao({ origins, payments, onOpen }: { origins: readonly ReceiptDistribution[]; payments: readonly ReceiptDistribution[]; onOpen: (kind: 'origem' | 'pagamento', id?: string) => void }) {
-  return <section className="min-w-0 space-y-2" aria-labelledby="hoje-distribution-title">
+  return <section className="min-w-0 space-y-2 xl:col-start-2 xl:row-start-1" aria-labelledby="hoje-distribution-title">
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-1">
       <h3 id="hoje-distribution-title" className="text-lg font-bold text-koma-foreground">Origem e pagamento</h3>
       <span className="text-xs text-koma-secondary">Mês · maior valor primeiro</span>

@@ -38,7 +38,7 @@ test('Hoje e Relatórios concordam no mesmo corte mesmo com dados legados incomp
   const goal = page.getByRole('region', {name: 'Ritmo da meta mensal'});
   await expect(goal).toBeVisible();
   await expect(goal.getByText('Projeção linear').locator('..')).toContainText(/3\.100/);
-  await expect(goal.getByText('Necessário por dia').locator('..')).toContainText(/R\$\s*100/);
+  await expect(goal.getByText('Necessário por dia', {exact:true}).locator('..')).toContainText(/R\$\s*100/);
   await expect(goal).toContainText('5 contas por dia');
   const reading = await goal.innerText();
   expect(await goal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

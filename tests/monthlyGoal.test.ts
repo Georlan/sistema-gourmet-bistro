@@ -69,3 +69,34 @@ test('minigráficos compartilham o eixo zero e não atravessam buracos ou o dia 
   assert.equal(render([rows[0], ...rows.slice(0, 13)]), '');
   assert.equal(render(rows).match(/M0 23H156/g)?.length, 3);
 });
+
+test('a meta usa camadas neutras na mesma escala e só colore o desvio', () => {
+  const render = (recebido: number, historico = days) => renderToStaticMarkup(
+    React.createElement(MonthlyGoal, { cutoff, month: { recebido, historico, pedidos: 100, meta: { valor: 3100 } } }),
+  );
+  const html = render(1550);
+  const bullet = html.match(/<div role="img".*?<\/div>/)?.[0] ?? '';
+  assert.doesNotMatch(bullet, /danger|success|warning/);
+  assert.match(bullet, /data-layer="actual"[^>]+bg-koma-foreground[^>]+width:50%/);
+  assert.match(bullet, /data-layer="projection"[^>]+left:50%[^>]+repeating-linear-gradient/);
+  assert.match(bullet, /data-layer="pace"[^>]+border-dashed[^>]+left:75\.80/);
+  assert.match(bullet, /data-layer="goal"[^>]+border-2[^>]+left:100%/);
+  assert.match(bullet, /data-layer="near-pace"[^>]+left:72\.58[^>]+width:3\.22/);
+  assert.match(html, /text-koma-danger-text/);
+  assert.match(html, /-R\$\s*800 · -34%/);
+  assert.match(html, /um dia de ritmo/i);
+  assert.match(html, /arredondamos para cima/i);
+  assert.match(render(3200), /text-koma-success-text/);
+  assert.doesNotMatch(render(3200), /contas por dia/);
+  assert.doesNotMatch(render(1550, days.slice(-6)), /projection|hachura/);
+  assert.doesNotMatch(render(-20), /width:-|NaN|Infinity|contas por dia/);
+});
+
+test('contas por dia arredondam para cima sem inventar uma conta por erro de ponto flutuante', () => {
+  const render = (valor: number) => renderToStaticMarkup(React.createElement(MonthlyGoal, {
+    cutoff, month: { recebido: 1301.30, pedidos: 130, meta: { valor } },
+  }));
+  // 7,5 dias restantes × 10 contas × R$ 10,01 = R$ 750,75.
+  assert.match(render(2052.05), /10 contas por dia/);
+  assert.match(render(2052.06), /11 contas por dia/);
+});
