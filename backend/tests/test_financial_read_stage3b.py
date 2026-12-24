@@ -614,6 +614,21 @@ def test_hoje_pacing_uses_only_same_weekday_same_local_hour(monkeypatch):
     assert curve[960]["mediana"] == 1100
     assert curve[960]["recebido"] is None  # Hoje não tem dados futuros.
     assert curve[1440]["mediana"] == 1100
+    assert len(curve) == 7
+    hourly = {p["minuto"]: p for p in pacing["curva_horaria"]}
+    assert list(hourly) == list(range(0, 1441, 60))
+    assert all(hourly[minute] == point for minute, point in curve.items())
+    assert hourly[660]["mediana"] == 0
+    assert hourly[780]["recebido"] is None
+
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: now.replace(minute=17))
+    pacing = client.get("/relatorios/hoje", headers=auth_headers(client)).json()["ritmo"]
+    assert len(pacing["curva"]) == 8
+    assert len(pacing["curva_horaria"]) == 26
+    cut = pacing["curva_horaria"][13]
+    assert cut["minuto"] == 737 and cut["mediana"] == pacing["mediana"] == 100
+    assert cut["recebido"] == 0
+    assert all(row["recebido"] is None for row in pacing["curva_horaria"][14:])
 
 
 def test_hoje_and_reports_share_eight_weeks_and_fractional_month_goal(monkeypatch):

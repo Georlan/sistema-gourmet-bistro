@@ -16,7 +16,17 @@ function isSummary(value: unknown): value is TodayResponse {
   if (data.financeiro_disponivel === false) return !('hoje' in data) && !('mes' in data);
   const valid = (row: TodaySummary['hoje'] | undefined) => Boolean(row && Number.isFinite(row.recebido) && Number.isInteger(row.pedidos) && row.pedidos >= 0 && Number.isFinite(row.ticket_medio));
   if (data.ritmo !== undefined && (!Number.isInteger(data.ritmo.amostras) || data.ritmo.amostras < 0 || ![data.ritmo.mediana,data.ritmo.p25,data.ritmo.p75].every(value => value === null || Number.isFinite(value)))) return false;
-  if (data.ritmo?.curva !== undefined && (!Array.isArray(data.ritmo.curva) || data.ritmo.curva.length > 8 || !data.ritmo.curva.every((row, index, rows) => row && Number.isInteger(row.minuto) && row.minuto >= 0 && row.minuto <= 1440 && (index === 0 || row.minuto > rows[index-1].minuto) && [row.mediana, row.p25, row.p75].every(Number.isFinite) && (row.recebido === null || Number.isFinite(row.recebido))))) return false;
+  if (typeof data.corte_local !== 'string' || !Number.isFinite(Date.parse(data.corte_local))) return false;
+  const cut = Number(data.corte_local?.slice(11,13)) * 60 + Number(data.corte_local?.slice(14,16));
+  for (const curve of [data.ritmo?.curva, data.ritmo?.curva_horaria]) {
+    if (curve === undefined) continue;
+    if (!Array.isArray(curve) || curve.length > 26 || !curve.every((row, index) =>
+      row && Number.isInteger(row.minuto) && row.minuto >= 0 && row.minuto <= 1440
+      && (!index || row.minuto > curve[index-1].minuto)
+      && [row.p25, row.mediana, row.p75].every(Number.isFinite)
+      && row.p25 <= row.mediana && row.mediana <= row.p75
+      && (row.minuto > cut ? row.recebido === null : Number.isFinite(row.recebido)))) return false;
+  }
   if (data.mes !== undefined && (!valid(data.mes) || typeof data.mes.inicio !== 'string'
     || !Array.isArray(data.mes.dias) || !data.mes.dias.every(row => typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos))
     || (data.mes.meta !== null && (!data.mes.meta || !Number.isFinite(data.mes.meta.valor) || !Number.isFinite(data.mes.meta.percentual))))) return false;
@@ -34,6 +44,7 @@ function isSummary(value: unknown): value is TodayResponse {
 export function useTodaySummary(apiBaseUrl: string, authorization: string) {
   const [data, setData] = useState<TodayResponse | null>(null);
   const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [readAt, setReadAt] = useState<number>();
   const request = useRef<AbortController | null>(null);
   const lastRead = useRef(0);
   const activationPending = useRef(false);
@@ -54,6 +65,7 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       if (!isSummary(value)) throw new Error('HOJE_INVALID');
       if (!controller.signal.aborted) {
         activationPending.current = Boolean(value.ativacao);
+        setReadAt(Date.now());
         setData(value);
         setState('loaded');
       }
@@ -69,13 +81,19 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       clearTimeout(timer);
       timer = setTimeout(() => void refresh(), 250);
     };
+    const offline = () => {
+      clearTimeout(timer);
+      request.current?.abort();
+      setState('error');
+    };
     const onFocus = () => { if (Date.now() - lastRead.current >= 1500) reconcile(); };
     const onOrders = () => { if (activationPending.current) reconcile(); };
     window.addEventListener('koma_cash_updated', reconcile);
     window.addEventListener('koma_orders_updated', onOrders);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
-    window.addEventListener('online', onFocus);
+    window.addEventListener('online', reconcile);
+    window.addEventListener('offline', offline);
     return () => {
       clearTimeout(timer);
       request.current?.abort();
@@ -83,8 +101,9 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string) {
       window.removeEventListener('koma_orders_updated', onOrders);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
-      window.removeEventListener('online', onFocus);
+      window.removeEventListener('online', reconcile);
+      window.removeEventListener('offline', offline);
     };
   }, [refresh]);
-  return { data, state, refresh };
+  return { data, state, refresh, readAt };
 }
