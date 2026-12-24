@@ -67,7 +67,7 @@ export function CashierSidebarNavigation({
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
-                      data-cashier-tip={(item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && online ? `${item.label} · ${online.label}` : item.label}
+                      data-cashier-tip={item.id === 'operacao' && sidebarOrderCount > 0 ? `${item.label} · ${sidebarOrderCount} pedidos` : (item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && online ? `${item.label} · ${online.label}` : item.label}
                     >
                       {isActive && <span className="cashier-marker" aria-hidden="true"/>}<span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
                       <span className="cashier-nav-label">{item.label}</span>

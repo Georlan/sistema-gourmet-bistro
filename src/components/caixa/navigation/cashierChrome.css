@@ -1387,3 +1387,9 @@
 .cashier-rail-tooltip small { font-size:10px; color:inherit; opacity:.9; }
 
 @media (min-width: 1024px) { .cashier-shell #btn-caixa-conversas-drawer { display:none !important; } }
+
+/* Status is part of the header surface, rather than a card inside a card. */
+.cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding:0; border:0; gap:2px; }
+.cashier-shell .cashier-sidebar__header .cashier-shift-card__status { background:transparent; }
+.cashier-shell .cashier-sidebar__header .cashier-shift-card__status:hover { background:var(--kc-chrome-hover, var(--koma-operation-raised)); }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-shift-card__status:hover { background:var(--kc-closed-hover); }
