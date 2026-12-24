@@ -41,7 +41,6 @@
 [data-koma-theme="light"] .cashier-shell .cashier-footer-pause[data-high-demand="true"][data-paused="false"] { color: #173d50; background: #d1e6ee; border-color: #83acbd; }
 .cashier-shell .cashier-footer-help { display: flex; align-items: center; gap: 8px; padding: 8px; color: var(--kc-footer-help-ink); background: var(--kc-footer-help-bg); border-color: var(--kc-footer-help-line); }
 .cashier-shell .cashier-footer-help__label { flex: 1; font-size: .75rem; font-weight: 600; line-height: 1.35; }
-.cashier-shell .cashier-footer-art { width: 32px; height: 32px; flex: 0 0 32px; }
 .cashier-shell .cashier-footer-help__arrow,
 .cashier-shell .cashier-operator__arrow { flex-shrink: 0; margin-left: auto; transition: transform 160ms ease; }
 .cashier-shell .cashier-sidebar__footer .cashier-operator { padding: 8px; gap: 8px; color: var(--kc-footer-store-ink); background: var(--kc-footer-store-bg); border-color: var(--kc-footer-store-line); }

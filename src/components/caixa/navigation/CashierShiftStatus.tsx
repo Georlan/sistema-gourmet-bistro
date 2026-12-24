@@ -11,7 +11,7 @@ export function CashierShiftStatus({ state, label, onNavigate, onOpenShift, coll
   return <div className={`cashier-shift-card is-${state}`}>
     <button type="button" onClick={onNavigate} className="cashier-shift-card__status"
       title={description} aria-label={description} data-cashier-tooltip>
-      {collapsed && <Wallet size={21} aria-hidden="true"/>}
+      {collapsed && <Wallet size={20} strokeWidth={1.8} aria-hidden="true"/>}
       <span className="cashier-shift-card__dot" aria-hidden="true"/>
       <span className="cashier-shift-card__copy"><small>Turno atual</small><strong>{label}</strong></span>
       {!collapsed && <ChevronRight size={16} className="cashier-shift-card__chevron" aria-hidden="true"/>}

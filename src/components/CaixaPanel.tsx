@@ -6,7 +6,7 @@ import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
 import { DirectPixPendingPanel } from './caixa/orders/DirectPixPendingPanel';
 import clsx from 'clsx';
-import { Loader2, Lock, Maximize2, Menu, MessageSquare, Minimize2 } from 'lucide-react';
+import { Loader2, Lock, Maximize2, Menu, MessageSquare, Minimize2, SlidersHorizontal } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getSubscriptionPlan,
@@ -876,6 +876,7 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Menu principal">
             <React.Suspense fallback={null}>
               <CashierMobileSidebar
+                unread={chatUnreadCount} openChat={() => setIsChatDrawerOpen(true)}
                 newSalesBlocked={Boolean(paymentBlock)}
                 isMobileSidebarOpen={isMobileSidebarOpen}
                 setIsMobileSidebarOpen={setIsMobileSidebarOpen}
@@ -1384,6 +1385,12 @@ export function CaixaPanel({
               }}
             />
 
+            {activeTab === 'assinatura_pix' && <div className="flex justify-end mb-2">
+              <button type="button" onClick={() => setIsOperatorDrawerOpen(true)} aria-label="Abrir conta e preferências"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-koma-border px-3 text-sm font-medium text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
+                <SlidersHorizontal size={20} aria-hidden="true"/> Conta e preferências
+              </button>
+            </div>}
             <DeferredCashierSection
               active={activeTab === 'assinatura_pix'}
               label="Assinatura"

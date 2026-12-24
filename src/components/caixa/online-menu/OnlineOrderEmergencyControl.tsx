@@ -50,6 +50,7 @@ type MenuScheduleSnapshot = {
 
 export interface OnlineOrderEmergencyControlProps {
   mobile?: boolean;
+  header?: boolean;
   isWsConnected?: boolean;
   subscriptionBlocked?: boolean;
   onNavigateToSettings?: () => void;
@@ -207,7 +208,7 @@ export function useOnlineStatus(cutoff?: string) {
   return {...model.availability, opening};
 }
 
-export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
+export function OnlineOrderEmergencyControl({mobile = false, header = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
   const model = React.useContext(Availability);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   useEffect(() => {
@@ -273,7 +274,7 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
         borderColor: availability.tokens.border,
         color: availability.tokens.text,
       }}
-      title={`${availability.label} — gerenciar em Horários e pedidos`}
+      data-cashier-tip={`Loja · ${availability.label}`} title={`${availability.label} — gerenciar em Horários e pedidos`}
       aria-label={`Cardápio online: ${availability.label}. Ir para Horários e pedidos`}
       id="online-orders-emergency-trigger"
       data-readonly="true"
@@ -282,11 +283,11 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
       data-high-demand={highDemand}
     >
       <div className="flex items-center gap-2.5">
-        <Store size={21} className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
+        <Store size={20} strokeWidth={1.8} className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
         <span className="cashier-store-dot size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
         <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
           <strong className="cashier-footer-pause__title">
-            {availability.label}
+            {header ? `Loja · ${availability.label}` : availability.label}
           </strong>
           <small className="cashier-footer-pause__count">
             {highDemand && availability.status === 'aberta'

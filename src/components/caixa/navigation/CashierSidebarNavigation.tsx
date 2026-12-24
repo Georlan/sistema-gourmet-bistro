@@ -1,6 +1,8 @@
 import { useActiveMarker } from './useCashierMotion';
 import clsx from 'clsx';
-import { Lock } from 'lucide-react';
+import { Lock, MessageSquare } from 'lucide-react';
+import { Fragment } from 'react';
+import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import {
   SidebarGroup,
   SidebarGroupContent,
@@ -22,6 +24,9 @@ type Props = Pick<
   groups: readonly CashierNavigationGroup[];
   closeMobile?: boolean;
   expandActiveChildren?: boolean;
+  openChat?: () => void;
+  unread?: number;
+  footer?: boolean;
 };
 
 /** Shared renderer; responsive shells still consume the same Navigation Tree v2 catalog. */
@@ -34,13 +39,15 @@ export function CashierSidebarNavigation({
   handleSidebarNavigation,
   closeMobile = false,
   expandActiveChildren = true,
+  openChat, unread = 0, footer = false,
 }: Props) {
+  const online = useOnlineStatus();
   const root = useActiveMarker('.cashier-nav-item[data-active="true"]');
   return (
-    <div ref={root} className="shrink-0">
+    <div ref={root} className={clsx("shrink-0", footer && "cashier-nav-system")}>
       {groups.map((group) => (
         <SidebarGroup key={group.category}>
-          <SidebarGroupLabel className="cashier-nav-group-label">{group.category}</SidebarGroupLabel>
+          {!footer && <SidebarGroupLabel className="cashier-nav-group-label">{group.category}</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenu>
               {group.items.map((item) => {
@@ -50,7 +57,7 @@ export function CashierSidebarNavigation({
                 const paymentLocked = newSalesBlocked && item.id === 'vendas_novo_pedido';
                 const isActive = isSidebarTabActive(item.id);
                 return (
-                  <SidebarMenuItem key={item.id}>
+                  <Fragment key={item.id}><SidebarMenuItem>
                     <SidebarMenuButton
                       disabled={paymentLocked}
                       isActive={isActive}
@@ -58,12 +65,14 @@ export function CashierSidebarNavigation({
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
+                      data-cashier-tip={item.id === 'cardapio_digital' && online ? `${item.label} · ${online.label}` : item.label}
                     >
                       {isActive && <span className="cashier-marker" aria-hidden="true"/>}<span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
                       <span className="cashier-nav-label">{item.label}</span>
                       {item.id === 'operacao' && sidebarOrderCount > 0 && (
                         <SidebarMenuBadge>{sidebarOrderCount}</SidebarMenuBadge>
                       )}
+                      {item.id === 'cardapio_digital' && !isLocked && online && <span className="cashier-nav-status-dot" data-availability-status={online.status} style={{backgroundColor:online.tokens.dot}} aria-hidden="true"/>}
                       {isLocked && (
                         <span className="cashier-nav-plan"><Lock size={9} /><span>Plano</span></span>
                       )}
@@ -117,6 +126,15 @@ export function CashierSidebarNavigation({
                       </div>
                     ) : null}
                   </SidebarMenuItem>
+                  {item.id === 'inicio' && openChat && <SidebarMenuItem>
+                    <SidebarMenuButton className="cashier-nav-item cashier-nav-chat" data-navigation-id="conversas"
+                      aria-label={`Conversas · ${unread} não lidas`} data-cashier-tip={`Conversas${unread > 0 ? ` · ${unread} não lidas` : ''}`} onClick={openChat}>
+                      <span className="cashier-nav-icon"><CashierNavigationGlyph kind="conversas" fallback={MessageSquare}/></span>
+                      <span className="cashier-nav-label">Conversas</span>
+                      {unread > 0 && <SidebarMenuBadge className="cashier-chat-badge">{unread > 99 ? '99+' : unread}</SidebarMenuBadge>}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>}
+                  </Fragment>
                 );
               })}
             </SidebarMenu>

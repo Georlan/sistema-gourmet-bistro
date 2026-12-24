@@ -1251,3 +1251,58 @@
 .cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state="closed"] .cashier-shift-card__dot {
   outline-color: var(--kc-closed-header);
 }
+
+/* One hierarchy for both widths: persistent state, operational/catalog/management, system. */
+.cashier-shell .cashier-sidebar__status-block { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.cashier-shell .cashier-sidebar__status-block > button { min-height: 40px; }
+.cashier-shell .cashier-sidebar__header .cashier-search-trigger { color: var(--kc-chrome-ink); border-color: var(--koma-border-strong); }
+.cashier-shell .cashier-sidebar__header .cashier-search-trigger:hover { background: var(--koma-surface-raised); }
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger {
+  background: transparent !important; color: var(--kc-chrome-ink) !important;
+  border: 1px solid var(--koma-border-default) !important; border-radius: 8px;
+  padding: 6px 8px; min-height: 40px; width: 100%; text-align: left;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger) { border-color: var(--kc-closed-line) !important; }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger):hover { background: var(--kc-closed-hover) !important; }
+.cashier-shell .cashier-sidebar__header .cashier-footer-pause__title { font-size: 12px; }
+.cashier-shell .cashier-sidebar__header .cashier-footer-pause__count { font-size: 11px; }
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger > div { position: static; }
+.cashier-shell .cashier-sidebar__header .cashier-store-dot { position: static; }
+.cashier-shell .cashier-nav-status-dot { display: block; flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
+.cashier-shell .cashier-sidebar .cashier-nav-item { min-height: 40px; border-radius: 8px; }
+.cashier-shell .cashier-sidebar .cashier-nav-icon { width: 28px; height: 28px; flex: 0 0 28px; }
+.cashier-shell .cashier-nav-group-label { margin-top: 4px; }
+.cashier-shell .cashier-sidebar__footer { max-height: 40vh; overflow-y: auto; scrollbar-width: thin; }
+.cashier-shell .cashier-sidebar__footer .cashier-footer-help,
+.cashier-shell .cashier-sidebar__footer .cashier-operator { min-height: 40px; border-radius: 8px; gap: 10px; padding-inline: 10px; }
+.cashier-shell .cashier-sidebar__footer .cashier-footer-help__label,
+.cashier-shell .cashier-sidebar__footer .cashier-operator__copy strong { font-size: .83rem; font-family: inherit; font-weight: 650; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__status-block { gap: 4px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header #online-orders-emergency-trigger { position: relative; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header #online-orders-emergency-trigger .min-w-0 { display:none; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header .cashier-store-dot { position:absolute; right:4px; bottom:4px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state="closed"] .cashier-store-dot { outline-color:var(--kc-closed-header); }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header .cashier-store-dot { outline-color:var(--kc-chrome-brand); }
+.cashier-shell [data-collapsible="icon"] .cashier-nav-status-dot { position:absolute; right:4px; bottom:4px; margin:0; outline:2px solid var(--koma-surface-panel); }
+.cashier-shell [data-collapsible="icon"] .cashier-chat-badge { display:block !important; position:absolute; top:0; right:0; min-width:16px; height:16px; padding:0 3px; border-radius:10px; font-size:10px; line-height:16px; background:var(--koma-accent-text); color:var(--koma-action-text); }
+.cashier-shell [data-collapsible="icon"] .cashier-operator .cashier-operator__copy { display:none; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__footer { align-items:stretch; }
+.cashier-rail-tooltip { top:0; left:0; transition:transform 180ms ease-out, opacity 160ms ease-out; }
+@media (prefers-reduced-motion:reduce) { .cashier-rail-tooltip { transition:none; } }
+@media (max-width:1023px) { .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__footer { max-height:42vh; } }
+/* Compact desktop rail keeps all destinations visible on ordinary POS height. */
+.cashier-shell .cashier-sidebar__status-block { border: 1px solid var(--koma-border-default); border-radius: 8px; padding: 2px; }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__status-block { border-color: var(--kc-closed-line); }
+.cashier-shell .cashier-sidebar__status-block :is(#online-orders-emergency-trigger,.cashier-shift-card__status) { border-color: transparent !important; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header { padding:4px !important; gap:2px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__brand { height:30px !important; min-height:30px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__logo-wrap--compact { width:28px !important; height:28px !important; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__brand-row { gap:2px; min-height:0; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__toggle { width:38px !important; height:38px !important; }
+.cashier-shell [data-collapsible="icon"] :is(.cashier-search-trigger,.cashier-shift-card,.cashier-shift-card__status,#online-orders-emergency-trigger,.cashier-nav-item,.cashier-footer-help,.cashier-operator) { height:36px !important; min-height:36px !important; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__status-block { gap:2px; }
+.cashier-shell [data-collapsible="icon"] [data-sidebar="group"] { padding-block:2px; }
+.cashier-shell [data-collapsible="icon"] [data-sidebar="menu"] { gap:2px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__footer { gap:2px !important; }
+.cashier-shell .cashier-sidebar__header[data-shift-state] .cashier-sidebar__status-block #online-orders-emergency-trigger,
+.cashier-shell .cashier-sidebar__header[data-shift-state] .cashier-sidebar__status-block .cashier-shift-card__status { border-color: transparent !important; }

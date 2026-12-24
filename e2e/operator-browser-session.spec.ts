@@ -1,3 +1,4 @@
+import {openCashierPreferences} from './fixtures/cashier';
 import { chromium, expect, test, type Page, type Route } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -180,10 +181,7 @@ test('nuvem: nova aba retoma conta única, contexto separado pede login, e Sair 
   await expect(isolatedPage.getByLabel('E-mail', { exact: true })).toBeVisible();
   await expect(isolatedPage).toHaveURL(support);
   await isolated.close();
-  if ((newPage.viewportSize()?.width || 1366) < 1024) {
-    await newPage.getByRole('button', { name: 'Abrir menu principal' }).click();
-  }
-  await newPage.getByRole('button', { name: 'Abrir conta e preferências', exact: true }).click();
+  await openCashierPreferences(newPage);
   const forgetResponse = newPage.waitForResponse(res => new URL(res.url()).pathname === '/api/operator-browser/forget', {timeout:5000});
   await newPage.getByRole('button', { name: 'Sair / trocar operador' }).click();
   expect((await forgetResponse).status()).toBe(204);

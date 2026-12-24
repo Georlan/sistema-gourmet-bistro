@@ -1,3 +1,4 @@
+import {openCashierPreferences} from './fixtures/cashier';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
 const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
@@ -355,9 +356,7 @@ test('duas abas de Caixa em restaurantes diferentes e uma de Garçom isolam toke
   expect(mutations).toEqual(['isolated-token-0','isolated-token-1']);
   // O logout real do painel limpa somente a aba, sem editar storage de outras abas.
   await tabs[1].bringToFront();
-  if ((test.info().project.use.viewport?.width ?? 1366) < 1024) await tabs[1].getByRole('button',{name:'Abrir menu principal'}).click();
-  await expect(tabs[1].getByRole('button',{name:'Abrir conta e preferências',exact:true})).toBeVisible();
-  await tabs[1].getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
+  await openCashierPreferences(tabs[1]);
   await tabs[1].getByRole('button',{name:'Sair / trocar operador'}).click();
   await expect(tabs[1].getByLabel('E-MAIL')).toBeVisible();
   await Promise.all([tabs[0].reload(),tabs[2].reload()]);

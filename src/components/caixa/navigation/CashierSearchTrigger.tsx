@@ -23,8 +23,8 @@ export function CashierSidebarSearch({shortcutOnly, ...props}: Props & {shortcut
 
   return <>
     {!shortcutOnly && (<button type="button" onClick={show} className="cashier-search-trigger flex w-full min-h-11 items-center gap-2 rounded-lg border border-koma-border px-3 text-xs"
-        aria-label="Buscar tela ou função" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
-        <Search size={16} className="shrink-0"/><span className="group-data-[collapsible=icon]:hidden">Buscar</span>
+        data-cashier-tip="Buscar · Ctrl K" aria-label="Buscar tela ou função" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
+        <Search size={20} strokeWidth={1.8} className="shrink-0"/><span className="group-data-[collapsible=icon]:hidden">Buscar</span>
         <kbd className="ml-auto hidden lg:block group-data-[collapsible=icon]:hidden">Ctrl K</kbd>
       </button>)}
     {visible && <React.Suspense fallback={<span role="status">Buscando…</span>}>

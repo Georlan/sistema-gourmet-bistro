@@ -58,6 +58,8 @@ test('navigation tree v2 has the intended product information architecture', () 
     ['Operação', 'Cardápio e vendas online', 'Gestão', 'Sistema'],
   );
 
+  assert.deepEqual(CASHIER_SIDEBAR_GROUPS.find(group=>group.category==='Gestão')?.items.map(item=>item.id), ['estoque','clientes','relatorios','permissoes_cargos']);
+  assert.deepEqual(CASHIER_SIDEBAR_GROUPS.find(group=>group.category==='Sistema')?.items.map(item=>item.id), ['impressao_salao','assinatura_pix']);
   const items = parents();
   const allIds = [...items.map((item) => item.id), ...children().map((item) => item.id)];
   assert.equal(new Set(allIds).size, allIds.length, 'navigation ids must be unique across the whole tree');
@@ -428,7 +430,9 @@ test('desktop and mobile delegate nested rendering to the same component', () =>
   );
   for (const source of [desktop, mobile]) {
     assert.match(source, /CashierSidebarNavigation/);
-    assert.match(source, /groups=\{getCashierSidebarGroupsForPlan\(planId, entitlements, showSalon\)\}/);
+    assert.match(source, /getCashierSidebarGroupsForPlan\(planId, entitlements, showSalon\)/);
+    assert.match(source, /groups=\{mainGroups\}/);
+    assert.match(source, /groups=\{footerGroups\}/);
     assert.doesNotMatch(source, /group\.items\.map/);
   }
 });

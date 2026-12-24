@@ -1,11 +1,10 @@
+import {openCashierPreferences} from './fixtures/cashier';
 import { expect, test, type Page } from '@playwright/test';
 import { openOperationalScenario } from './fixtures/operational';
 
 async function openAccount(page: Page) {
   await expect(page.locator('.cashier-shell')).toBeVisible();
-  const opener = page.getByRole('button', { name: 'Abrir conta e preferências', exact: true });
-  if (!await opener.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
-  await page.getByRole('button', { name: 'Abrir conta e preferências', exact: true }).click();
+  await openCashierPreferences(page);
   return page.getByRole('dialog', { name: 'Conta e preferências' });
 }
 
