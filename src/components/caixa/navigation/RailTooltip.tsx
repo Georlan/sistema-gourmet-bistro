@@ -1,12 +1,16 @@
-import { useEffect, useId, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
-type Tip = {text: string; x: number; y: number; visible: boolean};
+type Tip = {text: string; x: number; y: number; visible: boolean; active: boolean; header: boolean; icon: SVGElement | null};
 
 /** A single persistent tooltip moves between controls; no per-icon portals. */
 export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement | null>; collapsed: boolean}) {
   const [tip, setTip] = useState<Tip | null>(null);
   const id = useId();
+  const iconRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    iconRef.current?.replaceChildren(...(tip?.icon ? [tip.icon.cloneNode(true)] : []));
+  }, [tip?.icon]);
   useEffect(() => {
     const root = rail.current;
     if (!root) return;
@@ -45,7 +49,7 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
         if (current !== button) return;
         const r = button.getBoundingClientRect();
         button.setAttribute('aria-describedby', previousDescription ? `${previousDescription} ${id}` : id);
-        setTip({text,x:root.getBoundingClientRect().right+6,y:Math.max(70,Math.min(innerHeight-24,r.top+r.height/2)),visible:true});
+        setTip({text,x:collapsed ? r.left : root.getBoundingClientRect().right+6,y:Math.max(22,Math.min(innerHeight-22,r.top+r.height/2)),visible:true,active:button.getAttribute('data-active')==='true',header:Boolean(button.closest('.cashier-sidebar__header[data-shift-state="closed"]')),icon:collapsed ? button.querySelector('svg') : null});
       };
       if (warm || event.type === 'focusin') show(); else timer = window.setTimeout(show,300);
     };
@@ -60,7 +64,7 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
       if (!current) return;
       const r = current.getBoundingClientRect();
       if (!(current.matches(':hover') || current.matches(':focus-visible')) || r.bottom < 0 || r.top > innerHeight) { hide(); return; }
-      setTip(prev => prev?.visible ? {...prev, x:root.getBoundingClientRect().right+6, y:Math.max(70,Math.min(innerHeight-24,r.top+r.height/2))} : prev);
+      setTip(prev => prev?.visible ? {...prev, x:collapsed ? r.left : root.getBoundingClientRect().right+6, y:Math.max(22,Math.min(innerHeight-22,r.top+r.height/2))} : prev);
     };
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') hide(); };
     root.addEventListener('pointerdown',hide);
@@ -82,6 +86,6 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
     };
   },[rail,collapsed,id]);
   return tip && createPortal(<span id={id} role={tip.visible ? 'tooltip' : undefined} aria-hidden={!tip.visible}
-    className="cashier-rail-tooltip pointer-events-none fixed z-[100] max-w-64 rounded-md border border-koma-border bg-koma-panel px-3 py-2 text-xs text-koma-foreground"
-    style={{transform:`translate3d(${tip.x}px,${tip.y}px,0) translateY(-50%)`,opacity:tip.visible?1:0}}>{tip.text}</span>,document.body);
+    className="cashier-rail-tooltip pointer-events-none fixed z-[100]" data-pill={collapsed} data-active={tip.active} data-header={tip.header}
+    style={{transform:`translate3d(${tip.x}px,${tip.y}px,0) translateY(-50%)`,opacity:tip.visible?1:0}}>{collapsed && <span ref={iconRef} className="cashier-rail-tooltip__icon" aria-hidden="true"/>}<span className="cashier-rail-tooltip__label">{tip.text.split(" · ")[0]}</span>{tip.text.includes(" · ") && <small>{tip.text.split(" · ").slice(1).join(" · ")}</small>}</span>,document.body);
 }

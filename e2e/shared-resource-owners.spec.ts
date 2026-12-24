@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -19,6 +20,7 @@ async function open(page: Page) {
 }
 
 async function navigate(page: Page, label: string) {
+  if (label === 'Equipe' || label === 'Cardápio online') return openCashierArea(page, label === 'Equipe' ? 'team' : 'online');
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await sidebar.getByRole('button', { name: new RegExp('^' + label + '(?: \\d+)?$') }).click();
@@ -103,7 +105,7 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   const name = page.getByPlaceholder('Ex.: Pizzeria Bella Italia');
   await expect(name).toHaveValue(profile.nome);
   await name.fill('Nome atualizado');
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Cardápio online');
   await expect(name).toHaveValue('Nome atualizado');
   await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
@@ -221,7 +223,7 @@ test('catálogo administrativo e venda usam o mesmo snapshot sem GET ao trocar d
   await expect(page.getByText(name, { exact: true })).toBeVisible();
   await expect(page.getByText('Produto inativo', { exact: true })).toBeVisible();
   const before = reads;
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
   await expect(page.getByText(name, { exact: true })).toBeVisible();
   await expect(page.getByText('Produto inativo', { exact: true })).toBeHidden();

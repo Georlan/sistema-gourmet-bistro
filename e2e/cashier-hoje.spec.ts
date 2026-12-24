@@ -58,7 +58,7 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
     await page.screenshot({ path: `${process.env.KOMA_HOJE_SCREENSHOTS}/hoje-agora-${info.project.name}.png` });
   }
   await agora.getByRole('button', { name: 'Ver pedidos' }).click();
-  await expect(page.getByRole('heading', { name: 'Vendas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pedidos', exact: true })).toBeVisible();
 });
 
 test('Hoje não exibe zero antes de confirmar a fila e oferece retentativa', async ({ page }, info) => {
@@ -462,7 +462,7 @@ test('Relance mantém prioridades, status do trilho e busca por teclado', async 
     await page.reload();
     await expect(page.getByRole('button',{name:'Expandir menu'})).toBeVisible();
   }
-  const trigger = page.locator('#btn-caixa-conversas-drawer');
+  const trigger = page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible');
   await trigger.focus();
   await page.keyboard.press('Control+k');
   const search = page.getByRole('combobox',{name:'Pesquisar funções do KÔMA'});

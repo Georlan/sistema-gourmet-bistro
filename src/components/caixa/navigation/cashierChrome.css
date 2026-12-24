@@ -1349,3 +1349,41 @@
 .cashier-shell .koma-workspace-empty { min-height: 128px; padding: 16px; }
 .cashier-shell .koma-workspace-empty > div:first-child { background: transparent; border: 0; box-shadow: none; margin-bottom: 0; }
 .cashier-shell .orders-column__body > .koma-workspace-empty { width: 100%; }
+
+.cashier-nav-section-switch { display:flex; gap:4px; align-items:center; padding:4px 0; }
+.cashier-nav-section-switch button { min-height:30px; padding:4px 8px; font-size:11px; font-weight:600; border:1px solid transparent; color:var(--koma-text-muted); border-radius:6px; }
+.cashier-nav-section-switch button[aria-pressed="true"] { background:var(--koma-accent-soft); border-color:var(--koma-accent-border); color:var(--koma-accent-text); }
+.cashier-nav-section-switch--top { flex:0 0 auto; border-right:1px solid var(--koma-border-default); padding-right:8px; }
+@media(max-width:767px) {
+  .cashier-subnav:has(.cashier-nav-section-switch--top) { flex-wrap:wrap; }
+  .cashier-nav-section-switch--top { flex:1 0 100%; border-right:0; padding:0; }
+  .cashier-nav-section-switch--top button { min-height:36px; }
+}
+
+/* Prototype layout only: leave space for the eight destinations without scrolling
+   at standard desktop height; long submenus retain scrolling. */
+@media(min-width:1024px) {
+  .cashier-shell .cashier-sidebar [data-sidebar="group"] { padding-block:2px; }
+  .cashier-shell .cashier-sidebar [data-sidebar="group-label"] { min-height:18px; height:18px; margin-top:3px; }
+  .cashier-shell .cashier-sidebar [data-sidebar="menu"] { gap:2px; }
+  .cashier-shell .cashier-sidebar :is(.cashier-nav-item, .cashier-footer-help,.cashier-operator) { min-height:36px; height:36px; }
+  .cashier-shell .cashier-sidebar__footer { gap:4px !important; }
+  .cashier-shell .cashier-sidebar__header { gap:6px; padding-block:8px !important; }
+}
+
+/* The pill continues from the real rail icon; one persistent portal follows
+   focus/hover. No background blur, shadow or duplicated hit-target. */
+.cashier-rail-tooltip {
+  display:flex; align-items:center; gap:8px; min-height:36px;
+  max-width:300px; padding:6px 12px; border:1px solid var(--koma-border-strong);
+  border-radius:8px; background:var(--koma-surface-raised); color:var(--koma-text-primary);
+  font-size:12px; font-weight:650; line-height:1.2;
+}
+.cashier-rail-tooltip[data-pill="true"] { padding:0 12px 0 0; background:#28463a; border-color:#5c7c68; color:#edf9f3; }
+.cashier-rail-tooltip[data-pill="true"][data-active="true"] { background:#83e3c6; color:#0b3e32; border-color:#83e3c6; }
+.cashier-rail-tooltip[data-pill="true"][data-header="true"] { background:#6b2e38; border-color:#aa687b; color:#fdfdfd; }
+.cashier-rail-tooltip__icon { width:36px; height:36px; display:grid; place-items:center; flex:0 0 36px; }
+.cashier-rail-tooltip__icon svg { width:20px; height:20px; stroke-width:1.8; color:inherit; }
+.cashier-rail-tooltip small { font-size:10px; color:inherit; opacity:.9; }
+
+@media (min-width: 1024px) { .cashier-shell #btn-caixa-conversas-drawer { display:none !important; } }

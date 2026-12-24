@@ -45,7 +45,7 @@ test('header theme has a hover preview without changing theme and actions remain
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', initial!);
   }
   await expect(page.locator('#btn-caixa-resumo')).toHaveCount(0);
-  await page.locator('#btn-caixa-conversas-drawer').click();
+  await page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible').click();
   await expect(page.getByText('Central de Conversas', { exact: true })).toBeVisible();
 });
 

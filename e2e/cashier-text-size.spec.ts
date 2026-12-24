@@ -1,7 +1,9 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 async function navigate(page: Page, area: string) {
+  if (area === 'Equipe' || area === 'Cardápio online') return openCashierArea(page, area === 'Equipe' ? 'team' : 'online');
   await expect(page.locator('.cashier-shell')).toBeVisible();
   if (!await page.locator('.cashier-sidebar:visible').isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${area}(?: \\d+)?$`) }).first().click();
@@ -36,7 +38,7 @@ for (const width of [360, 390, 1366]) {
         expect(clipped, `${size} ${area} tab height`).toBe(false);
       }
     }
-    await navigate(page, 'Vendas');
+    await navigate(page, 'Pedidos');
     await page.locator('.cashier-subnav').getByRole('button', { name: 'Novo pedido', exact: true }).click();
     await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
     const add = page.locator('.cashier-pdv-product-actions > button').first();

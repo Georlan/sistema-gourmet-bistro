@@ -55,7 +55,9 @@ export function CashierSidebarNavigation({
                 const isLocked = item.capability === 'online-menu' && !hasOnlineMenu;
                 const isPending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
                 const paymentLocked = newSalesBlocked && item.id === 'vendas_novo_pedido';
-                const isActive = isSidebarTabActive(item.id);
+                const isActive = isSidebarTabActive(item.id) || Boolean(item.sections?.some(section => isSidebarTabActive(section.id)));
+                const selectedSection = item.sections?.find(section => isSidebarTabActive(section.id));
+                const children = selectedSection?.children ?? item.children;
                 return (
                   <Fragment key={item.id}><SidebarMenuItem>
                     <SidebarMenuButton
@@ -65,14 +67,14 @@ export function CashierSidebarNavigation({
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
                       title={paymentLocked ? 'Bloqueado por falta de pagamento' : item.label}
-                      data-cashier-tip={item.id === 'cardapio_digital' && online ? `${item.label} · ${online.label}` : item.label}
+                      data-cashier-tip={(item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && online ? `${item.label} · ${online.label}` : item.label}
                     >
                       {isActive && <span className="cashier-marker" aria-hidden="true"/>}<span className="cashier-nav-icon">{paymentLocked ? <Lock aria-hidden="true" size={15} /> : <CashierNavigationGlyph kind={item.id} fallback={Icon} />}</span>
                       <span className="cashier-nav-label">{item.label}</span>
                       {item.id === 'operacao' && sidebarOrderCount > 0 && (
                         <SidebarMenuBadge>{sidebarOrderCount}</SidebarMenuBadge>
                       )}
-                      {item.id === 'cardapio_digital' && !isLocked && online && <span className="cashier-nav-status-dot" data-availability-status={online.status} style={{backgroundColor:online.tokens.dot}} aria-hidden="true"/>}
+                      {(item.id === 'cardapio_digital' || item.sections?.some(section => section.id === 'cardapio_digital')) && !isLocked && online && <span className="cashier-nav-status-dot" data-availability-status={online.status} style={{backgroundColor:online.tokens.dot}} aria-hidden="true"/>}
                       {isLocked && (
                         <span className="cashier-nav-plan"><Lock size={9} /><span>Plano</span></span>
                       )}
@@ -83,12 +85,16 @@ export function CashierSidebarNavigation({
                       )}
                     </SidebarMenuButton>
 
-                    {item.children?.length && isActive && expandActiveChildren ? (
+                    {children?.length && isActive && expandActiveChildren ? (
                       <div
                         className="cashier-nav-children ml-6 mt-1 space-y-0.5 border-l border-koma-border pl-2 group-data-[collapsible=icon]:hidden"
-                        aria-label={`Atalhos de ${item.label}`}
+                        aria-label={`Atalhos de ${selectedSection?.label ?? item.label}`}
                       >
-                        {item.children.filter((child) => !child.navigationHidden).map((child) => {
+                        {item.sections && <div className="cashier-nav-section-switch">
+                          {item.sections.map(section => <button type="button" key={section.id}
+                            aria-pressed={selectedSection?.id === section.id} onClick={() => handleSidebarNavigation(section.id, closeMobile)}>{section.label}</button>)}
+                        </div>}
+                        {children.filter((child) => !child.navigationHidden).map((child) => {
                           const childLocked = newSalesBlocked && child.id === 'vendas_novo_pedido';
                           const childPending = Boolean(child.pendingFeatureId && isFeaturePending(child.pendingFeatureId));
                           const childActive = isSidebarTabActive(child.id);
@@ -127,7 +133,7 @@ export function CashierSidebarNavigation({
                     ) : null}
                   </SidebarMenuItem>
                   {item.id === 'inicio' && openChat && <SidebarMenuItem>
-                    <SidebarMenuButton className="cashier-nav-item cashier-nav-chat" data-navigation-id="conversas"
+                    <SidebarMenuButton className="cashier-nav-item cashier-nav-chat" data-navigation-id="conversas" data-cashier-chat-entry
                       aria-label={`Conversas · ${unread} não lidas`} data-cashier-tip={`Conversas${unread > 0 ? ` · ${unread} não lidas` : ''}`} onClick={openChat}>
                       <span className="cashier-nav-icon"><CashierNavigationGlyph kind="conversas" fallback={MessageSquare}/></span>
                       <span className="cashier-nav-label">Conversas</span>

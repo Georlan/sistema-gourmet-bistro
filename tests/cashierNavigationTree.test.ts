@@ -716,3 +716,19 @@ test('Hoje is the initial destination with no store-facing roadmap or training s
   assert.equal(getCashierNavigationTarget('inicio_treinamento'), undefined);
   assert.deepEqual(normalizeCashierNavigationState('operacao', 'pedidos'), { tab: 'operacao', subTab: 'pedidos' });
 });
+
+test('compact presentation groups existing destinations without changing canonical route ownership', async () => {
+  const { getCashierPresentationGroups, getCashierSidebarGroupsForPlan, getCashierNavigationTarget } = await import('../src/components/caixa/navigation/cashierNavigation');
+  const canonical = getCashierSidebarGroupsForPlan('premium');
+  const group = getCashierPresentationGroups(canonical);
+  const items = group.flatMap(entry => entry.items);
+  assert.equal(items.some(entry => entry.id === 'cardapio_digital'), false);
+  assert.equal(items.some(entry => entry.id === 'permissoes_cargos'), false);
+  assert.equal(items.some(entry => entry.id === 'assinatura_pix'), false);
+  const catalog = items.find(entry => entry.id === 'cardapio');
+  assert.deepEqual(catalog?.sections?.map(entry => entry.id), ['cardapio','cardapio_digital']);
+  for (const section of catalog?.sections ?? []) for (const child of section.children ?? []) {
+    assert.deepEqual(getCashierNavigationTarget(child.id), child.target);
+  }
+  assert.equal(items.some(entry => entry.id === 'estoque'), canonical.flatMap(entry=>entry.items).some(entry=>entry.id==='estoque'));
+});

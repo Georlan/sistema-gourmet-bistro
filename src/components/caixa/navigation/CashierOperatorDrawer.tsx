@@ -9,6 +9,7 @@ import type { useCashierAlerts } from '../realtime/useCashierAlerts';
 type BoundaryProps = Pick<ReturnType<typeof useCashierAlerts>, 'soundEnabled' | 'audioReady' | 'toggleSound' | 'activateAudio'> &
   Pick<CaixaPanelProps, 'activeWaiterNome' | 'onRefreshOrders' | 'isWsConnected'> & {
     restaurantName: string;
+    onOpenSubscription?: () => void;
     isOperatorDrawerOpen: boolean;
     setIsOperatorDrawerOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleLogoutOperator: () => void;
@@ -19,7 +20,7 @@ type BoundaryProps = Pick<ReturnType<typeof useCashierAlerts>, 'soundEnabled' | 
 export function CashierOperatorDrawer({
   isOperatorDrawerOpen, setIsOperatorDrawerOpen, activeWaiterNome, handleLogoutOperator,
   onRefreshOrders, restaurantName, isWsConnected,
-  soundEnabled, toggleSound, audioReady, activateAudio,
+  soundEnabled, toggleSound, audioReady, activateAudio, onOpenSubscription,
 }: BoundaryProps) {
   const [syncing, setSyncing] = useState(false);
   const [testingSound, setTestingSound] = useState(false);
@@ -32,7 +33,7 @@ export function CashierOperatorDrawer({
     if (!isOperatorDrawerOpen) return;
     const dialog = dialogRef.current;
     restoreFocus.current = true;
-    const previousFocus = document.getElementById('cashier-operator-preferences-trigger') ?? document.activeElement as HTMLElement | null;
+    const previousFocus = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (dialog && !dialog.open) dialog.showModal();
@@ -61,6 +62,7 @@ export function CashierOperatorDrawer({
           <img src="/brand/cashier/operator-access-v1.svg" alt="" width="92" height="104" aria-hidden="true" />
           <div><span>Operador desta aba</span><strong>{activeWaiterNome || 'Operador'}</strong></div>
         </section>
+        {onOpenSubscription && <button type="button" className="cashier-options__help" onClick={() => { restoreFocus.current = false; close(); onOpenSubscription(); }}><span>Conta & assinatura</span><span aria-hidden="true">›</span></button>}
         <section className="cashier-options__section" aria-label="Sons dos pedidos">
           <div className="cashier-options__section-heading"><span className="cashier-options__symbol" aria-hidden="true">{soundEnabled ? <Volume2 size={23} /> : <VolumeX size={23} />}</span><div><h3>Sons dos pedidos</h3><p>{soundEnabled ? audioReady ? 'Ativos neste navegador' : 'Aguardando liberação do navegador' : 'Silenciados neste navegador'}</p></div></div>
           <div className="cashier-options__sound-actions">

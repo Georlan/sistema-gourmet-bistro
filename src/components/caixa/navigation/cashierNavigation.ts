@@ -55,6 +55,8 @@ export type CashierNavigationItem = {
   /** Links this item to the central pending/active feature registry. */
   pendingFeatureId?: string;
   children?: readonly CashierNavigationChild[];
+  /** Presentation-only grouped workspaces; canonical targets remain independent. */
+  sections?: readonly CashierNavigationItem[];
 };
 
 export type CashierNavigationGroup = {
@@ -682,4 +684,29 @@ export function getCashierNavigationAction(id: string): CashierNavigationAction 
 export function getCashierHorizontalItems(tab: string, planId: SubscriptionPlanId, entitlements?: SubscriptionEntitlements, setupMode = false, showSalon = true): readonly CashierNavigationChild[] {
   const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
   return groups.flatMap(group => group.items).find(item => item.id === (tab === 'dashboard' ? 'relatorios' : tab))?.children?.filter(child => !child.navigationHidden) ?? [];
+}
+
+
+/** Compact shell is a projection; route ownership, entitlement and search use
+ * the canonical tree above. No routes are synthesized or reassigned. */
+export function getCashierPresentationGroups(groups: readonly CashierNavigationGroup[]): readonly CashierNavigationGroup[] {
+  const items = groups.flatMap(group => group.items);
+  const take = (id: string) => items.find(item => item.id === id);
+  const combine = (id: string, siblingId: string, labels: [string, string]) => {
+    const primary = take(id), sibling = take(siblingId);
+    if (!primary || !sibling) return primary ?? sibling;
+    return { ...primary, sections: [{ ...primary, label: labels[0] }, { ...sibling, label: labels[1] }] };
+  };
+  const catalog = combine('cardapio', 'cardapio_digital', ['Catálogo', 'Loja online']);
+  const settings = combine('impressao_salao', 'permissoes_cargos', ['Geral', 'Equipe']);
+  const operation = take('operacao');
+  const group = (category: CashierNavigationGroup['category'], entries: (CashierNavigationItem | undefined)[]) => ({
+    category, items: entries.filter((item): item is CashierNavigationItem => Boolean(item)),
+  });
+  return [
+    group('Operação', [take('inicio'), operation && {...operation, label:'Pedidos'}, take('financeiro')]),
+    group('Cardápio e vendas online', [catalog]),
+    group('Gestão', [take('estoque'), take('clientes'), take('relatorios')]),
+    group('Sistema', [settings]),
+  ].filter(group => group.items.length > 0);
 }

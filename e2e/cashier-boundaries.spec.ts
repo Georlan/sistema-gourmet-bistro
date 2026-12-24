@@ -60,7 +60,7 @@ test('mesa preserva formulário após falha e usa os mesmos dados na repetição
   await expect(form).toContainText('Falha controlada de mesa');
   await expect(form.getByPlaceholder('Ex: 31')).toHaveValue('31');
   await form.getByRole('button', { name: 'Cancelar', exact: true }).click();
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Configurações');
   await page.getByRole('button', { name: 'Adicionar mesa', exact: true }).click();
   await expect(form.getByPlaceholder('Ex.: Varanda, Deck ou Mesa VIP')).toHaveValue('Varanda de teste');
@@ -151,7 +151,7 @@ test('taxa compartilhada preserva o percentual entre telas e não altera permiss
   await page.getByRole('spinbutton').fill('12');
   await expect.poll(() => updates.length).toBe(1);
   expect(updates).toEqual([{ taxa_servico_padrao: 12 }]);
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await navigate(page, 'Configurações');
   await page.locator('.cashier-subnav').getByRole('button', { name: 'Atendimento', exact: true }).click();
   await expect(page.getByRole('spinbutton')).toHaveValue('12');

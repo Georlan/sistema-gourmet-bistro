@@ -1,7 +1,9 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, type Page, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 async function navigate(page: Page, label: string) {
+  if (label === 'Equipe' || label === 'Cardápio online') return openCashierArea(page, label === 'Equipe' ? 'team' : 'online');
   const sidebar = page.locator('.cashier-sidebar:visible');
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await sidebar.getByRole('button', { name: new RegExp(`^${label}(?: \\d+)?$`) }).click();
@@ -56,7 +58,7 @@ test('abertura não baixa módulos administrativos e atraso de módulo não bloq
   try {
     await navigate(page, 'Equipe');
     await expect(page.getByRole('status').filter({ hasText: 'Carregando Equipe' })).toBeVisible();
-    await navigate(page, 'Vendas');
+    await navigate(page, 'Pedidos');
     await expect(page.locator('.orders-board')).toBeVisible();
     release();
     await navigate(page, 'Equipe');
@@ -83,7 +85,7 @@ test('rascunho administrativo e carrinho sobrevivem à navegação entre módulo
   await navigate(page, 'Cardápio');
   await expect(dialog.getByLabel('Nome do produto')).toHaveValue('Produto ainda não salvo');
   await dialog.getByRole('button', { name: 'Fechar', exact: true }).click();
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
   await showCart(page);
   await expect(page.locator('#pdv-customer-name-input')).toHaveValue('Cliente do rascunho');
@@ -98,7 +100,7 @@ test('falha ao carregar relatórios fica isolada e preserva o carrinho', async (
   await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
   await navigate(page, 'Relatórios');
   await expect(page.getByRole('alert').filter({ hasText: 'Uma atualização do Kôma interrompeu o carregamento de Relatórios' })).toBeVisible();
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await expect(page.locator('.orders-board')).toBeVisible();
   await cashierSubnavButton(page, 'Novo pedido').click();
   await showCart(page);
@@ -107,7 +109,7 @@ test('falha ao carregar relatórios fica isolada e preserva o carrinho', async (
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Recarregar página' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'Uma atualização do Kôma interrompeu o carregamento de Relatórios' })).toBeVisible();
-  await navigate(page, 'Vendas');
+  await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
   await showCart(page);
   await expect(page.locator('#pdv-submit-btn').locator('..').getByText('R$ 42,00', { exact: true })).toBeVisible();

@@ -9,7 +9,7 @@ mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', var
   { data: '2026-08-17', total: 130, quantidade_pedidos: 1 },
 ] }, mes_anterior: { recebido: 358.33, pedidos: 3, ticket_medio: 119.44, fim: '2026-07-17' } };
 
-const expected = ['inicio','conversas','operacao','financeiro','cardapio','cardapio_digital','estoque','clientes','relatorios','permissoes_cargos','impressao_salao','assinatura_pix'];
+const expected = ['inicio','conversas','operacao','financeiro','cardapio','estoque','clientes','relatorios','impressao_salao'];
 test('trilho preserva sequência, estados, destinos e tooltip único',async({page},info)=>{
   test.skip(!['desktop-1366','mobile-360','mobile-390'].includes(info.project.name));
   const desktop=info.project.name==='desktop-1366';
@@ -36,14 +36,14 @@ test('trilho preserva sequência, estados, destinos e tooltip único',async({pag
   expect(await sequence()).toEqual(expected);
   const chat=sidebar.locator('[data-navigation-id="conversas"]');
   await expect(chat).toContainText('7');
-  await expect(sidebar.locator('[data-navigation-id="cardapio_digital"] [data-availability-status]')).toHaveAttribute('data-availability-status','pausada');
+  await expect(sidebar.locator('[data-navigation-id="cardapio"] [data-availability-status]')).toHaveAttribute('data-availability-status','pausada');
   if(desktop){
     await sidebar.getByRole('button',{name:'Recolher menu'}).click();
     await expect(sidebar.getByRole('button',{name:'Expandir menu'})).toBeVisible();
     expect(await sequence()).toEqual(expected);
     await capture('trilho');
     const sales=sidebar.locator('[data-navigation-id="operacao"]'); await sales.hover();
-    const tooltip=page.getByRole('tooltip');await expect(tooltip).toContainText('Vendas');
+    const tooltip=page.getByRole('tooltip');await expect(tooltip).toContainText('Pedidos');
     const node=await tooltip.elementHandle();await capture('hover-meio');
     const reports=sidebar.locator('[data-navigation-id="relatorios"]');await reports.hover();
     await expect(tooltip).toContainText('Relatórios');expect(await node!.evaluate(el=>el.isConnected)).toBe(true);
@@ -51,8 +51,7 @@ test('trilho preserva sequência, estados, destinos e tooltip único',async({pag
     await capture('tooltip-rodape');await page.keyboard.press('Escape');await expect(tooltip).toHaveCount(0);
     await page.keyboard.press('Control+k');await expect(page.getByRole('dialog')).toBeVisible();await page.keyboard.press('Escape');
   }
-  await sidebar.locator('[data-navigation-id="assinatura_pix"]').click();
   await page.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Conta e preferências'})).toBeVisible();
-  await page.keyboard.press('Escape');await expect(page.getByRole('button',{name:'Abrir conta e preferências',exact:true})).toBeFocused();
+  await page.keyboard.press('Escape');await expect(desktop ? page.getByRole('button',{name:'Abrir conta e preferências',exact:true}) : page.getByRole('button',{name:'Abrir menu principal'})).toBeFocused();
 });

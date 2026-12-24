@@ -108,7 +108,7 @@ for (const state of ['closed', 'open'] as const) {
     const b = (await toggle.boundingBox())!;
     expect(b.width).toBeGreaterThanOrEqual(36);
     expect(b.width).toBeLessThanOrEqual(38);
-    await expect(sidebar.getByRole('button',{name:'Abrir conta e preferências'})).toHaveCount(0);
+    await expect(header.getByRole('button',{name:'Abrir conta e preferências'})).toHaveCount(0);
     await toggle.hover();
     await expect(page.getByRole('tooltip')).toHaveText('Recolher menu');
     await toggle.evaluate(el => { for (let i = 0; i < 6; i++) (el as HTMLButtonElement).click(); });

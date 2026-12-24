@@ -49,6 +49,12 @@ async function navigate(page: Page, label: string) {
     await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await expect(page.locator('.cashier-sidebar:visible')).toBeVisible();
   }
+  if (label === 'Cardápio online' || label === 'Equipe') {
+    await sidebar.getByRole('button',{name:label==='Equipe'?'Configurações':'Cardápio',exact:true}).click();
+    await page.getByRole('button',{name:'Abrir menu principal'}).click();
+    await sidebar.getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();
+    return;
+  }
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${label}(?: \\d+)?$`) }).first().click();
   await expect(page.locator('#mobile-caixa-sidebar')).not.toBeVisible();
 }
@@ -82,7 +88,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(menu).toBeVisible();
       await expect(chat).toBeVisible();
       await expect(fullscreen).toBeVisible();
-      await expect(title).toHaveText('Vendas');
+      await expect(title).toHaveText('Pedidos');
 
       const [menuBox, titleBox, chatBox, fullscreenBox] = await Promise.all([
         rect(page, '#btn-mobile-caixa-sidebar-open'),

@@ -1,4 +1,4 @@
-import { ChevronRight, Palette, CircleHelp } from 'lucide-react';
+import { ChevronRight, UserRound, CircleHelp } from 'lucide-react';
 import { CashierNavigationGlyph } from './CashierNavigationGlyph';
 import { openCustomerSupport } from '../../app/customerSupportEvents';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
@@ -6,7 +6,7 @@ import './cashierLowHeight.css';
 import './cashierSidebarFooter.css';
 import './cashierCompactLayout.css';
 
-type Props = Pick<CashierSidebarProps, 'restaurantName' | 'restaurantLogo'> & { onRestaurantClick: () => void };
+type Props = Pick<CashierSidebarProps, 'restaurantName' | 'restaurantLogo'> & { onAccountClick: () => void };
 
 /**
  * Rodapé operacional da navegação.
@@ -14,7 +14,7 @@ type Props = Pick<CashierSidebarProps, 'restaurantName' | 'restaurantLogo'> & { 
  * Tema e tamanho de texto ficam no cabeçalho; repetir esses
  * controles aqui consome a área mais valiosa do Caixa em monitores baixos.
  */
-export function CashierSidebarFooter({ restaurantName, onRestaurantClick }: Props) {
+export function CashierSidebarFooter({ restaurantName, onAccountClick }: Props) {
   return (
     <>
       <button
@@ -29,10 +29,10 @@ export function CashierSidebarFooter({ restaurantName, onRestaurantClick }: Prop
         <ChevronRight className="cashier-footer-help__arrow" size={16} aria-hidden="true" />
       </button>
 
-      <button type="button" className="cashier-operator" onClick={onRestaurantClick}
-        data-cashier-tip="Aparência" title={`${restaurantName || 'Restaurante'} · Aparência`} aria-label={`Aparência de ${restaurantName || 'Restaurante'}`}>
-        <span className="cashier-nav-icon"><CashierNavigationGlyph kind="aparencia" fallback={Palette}/></span>
-        <span className="cashier-operator__copy"><strong>Aparência</strong></span>
+      <button type="button" className="cashier-operator" onClick={onAccountClick}
+        data-cashier-tip="Conta" title={`${restaurantName || 'Restaurante'} · Conta`} aria-label="Abrir conta e preferências">
+        <span className="cashier-nav-icon"><UserRound size={20} strokeWidth={1.8} aria-hidden="true"/></span>
+        <span className="cashier-operator__copy"><strong>Minha conta</strong></span>
         <ChevronRight className="cashier-operator__arrow" size={16} aria-hidden="true" />
       </button>
     </>

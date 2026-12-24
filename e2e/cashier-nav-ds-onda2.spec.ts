@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -22,7 +23,7 @@ test('Vendas -> Entregas, Equipe -> Entregadores e Relatórios -> Entregas funci
   await expect(subnav.getByRole('button', { name: 'Entregas', exact: true })).toBeVisible();
   await subnav.getByRole('button', { name: 'Entregas', exact: true }).click();
   await expect(page.locator('#cashier-deliveries-workspace')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('.cashier-topbar h2')).toHaveText('Vendas');
+  await expect(page.locator('.cashier-topbar h2')).toHaveText('Pedidos');
   await expect(subnav.getByRole('button', { name: 'Entregas', exact: true })).toHaveAttribute('aria-current', 'page');
 
   // Atalho discreto em Vendas -> Entregas leva para Equipe -> Entregadores com header "Equipe".
@@ -42,7 +43,7 @@ test('Vendas -> Entregas, Equipe -> Entregadores e Relatórios -> Entregas funci
   // Atalho em Equipe -> Entregadores retorna para Vendas -> Entregas.
   await page.locator('#team-couriers-workspace').getByRole('button', { name: 'Abrir operação de entregas' }).click();
   await expect(page.locator('#cashier-deliveries-workspace')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('.cashier-topbar h2')).toHaveText('Vendas');
+  await expect(page.locator('.cashier-topbar h2')).toHaveText('Pedidos');
   await expect(subnav.getByRole('button', { name: 'Entregas', exact: true })).toHaveAttribute('aria-current', 'page');
 
   // Relatórios -> Entregas exibe histórico, desempenho e acertos por período.
@@ -101,7 +102,7 @@ test('equipe mobile exibe rótulos claros, assinatura renderiza sem blur e temas
   if ((page.viewportSize()?.width ?? 1366) < 1024) {
     await page.locator('#btn-mobile-caixa-sidebar-open').click();
   }
-  await page.locator('.cashier-sidebar:visible').getByRole('button', { name: 'Conta & assinatura', exact: true }).click();
+  await openCashierArea(page, 'account');
   await page.locator('.cashier-subnav').getByRole('button', { name: 'Planos & Upgrade', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Kôma Pro' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Kôma Premium' })).toBeVisible();
@@ -258,7 +259,7 @@ test('deep-links, busca e fluxo completo das 3 telas de entregas funcionam com e
   await page.goto('/?view=caixa&go=vendas_entregas');
   const deliveries = page.locator('#cashier-deliveries-workspace');
   await expect(deliveries).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('.cashier-topbar h2')).toHaveText('Vendas');
+  await expect(page.locator('.cashier-topbar h2')).toHaveText('Pedidos');
   await deliveries.getByRole('combobox', { name: 'Entregador do pedido 801' }).selectOption('11');
   await deliveries.getByRole('button', { name: 'Despachar pedido' }).click();
   await expect(deliveries).toContainText('Em rota');

@@ -484,7 +484,7 @@ test('Equipe concentra convites e acessos sem funções ou consultas duplicadas'
   await inviteDialog.getByRole('button', { name: 'Fechar convite' }).click();
 
   const teamSubnav = page.locator('.cashier-subnav');
-  await expect(teamSubnav.getByRole('button')).toHaveCount(3);
+  await expect(teamSubnav.locator('[data-navigation-id]')).toHaveCount(3);
 
   const visibleSidebar = page.locator('.cashier-sidebar:visible');
   if (await visibleSidebar.isVisible()) {
