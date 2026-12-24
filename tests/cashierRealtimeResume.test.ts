@@ -24,6 +24,7 @@ test('resume reconciliation is visibility-aware and does not add a second pollin
   assert.match(resumeEffect, /if \(document\.hidden\) return;/);
   assert.match(resumeEffect, /now - lastResumeRefreshAt < 750/);
   assert.doesNotMatch(resumeEffect, /setInterval/);
-  assert.match(realtimeOwner, /if \(isWsConnected \|\| activeTab !== 'operacao'\) return;/);
+  assert.match(realtimeOwner, /if \(isWsConnected \|\| \(activeTab !== 'operacao' && activeTab !== 'inicio'\)\) return;/);
+  assert.match(realtimeOwner, /if \(activeTab !== 'operacao' && activeTab !== 'inicio'\) return;/);
   assert.match(realtimeOwner, /setInterval\(refreshIfVisible, 12000\)/);
 });

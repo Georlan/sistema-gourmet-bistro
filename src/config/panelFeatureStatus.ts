@@ -37,11 +37,11 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
   // P1 — Core navigable pending destinations
   inicio: {
     id: 'inicio',
-    label: 'Início',
+    label: 'Hoje',
     parent: 'Operação',
     tier: 'P1',
     status: 'pending',
-    summary: 'Painel inicial de resumo operacional da loja, ainda aguardando consolidação dos indicadores reais no backend.',
+    summary: 'Turno e pedidos aguardando aceite disponíveis; indicadores financeiros ainda aguardando a leitura consolidada.',
     missingRequirement: 'Endpoints consolidados de metas, resumo do dia/mês, origem dos pedidos e progresso de implantação.',
     plannedBlocks: [
       { id: 'vendas_dia_mes', label: 'Vendas do dia e do mês', description: 'Total vendido no período atual com leitura consolidada do servidor.' },

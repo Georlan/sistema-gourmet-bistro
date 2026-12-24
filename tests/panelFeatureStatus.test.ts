@@ -163,14 +163,14 @@ test('capability helper respects plan entitlements lock state', () => {
   );
 });
 
-test('owner navigation exposes Início and Pix Online without duplicating active integrations or adding new top-level tabs', () => {
+test('owner navigation exposes Hoje and Pix Online without duplicating active integrations or adding new top-level tabs', () => {
   const allParentIds = CASHIER_SIDEBAR_GROUPS.flatMap((g) => g.items.map((item) => item.id));
   assert.equal(allParentIds.length, 11, 'wave 2 must add ZERO new top-level menu items');
   const operacaoGroup = CASHIER_SIDEBAR_GROUPS.find((g) => g.category === 'Operação');
   assert.equal(operacaoGroup?.items[0]?.id, 'inicio');
   assert.deepEqual(getCashierNavigationTarget('inicio'), { tab: 'inicio', subTab: 'resumo' });
-  assert.deepEqual(getCashierNavigationTarget('inicio_mapa'), { tab: 'inicio', subTab: 'mapa' });
-  assert.deepEqual(getCashierNavigationTarget('inicio_treinamento'), { tab: 'inicio', subTab: 'treinamento' });
+  assert.equal(getCashierNavigationTarget('inicio_mapa'), undefined);
+  assert.equal(getCashierNavigationTarget('inicio_treinamento'), undefined);
   assert.deepEqual(getCashierNavigationTarget('caixa_pix_online'), { tab: 'financeiro', subTab: 'pix_online' });
   assert.deepEqual(getCashierNavigationTarget('config_integracoes'), { tab: 'impressao_salao', subTab: 'integracoes' });
 });

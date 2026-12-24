@@ -64,7 +64,7 @@ test('navigation tree v2 has the intended product information architecture', () 
   assert.deepEqual(
     items.map((item) => [item.id, item.label]),
     [
-      ['inicio', 'Início'],
+      ['inicio', 'Hoje'],
       ['operacao', 'Vendas'],
       ['financeiro', 'Caixa'],
       ['cardapio', 'Cardápio'],
@@ -700,4 +700,15 @@ test('sem atendimento presencial oculta Salão na lateral e navegação horizont
   assert.ok(salesChildren(hidden).some(item => item.id === 'vendas_novo_pedido'));
   assert.equal(getCashierHorizontalItems('operacao', 'pro', proEntitlements, false, false)
     .some(item => item.id === 'vendas_salao'), false);
+});
+
+test('Hoje is the initial destination with no store-facing roadmap or training subtabs', () => {
+  assert.deepEqual(normalizeCashierNavigationState(null, null), { tab: 'inicio', subTab: 'resumo' });
+  for (const legacy of ['mapa', 'treinamento', 'resumo']) {
+    assert.deepEqual(normalizeCashierNavigationState('inicio', legacy), { tab: 'inicio', subTab: 'resumo' });
+  }
+  assert.deepEqual(getCashierHorizontalItems('inicio', 'pro', proEntitlements), []);
+  assert.equal(getCashierNavigationTarget('inicio_mapa'), undefined);
+  assert.equal(getCashierNavigationTarget('inicio_treinamento'), undefined);
+  assert.deepEqual(normalizeCashierNavigationState('operacao', 'pedidos'), { tab: 'operacao', subTab: 'pedidos' });
 });

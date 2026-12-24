@@ -22,6 +22,7 @@ import { getOperatorSession, type OperatorSession } from '../../utils/authSessio
 import { KOMA_NAVIGATE_GO_EVENT } from '../../utils/deepLinkStorage';
 import { OPEN_SUPPORT_WIDGET_EVENT, getLatestApiError, type RecentApiError } from '../../utils/supportCode';
 import { buildSupportDeepLinkPath, resolveCurrentCashierNavigationId } from '../caixa/navigation/cashierDeepLink';
+import { getPendingFeatureMeta } from '../../config/panelFeatureStatus';
 import { KOMA_OPEN_CUSTOMER_SUPPORT_EVENT } from './customerSupportEvents';
 
 type FeedbackKind = 'question' | 'suggestion' | 'complaint' | 'problem';
@@ -644,6 +645,16 @@ export function CustomerSupportWidget() {
                   </span>
                 </div>
               ) : null}
+
+              {surface === 'caixa' && getPendingFeatureMeta('treinamento') && (
+                <details className="mb-4 rounded-xl border border-koma-border bg-koma-panel p-3 text-sm text-koma-foreground">
+                  <summary className="min-h-8 cursor-pointer font-semibold">Treinamento</summary>
+                  <p className="mt-1 text-xs text-koma-secondary">Trilhas em preparação. Por enquanto, a equipe KÔMA pode orientar você pelos temas abaixo.</p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-koma-secondary">
+                    {getPendingFeatureMeta('treinamento')?.plannedBlocks?.map(block => <li key={block.id}>{block.label}</li>)}
+                  </ul>
+                </details>
+              )}
 
               <section aria-label="Temas rápidos do assistente" className="mb-4">
                 <p className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-koma-muted-foreground">
