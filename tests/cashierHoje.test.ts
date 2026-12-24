@@ -91,3 +91,17 @@ test('meta referencia dias civis, inclui hora parcial e não projeta sem base', 
   assert.equal(calendarGoalPace('2027-02-01T04:00:00-03:00',100,5000)?.projection,null);
   assert.equal(calendarGoalPace('2027-02-01T04:00:00-03:00',100,0),null);
 });
+
+import { naturalVariation } from '../src/components/caixa/hoje/todayPresentation';
+test('XmR exige 15 observações completas do grupo, exclui dia parcial e dia sem recebimentos', () => {
+  const rows = Array.from({length:31},(_,i)=>({data:`2026-12-${String(i+1).padStart(2,'0')}`,total:i%2?100:120,quantidade_pedidos:1}));
+  const stats=naturalVariation(rows,'2026-12-31','2026-12-30','recebido');
+  assert.ok(stats.count>=15 && stats.count<24);
+  assert.ok(stats.limits?.provisional);
+  const sample=rows.filter(r=>r.data<'2026-12-31' && ![0,6].includes(new Date(`${r.data}T12:00:00Z`).getUTCDay())).map(r=>r.total);
+  const expectedMean=sample.reduce((s,v)=>s+v,0)/sample.length;
+  const expectedMR=sample.slice(1).reduce((s,v,i)=>s+Math.abs(v-sample[i]),0)/(sample.length-1);
+  assert.ok(Math.abs(stats.limits!.upper-(expectedMean+2.66*expectedMR))<1e-6);
+  assert.equal(naturalVariation(rows.slice(0,10),'2026-12-31','2026-12-30','recebido').limits,null);
+  assert.equal(naturalVariation(rows.map(r=>({...r,quantidade_pedidos:0})),'2026-12-31','2026-12-30','recebido').limits,null);
+});
