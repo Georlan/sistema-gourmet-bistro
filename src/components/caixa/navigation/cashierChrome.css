@@ -1203,7 +1203,21 @@
 .cashier-shell .cashier-shift-card__status:hover { background: var(--koma-surface-raised); border-color: var(--koma-border-strong); }
 .cashier-shell .cashier-shift-card__dot { width: 8px; height: 8px; margin-top: 3px; background: var(--koma-text-muted); box-shadow: none; }
 .cashier-shell .cashier-shift-card.is-open { --kc-shift-status: var(--koma-success-text); }
-.cashier-shell .cashier-shift-card.is-closed { --kc-shift-status: var(--koma-danger-text); }
+.cashier-shell .cashier-shift-card.is-closed { --kc-shift-status: var(--kc-chrome-ink); }
+.cashier-shell .cashier-shift-card.is-open .cashier-shift-card__status {
+  background: var(--koma-success-bg); border-color: var(--koma-success-border);
+}
+.cashier-shell .cashier-shift-card.is-open .cashier-shift-card__status:hover {
+  background: var(--koma-success-hover); border-color: var(--koma-success-text);
+}
+.cashier-shell .cashier-shift-card.is-closed .cashier-shift-card__status {
+  background: var(--koma-danger-solid); border-color: var(--koma-danger-text);
+  color: var(--kc-chrome-ink);
+}
+.cashier-shell .cashier-shift-card.is-closed .cashier-shift-card__status:hover {
+  background: var(--koma-danger-solid-hover); border-color: var(--koma-danger-text);
+}
+.cashier-shell .cashier-shift-card.is-closed .cashier-shift-card__copy small { color: var(--kc-chrome-ink); }
 .cashier-shell .cashier-shift-card:is(.is-open,.is-closed) .cashier-shift-card__dot { background: var(--kc-shift-status); box-shadow: none; }
 .cashier-shell .cashier-shift-card__copy { flex: 1; gap: 2px; }
 .cashier-shell .cashier-shift-card__copy small { display: block; font-size: 11px; line-height: 14px; font-weight: 650; letter-spacing: .04em; }

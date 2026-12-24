@@ -18,6 +18,8 @@ for (const state of ['closed', 'open'] as const) {
       if (!dir) return;
       await mkdir(dir, { recursive: true });
       await page.mouse.move(0, 0);
+      const visibleLogo = page.locator('.cashier-sidebar:visible .cashier-sidebar__logo-wrap img:visible');
+      if (await visibleLogo.count()) await expect.poll(() => visibleLogo.evaluateAll(logos => logos.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
       await page.screenshot({ path: `${dir}/${info.project.name}-${state}-${name}.png`, animations: 'disabled' });
     };
     await mockCashierBackend(page);
@@ -44,12 +46,32 @@ for (const state of ['closed', 'open'] as const) {
     const status = sidebar.getByRole('button', {name: new RegExp(`Turno atual: Caixa ${state === 'closed' ? 'Fechado' : 'Aberto'}`)});
     await expect(status).toBeVisible();
     await capture('expandido');
+    const paint = await status.evaluate(el => {
+      const style = getComputedStyle(el);
+      const rgba = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
+      const [r,g,b,alpha=1] = rgba(style.backgroundColor);
+      const base = rgba(getComputedStyle(el.closest('.cashier-sidebar__header')!).backgroundColor);
+      const bg = [r,g,b].map((v,i)=>v*alpha+base[i]*(1-alpha));
+      const luminance = (rgb:number[])=>rgb.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+      const ratio = (a:number[], b:number[])=> (Math.max(luminance(a),luminance(b))+.05)/(Math.min(luminance(a),luminance(b))+.05);
+      return { background: style.backgroundColor, red:r, green:g, alpha,
+        minContrast: Math.min(...Array.from(el.querySelectorAll('small,strong,svg')).map(child=>ratio(rgba(getComputedStyle(child).color),bg))) };
+    });
+    if (state === 'closed') {
+      expect(paint.red).toBeGreaterThan(paint.green * 1.5);
+      expect(paint.alpha).toBe(1);
+    } else {
+      expect(paint.green).toBeGreaterThan(paint.red);
+      expect(paint.alpha).toBeGreaterThan(0);
+    }
+    expect(paint.minContrast).toBeGreaterThanOrEqual(4.5);
     if (desktop) {
       const toggle = sidebar.getByRole('button', {name:'Recolher menu'});
       await toggle.click();
       await expect(sidebar.getByRole('button', {name:'Expandir menu'})).toBeVisible();
       await page.waitForTimeout(250);
       await capture('recolhido');
+      expect(await status.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(paint.background);
       await sidebar.getByRole('button', {name:'Expandir menu'}).click();
       await expect(toggle).toBeVisible();
       await page.waitForTimeout(250);
