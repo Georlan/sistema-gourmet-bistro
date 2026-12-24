@@ -105,3 +105,12 @@ test('XmR exige 15 observações completas do grupo, exclui dia parcial e dia se
   assert.equal(naturalVariation(rows.slice(0,10),'2026-12-31','2026-12-30','recebido').limits,null);
   assert.equal(naturalVariation(rows.map(r=>({...r,quantidade_pedidos:0})),'2026-12-31','2026-12-30','recebido').limits,null);
 });
+
+import { resolveTodayAlert, type TodayAlert } from '../src/components/caixa/hoje/CashierHojeAlertas';
+test('alerta de pedidos com turno fechado não envia o lojista à fila bloqueada', () => {
+  const alert: TodayAlert = {id:'aceite_atrasado',title:'2 pedidos aguardando aceite',action:'vendas_pedidos',severity:'critical'};
+  assert.equal(resolveTodayAlert(alert,'open',()=>true)?.action,'vendas_pedidos');
+  assert.equal(resolveTodayAlert(alert,'closed',()=>true)?.action,'caixa_turno_atual');
+  assert.equal(resolveTodayAlert(alert,'closed',id=>id!=='vendas_pedidos'),null);
+  assert.equal(resolveTodayAlert(alert,'closed',id=>id!=='caixa_turno_atual'),null);
+});

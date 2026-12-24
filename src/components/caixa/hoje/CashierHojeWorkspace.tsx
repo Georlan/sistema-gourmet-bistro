@@ -4,7 +4,7 @@ import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { CashierHojeAgora } from './CashierHojeAgora';
 import { CashierHojeFinanceiro } from './CashierHojeFinanceiro';
 import { CashierHojeAtivacao } from './CashierHojeAtivacao';
-import { CashierHojeAlertas, type TodayAlert } from './CashierHojeAlertas';
+import { CashierHojeAlertas, resolveTodayAlert, type TodayAlert } from './CashierHojeAlertas';
 import { hasTodayFinance, useTodaySummary } from './useTodaySummary';
 
 // Keep operational Now/day KPIs eager. Start the lower analytical modules
@@ -14,12 +14,17 @@ const loadDistribution = () => import('./CashierHojeDistribuicao').then(module =
 const CashierHojeMes = React.lazy(loadMonth);
 const CashierHojeDistribuicao = React.lazy(loadDistribution);
 
-function AnalyticsPlaceholder({ label, className }: { label: string; className: string }) {
-  return <div role="status" aria-label={label} className={`min-w-0 rounded-lg border border-koma-border bg-koma-panel p-3 ${className}`}>
-    <div aria-hidden="true" className="h-4 w-32 rounded-sm bg-koma-raised" />
-    <div aria-hidden="true" className="mt-4 h-12 rounded-sm bg-koma-raised" />
+function AnalyticsPlaceholder({ label, className, distribution = false }: { label: string; className: string; distribution?: boolean }) {
+  return <div role="status" aria-busy="true" aria-label={label} className={`min-w-0 space-y-2 ${className}`}>
+    <div aria-hidden="true" className="h-7 w-36 rounded-sm bg-koma-raised" />
+    <div aria-hidden="true" className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
+      {distribution ? <div className="divide-y divide-koma-border">{[0,1,2,3].map(i=><div key={i} className="flex items-center justify-between gap-3 px-3 py-3"><span className="h-3 w-24 rounded-sm bg-koma-raised"/><span className="h-3 w-16 rounded-sm bg-koma-raised"/></div>)}</div> :
+        <><div className="grid grid-cols-3 divide-x divide-koma-border">{[0,1,2].map(i=><div key={i} className="min-h-20 space-y-2 p-3"><div className="h-3 w-4/5 rounded-sm bg-koma-raised"/><div className="h-5 w-full rounded-sm bg-koma-raised"/></div>)}</div>
+        <div className="space-y-3 border-t border-koma-border p-3"><div className="h-4 w-32 rounded-sm bg-koma-raised"/><div className="h-5 rounded-sm bg-koma-raised"/><div className="h-24 rounded-sm bg-koma-raised"/></div></>}
+    </div>
   </div>;
 }
+const analyticsGrid = 'grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(260px,1fr)]';
 
 type AgoraProps = React.ComponentProps<typeof CashierHojeAgora>;
 type Props = AgoraProps & {
@@ -56,12 +61,13 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
   return (
     <div className="mx-auto min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
       <CashierHojeAgora {...agora} shiftState={initialLoading ? 'loading' : agora.shiftState} queueState={initialLoading ? 'loading' : agora.queueState} />
-      {!initialLoading && <CashierHojeAlertas alerts={alerts.filter(alert => agora.canNavigate?.(alert.action) !== false)} onNavigate={agora.onNavigate} />}
+      {!initialLoading && <CashierHojeAlertas alerts={alerts.flatMap(alert => { const resolved = resolveTodayAlert(alert, agora.shiftState, agora.canNavigate); return resolved ? [resolved] : []; })} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
       {showFinance && <CashierHojeFinanceiro state={initialLoading ? 'loading' : summary.state} data={initialLoading ? null : finance} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />}
       {!initialLoading && summary.state === 'error' && !showFinance && !summary.data && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
-      {showFinance && !initialLoading && finance?.mes && <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.85fr)_minmax(260px,1fr)]"><FeatureErrorBoundary label="O mês"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" />}><CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} /></React.Suspense></FeatureErrorBoundary>
-        {finance.mes.origens && finance.mes.pagamentos && <FeatureErrorBoundary label="Origem e pagamento"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" />}><CashierHojeDistribuicao origins={finance.mes.origens} payments={finance.mes.pagamentos} onOpen={(kind, id) => { persistReceiptFocus({kind, id}); onReports(true, true); }} /></React.Suspense></FeatureErrorBoundary>}</div>}
+      {showFinance && initialLoading && <div className={analyticsGrid}><AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" /><AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution /></div>}
+      {showFinance && !initialLoading && finance?.mes && <div className={analyticsGrid}><FeatureErrorBoundary label="O mês"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" />}><CashierHojeMes month={finance.mes} previous={finance.mes_anterior} cutoff={finance.corte_local} onReports={() => onReports(true)} /></React.Suspense></FeatureErrorBoundary>
+        {finance.mes.origens && finance.mes.pagamentos && <FeatureErrorBoundary label="Origem e pagamento"><React.Suspense fallback={<AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution />}><CashierHojeDistribuicao origins={finance.mes.origens} payments={finance.mes.pagamentos} onOpen={(kind, id) => { persistReceiptFocus({kind, id}); onReports(true, true); }} /></React.Suspense></FeatureErrorBoundary>}</div>}
     </div>
   );
 }
