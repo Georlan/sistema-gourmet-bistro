@@ -211,7 +211,7 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   await expect(subnav).toBeVisible();
 
   for (const label of ['Loja e aparência', 'Horários e pedidos', 'Entrega', 'Recebimento', 'Divulgação']) {
-    await expect(sidebar.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: label, exact: true })).toHaveCount(0);
     await expect(subnav.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
 

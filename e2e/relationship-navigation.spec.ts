@@ -62,10 +62,7 @@ test('five destinations, benefit tabs, legacy restoration and module return shar
   await expect(page.locator('.cashier-subnav__button:visible')).toHaveCount(7);
   await expect(page.getByLabel('Localização no Relacionamento')).toHaveCount(0);
   const visibleSidebarChildren = page.locator('.cashier-sidebar:visible .cashier-nav-child:visible');
-  if (await visibleSidebarChildren.count()) {
-    await expect(visibleSidebarChildren).toHaveCount(7);
-    await expect(visibleSidebarChildren.first()).toHaveAttribute('data-active', 'true');
-  }
+  await expect(visibleSidebarChildren).toHaveCount(0);
   // Edge controls keep a stable slot so showing an arrow cannot resize
   // the scroller and pull the selected tab back during a swipe.
   const navLeft = await page.getByRole('navigation', { name: 'Telas desta área' })
@@ -125,11 +122,7 @@ for (const [loyalty, coupons] of [[true, false], [false, true], [false, false]] 
     await page.goto('/?view=caixa');
     await expect(page.locator('.orders-board')).toBeVisible();
     await enterRelationship(page);
-    const visibleChildren = page.locator('#clientes-subtab-oportunidades:visible').isVisible()
-      .then(async topVisible => topVisible
-        ? page.locator('.cashier-subnav__button:visible')
-        : page.locator('.cashier-sidebar:visible .cashier-nav-child:visible'));
-    const children = await visibleChildren;
+    const children = page.locator('.cashier-subnav__button:visible');
     await expect(children).toHaveCount(loyalty || coupons ? 7 : 6);
     if (loyalty || coupons) {
       await navigateRelationship(page, 'beneficios');

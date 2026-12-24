@@ -1,3 +1,4 @@
+import { openCashierArea } from './fixtures/cashier';
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -327,15 +328,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
     expect(provisioningCalls).toBe(1);
 
     // Aguardar Caixa hidratar e abrir Conta & assinatura (Meu Plano)
-    const menuBtn = page.getByRole('button', { name: /Abrir menu principal/i }).first();
-    const desktopContaBtn = page.getByRole('button', { name: /Conta & assinatura/i }).first();
-    await expect(menuBtn.or(desktopContaBtn).first()).toBeVisible({ timeout: 10000 });
-    if ((page.viewportSize()?.width ?? 1366) < 768 && (await menuBtn.isVisible().catch(() => false))) {
-      await menuBtn.click();
-    }
-    const contaBtns = page.getByRole('button', { name: /Conta & assinatura/i });
-    await expect(contaBtns.first()).toBeVisible({ timeout: 5000 });
-    await contaBtns.first().click();
+    await openCashierArea(page, 'account');
 
     const subPanel = page.getByTestId('subscription-control-panel');
     await expect(subPanel).toBeVisible();

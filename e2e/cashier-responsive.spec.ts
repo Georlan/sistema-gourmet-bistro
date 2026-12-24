@@ -432,7 +432,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   if (await visibleSidebar.isVisible()) {
     const reportShortcuts = visibleSidebar.getByLabel('Atalhos de Relatórios');
     for (const label of ['Visão geral', 'Recebimentos', 'Vendas por produto', 'Desempenho da equipe']) {
-      await expect(reportShortcuts.getByRole('button', { name: label, exact: true })).toBeVisible();
+      await expect(reportShortcuts.getByRole('button', { name: label, exact: true })).toHaveCount(0);
       await expect(reportsSubnav.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
   }
@@ -488,10 +488,11 @@ test('Equipe concentra convites e acessos sem funções ou consultas duplicadas'
 
   const visibleSidebar = page.locator('.cashier-sidebar:visible');
   if (await visibleSidebar.isVisible()) {
-    const teamShortcuts = visibleSidebar.getByLabel('Atalhos de Equipe');
-    await expect(teamShortcuts.getByRole('button', { name: 'Pessoas', exact: true })).toBeVisible();
-    await expect(teamShortcuts.getByRole('button', { name: 'Funções e acessos', exact: true })).toBeVisible();
-    await expect(teamShortcuts.getByRole('button', { name: 'Entregadores', exact: true })).toBeVisible();
+    await expect(visibleSidebar.getByLabel('Atalhos de Equipe')).toHaveCount(0);
+    await expect(visibleSidebar.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(teamSubnav.getByRole('button', { name: 'Pessoas', exact: true })).toBeVisible();
+    await expect(teamSubnav.getByRole('button', { name: 'Funções e acessos', exact: true })).toBeVisible();
+    await expect(teamSubnav.getByRole('button', { name: 'Entregadores', exact: true })).toBeVisible();
   }
 
   await teamSubnav.getByRole('button', { name: 'Funções e acessos', exact: true }).click();

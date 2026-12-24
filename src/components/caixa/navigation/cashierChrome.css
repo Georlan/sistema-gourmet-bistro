@@ -1393,3 +1393,34 @@
 .cashier-shell .cashier-sidebar__header .cashier-shift-card__status { background:transparent; }
 .cashier-shell .cashier-sidebar__header .cashier-shift-card__status:hover { background:var(--kc-chrome-hover, var(--koma-operation-raised)); }
 .cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-shift-card__status:hover { background:var(--kc-closed-hover); }
+
+/* One uninterrupted stack, system actions never expand into a clipped footer. */
+.cashier-shell .cashier-nav-simple [data-sidebar="group"] { padding-block:0; }
+.cashier-shell .cashier-nav-simple [data-sidebar="menu"] { gap:2px; }
+.cashier-shell .cashier-nav-simple:not(.cashier-nav-system) > [data-sidebar="group"] + [data-sidebar="group"] { margin-top:2px; }
+.cashier-shell .cashier-nav-system [data-sidebar="menu"] { gap:0; }
+
+/* Latest founder decision: wine belongs only to the closed shift card.
+   The search, logo and shop status retain the regular forest background. */
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] { background:var(--kc-chrome-brand); }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__utility-button {
+  background:var(--kc-chrome-operator); border-color:var(--koma-border-strong);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger) {
+  border-color:var(--koma-border-default) !important;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger):hover {
+  background:var(--koma-operation-raised) !important;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__utility-button:hover { background:var(--koma-operation-raised); border-color:var(--koma-border-strong); }
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed { background:#4b222b; border:1px solid #aa687b; border-radius:8px; }
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__status { background:transparent; padding:8px; }
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__status:hover { background:#6b2e38; }
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed .cashier-shift-card__copy strong { white-space:nowrap; }
+.cashier-shell [data-collapsible="icon"] .cashier-shift-card.is-closed .cashier-shift-card__status { padding:0; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state="closed"] .cashier-store-dot { outline-color:var(--kc-chrome-brand); }
+/* Sidebar owns a single native scrollport if height is unusually constrained.
+   Footer is fixed in normal desktop geometry; mobile uses the whole drawer. */
+.cashier-shell .cashier-sidebar__footer { max-height:none; overflow:visible; }
+.cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { flex:none; overflow:visible; }
+.cashier-shell .cashier-sidebar--mobile .cashier-sidebar__footer { max-height:none; overflow:visible; }

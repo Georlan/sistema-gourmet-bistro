@@ -51,8 +51,7 @@ async function navigate(page: Page, label: string) {
   }
   if (label === 'Cardápio online' || label === 'Equipe') {
     await sidebar.getByRole('button',{name:label==='Equipe'?'Configurações':'Cardápio',exact:true}).click();
-    await page.getByRole('button',{name:'Abrir menu principal'}).click();
-    await sidebar.getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();
+    await page.locator('.cashier-subnav').getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();
     return;
   }
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: new RegExp(`^${label}(?: \\d+)?$`) }).first().click();

@@ -119,8 +119,8 @@ test('official operational navigation opens every registered screen', async ({ p
       CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[];
     };
     return CASHIER_SIDEBAR_GROUPS.flatMap(group => group.items.flatMap(item => [
-      { id: item.id, label: item.label, parent: item.label, child: false },
-      ...(item.children || []).map(child => ({ id: child.id, label: child.label, parent: item.label, child: true })),
+      { id: item.id, label: item.label, parent: item.id, child: false },
+      ...(item.children || []).map(child => ({ id: child.id, label: child.label, parent: item.id, child: true })),
     ]));
   });
 
@@ -128,21 +128,27 @@ test('official operational navigation opens every registered screen', async ({ p
     const entry = entries.find(item => item.id === id);
     expect(entry, `Missing registered navigation ${id}`).toBeDefined();
     if (id === 'vendas_novo_pedido') continue;
-    if (entry!.child) {
-      const child = sidebar.locator('.cashier-nav-child').filter({ hasText: entry!.label });
-      if (!(await child.isVisible())) {
-        await sidebar.locator(`.cashier-nav-item[title="${entry!.parent}"]`).click();
-      }
-      await child.click();
-      await expect(child, id).toHaveAttribute('data-active', 'true');
+    const parent = entry!.parent;
+    const visualParent = parent === 'cardapio_digital' ? 'cardapio' : parent === 'permissoes_cargos' ? 'impressao_salao' : parent;
+    if (parent === 'assinatura_pix') {
+      await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
+      await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();
     } else {
-      await sidebar.locator(`.cashier-nav-item[title="${entry!.parent}"]`).click();
+      await sidebar.locator(`[data-navigation-id="${visualParent}"]`).click();
+      if (parent === 'cardapio_digital' || parent === 'permissoes_cargos') {
+        await page.locator('.cashier-subnav').getByRole('button',{name:parent==='cardapio_digital'?'Loja online':'Equipe',exact:true}).click();
+      }
+      await expect(sidebar.locator('[aria-current]'), id).toHaveAttribute('data-navigation-id', visualParent);
     }
-    await expect(sidebar.locator('[aria-current]'), id).toHaveAttribute('title', entry!.parent);
+    if(entry!.child) {
+      const child=page.locator(`.cashier-subnav [data-navigation-id="${id}"]`);
+      await child.click();
+      await expect(child,id).toHaveAttribute('aria-current','page');
+    }
     await expect(page.locator('main').first(), id).toBeVisible();
   }
   await sidebar.locator('.cashier-nav-item[title="Pedidos"]').click();
-  await sidebar.locator('.cashier-nav-child').filter({ hasText: 'Novo pedido' }).click();
+  await page.locator('.cashier-subnav').getByRole('button',{name:'Novo pedido',exact:true}).click();
   await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
   expect(errors.exceptions).toEqual([]);
   expect(errors.assets).toEqual([]);

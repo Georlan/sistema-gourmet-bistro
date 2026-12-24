@@ -49,7 +49,7 @@ export function RailTooltip({ rail, collapsed }: {rail: RefObject<HTMLDivElement
         if (current !== button) return;
         const r = button.getBoundingClientRect();
         button.setAttribute('aria-describedby', previousDescription ? `${previousDescription} ${id}` : id);
-        setTip({text,x:collapsed ? r.left : root.getBoundingClientRect().right+6,y:Math.max(22,Math.min(innerHeight-22,r.top+r.height/2)),visible:true,active:button.getAttribute('data-active')==='true',header:Boolean(button.closest('.cashier-sidebar__header[data-shift-state="closed"]')),icon:collapsed ? button.querySelector('svg') : null});
+        setTip({text,x:collapsed ? r.left : root.getBoundingClientRect().right+6,y:Math.max(22,Math.min(innerHeight-22,r.top+r.height/2)),visible:true,active:button.getAttribute('data-active')==='true',header:Boolean(button.closest('.cashier-shift-card.is-closed')),icon:collapsed ? button.querySelector('svg') : null});
       };
       if (warm || event.type === 'focusin') show(); else timer = window.setTimeout(show,300);
     };

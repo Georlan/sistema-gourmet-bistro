@@ -111,7 +111,7 @@ export function CashierDesktopSidebar({
               subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}/>}
             <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
               onNavigate={() => handleSidebarNavigation('financeiro')}
-              onOpenShift={shiftClosed && !onToday ? () => setShowAbrirModal(true) : undefined} collapsed={!open} />
+              collapsed={!open} />
           </div>
         </>}
       </SidebarHeader>
