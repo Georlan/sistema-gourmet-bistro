@@ -113,3 +113,18 @@ test('Origem abre Recebimentos no mês e destaca a origem correta', async ({ pag
   await expect(page.getByRole('region',{name:'Recebimentos por origem'}).getByText('Cardápio online')).toBeVisible();
   expect(found).toBeTruthy();
 });
+
+test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async ({ page }, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
+  await page.route('**/api/caixa/conversas/unread-count', route => route.fulfill({json:{total_unread:19}}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
+  await page.goto('/?view=caixa');
+  const entry = page.getByRole('region',{name:'Atenção agora'}).getByRole('button',{name:/19 mensagens não lidas/});
+  await expect(entry).toBeVisible();
+  await entry.click();
+  await expect(page.getByRole('dialog',{name:'Central de Mensagens dos Pedidos'})).toBeVisible();
+});

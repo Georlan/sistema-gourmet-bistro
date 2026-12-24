@@ -71,3 +71,10 @@ test('sem base anterior, não inventa variação; erro oferece nova leitura', ()
   assert.doesNotMatch(error, /R\$\s*0/);
   assert.match(error, /Tentar novamente/);
 });
+
+test('Agora não conduz o operador à fila bloqueada pelo turno fechado', () => {
+  const closed = render({shiftState:'closed'});
+  assert.match(closed, /Abrir caixa para operar/);
+  assert.doesNotMatch(closed, /Ver pedidos/);
+  assert.doesNotMatch(render({canNavigate: () => false}), /Ver caixa|Ver pedidos/);
+});

@@ -7,18 +7,18 @@ const integer = new Intl.NumberFormat('pt-BR');
 const delta = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 type Metric = 'recebido' | 'pedidos' | 'ticket';
 type Month = NonNullable<TodaySummary['mes']>;
-const metricValue = (row: Month['dias'][number], metric: Metric) => metric === 'pedidos' ? row.quantidade_pedidos : metric === 'ticket' ? (row.quantidade_pedidos ? row.total / row.quantidade_pedidos : 0) : row.total;
-const price = (value: number, metric: Metric) => metric === 'pedidos' ? integer.format(value) : moeda.format(value);
+const metricValue = (row: Month['dias'][number], metric: Metric) => metric === 'pedidos' ? row.quantidade_pedidos : metric === 'ticket' ? (row.quantidade_pedidos ? row.total / row.quantidade_pedidos : null) : row.total;
+const price = (value: number | null, metric: Metric) => value === null ? '—' : metric === 'pedidos' ? integer.format(value) : moeda.format(value);
 const dayLabel = (date: string) => date.slice(8, 10) + '/' + date.slice(5, 7);
 
 export function CashierHojeMes({ month, previous, onReports }: { month: Month; previous?: TodaySummary['mes_anterior']; onReports: () => void }) {
   const [metric, setMetric] = useState<Metric>('recebido');
   const [selected, setSelected] = useState<string | null>(null);
   const rows = month.dias;
-  const peak = rows.reduce<Month['dias'][number] | undefined>((best, row) => !best || metricValue(row, metric) > metricValue(best, metric) ? row : best, undefined);
+  const peak = rows.reduce<Month['dias'][number] | undefined>((best, row) => !best || (metricValue(row, metric) ?? -Infinity) > (metricValue(best, metric) ?? -Infinity) ? row : best, undefined);
   const active = rows.find(row => row.data === selected) ?? peak;
-  const max = Math.max(1, ...rows.map(row => Math.abs(metricValue(row, metric))));
-  const hasNegative = rows.some(row => metricValue(row, metric) < 0);
+  const max = Math.max(1, ...rows.map(row => Math.abs(metricValue(row, metric) ?? 0)));
+  const hasNegative = rows.some(row => (metricValue(row, metric) ?? 0) < 0);
   const metricLabels = { recebido: 'Recebido', pedidos: 'Contas com recebimento', ticket: 'Ticket médio' };
   const recent = rows.slice(-14);
   const sparkValues = recent.map(row => row.total);
@@ -34,8 +34,8 @@ export function CashierHojeMes({ month, previous, onReports }: { month: Month; p
       </header>
       <div className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
         <div className="grid grid-cols-2 lg:grid-cols-3">
-          {([{ id: 'recebido', label: 'Recebido no mês', value: month.recebido }, { id: 'pedidos', label: 'Contas com recebimento', value: month.pedidos }, { id: 'ticket', label: 'Ticket médio', value: month.ticket_medio }] as const).map((kpi, index) => (
-            <button key={kpi.id} type="button" aria-pressed={metric === kpi.id} onClick={() => { setMetric(kpi.id); setSelected(null); }}
+          {([{ id: 'recebido', label: 'Recebido no mês', value: month.recebido }, { id: 'pedidos', label: 'Contas com recebimento', value: month.pedidos }, { id: 'ticket', label: 'Ticket médio', value: month.pedidos ? month.ticket_medio : null }] as const).map((kpi, index) => (
+            <button key={kpi.id} type="button" aria-pressed={metric === kpi.id} onClick={() => { setMetric(kpi.id); setSelected(active?.data ?? null); }}
               className={`min-w-0 min-h-16 px-3 py-2.5 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px] ${index === 0 ? 'col-span-2 lg:col-span-1' : 'border-t border-koma-border lg:border-t-0'} ${index === 2 ? 'border-l' : ''} ${index === 1 ? 'lg:border-l' : ''} ${metric === kpi.id ? 'bg-koma-raised' : 'hover:bg-koma-card'}`}>
               <span className="block text-xs text-koma-secondary">{kpi.label}</span>
               <span className="mt-0.5 block text-xl font-semibold tabular-nums text-koma-foreground">{price(kpi.value, kpi.id)}</span>
@@ -56,9 +56,10 @@ export function CashierHojeMes({ month, previous, onReports }: { month: Month; p
           {rows.length ? <div role="group" aria-label={`${metricLabels[metric]} por dia do mês`} className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
             {rows.map(row => {
               const v = metricValue(row, metric);
+              const amount = v ?? 0;
               return <button key={row.data} type="button" onFocus={() => setSelected(row.data)} onClick={() => setSelected(row.data)} title={`${dayLabel(row.data)} · ${price(v, metric)}`} aria-label={`${dayLabel(row.data)}: ${price(v, metric)}`} aria-pressed={active?.data === row.data} className="flex min-w-7 max-w-12 flex-1 flex-col items-center justify-end focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">
                 <span aria-hidden="true" className="relative block h-24 w-full border-b border-koma-border">
-                  <span className={`absolute left-0.5 right-0.5 rounded-[2px] ${v < 0 ? 'bg-rose-500' : peak?.data === row.data ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-emerald-800 dark:bg-emerald-700'}`} style={{ height: `${Math.abs(v) / max * (hasNegative ? 48 : 100)}%`, ...(v < 0 ? { top: '50%' } : { bottom: hasNegative ? '50%' : 0 }) }} />
+                  <span className={`absolute left-0.5 right-0.5 rounded-[2px] ${amount < 0 ? 'bg-rose-500' : peak?.data === row.data ? 'bg-emerald-500 dark:bg-emerald-400' : 'bg-emerald-800 dark:bg-emerald-700'}`} style={{ height: `${Math.abs(amount) / max * (hasNegative ? 48 : 100)}%`, ...(amount < 0 ? { top: '50%' } : { bottom: hasNegative ? '50%' : 0 }) }} />
                   {hasNegative && <span className="absolute left-0 right-0 top-1/2 border-t border-koma-border" />}
                 </span>
                 <span aria-hidden="true" className="mt-1 text-[11px] tabular-nums text-koma-secondary">{row.data.slice(-2)}</span>

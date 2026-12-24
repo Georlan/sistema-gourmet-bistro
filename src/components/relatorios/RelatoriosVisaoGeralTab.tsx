@@ -29,6 +29,7 @@ import { MoneyInput } from '../MoneyInput';
 import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { ReportActionBar } from './ReportActionBar';
+import { ReportDataLoading } from './ReportDataLoading';
 import { useSharedReportPeriod } from './useSharedReportPeriod';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -63,7 +64,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
   showToast,
 }) => {
   const { dataInicio, dataFim, applyPeriod } = useSharedReportPeriod();
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [dailyMetric, setDailyMetric] = useState<'faturamento' | 'pedidos'>('faturamento');
 
   // Modals & Drawers
@@ -72,7 +73,9 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
   const [editingMeta, setEditingMeta] = useState(false);
   const [newMetaInput, setNewMetaInput] = useState<number | ''>('');
 
-  const [data, setData] = useState<any>(null);
+  const reportScope = JSON.stringify([apiBaseUrl, authHeaders.Authorization, dataInicio, dataFim]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; value: any } | null>(null);
+  const data = snapshot?.scope === reportScope ? snapshot.value : null;
   const [hasError, setHasError] = useState(false);
   const [vendasDetalhes, setVendasDetalhes] = useState<VendaDetalheItem[]>([]);
   const [isLoadingVendas, setIsLoadingVendas] = useState(false);
@@ -92,7 +95,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         authHeaders,
         controller.signal,
       );
-      if (requestRef.current === requestId) setData(json);
+      if (requestRef.current === requestId) setSnapshot({ scope: JSON.stringify([apiBaseUrl, authHeaders.Authorization, inicio, fim]), value: json });
     } catch (err) {
       if (controller.signal.aborted) return;
       console.error('Erro ao buscar visão geral:', err);
@@ -121,7 +124,6 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
   };
 
   useEffect(() => {
-    setData(null);
     void fetchVisaoGeral();
     return () => { requestRef.current += 1; reportAbortRef.current?.abort(); };
   }, [fetchVisaoGeral]);
@@ -233,15 +235,15 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         metrics={[
           { label: 'recebido líquido', value: data ? formatMoney(data.faturamento_total) : '—' },
           { label: 'contas únicas', value: data?.total_pedidos ?? '—' },
-          { label: 'média por conta', value: data ? formatMoney(data.ticket_medio) : '—' },
-          { label: data?.clientes_ativos === 1 ? 'cliente cadastrado' : 'clientes cadastrados', value: data?.clientes_ativos ?? 0 },
+          { label: 'média por conta', value: data?.total_pedidos > 0 ? formatMoney(data.ticket_medio) : '—' },
+          { label: data?.clientes_ativos === 1 ? 'cliente cadastrado' : 'clientes cadastrados', value: data?.clientes_ativos ?? '—' },
         ]}
       />
 
       <ReportActionBar info={(
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className={clsx('h-2 w-2 rounded-full', isLoading ? 'animate-pulse bg-amber-500' : 'bg-emerald-500')} />
-          <span>{isLoading ? 'Atualizando indicadores…' : 'Recebido no dia do pagamento, menos estornos do período'}</span>
+          <span className={clsx('h-2 w-2 rounded-full', isLoading ? 'motion-safe:animate-pulse bg-amber-500' : hasError ? 'bg-koma-danger-text' : 'bg-emerald-500')} />
+          <span>{isLoading || !data && !hasError ? 'Atualizando indicadores…' : hasError ? data ? 'Última leitura disponível' : 'Indicadores indisponíveis' : 'Recebido no dia do pagamento, menos estornos do período'}</span>
           {quickRead.hasPrevious && (
             <span className={quickRead.revenueDelta < 0 ? 'font-bold text-rose-700 dark:text-rose-300' : 'font-bold text-emerald-700 dark:text-emerald-300'}>
               Recebido {quickRead.revenueDelta >= 0 ? '+' : ''}{quickRead.revenueDelta.toLocaleString('pt-BR')}% vs. período anterior
@@ -251,6 +253,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
       )}>
           <button
             type="button"
+            disabled={!data || hasError}
             onClick={() => {
               setShowVendasDrawer(true);
               fetchVendasDetalhes(dataInicio, dataFim);
@@ -336,6 +339,8 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         </section>
       )}
 
+      {!data && !hasError && <ReportDataLoading label="Carregando relatório" />}
+      {data && <>
       {/* Visão Gráfica: Evolução Diária & Horários de Pico */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4">
@@ -577,6 +582,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
       </div>
       </details>
 
+      </>}
       {showCalendarModal && (
         <PeriodoCalendarioModal
           onClose={() => setShowCalendarModal(false)}

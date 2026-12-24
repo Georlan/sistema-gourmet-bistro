@@ -45,6 +45,8 @@ import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
 import { CashierShiftOrderHistory } from './caixa/orders/CashierShiftOrderHistory';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
+import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
+import { getCashierSidebarGroupsForPlan } from './caixa/navigation/cashierNavigation';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
 import { useFulfillmentConversion } from './caixa/orders/useFulfillmentConversion';
 import { fulfillmentEligibilityRevision } from './caixa/orders/fulfillmentEligibilityRevision';
@@ -749,7 +751,10 @@ export function CaixaPanel({
     const divergence = deliveryOrders.filter(order => order.hasSyncDivergence).length;
     if (delayed) todayAlerts.push({ id: 'aceite_atrasado', title: `${delayed} pedidos aguardando aceite há mais de 25 min`, action: 'vendas_pedidos', severity: 'critical' });
     if (divergence) todayAlerts.push({ id: 'integracao', title: `${divergence} pedidos com divergência de integração`, action: 'vendas_pedidos', severity: 'attention' });
+    const awaiting = bucketCourierDeliveryOrders(deliveryOrders).awaitingPayment.length;
+    if (awaiting) todayAlerts.push({ id: 'acerto_entregas', title: awaiting === 1 ? '1 entrega aguardando acerto' : `${awaiting} entregas aguardando acerto`, action: 'vendas_entregas', severity: 'attention', actionLabel: 'Conferir entregas' });
   }
+  if (activeTab === 'inicio' && chatUnreadStatus === 'healthy' && chatUnreadCount > 0) todayAlerts.push({ id: 'conversas', title: chatUnreadCount === 1 ? '1 mensagem não lida' : `${chatUnreadCount} mensagens não lidas`, action: 'hoje_conversas', severity: 'attention', actionLabel: 'Abrir conversas' });
   if (paymentBlock?.canManageBilling) todayAlerts.push({ id: 'assinatura', title: 'Novas vendas bloqueadas; regularize a assinatura', action: 'assinatura_meu_plano', severity: 'critical' });
   const sidebarOrderCount =
     tableOrdersInProduction.length + activeDeliveryOrdersCount + tableOrdersReady.length;
@@ -1107,7 +1112,8 @@ export function CaixaPanel({
                 forgottenShift={isTurnoResumoReady && Boolean(turnoResumo?.turno_esquecido)}
                 queueState={deliveryOrdersLoadState}
                 pendingOrders={pendingAcceptanceOrders}
-                onNavigate={handleSidebarNavigation}
+                onNavigate={(id) => { if (id === 'hoje_conversas') setIsChatDrawerOpen(true); else handleSidebarNavigation(id); }}
+                canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements).some(group => group.items.some(item => item.id === id || item.children?.some(child => child.id === id))))}
                 onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); }}
               />
             )}
