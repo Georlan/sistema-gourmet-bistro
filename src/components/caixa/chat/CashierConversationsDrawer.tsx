@@ -548,26 +548,21 @@ export function CashierConversationsDrawer({
     void loadMessages(selectedId);
   }, [draftScope, isOpen, selectedId, loadMessages]);
 
-  useEffect(() => {
+  function editReply(body: string) {
     if (!selectedId) return;
-    const timer = window.setTimeout(() => {
-      const body = replyText;
-      if (!body.trim()) {
-        removeCashierDraft(draftScope, selectedId);
-        return;
-      }
-      try {
-        localStorage.setItem(
-          cashierDraftKey(draftScope, selectedId),
-          JSON.stringify({
-            body,
-            expiresAt: Date.now() + CASHIER_CHAT_DRAFT_TTL_MS,
-          }),
-        );
-      } catch {}
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [draftScope, replyText, selectedId]);
+    setReplyText(body);
+    if (!body.trim()) {
+      removeCashierDraft(draftScope, selectedId);
+      return;
+    }
+    try {
+      localStorage.setItem(
+        cashierDraftKey(draftScope, selectedId),
+        JSON.stringify({ body, expiresAt: Date.now() + CASHIER_CHAT_DRAFT_TTL_MS }),
+      );
+    } catch {}
+  }
+
 
   const appendRealtimeMessage = useCallback((data: Record<string, unknown> | null) => {
     const eventConversationId = typeof data?.conversation_id === 'string' ? data.conversation_id : null;
@@ -997,7 +992,7 @@ export function CashierConversationsDrawer({
                             <button
                               key={reply}
                               type="button"
-                              onClick={() => { setReplyText(reply); replyInputRef.current?.focus(); }}
+                              onClick={() => { editReply(reply); replyInputRef.current?.focus(); }}
                               disabled={sending}
                               className="shrink-0 rounded-full border border-koma-border bg-koma-panel px-3 py-1.5 text-[10px] font-semibold text-koma-secondary transition hover:border-emerald-500/60 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
                               title={`Usar resposta: ${reply}`}
@@ -1022,7 +1017,7 @@ export function CashierConversationsDrawer({
                             ref={replyInputRef}
                             aria-label="Responder ao cliente"
                             value={replyText}
-                            onChange={(event) => setReplyText(event.target.value)}
+                            onChange={(event) => editReply(event.target.value)}
                             onKeyDown={handleReplyKeyDown}
                             placeholder="Responder ao cliente..."
                             maxLength={1000}

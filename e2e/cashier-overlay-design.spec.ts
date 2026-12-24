@@ -195,4 +195,10 @@ test('consultar mensagens e arquivadas não confirma leitura nem substitui o tot
   await expect(mark).toHaveCount(0);
   expect(throughSeq).toBe('7');
   expect(reads).toBe(2);
+  const input = panel.getByRole('textbox', { name: 'Responder ao cliente' });
+  await input.fill('Rascunho sem envio');
+  await panel.getByRole('button', { name: 'Fechar conversas' }).click();
+  await trigger.click();
+  await panel.getByRole('button', { name: /Pedido #10/ }).click();
+  await expect(input).toHaveValue('Rascunho sem envio');
 });
