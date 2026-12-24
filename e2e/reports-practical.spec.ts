@@ -52,7 +52,7 @@ test('reports preserve explicit civil interval across tabs and reload', async ({
   expect(download.suggestedFilename()).toMatch(/\.csv$/);
   for (const label of ['Hoje', 'Ontem', 'Últimos 7 dias', 'Últimos 15 dias', 'Últimos 30 dias']) {
     await page.getByRole('button', { name: /Alterar período:/ }).click();
-    await page.getByRole('button', { name: new RegExp(`^${label}`) }).click();
+    await page.getByRole('dialog').getByRole('button', { name: new RegExp(`^${label}`) }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Alterar período:/ })).toBeVisible();
   }
