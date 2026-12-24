@@ -28,12 +28,17 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
   };
   const rows = month.dias;
   const partialDate = cutoff.slice(0,10);
+  const history = month.historico ?? rows;
+  const opened = new Set(history.filter(row => 'aberto' in row && row.aberto).map(row => row.data));
+  const confirmed = (row: Month['dias'][number]) => row.quantidade_pedidos > 0 || opened.has(row.data);
   const peak = rows.reduce<Month['dias'][number] | undefined>((best, row) => {
+    if (!confirmed(row) && row.total === 0) return best;
     const value = metricValue(row, metric);
     return value !== null && (!best || value > (metricValue(best,metric) ?? -Infinity)) ? row : best;
   }, undefined);
-  const active = rows.find(row => row.data === selected) ?? peak ?? rows.at(-1);
+  const active = rows.find(row => row.data === selected) ?? rows.find(row => row.data === partialDate) ?? rows.at(-1);
   const reading = rows.find(row => row.data === hovered) ?? active;
+  const preview = reading !== active;
   // Scroll only this chart. The first selection can be outside a phone's viewport.
   React.useLayoutEffect(() => {
     const box = chart.current;
@@ -46,6 +51,10 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
     }
   }, [active?.data, rows.length]);
   function navigate(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.key === 'Escape') {
+      setHovered(null);
+      return;
+    }
     const next = {ArrowRight: index+1, ArrowLeft: index-1, Home: 0, End: rows.length-1}[event.key];
     if (typeof next !== 'number') return;
     event.preventDefault();
@@ -53,64 +62,119 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
     select(rows[target].data);
     (chart.current?.children[target] as HTMLButtonElement | undefined)?.focus({preventScroll:true});
   }
-  const natural = active && metric !== 'ticket' ? naturalVariation(rows,partialDate,active.data,metric) : null;
+  const natural = active && metric !== 'ticket' ? naturalVariation(history,partialDate,active.data,metric) : null;
   const limits = natural?.limits;
-  // Numerical limits can be negative (not clamped); align scale with the displayed data.
-  const max = Math.max(1, ...rows.map(row => Math.abs(metricValue(row, metric) ?? 0)), Math.abs(limits?.lower ?? 0), Math.abs(limits?.upper ?? 0));
-  const hasNegative = rows.some(row => (metricValue(row,metric) ?? 0) < 0) || (limits?.lower ?? 0) < 0;
-  const y = (value:number)=>hasNegative ? 50 - value/max*48 : 100 - value/max*100;
-  const status = (row: Month['dias'][number]) => row.data === partialDate ? 'Hoje parcial' : metricValue(row,metric) === null ? 'Ticket indefinido: sem conta recebida' : row.quantidade_pedidos === 0 && row.total === 0 ? 'Sem recebimentos registrados; abertura não confirmada' : peak?.data === row.data ? 'Maior valor da série' : '';
+  const values = rows.map(row => metricValue(row,metric) ?? 0);
+  const min = Math.min(0, ...values, limits?.belowDomain ? 0 : limits?.lower ?? 0);
+  const levels = limits ? [limits.upper, limits.mean, ...(limits.belowDomain ? [] : [limits.lower])] : [];
+  const max = Math.max(0, ...values, limits?.upper ?? 0);
+  const y = (value:number) => 100 - (value-min) / (max-min || 1) * 100;
+  const zero = y(0);
+  const groupLabel = natural?.group === 'weekday' ? 'dias úteis' : 'fins de semana';
+  function comparableDay(row: Month['dias'][number]) {
+    return row.data < partialDate && confirmed(row) && comparableDayGroup(row.data) === natural?.group;
+  }
+  function variationNote(row: Month['dias'][number]) {
+    if (!limits || !comparableDay(row)) return '';
+    const value = metricValue(row, metric);
+    if (value === null || (value >= limits.lower && value <= limits.upper)) return '';
+    return limits.provisional ? 'Fora da faixa provisória' : 'Fora dos limites naturais';
+  }
+  function status(row: Month['dias'][number]) {
+    if (row.data === partialDate) return 'Hoje parcial';
+    if (!row.quantidade_pedidos && row.total === 0) {
+      return opened.has(row.data) ? 'Turno aberto sem recebimentos' : 'Sem recebimentos · abertura não confirmada';
+    }
+    if (metricValue(row,metric) === null) return 'Ticket indefinido';
+    return peak?.data === row.data ? 'Maior valor da série' : '';
+  }
+  const inspectedVariation = reading && variationNote(reading);
   const allValues = (row: Month['dias'][number]) => `Recebido ${detailedPrice(row.total,'recebido')} · ${integer.format(row.quantidade_pedidos)} ${row.quantidade_pedidos===1?'conta':'contas'} · Ticket ${detailedPrice(metricValue(row,'ticket'),'ticket')}`;
   const describe = (row: Month['dias'][number]) => `${dayLabel(row.data)}: ${detailedPrice(metricValue(row,metric),metric)}${status(row) ? ` · ${status(row)}` : ''}`;
 
-  return <section aria-labelledby="hoje-month-title" className="min-w-0 space-y-2">
+  return <section aria-labelledby="hoje-month-title" className="min-w-0 space-y-3 xl:contents">
+    <div className="min-w-0 space-y-2">
     <header className="flex items-center justify-between gap-2"><h3 id="hoje-month-title" className="text-lg font-bold text-koma-foreground">O mês</h3><button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={15} aria-hidden="true" /></button></header>
     <div className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
       <div className="grid grid-cols-3 divide-x divide-koma-border">
         {([{id:'recebido', label:'Recebido no mês',value:month.recebido},{id:'pedidos',label:'Contas com recebimento',value:month.pedidos},{id:'ticket',label:'Ticket médio',value:month.pedidos ? month.ticket_medio : null}] as const).map(kpi => <button key={kpi.id} type="button" aria-pressed={metric===kpi.id} onClick={() => {setMetric(kpi.id);setSelected(active?.data ?? null);setHovered(null);}} className={`relative min-w-0 min-h-20 px-2 sm:px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] focus-visible:outline-offset-[-2px] ${metric===kpi.id?'bg-koma-raised border-b-2 border-[var(--koma-focus-ring)]':'hover:bg-koma-card border-b-2 border-transparent'}`}>
-          <span className="flex items-center gap-1 text-xs text-koma-secondary"><span>{kpi.label}</span>{metric===kpi.id && <ChartNoAxesColumn size={12} aria-hidden="true" className="shrink-0"/>}</span><span className="block break-words mt-0.5 text-sm sm:text-lg font-semibold tabular-nums text-koma-foreground">{price(kpi.value,kpi.id)}</span>
-          {kpi.id==='recebido' && month.variacao_recebido_pct!=null && previous && previous.recebido>0 && <span className="block text-[10px] text-koma-secondary"><strong className={month.variacao_recebido_pct < 0 ? 'text-koma-danger-text' : month.variacao_recebido_pct > 0 ? 'text-koma-success-text' : 'text-koma-foreground'}>{delta.format(month.variacao_recebido_pct)}%</strong> vs. mês anterior até {dayLabel(previous.fim)} às {cutoff.slice(11,16)}</span>}
+          <span className="flex items-center gap-1 text-xs text-koma-secondary"><span className="min-w-0 break-words">{kpi.label}</span><ChartNoAxesColumn size={12} aria-hidden="true" className={`hidden shrink-0 sm:block motion-safe:transition-opacity motion-safe:duration-200 ${metric===kpi.id?'opacity-100':'opacity-0'}`}/></span><span className="block break-words mt-0.5 text-sm sm:text-lg font-semibold tabular-nums text-koma-foreground">{price(kpi.value,kpi.id)}</span>
+          {kpi.id==='recebido' && month.variacao_recebido_pct!=null && previous && previous.recebido>0 && <span className="block text-xs text-koma-secondary"><strong className={month.variacao_recebido_pct < 0 ? 'text-koma-danger-text' : month.variacao_recebido_pct > 0 ? 'text-koma-success-text' : 'text-koma-foreground'}>{delta.format(month.variacao_recebido_pct)}%</strong> vs. mês anterior até {dayLabel(previous.fim)} às {cutoff.slice(11,16)}</span>}
         </button>)}
       </div>
       <div className="border-t border-koma-border px-3 py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <h4 className="text-sm font-semibold text-koma-foreground">{metricLabels[metric]} por dia</h4>
-          <span className="text-[11px] text-koma-secondary">Toque ou use ← →</span>
+          <span className="text-xs text-koma-secondary">Toque ou use ← →</span>
         </div>
-        {reading && <div id={detailId} aria-live={hovered ? 'off' : 'polite'} role={hovered ? 'tooltip' : 'status'}
-          className="mt-1 flex min-h-12 flex-wrap items-center justify-between gap-x-3 text-xs tabular-nums text-koma-secondary sm:min-h-9">
-          <p><span>{hovered && hovered !== active?.data ? 'Prévia' : 'Seleção'} · </span>
+        {reading && <div id={detailId} aria-live={preview ? 'off' : 'polite'} aria-atomic="true" role={preview ? 'tooltip' : 'status'}
+          className="mt-1 flex min-h-16 flex-wrap items-center justify-between gap-x-3 text-xs tabular-nums text-koma-secondary sm:min-h-12">
+          <p className="min-w-0 break-words"><span key={preview ? 'preview' : 'selection'} className="motion-safe:starting:opacity-40 motion-safe:transition-opacity motion-safe:duration-200">{preview ? 'Prévia' : 'Seleção'} · </span>
             {dayLabel(reading.data)} · <strong className="text-koma-foreground">{detailedPrice(metricValue(reading,metric),metric)}</strong>
             {status(reading) && <span> · {status(reading)}</span>}
+            {inspectedVariation && <strong> · {inspectedVariation}</strong>}
           </p>
-          <p>{allValues(reading)}</p>
+          <p className="min-w-0 break-words">{allValues(reading)}</p>
         </div>}
         {rows.length ? <div ref={chart} role="group" aria-label={`${metricLabels[metric]} por dia do mês`}
           onPointerLeave={() => setHovered(null)}
+          onPointerCancel={() => setHovered(null)}
+          onBlur={() => setHovered(null)}
           className="mt-1 flex overflow-x-auto pb-1">
-          {rows.map((row,index) => {const v = metricValue(row,metric); const selectedRow = active?.data===row.data; const partial = row.data===partialDate; const comparable = !partial && row.quantidade_pedidos>0 && comparableDayGroup(row.data)===natural?.group; const outside = comparable && limits && v!==null && (v<limits.lower || v>limits.upper);
-            const inspecting = hovered === row.data && !selectedRow;
+          {rows.map((row,index) => {
+            const v = metricValue(row,metric);
+            const selectedRow = active?.data === row.data;
+            const partial = row.data === partialDate;
+            const outside = variationNote(row);
+            const inspecting = preview && hovered === row.data;
+            const peakMarker = peak?.data === row.data && !partial && confirmed(row) && v !== null;
             return <button key={row.data} type="button" tabIndex={selectedRow ? 0 : -1}
               onFocus={() => select(row.data)} onClick={() => select(row.data)}
               onPointerMove={event => { if (event.pointerType === 'mouse' && event.buttons === 0) setHovered(row.data); }}
               onKeyDown={event => navigate(event,index)}
-              aria-label={`${describe(row)}${outside ? limits!.provisional ? ' · fora da faixa provisória' : ' · fora dos limites naturais' : ''}`}
+              aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
+              aria-label={`${describe(row)}${outside ? ' · ' + outside : ''}`}
               aria-describedby={reading.data === row.data ? detailId : undefined} aria-pressed={selectedRow}
-              className={`relative flex min-w-6 max-w-14 flex-1 flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] ${selectedRow?'bg-koma-raised':''}`}>
+              className={`relative flex min-w-6 max-w-14 flex-[1_0_max(28px,1.875rem)] flex-col items-center justify-end rounded-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] ${selectedRow?'bg-koma-raised':''}`}>
               <span aria-hidden="true" className="relative block h-28 w-full border-b border-koma-border">
-                <span className={`absolute inset-y-0 left-1/2 border-l border-dashed border-koma-foreground motion-safe:transition-opacity motion-safe:duration-200 ${inspecting?'opacity-80':'opacity-0'}`}/>
-                {v===null ? <span className="absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full border border-koma-muted" style={{bottom:hasNegative?'50%':0}}/> : v===0 ? <span className="absolute left-[16%] right-[16%] h-px bg-koma-secondary" style={{bottom:hasNegative?'50%':0}}/> : <span className={`absolute left-[16%] right-[16%] rounded-t-[2px] ${partial?'border border-dashed border-koma-secondary bg-koma-raised':selectedRow?'bg-koma-foreground':'bg-koma-secondary'}`} style={{height:`${Math.abs(v)/max*(hasNegative?48:100)}%`,...(v<0?{top:'50%'}:{bottom:hasNegative?'50%':0})}}/>}
-                {hasNegative&&<span className="absolute left-0 right-0 top-1/2 border-t border-koma-border"/>}
-                {comparable && limits && [limits.upper,limits.mean,limits.lower].map((level,i)=><span key={i} className={`absolute left-0 right-0 border-t ${i===1?'border-koma-secondary':'border-dashed border-koma-border-strong'}`} style={{top:`${y(level)}%`}}/>)}
-                {outside && <span className="absolute top-0 right-0 text-[9px] font-bold text-koma-secondary">{limits!.provisional?'○':'!'}</span>}
-              </span><span aria-hidden="true" className={`mt-1 rounded-full px-1 py-0.5 text-[10px] tabular-nums ${selectedRow?'bg-koma-foreground font-bold text-koma-panel':inspecting?'ring-1 ring-inset ring-koma-secondary text-koma-foreground':'text-koma-secondary'}`}>{row.data.slice(-2)}{partial?'*':''}</span>
+                {v === null ? <span className="absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full border border-koma-secondary" style={{top:`calc(${zero}% - 6px)`}}/>
+                  : v === 0 ? <span className={`absolute left-[16%] right-[16%] border-t border-koma-secondary ${!partial && !confirmed(row)?'border-dotted':'border-solid'}`} style={{top:`calc(${zero}% - 1px)`}}/>
+                  : <span className={`absolute left-[16%] right-[16%] rounded-[2px] ${partial?'border border-dashed border-koma-secondary bg-koma-raised':selectedRow?'bg-koma-foreground':'bg-koma-secondary'}`}
+                    style={{height:`${Math.abs(y(v)-zero)}%`, top:`${Math.min(zero,y(v))}%`}}/>}
+                {min < 0 && <span className="absolute inset-x-0 border-t border-koma-border-strong" style={{top:`${zero}%`}}/>}
+                {comparableDay(row) && levels.map((level,i)=><span key={i} className={`absolute left-0 right-0 border-t ${i===1?'border-koma-foreground':'border-dashed border-koma-secondary'}`} style={{top:`${y(level)}%`}}/>)}
+                <span className={`absolute inset-y-0 left-1/2 border-l border-dashed border-koma-foreground outline outline-1 outline-koma-panel motion-safe:transition-opacity motion-safe:duration-200 ${inspecting?'opacity-100':'opacity-0'}`}/>
+                {inspecting && v !== null && <span className="absolute inset-x-0 border-t border-koma-foreground" style={{top:`${y(v)}%`}}/>}
+                {peakMarker && <span className="absolute left-1/2 size-1.5 -translate-x-1/2 rotate-45 bg-koma-panel ring-1 ring-koma-foreground" style={{top:`clamp(2px, calc(${y(v)}% - 3px), 100% - 8px)`}}/>}
+                {outside && <span className="absolute right-0 top-0 bg-koma-panel text-xs font-bold text-koma-foreground">{limits!.provisional?'○':'!'}</span>}
+              </span><span aria-hidden="true" className={`mt-1 rounded-full px-0.5 py-0.5 text-xs tabular-nums ${selectedRow?'bg-koma-foreground font-bold text-koma-panel':inspecting?'ring-1 ring-inset ring-koma-secondary text-koma-foreground':'text-koma-secondary'}`}>{row.data.slice(-2)}{partial?'*':''}</span>
             </button>;
           })}
         </div>:<p className="py-4 text-sm text-koma-secondary">Nenhum recebimento registrado neste mês.</p>}
-        {rows.length>0&&<p className="mt-1 text-[10px] text-koma-secondary">* Hoje parcial · traço = zero registrado · círculo vazio = ticket indefinido.</p>}
-        {natural && <p className="mt-2 text-[11px] text-koma-secondary">{limits ? `Faixa ${limits.provisional?'provisória':'natural'} (${natural.group==='weekday'?'dias úteis':'fins de semana'} com recebimentos, n=${natural.count}): ${price(limits.lower,metric)} a ${price(limits.upper,metric)}; média ${price(limits.mean,metric)}. Linhas só nos dias comparáveis. ${limits.provisional?'Não é alerta.':'Fora da faixa pede investigação.'}` : `Aprendendo a variação dos ${natural.group==='weekday'?'dias úteis':'fins de semana'}: ${natural.count} observações completas com recebimentos. Mínimo 15 para faixa provisória e 24 para firme.`}</p>}
+        {rows.length > 0 && <p className="mt-1 text-xs text-koma-secondary">
+          * Hoje parcial{peak && peak.data !== partialDate && confirmed(peak) ? ' · ◇ maior valor' : ''} · {metric === 'ticket' ? 'círculo = sem ticket' : 'traço = zero · pontos = abertura não confirmada'}
+        </p>}
+        {natural && rows.length > 0 && <div className="mt-2 text-xs text-koma-secondary">
+          {limits ? <>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+              <strong>Faixa {limits.provisional ? 'provisória' : 'natural'} · {groupLabel} ({natural.count})</strong>
+              {limits.belowDomain ? <span>Limite inferior teórico abaixo de zero</span> :
+                <span>┄ {metric==='pedidos' ? 'A partir de ' + integer.format(Math.ceil(limits.lower)) + ' contas' : 'Inferior ' + price(limits.lower,metric)}</span>}
+              <span>━ Média {metric==='pedidos'?limits.mean.toLocaleString('pt-BR',{maximumFractionDigits:1}):price(limits.mean,metric)}</span>
+              <span>┄ {metric==='pedidos' ? 'Até ' + integer.format(Math.floor(limits.upper)) + ' contas' : 'Superior ' + price(limits.upper,metric)}</span>
+            </div>
+            <p>Linhas nos dias comparáveis. {limits.provisional ? '○ indica valor fora da faixa provisória.' : 'O sinal ! indica um dia fora da faixa.'}</p>
+          </> : natural.count >= 15
+            ? <p>Sem variação entre os {natural.count} {groupLabel} observados. Limites indisponíveis.</p>
+            : <p>Aprendendo a variação dos {groupLabel} · {natural.count} de 15 dias com atividade confirmada.</p>}
+        </div>}
       </div>
-      {metric === 'recebido' && <MonthlyGoal month={month} cutoff={cutoff} previous={previous} />}
     </div>
+    </div>
+    {month.meta && month.meta.valor > 0 && (
+      <div className="col-span-full min-w-0 overflow-hidden rounded-lg border border-koma-border bg-koma-panel xl:row-start-2 xl:mt-0">
+        <MonthlyGoal month={month} cutoff={cutoff} previous={previous} />
+      </div>
+    )}
   </section>;
 }

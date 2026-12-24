@@ -117,3 +117,47 @@ test('alerta de pedidos com turno fechado não envia o lojista à fila bloqueada
   assert.equal(resolveTodayAlert(alert,'closed',id=>id!=='vendas_pedidos'),null);
   assert.equal(resolveTodayAlert(alert,'closed',id=>id!=='caixa_turno_atual'),null);
 });
+
+test('a janela de oito semanas inclui turno sem venda e não substitui o limite teórico por zero', () => {
+  const history = Array.from({length:56}, (_,i)=>({
+    data:new Date(Date.UTC(2026,11,24-56+i)).toISOString().slice(0,10),
+    total:i%2?100:0, quantidade_pedidos:i%2?10:0, aberto:true,
+  }));
+  const measure = (rows: typeof history, ref='2026-12-24') => naturalVariation(rows,'2026-12-24',ref,'pedidos');
+  const weekday = measure(history);
+  assert.equal(weekday.count,40);
+  assert.ok(weekday.limits!.lower < 0);
+  assert.ok(weekday.limits!.belowDomain);
+  assert.ok(Math.abs(weekday.limits!.lower + weekday.limits!.upper - 2 * weekday.limits!.mean) < 1e-9);
+  assert.equal(naturalVariation(history,'2026-12-24','2026-12-24','recebido').limits?.belowDomain,false);
+  assert.equal(weekday.limits?.provisional,false);
+  assert.equal(measure(history,'2026-12-20').count,16);
+  assert.equal(measure(history,'2026-12-20').limits?.provisional,true);
+  assert.equal(measure(history.map(row=>({...row,aberto:false}))).count,20);
+  assert.equal(measure(history.map(row=>({...row,quantidade_pedidos:0}))).limits,null);
+  assert.deepEqual(measure([...history, history[1], {...history[0],data:'2026-10-28'}, {...history[0],data:'2026-12-24'}]),weekday);
+  assert.ok(naturalVariation(history,'2026-12-24','2026-12-24','recebido').limits!.lower<0);
+});
+
+
+import { CashierHojeMes } from '../src/components/caixa/hoje/CashierHojeMes';
+
+test('entrada única por Tab no dia atual, com pico distinto da seleção e ticket indefinido', () => {
+  const html = renderToStaticMarkup(React.createElement(CashierHojeMes, {
+    month: {
+      recebido: 250, pedidos: 2, ticket_medio: 125, inicio: '2026-12-01',
+      meta: null, variacao_recebido_pct: null,
+      dias: [
+        { data: '2026-12-01', total: 250, quantidade_pedidos: 2 },
+        { data: '2026-12-02', total: 0, quantidade_pedidos: 0 },
+      ],
+    },
+    cutoff: '2026-12-02T04:15:00-03:00', onReports: () => {},
+  }));
+  const bars = html.match(/<button[^>]*tabindex[^>]*>/gi) ?? [];
+  assert.equal(bars.length, 2);
+  assert.match(bars[0], /tabindex="-1".*Maior valor da série.*aria-pressed="false"/i);
+  assert.match(bars[1], /tabindex="0".*Hoje parcial.*aria-pressed="true"/i);
+  assert.match(html, /Ticket —/);
+  assert.match(html, /motion-safe:duration-200/);
+});
