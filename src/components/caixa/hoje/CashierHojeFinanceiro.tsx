@@ -98,33 +98,33 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
         </div>
       </header>
       {state === 'error' && !data ? (
-        <div role="alert" className="min-h-28 rounded-lg border border-koma-border bg-koma-panel p-4">
+        <div role="alert" className="min-h-28 rounded-lg border border-koma-border-subtle bg-koma-panel p-4">
           <p className="text-sm font-semibold">Não foi possível consultar os recebimentos.</p>
-          <button type="button" onClick={onRetry} className="mt-2 min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold">Tentar novamente</button>
+          <button type="button" onClick={onRetry} className="mt-2 min-h-11 rounded-lg border border-koma-border-subtle px-3 text-sm font-semibold">Tentar novamente</button>
         </div>
       ) : !data ? (
-        <div role="status" aria-busy="true" aria-label="Carregando recebimentos" className="grid grid-cols-2 lg:grid-cols-3 divide-x divide-koma-border rounded-lg border border-koma-border bg-koma-panel"><span className="sr-only">Carregando recebimentos…</span>{[0,1,2].map(key => <div key={key} aria-hidden="true" className={`space-y-2 p-3 ${key===0?'col-span-2 lg:col-span-1':''}`}><div className="h-3 w-2/3 rounded bg-koma-raised"/><div className="h-6 w-full max-w-32 rounded bg-koma-raised"/></div>)}</div>
+        <div role="status" aria-busy="true" aria-label="Carregando recebimentos" className="grid grid-cols-2 lg:grid-cols-3 divide-x divide-koma-border rounded-lg border border-koma-border-subtle bg-koma-panel"><span className="sr-only">Carregando recebimentos…</span>{[0,1,2].map(key => <div key={key} aria-hidden="true" className={`space-y-2 p-3 ${key===0?'col-span-2 lg:col-span-1':''}`}><div className="h-3 w-2/3 rounded bg-koma-raised"/><div className="h-6 w-full max-w-32 rounded bg-koma-raised"/></div>)}</div>
       ) : (
-        <article className="rounded-lg border border-koma-border bg-koma-panel p-0">
+        <article className="rounded-lg border border-koma-border-subtle bg-koma-panel p-0">
           <div className="grid min-w-0 grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="col-span-2 min-w-0 px-3 py-2.5 lg:col-span-1">
               <p className="text-xs font-medium text-koma-secondary">Recebido hoje, após estornos</p>
               <p className={`mt-0.5 font-bold tabular-nums leading-tight text-koma-foreground ${quiet?'text-base':'text-2xl sm:text-3xl'}`}>{quiet ? 'Sem recebimentos' : todayMoney(data.hoje.recebido)}</p>
             </div>
-            <div className="min-w-0 border-t border-koma-border px-3 py-2.5 lg:border-l lg:border-t-0">
+            <div className="min-w-0 border-t border-koma-border-subtle px-3 py-2.5 lg:border-l lg:border-t-0">
               <p className="text-xs text-koma-secondary">Pedidos com recebimento</p>
               <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{data.hoje.pedidos}</p>
             </div>
-            <div className="min-w-0 border-l border-t border-koma-border px-3 py-2.5 lg:border-t-0">
+            <div className="min-w-0 border-l border-t border-koma-border-subtle px-3 py-2.5 lg:border-t-0">
               <p className="text-xs text-koma-secondary">Ticket médio</p>
               <p className="mt-0.5 text-xl font-semibold tabular-nums text-koma-foreground">{data.hoje.pedidos ? todayMoney(data.hoje.ticket_medio) : '—'}</p>
             </div>
           </div>
-          <div className="border-t border-koma-border px-3 py-1.5"><Rhythm data={data} time={time} /></div>
+          <div className="border-t border-koma-border-subtle px-3 py-1.5"><Rhythm data={data} time={time} /></div>
           <FeatureErrorBoundary label="Ritmo do dia"><Pacing data={data} /></FeatureErrorBoundary>
-          {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border px-3">
+          {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border-subtle px-3">
             <p className="text-xs text-koma-secondary">Falha ao atualizar. Exibindo a última leitura.</p>
-            <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border px-3 text-sm">Tentar novamente</button>
+            <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border-subtle px-3 text-sm">Tentar novamente</button>
           </div>}
         </article>
       )}
