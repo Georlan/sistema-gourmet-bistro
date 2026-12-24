@@ -49,6 +49,7 @@ async function navigate(page: Page, label: string) {
     await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await expect(page.locator('.cashier-sidebar:visible')).toBeVisible();
   }
+  await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
   if (label === 'Cardápio online' || label === 'Equipe') {
     await sidebar.getByRole('button',{name:label==='Equipe'?'Configurações':'Cardápio',exact:true}).click();
     await page.locator('.cashier-subnav').getByRole('button',{name:label==='Equipe'?'Equipe':'Loja online',exact:true}).click();

@@ -33,6 +33,14 @@ test('menu oito áreas e acesso preservado',async({page},info)=>{
   expect(await sidebar.locator('[data-navigation-id]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-navigation-id')))).toEqual(['inicio','conversas','operacao','financeiro','cardapio','estoque','clientes','relatorios','impressao_salao']);
   await expect(page.locator('.cashier-today')).toContainText('R$');
   if(desktop) await expect(sidebar.locator('[data-navigation-id="relatorios"]')).toBeInViewport();
+  await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
+  if(!desktop) {
+    expect(await sidebar.locator('.cashier-sidebar__content').evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+    await sidebar.locator('[data-navigation-id="relatorios"]').scrollIntoViewIfNeeded();
+    await expect(sidebar.locator('[data-navigation-id="relatorios"]')).toBeInViewport();
+    await capture('menu-gestao');
+    await sidebar.evaluate(el=>el.scrollTop=0);
+  }
   await capture('menu');
   if(desktop){
     await sidebar.getByRole('button',{name:'Recolher menu'}).click();
@@ -68,7 +76,7 @@ test('menu oito áreas e acesso preservado',async({page},info)=>{
   await settings.getByRole('button',{name:'Entregadores',exact:true}).click();
   await expect(settings.getByRole('button',{name:'Entregadores',exact:true})).toHaveAttribute('aria-current','page');
   if(!desktop) await menu();
-  await expect(sidebar.getByLabel('Atalhos de Equipe')).toHaveCount(0);
+  await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
   await capture('config-equipe');
   await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Conta e preferências'})).toBeVisible();

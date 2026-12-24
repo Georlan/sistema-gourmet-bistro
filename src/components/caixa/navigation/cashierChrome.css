@@ -1424,3 +1424,8 @@
 .cashier-shell .cashier-sidebar__footer { max-height:none; overflow:visible; }
 .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { flex:none; overflow:visible; }
 .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__footer { max-height:none; overflow:visible; }
+/* Mobile: the drawer itself is the only scroll owner; footer must not overlay destinations. */
+.cashier-shell .cashier-sidebar--mobile { justify-content:flex-start; }
+.cashier-shell .cashier-sidebar--mobile .cashier-sidebar__header { flex-shrink:0; position:static; }
+.cashier-shell .cashier-sidebar--mobile .cashier-sidebar__footer--mobile { position:static; flex-shrink:0; }
+.cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { flex:0 0 auto; min-height:auto; overflow:visible; }
