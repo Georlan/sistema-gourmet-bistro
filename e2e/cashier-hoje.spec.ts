@@ -135,6 +135,42 @@ test('Hoje mostra mensagens não lidas confirmadas e abre as conversas', async (
   await expect(page.getByRole('dialog',{name:'Central de Mensagens dos Pedidos'})).toBeVisible();
 });
 
+test('Hoje inicia gráficos junto da consulta e preserva os KPIs enquanto o módulo carrega', async ({ page }, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  let releaseSummary!: () => void;
+  let releaseModule!: () => void;
+  let summaryStarted = false;
+  let moduleStarted = false;
+  const summaryGate = new Promise<void>(resolve => { releaseSummary = resolve; });
+  const moduleGate = new Promise<void>(resolve => { releaseModule = resolve; });
+  await page.route('**/relatorios/hoje', async route => {
+    summaryStarted = true;
+    await summaryGate;
+    await route.fulfill({json: fixture});
+  });
+  await page.route(/\/(?:src\/components\/caixa\/hoje\/CashierHojeMes\.tsx|assets\/CashierHojeMes-[^/]+\.js)(?:\?.*)?$/, async route => {
+    moduleStarted = true;
+    await moduleGate;
+    await route.continue();
+  });
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await seedCashierSession(page);
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab','inicio'); sessionStorage.setItem('koma_active_subtab','resumo'); });
+  try {
+    await page.goto('/?view=caixa', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => summaryStarted && moduleStarted).toBeTruthy();
+    releaseSummary();
+    await expect(page.getByRole('region',{name:'Hoje',exact:true}).getByText('Recebido hoje')).toBeVisible();
+    await expect(page.getByRole('status',{name:'Carregando o mês'})).toBeVisible();
+    releaseModule();
+    await expect(page.getByRole('region',{name:'O mês',exact:true})).toBeVisible();
+    await expect(page.getByRole('status',{name:'Carregando o mês'})).toHaveCount(0);
+  } finally {
+    releaseSummary();
+    releaseModule();
+  }
+});
 
 test('curva compara horário e não apresenta realizado futuro', async ({ page }, info) => {
   test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
