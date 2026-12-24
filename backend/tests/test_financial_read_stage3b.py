@@ -448,3 +448,70 @@ def test_civil_day_boundary_across_year(utc_time, expected_day):
         assert daily_financial_rows(snapshot)[0]["total"] == 20.0
     finally:
         db.close()
+
+
+def test_hoje_respects_receipts_refunds_same_hour_and_reporting_identity(monkeypatch):
+    from app.services import financial_read
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+
+    now = datetime.datetime(2026, 8, 17, 12, 0, tzinfo=OPERATIONAL_TIMEZONE)
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: now)
+    db = TestingSessionLocal()
+    try:
+        add_turn(db, 901, datetime.datetime(2026, 8, 16, 12, 0))
+        add_account(db, "att-hoje", 901, ["cmd-hoje-a", "cmd-hoje-b"])
+        today_payment = add_payment(db, "hoje-pay-a", 901, "cmd-hoje-a", 100, datetime.datetime(2026, 8, 17, 10), allocations=[("cmd-hoje-a", "att-hoje", 100)])
+        add_payment(db, "hoje-pay-b", 901, "cmd-hoje-b", 50, datetime.datetime(2026, 8, 17, 14), method="dinheiro", allocations=[("cmd-hoje-b", "att-hoje", 50)])
+        add_account(db, "att-ontem", 902, ["cmd-ontem"])
+        add_payment(db, "ontem-antes", 901, "cmd-ontem", 80, datetime.datetime(2026, 8, 16, 14))
+        add_payment(db, "ontem-depois", 901, "cmd-ontem", 500, datetime.datetime(2026, 8, 16, 16))
+        db.add(PagamentoEstorno(id="hoje-refund", restaurante_id=TENANT, pagamento_id=today_payment.id, turno_id=901, usuario_id=ADMIN, valor=20, metodo="pix", motivo="Teste", idempotency_key="hoje-refund", criado_em=datetime.datetime(2026, 8, 17, 13)))
+        db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    headers = auth_headers(client)
+    response = client.get("/relatorios/hoje", headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    report = client.get("/relatorios/visao-geral?data_inicio=2026-08-17&data_fim=2026-08-17", headers=headers).json()
+    assert result["hoje"]["recebido"] == report["faturamento_total"] == 130
+    assert result["hoje"]["pedidos"] == report["total_pedidos"] == 1
+    assert result["hoje"]["ticket_medio"] == report["ticket_medio"] == 130
+    assert result["ontem"]["recebido"] == 80
+    assert result["ontem"]["pedidos"] == 1
+    assert result["corte_local"].startswith("2026-08-17T12:00:00")
+    assert result["variacao_recebido_pct"] == 62.5
+    assert result["fuso"] == str(OPERATIONAL_TIMEZONE)
+
+
+def test_hoje_without_previous_base_uses_null_and_no_mock_data(monkeypatch):
+    from app.services import financial_read
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: datetime.datetime(2026, 8, 17, 12, 0, tzinfo=OPERATIONAL_TIMEZONE))
+    client = TestClient(app)
+    result = client.get("/relatorios/hoje", headers=auth_headers(client))
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert data["hoje"] == {"recebido": 0, "pedidos": 0, "ticket_medio": 0}
+    assert data["variacao_recebido_pct"] is None
+
+
+def test_hoje_financial_requires_reports_entitlement_and_role():
+    db = TestingSessionLocal()
+    try:
+        db.query(Restaurante).filter_by(id=TENANT).update({"plano": "pocket"})
+        db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    headers = auth_headers(client)
+    assert client.get("/relatorios/hoje", headers=headers).status_code == 403
+    db = TestingSessionLocal()
+    try:
+        db.query(Restaurante).filter_by(id=TENANT).update({"plano": "bistro"})
+        db.query(Usuario).filter_by(id=ADMIN).update({"role": "garcom", "cargo": "garcom"})
+        db.commit()
+    finally:
+        db.close()
+    assert client.get("/relatorios/hoje", headers=auth_headers(client)).status_code == 403

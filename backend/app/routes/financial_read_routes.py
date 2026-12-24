@@ -29,6 +29,7 @@ from ..services.financial_read import (
     load_financial_snapshot,
     load_period_comparison,
     load_period_totals,
+    load_today_financial_summary,
     peak_hour_rows,
 )
 
@@ -122,6 +123,18 @@ def _sale_mode(command_types: set[str]) -> str:
     if any(value in {"balcão", "balcao", "retirada"} or "retirada" in value for value in normalized):
         return "balcao"
     return "local"
+
+
+
+def get_hoje_financeiro(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_entitled_permission(
+        "relatorios:consultar",
+        "advanced_reports",
+        detail="Relatórios avançados não estão disponíveis no plano atual.",
+    )),
+):
+    return load_today_financial_summary(db, require_tenant_id())
 
 
 def get_relatorio_visao_geral_financeiro(

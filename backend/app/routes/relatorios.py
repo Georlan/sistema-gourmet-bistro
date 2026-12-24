@@ -124,11 +124,13 @@ def get_cargos_permissoes(
 # Each URL is registered once, directly against its effective implementation.
 from .financial_read_routes import (
     get_relatorio_visao_geral_financeiro,
+    get_hoje_financeiro,
     get_vendas_detalhes_financeiro,
     get_equipe_desempenho_financeiro,
 )
 from .financial_product_routes import get_relatorio_produtos_operacional, get_inteligencia_cardapio, get_consumo_complementos, simulate_menu
 
+router.add_api_route("/hoje", get_hoje_financeiro, methods=["GET"])
 router.add_api_route("/visao-geral", get_relatorio_visao_geral_financeiro, methods=["GET"])
 router.add_api_route("/vendas-detalhes", get_vendas_detalhes_financeiro, methods=["GET"])
 router.add_api_route("/equipe/desempenho", get_equipe_desempenho_financeiro, methods=["GET"])
