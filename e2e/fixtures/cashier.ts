@@ -402,7 +402,12 @@ export async function openCashierPreferences(page: Page) {
 
 export async function openCashierArea(page: Page, area: 'online' | 'team' | 'account') {
   const sidebar = page.locator('.cashier-sidebar:visible');
-  if (!await sidebar.isVisible()) await page.getByRole('button',{name:'Abrir menu principal'}).click();
+  const mobileMenu = page.getByRole('button', { name: 'Abrir menu principal', exact: true });
+  // Desktop sidebar is resolved after auth hydration; never infer phone from
+  // an empty DOM while the shell is still mounting.
+  await sidebar.or(mobileMenu).first().waitFor({ state: 'visible' });
+  if (!await sidebar.isVisible()) await mobileMenu.click();
+  await sidebar.waitFor({ state: 'visible' });
   if (area === 'account') {
     await sidebar.getByRole('button',{name:'Abrir conta e preferências',exact:true}).click();
     await page.getByRole('dialog',{name:'Conta e preferências'}).getByRole('button',{name:'Conta & assinatura',exact:true}).click();

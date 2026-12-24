@@ -889,6 +889,34 @@ def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any
         )
         .one()
     )
+    # Same last-message ordering as the cashier drawer, without its 150-item page.
+    # Read receipt is deliberately NOT a reply. Only active tenant conversations.
+    latest = (
+        db.query(
+            OrderMessage.sender_type.label("sender"),
+            OrderMessage.created_at.label("created"),
+            func.row_number().over(
+                partition_by=OrderMessage.conversation_id,
+                order_by=(OrderMessage.created_at.desc(), OrderMessage.id.desc()),
+            ).label("rank"),
+        )
+        .join(OrderConversation, OrderConversation.id == OrderMessage.conversation_id)
+        .join(OrderConversation.comanda)
+        .filter(
+            OrderConversation.restaurante_id == restaurante_id,
+            OrderConversation.closed_at.is_(None),
+            Comanda.restaurante_id == restaurante_id,
+            OrderMessage.restaurante_id == restaurante_id,
+            active,
+        )
+        .subquery()
+    )
+    waiting, oldest_waiting = (
+        db.query(func.count(), func.min(latest.c.created))
+        .filter(latest.c.rank == 1, latest.c.sender == "customer").one()
+    )
+    if oldest_waiting is not None and oldest_waiting.tzinfo is None:
+        oldest_waiting = oldest_waiting.replace(tzinfo=datetime.timezone.utc)
     if oldest is not None and oldest.tzinfo is None:
         oldest = oldest.replace(tzinfo=datetime.timezone.utc)
     if first_pending is not None and first_pending.tzinfo is None:
@@ -898,6 +926,8 @@ def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any
         "oldest_unread_at": oldest.isoformat() if oldest else None,
         "active_unread": int(pending),
         "oldest_active_at": first_pending.isoformat() if first_pending else None,
+        "active_waiting_conversations": int(waiting),
+        "oldest_waiting_at": oldest_waiting.isoformat() if oldest_waiting else None,
     }
 
 

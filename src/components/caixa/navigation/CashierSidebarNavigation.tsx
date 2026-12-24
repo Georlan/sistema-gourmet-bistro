@@ -83,10 +83,10 @@ export function CashierSidebarNavigation({
                   </SidebarMenuItem>
                   {item.id === 'inicio' && openChat && <SidebarMenuItem>
                     <SidebarMenuButton className="cashier-nav-item cashier-nav-chat" data-navigation-id="conversas" data-cashier-chat-entry
-                      aria-label={`Conversas · ${unread} não lidas`} data-cashier-tip={`Conversas${unread > 0 ? ` · ${unread} não lidas` : ''}`} onClick={openChat}>
+                      aria-label={`Conversas · ${unread} mensagens não lidas`} data-cashier-tip={`Conversas${unread > 0 ? ` · ${unread} não lidas` : ''}`} onClick={openChat}>
                       <span className="cashier-nav-icon"><CashierNavigationGlyph kind="conversas" fallback={MessageSquare}/></span>
                       <span className="cashier-nav-label">Conversas</span>
-                      {unread > 0 && <SidebarMenuBadge className="cashier-chat-badge">{unread > 99 ? '99+' : unread}</SidebarMenuBadge>}
+                      {unread > 0 && <SidebarMenuBadge className="cashier-chat-badge" role="status" aria-live="off">{unread > 99 ? '99+' : unread}</SidebarMenuBadge>}
                     </SidebarMenuButton>
                   </SidebarMenuItem>}
                   </Fragment>

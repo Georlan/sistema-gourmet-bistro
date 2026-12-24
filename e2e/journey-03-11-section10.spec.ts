@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { mockCashierBackend } from './fixtures/cashier';
 
 const ARTIFACT_SCREENSHOT_DIR =
   process.env.KOMA_SECTION10_EVIDENCE_DIR ||
@@ -41,6 +41,8 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
   test('Jornada A completa: landing -> planos -> /comecar -> implantação -> aceite -> 7 dias grátis -> Meu Plano -> cobrança -> Pix -> conciliação -> comprovante -> cancelar', async ({
     page,
   }, testInfo) => {
+    // Fixtures model a contract accepted on 09/12/2026. Pin only Date, not timers.
+    await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
     // 1) Cache frio (contexto novo do Playwright já inicia limpo) + mock clipboard
     await page.addInitScript(() => {
       // Mock clipboard for Copiar Pix
@@ -170,7 +172,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
                 paymentMethodType: 'pix',
                 paidUntil: paymentReconciled ? '2027-01-10T02:59:59+00:00' : '2026-12-17T02:59:59+00:00',
                 nextDueAt: '2027-01-10T02:59:59+00:00',
-                trialEndsAt: firstChargeEligible ? '2026-12-01T02:59:59+00:00' : '2026-12-17T02:59:59+00:00',
+                trialEndsAt: '2026-12-17T02:59:59+00:00',
                 trialStartsAfterSetup: false,
                 canCancel: !subscriptionCanceled,
                 cancelAtPeriodEnd: subscriptionCanceled,
@@ -354,6 +356,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
 
     // Avançar para 1a cobrança elegível via visibilitychange
     firstChargeEligible = true;
+    await page.clock.setFixedTime(new Date('2026-12-17T15:00:00Z'));
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -395,6 +398,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
     page,
   }, testInfo) => {
     test.setTimeout(60_000);
+    await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
     page.on('pageerror', (err) => console.log('[PAGEERROR]', err.message));
     page.on('console', (msg) => {
       if (msg.type() === 'error') console.log('[CONSOLE ERROR]', msg.text());
@@ -416,6 +420,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
     let ownerActivated = false;
     let contractAccepted = false;
     let remindersCanceled = false;
+    const subscriptionAuthAfterAcceptance: string[] = [];
     let asaasCustomerId: string | null = null;
     let asaasUnavailable = false;
     let trialExtended = false;
@@ -611,17 +616,32 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
         }),
       );
 
-      await page.route('**/api/subscription', (route) =>
-        route.fulfill({
+      await page.route('**/api/subscription', (route) => {
+        if (contractAccepted) subscriptionAuthAfterAcceptance.push(route.request().headers()['authorization'] || '');
+        return route.fulfill({
           json: {
             plan: 'pro',
             plan_label: 'KÔMA Pro',
             status: contractAccepted ? 'trialing' : 'onboarding',
             trial: { active: contractAccepted, daysRemaining: 7, endsAt: '2026-12-17T02:59:59+00:00' },
             contract: contractAccepted ? { protocol: 'KOMA-CTR-961401', accepted: true } : null,
+            // The Meu Plano owner consumes the nested subscription contract.
+            subscription: contractAccepted ? {
+              status: 'trialing',
+              provider: 'asaas',
+              billingCycle: 'monthly',
+              paymentMethodType: 'pix',
+              paidUntil: '2026-12-17T02:59:59+00:00',
+              trialEndsAt: '2026-12-17T02:59:59+00:00',
+              nextDueAt: '2026-12-17T03:00:00+00:00',
+              canCancel: true,
+              planLabel: 'KÔMA Pro',
+              expectedAmount: '149.90',
+              currentInvoice: null,
+            } : null,
           },
-        }),
-      );
+        });
+      });
 
       await page.route('**/api/subscription/account**', async (route) => {
         return route.fulfill({
@@ -973,7 +993,24 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
     await createdDialog.getByRole('button', { name: 'Concluir', exact: true }).click();
 
     // 2) Cadastrar produto no Caixa como acesso provisório
-    await seedCashierSession(page);
+    // Seed the provisional operator exactly once. The generic helper installs a
+    // persistent init script which would overwrite the definitive owner's aliases
+    // on every new document after handoff.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('koma_e2e_jornada_b_provisional_seeded')) return;
+      if (new URLSearchParams(location.search).get('view') !== 'caixa') return;
+      sessionStorage.setItem('koma_e2e_jornada_b_provisional_seeded', '1');
+      const token = 'provisional-qa-jwt';
+      const user = { id: 'usr-provisorio-961401', nome: 'Operador QA', role: 'admin', restaurante_id: 961401 };
+      sessionStorage.setItem('koma_operator_session_caixa', JSON.stringify({ token, user, expiresAt: Date.now() + 30 * 86400000 }));
+      sessionStorage.setItem('koma_caixa_token', token);
+      sessionStorage.setItem('koma_caixa_id', user.id);
+      sessionStorage.setItem('koma_caixa_name', user.nome);
+      sessionStorage.setItem('koma_caixa_role', user.role);
+      sessionStorage.setItem('koma_active_operational_portal', 'caixa');
+      sessionStorage.setItem('koma_active_tab', 'operacao');
+      sessionStorage.setItem('koma_active_subtab', 'pedidos');
+    });
     await page.goto('/?view=caixa');
     const caixaMenuBtnForCatalog = page.getByRole('button', { name: /Abrir menu principal/i }).first();
     const desktopCardapioBtn = page.getByRole('button', { name: 'Cardápio', exact: true }).first();
@@ -1094,17 +1131,14 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
 
     // 8) Verificar Caixa & Meu Plano como proprietário de teste
     await page.goto('/?view=caixa');
-    const caixaMenuBtn = page.getByRole('button', { name: /Abrir menu principal/i }).first();
-    const desktopContaBtn = page.getByRole('button', { name: /Conta & assinatura/i }).first();
-    await expect(caixaMenuBtn.or(desktopContaBtn).first()).toBeVisible({ timeout: 10000 });
-    if ((page.viewportSize()?.width ?? 1366) < 768 && (await caixaMenuBtn.isVisible().catch(() => false))) {
-      await caixaMenuBtn.click();
-    }
-    const contaBtns = page.getByRole('button', { name: /Conta & assinatura/i });
-    await expect(contaBtns.first()).toBeVisible({ timeout: 5000 });
-    await contaBtns.first().click();
+    await openCashierArea(page, 'account');
     await expect(page.getByRole('heading', { name: /Kôma Pro/i }).first()).toBeVisible();
-    await expect(page.getByText(/7 dias|trial|Plano Ativo/i).first()).toBeVisible();
+    const ownerSubPanel = page.getByTestId('subscription-control-panel');
+    await expect(ownerSubPanel).toBeVisible();
+    await expect(ownerSubPanel).toContainText('KÔMA Pro');
+    await expect(ownerSubPanel).toContainText('Você tem 7 dias grátis');
+    expect(subscriptionAuthAfterAcceptance).toContain('Bearer owner-definitive-jwt');
+    expect(subscriptionAuthAfterAcceptance).not.toContain('Bearer provisional-qa-jwt');
 
     // 9) Verificar Central (Implantação pós-aceite + lembretes cancelados + Financeiro + Sync Asaas + Fallback 503)
     await page.goto('/super-admin');

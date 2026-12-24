@@ -1,8 +1,7 @@
 import React from 'react';
-import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { ArrowRight } from 'lucide-react';
 import { todayMoney } from './todayPresentation';
-import type { PacingPoint } from './CashierHojeCurva';
+import { CashierHojeCurva as Curve, type PacingPoint } from './CashierHojeCurva';
 import type { Activation } from './CashierHojeAtivacao';
 import type { OperationAlert } from './CashierHojeAlertas';
 import type { ReceiptDistribution } from './CashierHojeDistribuicao';
@@ -32,6 +31,8 @@ interface Props {
   state: 'loading' | 'loaded' | 'error';
   data: TodaySummary | null;
   readAt?: number;
+  storeClosed?: boolean;
+  opening?: string | null;
   onRetry: () => void;
   onReports: () => void;
 }
@@ -52,32 +53,32 @@ function Rhythm({ data, time }: { data: TodaySummary; time: string | undefined }
   const delta = baseline > 0 ? 100 * (current - baseline) / baseline : null;
   const measurable = current >= 0 && ritmo.p25 >= 0 && ritmo.p75 > 0 && baseline > 0;
   const max = measurable ? Math.max(current, ritmo.p75, baseline) : 1;
+  const verdict = current < ritmo.p25 ? 'Abaixo da faixa típica' : current > ritmo.p75 ? 'Acima da faixa típica' : 'Dentro da faixa típica';
   return <div className="flex flex-wrap items-center justify-between gap-2">
+    <p className="w-full text-sm font-bold text-koma-foreground">{verdict} <span className="text-xs font-medium text-koma-secondary">· {todayMoney(Math.abs(current-baseline))} {current<baseline?'atrás do típico':current>baseline?'acima do típico':'de diferença'}</span></p>
     <p className="text-xs text-koma-secondary">Típico <strong className="text-koma-foreground">{todayMoney(baseline)}</strong> até {time}</p>
-    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana das últimas ${ritmo.amostras} ${weekday} com atividade confirmada ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} title={`Faixa típica de ${todayMoney(ritmo.p25)} a ${todayMoney(ritmo.p75)} nas datas com atividade confirmada`} className="relative hidden h-2 max-w-sm flex-1 sm:block overflow-hidden rounded-sm bg-koma-raised">
+    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana das últimas ${ritmo.amostras} ${weekday} com atividade confirmada ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} title={`Faixa típica de ${todayMoney(ritmo.p25)} a ${todayMoney(ritmo.p75)} nas datas com atividade confirmada`} className="relative h-2 max-w-sm flex-1 overflow-hidden rounded-sm bg-koma-raised">
       <span className="absolute inset-y-0 bg-koma-border" style={{ left: `${ritmo.p25 / max * 100}%`, width: `${(ritmo.p75 - ritmo.p25) / max * 100}%` }} />
       <span className="absolute left-0 top-[4px] h-[5px] bg-koma-foreground" style={{ width: `${current / max * 100}%` }} />
       <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-koma-foreground" style={{ left: `${baseline / max * 100}%` }} />
     </div>}
     {delta !== null && <p className="text-xs tabular-nums text-koma-secondary">{variation.format(delta)}% vs. típico</p>}
+    <p className="w-full text-xs text-koma-secondary">{todayMoney(ritmo.p25)} a {todayMoney(ritmo.p75)} · {ritmo.amostras} {weekday} até {time}</p>
   </div>;
 }
 
-const Curve = React.lazy(() => import('./CashierHojeCurva').then(m => ({default:m.CashierHojeCurva})));
-
-function Pacing({ data }: {data: TodaySummary}) {
+export function Pacing({ data }: {data: TodaySummary}) {
   const rhythm = data.ritmo;
   const points = rhythm?.curva_horaria ?? rhythm?.curva;
   if (!rhythm || rhythm.amostras < 4 || !points || points.length < 2) return null;
   if (data.hoje.pedidos === 0 && data.hoje.recebido === 0) return null;
-  return <div role="region" aria-label="Ritmo acumulado do dia" className="px-3 py-2">
-    <React.Suspense fallback={<div role="status" aria-label="Carregando curva" aria-busy="true" className="min-h-44"/>}>
-      <Curve points={points} sampleCount={rhythm.amostras} />
-    </React.Suspense>
+  return <div role="region" aria-label="Ritmo acumulado do dia" className="rounded-lg border border-koma-border bg-koma-panel px-3 py-2">
+    <h4 className="mb-2 text-sm font-semibold">Ritmo por horário</h4>
+    <Curve points={points} sampleCount={rhythm.amostras} />
   </div>;
 }
 
-export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports }: Props) {
+export function CashierHojeFinanceiro({ state, data, readAt, storeClosed, opening, onRetry, onReports }: Props) {
   const time = data?.corte_local.slice(11, 16);
   const lastRead = readAt ? new Date(readAt) : null;
   const quiet = data?.hoje.pedidos === 0 && data.hoje.recebido === 0;
@@ -88,7 +89,7 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
         <div className="flex items-center gap-1 sm:gap-3">
           {data && <div className="flex flex-col items-end text-[11px] sm:text-xs tabular-nums text-koma-secondary sm:flex-row sm:gap-3">
             <time dateTime={data.corte_local} title={data.fuso}>Até {data.corte_local.slice(8,10)}/{data.corte_local.slice(5,7)} às {time}</time>
-            {lastRead && <time className={state === 'error' ? undefined : 'sr-only'} dateTime={lastRead.toISOString()} title={lastRead.toLocaleString('pt-BR') + ' · hora do dispositivo'}>Leitura às {lastRead.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time>}
+            {lastRead && <time className={state === 'error' ? undefined : 'hidden sm:inline'} dateTime={lastRead.toISOString()} title={lastRead.toLocaleString('pt-BR') + ' · hora do dispositivo'}>Leitura às {lastRead.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</time>}
           </div>}
           <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs sm:text-sm font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
         </div>
@@ -117,7 +118,7 @@ export function CashierHojeFinanceiro({ state, data, readAt, onRetry, onReports 
             </div>
           </div>
           <div className="border-t border-koma-border-subtle px-3 py-2 sm:px-4"><Rhythm data={data} time={time} /></div>
-          <FeatureErrorBoundary label="Ritmo do dia"><Pacing data={data} /></FeatureErrorBoundary>
+          {storeClosed ? <p className="px-3 pb-2 text-xs text-koma-secondary">{opening ? 'Loja abre às '+opening : 'Loja sem aceitar novos pedidos agora'}</p> : null}
           {state === 'error' && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-t border-koma-border-subtle px-3">
             <p className="text-xs text-koma-secondary">Falha ao atualizar. Exibindo a última leitura.</p>
             <button type="button" onClick={onRetry} className="min-h-11 rounded-md border border-koma-border-subtle px-3 text-sm">Tentar novamente</button>

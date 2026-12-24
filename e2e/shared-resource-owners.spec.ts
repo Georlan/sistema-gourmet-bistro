@@ -91,7 +91,12 @@ test('catálogo compartilha snapshot e reconcilia ao voltar da aba ou reconectar
 test('cardápio online usa um painel, preserva rascunho e repete publicação após erro', async ({ page }) => {
   await setup(page);
   const paths: string[] = [];
-  page.on('request', request => paths.push(new URL(request.url()).pathname));
+  const configMethods: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    paths.push(path);
+    if (path === '/api/cardapio-digital/config') configMethods.push(request.method());
+  });
   const writes: any[] = [];
   await page.route('**/api/cardapio-digital/config', async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: profile });
@@ -117,7 +122,11 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].nome).toBe('Nome atualizado');
-  expect(paths.filter(path => path === '/api/cardapio-digital/config')).toHaveLength(mountReads + 2);
+  // Authenticated cache/in-flight owner deduplicates even StrictMode mount probes.
+  // Retrying the write must not reload or clone the panel snapshot.
+  expect(configMethods.filter(method => method === 'GET')).toHaveLength(1);
+  expect(configMethods.filter(method => method !== 'GET')).toHaveLength(2);
+  expect(configMethods).toHaveLength(3);
   expect(paths).not.toContain('/caixa/config-cardapio');
 });
 

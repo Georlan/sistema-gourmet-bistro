@@ -126,9 +126,12 @@ test('falha ao carregar relatórios fica isolada e preserva o carrinho', async (
 test('PDV preserva tentativa e carrinho após falha mesmo fora da tela', async ({ page }) => {
   const sales: { body: unknown; key: unknown }[] = [];
   await open(page);
+  let releaseFailure!: () => void;
+  const failureGate = new Promise<void>(release => { releaseFailure = release; });
   await page.route('**/cardapio/modificadores/venda-direta', async route => {
     const body = route.request().postDataJSON();
     sales.push({ body, key: body.idempotency_key });
+    if (sales.length === 1) await failureGate;
     await route.fulfill({ status: sales.length === 1 ? 503 : 200, contentType: 'application/json',
       body: JSON.stringify(sales.length === 1 ? { detail: 'Falha controlada' } : { id: 'sale-confirmed' }) });
   });
@@ -142,10 +145,18 @@ test('PDV preserva tentativa e carrinho após falha mesmo fora da tela', async (
   }
   await page.locator('#pdv-target-table').click();
       await page.locator('#pdv-table-picker').getByRole('button', { name: /^Mesa 10 / }).click();
-  await page.locator('#pdv-submit-btn').click();
-  await expect(page.locator('.orders-board')).toBeVisible();
+  try {
+    await page.locator('#pdv-submit-btn').click();
+    await expect.poll(() => sales.length).toBe(1);
+    await expect(page.locator('.orders-board')).toBeVisible();
+    // Move out of the operating workspace while the sale is pending.
+    await navigate(page, 'Cardápio');
+    await expect(page.getByRole('button', { name: 'Novo produto', exact: true })).toBeVisible();
+  } finally { releaseFailure(); }
   await expect(page.getByText('Erro ao registrar venda: Falha controlada')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Novo produto', exact: true })).toBeVisible();
   expect(sales).toHaveLength(1);
+  await navigate(page, 'Pedidos');
   await cashierSubnavButton(page, 'Novo pedido').click();
   await showCart(page);
   await expect(page.locator('#pdv-target-table')).toHaveAttribute('data-table-id', '10');

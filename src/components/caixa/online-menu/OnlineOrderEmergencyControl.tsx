@@ -28,6 +28,8 @@ type OperationalStatus = {
   paused: boolean;
   pause_reason: string | null;
   pause_until: string | null;
+  pause_started_at?: string | null;
+  pause_actor?: string | null;
   max_active_orders: number | null;
   auto_pause: boolean;
   counts: {
@@ -205,7 +207,7 @@ export function useOnlineStatus(cutoff?: string) {
   if (!model?.authorized || !model.statusData?.counts) return null;
   const opening = model.availability.status === 'fechada_horario' && model.menuConfig?.origem_disponibilidade === 'schedule'
     ? nextOpeningToday(model.menuConfig.horarios_funcionamento, cutoff) : null;
-  return {...model.availability, opening};
+  return {...model.availability, opening, pauseStartedAt:model.statusData.pause_started_at, pauseActor:model.statusData.pause_actor};
 }
 
 export function OnlineOrderEmergencyControl({mobile = false, header = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {

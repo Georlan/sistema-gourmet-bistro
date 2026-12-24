@@ -490,7 +490,7 @@ test.describe('Acompanhamento de Pedido e Chat em Tempo Real', () => {
 
     await page.goto('/?view=caixa');
 
-    const conversasBtn = page.getByRole('button', { name: /Conversas/i });
+    const conversasBtn = page.locator('#btn-caixa-conversas-drawer:visible, [data-cashier-chat-entry]:visible');
     await expect(conversasBtn).toBeVisible();
     await expect(conversasBtn.getByRole("status")).toHaveText(/[1-9]/);
 
@@ -532,7 +532,7 @@ test('card do Caixa permite salvar a observação durante o preparo', async ({ p
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'item-1', observacao: 'Sem sal' }) });
   });
   await page.goto('/?view=caixa');
-  await expect(page.getByRole('heading', { name: 'Pedidos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pedidos', exact: true, level: 2 })).toBeVisible();
   if ((page.viewportSize()?.width || 1366) <= 768) await page.getByRole('tab', { name: /^Entregas/ }).click();
   await page.getByRole('button', { name: /delivery pedido 4321, ver detalhes/i }).click();
   const detailItems = page.locator('.orders-detail-modal .kd-items-disclosure');

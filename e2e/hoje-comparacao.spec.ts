@@ -75,7 +75,7 @@ for (const theme of ['dark', 'light']) {
       await expect(day).not.toContainText(/R\$\s*0/);
       await capture('carregando');
     } finally {release();}
-    await expect(now.getByRole('button',{name:'Ver pedidos'})).toBeEnabled();
+    await expect(now.getByRole('button',{name:'Nenhum pedido aguardando aceite'})).toBeEnabled();
     const afterRelease = await page.evaluate(() => {
       const summary = performance.getEntriesByType('resource').find(r=>r.name.endsWith('/relatorios/hoje')) as PerformanceResourceTiming | undefined;
       return summary && summary.responseEnd > 0 ? Math.round(performance.now()-summary.responseEnd) : null;
@@ -139,7 +139,7 @@ test('Hoje respeita o tema, o eixo do menu e a área de clique de preferências'
   const today = page.locator('.cashier-today');
   await expect(today.getByText('Sem recebimentos')).toBeVisible();
   await expect(today.getByText('Pix')).toBeVisible();
-  await expect(today.getByText(/Loja · Pausada/)).toBeVisible();
+  await expect(today.getByText('Pausada',{exact:true})).toBeVisible();
   const panel = await page.locator('.cashier-shell').evaluate(el => getComputedStyle(el).getPropertyValue('--koma-surface-panel'));
   expect(panel.trim()).toBeTruthy();
   expect(await today.evaluate(el => getComputedStyle(el).getPropertyValue('--koma-surface-panel'))).toBe(panel);

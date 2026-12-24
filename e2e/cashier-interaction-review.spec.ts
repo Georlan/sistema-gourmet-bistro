@@ -57,22 +57,32 @@ test('desktop sidebar drags both ways and supports keyboard without a header tog
   let bounds = (await rail.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width / 2, 300);
   await page.mouse.down();
-  const initialWidth = await page.locator('.cashier-sidebar').last().evaluate(el => el.getBoundingClientRect().width);
+  const sidebar = page.locator('.cashier-sidebar').last();
+  const initial = await sidebar.evaluate(el => ({ right: el.getBoundingClientRect().right, width: el.getBoundingClientRect().width }));
   await page.mouse.move(bounds.x - 85, 302, { steps: 6 });
-  await expect.poll(() => page.locator('.cashier-sidebar').last().evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(initialWidth - 30);
+  // During the preview only the leading edge moves; layout width is committed on release.
+  await expect.poll(() => sidebar.evaluate(el => el.getBoundingClientRect().right)).toBeLessThan(initial.right - 30);
   await expect(rail).toHaveAttribute('aria-valuenow', '1');
-  expect(await page.locator('.cashier-sidebar > [data-sidebar=sidebar]').last().evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(initialWidth - 3);
+  expect(await sidebar.evaluate(el => el.getBoundingClientRect().width)).toBeCloseTo(initial.width, 0);
+  expect(await page.locator('.cashier-sidebar > [data-sidebar=sidebar]').last().evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(initial.width - 3);
   await page.mouse.up();
   await expect(rail).toHaveAttribute('aria-valuenow', '0');
+  await expect.poll(() => sidebar.evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(initial.width - 30);
+  await expect.poll(() => sidebar.evaluate(el => el.parentElement?.hasAttribute('data-kc-dragging'))).toBe(false);
   // A click is not a swipe.
   await rail.click();
   await expect(rail).toHaveAttribute('aria-valuenow', '0');
   bounds = (await rail.boundingBox())!;
+  const collapsed = await sidebar.evaluate(el => ({ right: el.getBoundingClientRect().right, width: el.getBoundingClientRect().width }));
   await page.mouse.move(bounds.x + bounds.width / 2, 300);
   await page.mouse.down();
   await page.mouse.move(bounds.x + 100, 302, { steps: 6 });
+  await expect.poll(() => sidebar.evaluate(el => el.getBoundingClientRect().right)).toBeGreaterThan(collapsed.right + 30);
+  await expect(rail).toHaveAttribute('aria-valuenow', '0');
+  expect(await sidebar.evaluate(el => el.getBoundingClientRect().width)).toBeCloseTo(collapsed.width, 0);
   await page.mouse.up();
   await expect(rail).toHaveAttribute('aria-valuenow', '1');
+  await expect.poll(() => sidebar.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(collapsed.width + 30);
   await rail.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(rail).toHaveAttribute('aria-valuenow', '0');

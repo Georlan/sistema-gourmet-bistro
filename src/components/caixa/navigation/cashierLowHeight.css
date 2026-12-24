@@ -353,6 +353,15 @@
   }
 }
 
+/* A 320px header must fit its title and every 44px action. Keep the existing
+ * touch geometry and reclaim only the excess space between controls. */
+@media (max-width: 359px) {
+  .cashier-topbar > div:first-child,
+  .cashier-topbar > div:last-child {
+    gap: .25rem !important;
+  }
+}
+
 .cashier-settings-primary-button {
   min-height: 2.75rem;
 }

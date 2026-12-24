@@ -1,4 +1,3 @@
-import { MonthlyGoal } from '../../relatorios/MonthlyGoal';
 import React, { useState } from 'react';
 import type { TodaySummary } from './CashierHojeFinanceiro';
 import { ArrowRight, ChartNoAxesColumn } from 'lucide-react';
@@ -16,12 +15,13 @@ const detailedPrice = (value: number | null, metric: Metric) => value === null ?
 const dayLabel = (date: string) => date.slice(8, 10) + '/' + date.slice(5, 7);
 const metricLabels = { recebido: 'Recebido', pedidos: 'Contas com recebimento', ticket: 'Ticket médio' };
 
-export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: Month; previous?: TodaySummary['mes_anterior']; cutoff: string; onReports: () => void }) {
-  const [metric, setMetric] = useState<Metric>('recebido');
-  const [selected, setSelected] = useState<string | null>(null);
+export function CashierHojeMes({ month, previous, cutoff, onReports, viewState }: { month: Month; previous?: TodaySummary['mes_anterior']; cutoff: string; onReports: () => void; viewState?: {metric?:Metric;selected?:string|null;scrollTop?:number} }) {
+  const [metric, setMetric] = useState<Metric>(viewState?.metric ?? 'recebido');
+  const [selected, setSelected] = useState<string | null>(viewState?.selected ?? null);
   const [hovered, setHovered] = useState<string | null>(null);
   const chart = React.useRef<HTMLDivElement>(null);
   const detailId = React.useId();
+  React.useLayoutEffect(()=>{if(viewState){viewState.metric=metric;viewState.selected=selected;}},[viewState,metric,selected]);
   const select = (date: string) => {
     setHovered(null);
     setSelected(date);
@@ -97,7 +97,7 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
     metric !== 'ticket' && 'Ticket ' + detailedPrice(metricValue(row,'ticket'),'ticket'),
   ].filter(Boolean).join(' · ');
   const ticks = max === min ? [0] : [max, (max + min) / 2, min].filter(value => metric !== 'pedidos' || Number.isInteger(value));
-  const scale = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 2 });
+  const scale = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
   const describe = (row: Month['dias'][number]) => `${dayLabel(row.data)}: ${detailedPrice(metricValue(row,metric),metric)}${status(row) ? ` · ${status(row)}` : ''}`;
 
   return <section aria-labelledby="hoje-month-title" className="min-w-0 space-y-3 xl:contents">
@@ -171,10 +171,5 @@ export function CashierHojeMes({ month, previous, cutoff, onReports }: { month: 
       </div>
     </div>
     </div>
-    {month.meta && month.meta.valor > 0 && (
-      <div id="hoje-goal" tabIndex={-1} className="col-span-full min-w-0 overflow-hidden rounded-lg border border-koma-border-subtle bg-koma-panel xl:row-start-2 xl:mt-0">
-        <MonthlyGoal month={month} cutoff={cutoff} previous={previous} />
-      </div>
-    )}
   </section>;
 }
