@@ -1,16 +1,19 @@
 import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
-import { MonthlyGoal } from '../../relatorios/MonthlyGoal';
 import React from 'react';
 import { persistReceiptFocus, persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { CashierHojeAgora } from './CashierHojeAgora';
-import { CashierHojeFinanceiro, Pacing } from './CashierHojeFinanceiro';
-import { CashierHojeAtivacao } from './CashierHojeAtivacao';
 import { CashierHojeAlertas, resolveTodayAlert, type TodayAlert } from './CashierHojeAlertas';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 
-// Keep operational Now/day KPIs eager. Start the lower analytical modules
-// alongside the summary request, not after it resolves.
+// Keep the operational command eager; financial modules start only on Hoje
+// alongside the summary request, with geometry preserved while they resolve.
+const loadFinance = () => import('./CashierHojeFinanceiro');
+const CashierHojeFinanceiro = React.lazy(() => loadFinance().then(m => ({default:m.CashierHojeFinanceiro})));
+const Pacing = React.lazy(() => loadFinance().then(m => ({default:m.Pacing})));
+const loadGoal = () => import('../../relatorios/MonthlyGoal').then(m => ({default:m.MonthlyGoal}));
+const MonthlyGoal = React.lazy(loadGoal);
+const CashierHojeAtivacao = React.lazy(() => import('./CashierHojeAtivacao').then(m=>({default:m.CashierHojeAtivacao})));
 const loadMonth = () => import('./CashierHojeMes').then(module => ({ default: module.CashierHojeMes }));
 const loadDistribution = () => import('./CashierHojeDistribuicao').then(module => ({ default: module.CashierHojeDistribuicao }));
 const CashierHojeMes = React.lazy(loadMonth);
@@ -64,6 +67,8 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
   },[viewState]);
   React.useEffect(() => {
     if (!hasAdvancedReports) return;
+    void loadFinance().catch(() => null);
+    void loadGoal().catch(() => null);
     void loadMonth().catch(() => null);
     void loadDistribution().catch(() => null);
   }, [hasAdvancedReports]);
@@ -95,17 +100,17 @@ export function CashierHojeWorkspace({ hasAdvancedReports, apiBaseUrl, authoriza
     <div ref={root} className="cashier-today mx-auto min-w-0 max-w-[1560px] space-y-2 sm:space-y-3">
       <CashierHojeAgora {...agora} onlineMenu={onlineMenu} store={store} />
       {!initialLoading && <CashierHojeAlertas alerts={resolved.filter(priority)} onNavigate={agora.onNavigate} />}
-      {!initialLoading && summary.data?.ativacao && <CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} />}
+      {!initialLoading && summary.data?.ativacao && <React.Suspense fallback={<div role='status' aria-label='Carregando ativação' className='h-28 rounded-lg border border-koma-border bg-koma-panel'/>}><CashierHojeAtivacao data={summary.data.ativacao} onlineMenu={onlineMenu} onNavigate={agora.onNavigate} /></React.Suspense>}
       {showFinance && <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-start">
-        <CashierHojeFinanceiro readAt={summary.readAt} state={summary.state} data={finance} storeClosed={store?.status === 'fechada_horario' || store?.status === 'pausada'} opening={store?.opening} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} />
+        <FeatureErrorBoundary label="Hoje"><React.Suspense fallback={<section aria-label="Hoje"><h3 className="mb-2 text-lg font-bold">Hoje</h3><div role="status" aria-label="Carregando recebimentos" aria-busy="true" className="h-44 rounded-lg border border-koma-border bg-koma-panel p-3"><div className="h-4 w-32 rounded bg-koma-raised"/><div className="mt-3 h-8 w-44 rounded bg-koma-raised"/><div className="mt-4 h-8 w-full rounded bg-koma-raised"/></div></section>}><CashierHojeFinanceiro readAt={summary.readAt} state={summary.state} data={finance} storeClosed={store?.status === 'fechada_horario' || store?.status === 'pausada'} opening={store?.opening} onRetry={() => void summary.refresh()} onReports={() => onReports(false)} /></React.Suspense></FeatureErrorBoundary>
         {month && <section aria-labelledby="hoje-goal-heading" id="hoje-goal" tabIndex={-1} className="min-w-0 space-y-2">
           <header className="flex min-h-11 items-center justify-between gap-2"><h3 id="hoje-goal-heading" className="text-lg sm:text-xl font-bold tracking-tight text-koma-foreground">O mês · Meta</h3></header>
           <div className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel">
-            {goal && goal>0 ? <MonthlyGoal month={month} cutoff={finance!.corte_local} previous={finance?.mes_anterior} compact/> : <p className="p-3 text-sm text-koma-secondary">Defina uma meta de recebimentos em Relatórios para acompanhar o ritmo.</p>}
+            {goal && goal>0 ? <FeatureErrorBoundary label="Meta"><React.Suspense fallback={<div role="status" aria-label="Carregando meta" aria-busy="true" className="h-40 p-3"/>}><MonthlyGoal month={month} cutoff={finance!.corte_local} previous={finance?.mes_anterior} compact/></React.Suspense></FeatureErrorBoundary> : <p className="p-3 text-sm text-koma-secondary">Defina uma meta de recebimentos em Relatórios para acompanhar o ritmo.</p>}
           </div>
         </section>}
       </div>}
-      {showFinance && finance && store?.status!=='fechada_horario' && store?.status!=='pausada' && <FeatureErrorBoundary label="Ritmo do dia"><Pacing data={finance}/></FeatureErrorBoundary>}
+      {showFinance && finance && store?.status!=='fechada_horario' && store?.status!=='pausada' && <FeatureErrorBoundary label="Ritmo do dia"><React.Suspense fallback={<div role="status" aria-label="Carregando curva" aria-busy="true" className="h-32"/>}><Pacing data={finance}/></React.Suspense></FeatureErrorBoundary>}
       {!initialLoading && <CashierHojeAlertas alerts={resolved.filter(alert => !priority(alert))} onNavigate={agora.onNavigate} />}
       {!initialLoading && summary.state === 'error' && !showFinance && <button type="button" onClick={() => void summary.refresh()} className="min-h-11 rounded-lg border border-koma-border-subtle px-3 text-sm text-koma-foreground">Não foi possível consultar a situação da loja. Tentar novamente</button>}
       {showFinance && initialLoading && <div className={analyticsGrid}><AnalyticsPlaceholder label="Carregando o mês" className="min-h-[360px]" /><AnalyticsPlaceholder label="Carregando origem e pagamento" className="min-h-[200px]" distribution /></div>}
