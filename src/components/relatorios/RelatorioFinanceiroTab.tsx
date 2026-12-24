@@ -1,3 +1,4 @@
+import { PriorReceipts } from './ReportComparisons';
 import { ReportPeriodButton } from './ReportPeriodButton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeftRight, CalendarCheck2, RefreshCw, WalletCards } from 'lucide-react';
@@ -86,9 +87,6 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
   const refundBreakdown = stats?.breakdown_estornos || {};
   const netBreakdown = stats?.breakdown_pagamentos || {};
   const comparison = stats?.comparativo_anterior || {};
-  const hasPrevious = Boolean(comparison.tem_base_anterior);
-  const netDelta = Number(comparison.variacao_recebido_pct || 0);
-
   const methods = useMemo(() => [
     { key: 'pix', name: 'Pix', gross: Number(grossBreakdown.pix || 0), refunds: Number(refundBreakdown.pix || 0), net: Number(netBreakdown.pix || 0) },
     { key: 'cartao', name: 'Cartão', gross: Number(grossBreakdown.cartao || 0), refunds: Number(refundBreakdown.cartao || 0), net: Number(netBreakdown.cartao || 0) },
@@ -144,7 +142,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
         stats ? <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
           <span><strong className="text-koma-foreground">{totalAccounts}</strong> {totalAccounts === 1 ? 'conta recebida' : 'contas recebidas'}</span>
           <span>Hoje: <strong className="text-emerald-700 dark:text-emerald-300">{formatMoney(todayNet)}</strong></span>
-          {hasPrevious && <span className={netDelta < 0 ? 'font-bold text-rose-700 dark:text-rose-300' : 'font-bold text-emerald-700 dark:text-emerald-300'}>Recebido {netDelta >= 0 ? '+' : ''}{netDelta.toLocaleString('pt-BR')}% vs. período anterior</span>}
+          <PriorReceipts start={dataInicio} end={dataFim} current={net} base={comparison.recebido_anterior}/>
         </div> : <span>{errorMsg ? 'Recebimentos indisponíveis' : 'Carregando recebimentos…'}</span>
       )}>
           <ReportPeriodButton inicio={dataInicio} fim={dataFim} onClick={() => setShowCalendarModal(true)} />

@@ -614,3 +614,77 @@ def test_hoje_pacing_uses_only_same_weekday_same_local_hour(monkeypatch):
     assert curve[960]["mediana"] == 1100
     assert curve[960]["recebido"] is None  # Hoje não tem dados futuros.
     assert curve[1440]["mediana"] == 1100
+
+
+def test_hoje_and_reports_share_eight_weeks_and_fractional_month_goal(monkeypatch):
+    from app.services import financial_read
+    from app.models import ConfiguracaoRestaurante
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+    now = datetime.datetime(2026, 8, 17, 12, 0, tzinfo=OPERATIONAL_TIMEZONE)
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: now)
+    with TestingSessionLocal() as db:
+        db.add(ConfiguracaoRestaurante(restaurante_id=TENANT, meta_mensal=3100))
+        add_account(db, "att-goal", 700, ["cmd-goal"])
+        for offset in [0, 1, 2, 3, 4, 5, 6, 7, 56, 57]:
+            stamp = datetime.datetime(2026, 8, 17, 12) - datetime.timedelta(days=offset)
+            add_turn(db, 700 + offset, stamp)
+            if offset != 7:  # Turno comprovado sem recebimento.
+                add_payment(db, f"goal-{offset}", 700 + offset, "cmd-goal", 100, stamp)
+        add_payment(db, "goal-after", 700, "cmd-goal", 999, datetime.datetime(2026, 8, 17, 16))
+        db.add(Restaurante(id=TENANT + 1, nome="QA ano", plano="bistro"))
+        db.flush()
+        db.add(CaixaTurno(id=812, restaurante_id=TENANT + 1, aberto_por_id=ADMIN,
+                         aberto_em=datetime.datetime(2026, 8, 2, 12), saldo_inicial=0, status="fechado"))
+        db.commit()
+    client = TestClient(app)
+    headers = auth_headers(client)
+    data = client.get("/relatorios/hoje", headers=headers).json()
+    month = data["mes"]
+    history = month["historico"]
+    assert len(history) == 8
+    assert history[0]["data"] == "2026-06-22"
+    assert history[1] == {"data": "2026-08-10", "aberto": True, "total": 0, "quantidade_pedidos": 0}
+    assert history[-1]["data"] == "2026-08-16"
+    for a, b in [("2026-08-01", "2026-08-17"), ("2026-08-13", "2026-08-14"), ("2025-01-01", "2025-01-01")]:
+        resp = client.get(f"/relatorios/visao-geral?data_inicio={a}&data_fim={b}", headers=headers)
+        assert resp.status_code == 200, resp.text
+        report = resp.json()
+        assert report["meta_historico"] == history
+        assert report["meta_realizada"] == month["recebido"] == 700
+        assert report["meta_quantidade_pedidos"] == month["pedidos"] == 1
+        assert report["corte_local"] == data["corte_local"]
+        assert report["meta_projecao"] == round(700 * 31 / 16.5, 2)
+        assert report["meta_media_diaria_necessaria"] == round(2400 / 14.5, 2)
+        if a == "2026-08-13":
+            assert report["comparativo_anterior"]["faturamento_anterior"] == 200
+            assert report["comparativo_anterior"]["pedidos_anteriores"] == 1
+
+
+def test_activity_history_bounded_reads_and_no_projection_before_seven_days(monkeypatch):
+    from sqlalchemy import event
+    from app.services import financial_read
+    from app.timezone_utils import OPERATIONAL_TIMEZONE
+    now = datetime.datetime(2026, 8, 7, 12, 15, tzinfo=OPERATIONAL_TIMEZONE)
+    monkeypatch.setattr(financial_read, "get_operational_now", lambda: now)
+    with TestingSessionLocal() as db:
+        for offset in range(56):
+            add_turn(db, 900 + offset, datetime.datetime(2026, 8, 6, 12) - datetime.timedelta(days=offset))
+        add_account(db, "att-open", 900, ["cmd-open"])
+        add_payment(db, "open-payment", 900, "cmd-open", 40, datetime.datetime(2026, 8, 6, 13))
+        db.commit()
+        snapshot = financial_read.load_financial_snapshot(db, TENANT, "2026-08-01", "2026-08-07")
+        queries = []
+
+        def collect(conn, cursor, statement, *args):
+            queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", collect)
+        try:
+            _, summary = financial_read.report_activity(
+                db, TENANT, snapshot, datetime.date(2026, 7, 25), datetime.date(2026, 7, 31), 1000)
+        finally:
+            event.remove(engine, "before_cursor_execute", collect)
+    assert len(queries) == 3
+    assert len(summary["meta_historico"]) == 56
+    assert summary["meta_projecao"] is None
+    assert summary["meta_realizada"] == 40

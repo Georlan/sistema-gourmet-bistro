@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import datetime
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -20,7 +21,8 @@ from ..timezone_utils import (
 )
 from .financeiro import FinancialTotals, money, totais_financeiros
 from .today_breakdown import monthly_receipt_breakdown
-from .today_pacing import load_weekday_pacing
+from .today_pacing import weekday_pacing
+from .financial_activity import payment_events, read_activity
 
 
 @dataclass(frozen=True)
@@ -181,99 +183,11 @@ def load_period_totals(db: Session, restaurante_id: int, start_day: str, end_day
 
 def count_period_sales(db: Session, restaurante_id: int, period: FinancialPeriod) -> int:
     """Conta Contas/Comandas financeiras únicas no período em uma única query leve sem ORM."""
-    effective_cmd = func.coalesce(PagamentoAlocacao.comanda_id, Pagamento.comanda_id)
-    rows = (
-        db.query(
-            Pagamento.id,
-            Pagamento.comanda_id,
-            Pagamento.valor,
-            PagamentoAlocacao.comanda_id,
-            PagamentoAlocacao.atendimento_id,
-            PagamentoAlocacao.valor,
-            AtendimentoComanda.atendimento_id,
-        )
-        .select_from(Pagamento)
-        .outerjoin(
-            Comanda,
-            (Comanda.id == Pagamento.comanda_id)
-            & (Comanda.restaurante_id == Pagamento.restaurante_id),
-        )
-        .outerjoin(
-            PagamentoAlocacao,
-            (PagamentoAlocacao.pagamento_id == Pagamento.id)
-            & (PagamentoAlocacao.restaurante_id == Pagamento.restaurante_id),
-        )
-        .outerjoin(
-            AtendimentoComanda,
-            (AtendimentoComanda.comanda_id == effective_cmd)
-            & (AtendimentoComanda.restaurante_id == Pagamento.restaurante_id),
-        )
-        .filter(
-            Pagamento.restaurante_id == restaurante_id,
-            Pagamento.status == "aprovado",
-            Pagamento.criado_em >= period.start_utc,
-            Pagamento.criado_em < period.end_utc,
-            _exclude_onboarding_test_condition(),
-        )
-        .order_by(Pagamento.id, PagamentoAlocacao.id)
-        .all()
-    )
-    if not rows:
-        return 0
-
-    by_payment: dict[str, tuple[str, Decimal, list[tuple[str | None, str | None, Decimal, str | None]]]] = {}
-    for pay_id, pay_cmd, pay_val, alloc_cmd, alloc_att, alloc_val, fallback_att in rows:
-        pid = str(pay_id)
-        entry = by_payment.get(pid)
-        if entry is None:
-            entry = (str(pay_cmd), money(pay_val), [])
-            by_payment[pid] = entry
-        if alloc_cmd is not None:
-            entry[2].append(
-                (
-                    str(alloc_cmd),
-                    str(alloc_att) if alloc_att else None,
-                    money(alloc_val),
-                    str(fallback_att) if fallback_att else None,
-                )
-            )
-        elif not entry[2]:
-            entry[2].append(
-                (
-                    None,
-                    None,
-                    Decimal("0.00"),
-                    str(fallback_att) if fallback_att else None,
-                )
-            )
-
-    sale_keys: set[str] = set()
-    for pid, (pay_cmd, payment_total, allocs) in by_payment.items():
-        has_real_allocs = any(a[0] is not None for a in allocs)
-        if not has_real_allocs:
-            fallback_att = allocs[0][3] if allocs else None
-            sale_keys.add(f"atendimento:{fallback_att}" if fallback_att else f"comanda:{pay_cmd}")
-            continue
-
-        allocated = Decimal("0.00")
-        keys_for_payment: list[str] = []
-        for alloc_cmd, alloc_att, val, fallback_att in allocs:
-            if alloc_cmd is None or val <= Decimal("0.00"):
-                continue
-            att_id = alloc_att or fallback_att
-            keys_for_payment.append(f"atendimento:{att_id}" if att_id else f"comanda:{alloc_cmd}")
-            allocated += val
-
-        allocated = money(allocated)
-        if allocated > payment_total:
-            sale_keys.add(f"unattributed:{pid}")
-            continue
-
-        sale_keys.update(keys_for_payment)
-        if money(payment_total - allocated) > Decimal("0.00"):
-            sale_keys.add(f"unattributed:{pid}")
-
-    return len(sale_keys)
+    predicate = (Pagamento.criado_em >= period.start_utc) & (Pagamento.criado_em < period.end_utc)
+    keys: set[str] = set()
+    for _, _, payment_keys in payment_events(db, restaurante_id, predicate):
+        keys.update(payment_keys)
+    return len(keys)
 
 
 def load_period_comparison(
@@ -336,6 +250,30 @@ def load_financial_period_comparison(
 
 
 
+def report_activity(db: Session, tenant: int, snapshot: FinancialSnapshot,
+                    prior_start: datetime.date, prior_end: datetime.date, goal: Decimal):
+    """Use the same local cutoff, partial-day reference and active sample as Hoje."""
+    now = get_operational_now()
+    previous = FinancialPeriod(prior_start, prior_end, *_db_bounds(prior_start, prior_end))
+    activity = read_activity(db, tenant, now, snapshot, previous)
+    days = calendar.monthrange(now.year, now.month)[1]
+    elapsed = Decimal(now.day - 1) + Decimal(now.hour * 60 + now.minute) / 1440
+    remaining = max(Decimal("0.00"), goal - activity.month_net)
+    start = now.date().replace(day=1).isoformat()
+    count = sum(row["data"] >= start for row in activity.history)
+    projection = money(activity.month_net * days / elapsed) if goal > 0 and count >= 7 else None
+    return activity, {
+        "corte_local": now.isoformat(),
+        "meta_historico": activity.history,
+        "meta_quantidade_pedidos": activity.month_count,
+        "meta_realizada": float(activity.month_net),
+        "meta_restante": float(remaining),
+        "meta_percentual": round(float(activity.month_net * 100 / goal), 1) if goal > 0 else 0.0,
+        "meta_projecao": float(projection) if projection is not None else None,
+        "meta_media_diaria_necessaria": float(money(remaining / (days - elapsed))),
+    }
+
+
 def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, object]:
     """Recebimentos intradiários e do mês até um único instante no fuso operacional."""
     now = get_operational_now()
@@ -346,8 +284,7 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
         start, end = _db_bounds(start_day, end_day)
         return FinancialPeriod(start_day, end_day, start, min(end, to_database_utc(cutoff)))
 
-    def summary(totals: FinancialTotals, count: int) -> dict[str, object]:
-        net = totals.vendas_liquidas
+    def summary(net: Decimal, count: int) -> dict[str, object]:
         return {"recebido": float(net), "pedidos": count,
                 "ticket_medio": float(money(net / count)) if count else 0.0}
 
@@ -372,26 +309,26 @@ def load_today_financial_summary(db: Session, restaurante_id: int) -> dict[str, 
     today_count = int(today_row["quantidade_pedidos"]) if today_row else 0
     current = {"recebido": float(today_net), "pedidos": today_count,
                "ticket_medio": float(money(today_net / today_count)) if today_count else 0.0}
-    month = summary(snapshot.totals, len(snapshot.sales))
+    month = summary(snapshot.totals.vendas_liquidas, len(snapshot.sales))
 
     last_month_end = month_start - datetime.timedelta(days=1)
     previous_end = last_month_end.replace(day=min(today.day, last_month_end.day))
     previous_cut = now.replace(year=previous_end.year, month=previous_end.month, day=previous_end.day)
-    previous_month = summary(*load_financial_period_comparison(
-        db, restaurante_id, through(previous_end.replace(day=1), previous_cut)))
+    activity = read_activity(db, restaurante_id, now, snapshot,
+                             through(previous_end.replace(day=1), previous_cut), include_pacing=True)
+    previous_month = summary(activity.previous_net, activity.previous_count)
     goal = money(db.query(ConfiguracaoRestaurante.meta_mensal)
                  .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id).scalar())
     return {
         "hoje": current,
         "corte_local": now.isoformat(),
         "fuso": str(now.tzinfo),
-        "ritmo": load_weekday_pacing(db, restaurante_id, now,
-            [(p.criado_em, money(p.valor)) for p in snapshot.payments]
-            + [(r.criado_em, -money(r.valor)) for r in snapshot.refunds]),
+        "ritmo": weekday_pacing(now, activity.pacing),
         "mes": {
             **month,
             "inicio": month_start.isoformat(),
             "dias": days,
+            "historico": activity.history,
             **monthly_receipt_breakdown(db, restaurante_id, snapshot),
             "variacao_recebido_pct": delta(month, previous_month),
             "meta": {"valor": float(goal), "percentual": round(float(snapshot.totals.vendas_liquidas / goal * 100), 1)} if goal > 0 else None,

@@ -19,6 +19,7 @@ export type TodaySummary = TodayOperation & {
   mes?: {
     recebido: number; pedidos: number; ticket_medio: number;
     inicio: string; variacao_recebido_pct: number | null;
+    historico?: { data: string; total: number; quantidade_pedidos: number; aberto?: boolean }[];
     dias: { data: string; total: number; quantidade_pedidos: number }[];
     meta: { valor: number; percentual: number } | null;
     origens?: ReceiptDistribution[];
@@ -48,12 +49,12 @@ function Rhythm({ data, time }: { data: TodaySummary; time: string | undefined }
   const max = measurable ? Math.max(current, ritmo.p75, baseline) : 1;
   return <div className="space-y-1 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(100px,0.75fr)_auto] lg:items-center lg:gap-3 lg:space-y-0">
     <p className="text-xs text-koma-secondary">Típico <strong className="text-koma-foreground">{todayMoney(baseline)}</strong> até {time} · {ritmo.amostras} {weekday}</p>
-    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana das últimas ${ritmo.amostras} ${weekday} com recebimentos ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} title={`Faixa típica de ${todayMoney(ritmo.p25)} a ${todayMoney(ritmo.p75)} nas datas com recebimentos`} className="relative h-3 overflow-hidden rounded-sm bg-koma-raised">
+    {measurable && <div role="img" aria-label={`Recebido ${currency.format(current)}; mediana das últimas ${ritmo.amostras} ${weekday} com atividade confirmada ${currency.format(baseline)}; faixa central de ${currency.format(ritmo.p25)} a ${currency.format(ritmo.p75)}`} title={`Faixa típica de ${todayMoney(ritmo.p25)} a ${todayMoney(ritmo.p75)} nas datas com atividade confirmada`} className="relative h-3 overflow-hidden rounded-sm bg-koma-raised">
       <span className="absolute inset-y-0 bg-koma-border" style={{ left: `${ritmo.p25 / max * 100}%`, width: `${(ritmo.p75 - ritmo.p25) / max * 100}%` }} />
       <span className="absolute left-0 top-[4px] h-[5px] bg-koma-foreground" style={{ width: `${current / max * 100}%` }} />
-      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-emerald-600 dark:bg-emerald-400" style={{ left: `${baseline / max * 100}%` }} />
+      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-koma-foreground" style={{ left: `${baseline / max * 100}%` }} />
     </div>}
-    <p className="text-xs text-koma-secondary">{delta === null ? 'Comparação percentual não aplicável.' : `${variation.format(delta)}% vs. mediana`} · com recebimentos</p>
+    {delta !== null && <p className="text-xs tabular-nums text-koma-secondary">{variation.format(delta)}% vs. mediana</p>}
   </div>;
 }
 
@@ -64,7 +65,7 @@ export function CashierHojeFinanceiro({ state, data, onRetry, onReports }: Props
       <header className="flex items-center justify-between gap-2">
         <h3 id="hoje-financeiro-title" className="text-lg font-bold text-koma-foreground">Hoje</h3>
         <div className="flex items-center gap-2">
-          {data && <span className="text-xs text-koma-secondary">Até {time}</span>}
+          {data && <span className="text-xs text-koma-secondary">Leitura de {data.corte_local.slice(8,10)}/{data.corte_local.slice(5,7)} às {time}</span>}
           <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]">Ver relatórios <ArrowRight size={13} aria-hidden="true" /></button>
         </div>
       </header>

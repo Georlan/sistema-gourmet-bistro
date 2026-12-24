@@ -20,6 +20,10 @@ function isSummary(value: unknown): value is TodayResponse {
   if (data.mes !== undefined && (!valid(data.mes) || typeof data.mes.inicio !== 'string'
     || !Array.isArray(data.mes.dias) || !data.mes.dias.every(row => typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos))
     || (data.mes.meta !== null && (!data.mes.meta || !Number.isFinite(data.mes.meta.valor) || !Number.isFinite(data.mes.meta.percentual))))) return false;
+  const history = data.mes?.historico;
+  if (history !== undefined && (!Array.isArray(history) || history.length > 56 || !history.every(row =>
+    typeof row?.data === 'string' && Number.isFinite(row.total) && Number.isInteger(row.quantidade_pedidos)
+    && row.quantidade_pedidos >= 0 && (row.aberto === undefined || typeof row.aberto === 'boolean')))) return false;
   const validDistribution = (values: unknown) => Array.isArray(values) && values.every(row => row && typeof row.id === 'string' && Number.isFinite(row.valor) && (row.percentual === null || Number.isFinite(row.percentual)));
   if (data.mes?.origens !== undefined && !validDistribution(data.mes.origens)) return false;
   if (data.mes?.pagamentos !== undefined && !validDistribution(data.mes.pagamentos)) return false;

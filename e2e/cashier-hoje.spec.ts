@@ -35,6 +35,7 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await expect(month.getByRole('button', { name: /Contas com recebimento/ })).toBeVisible();
   await month.getByRole('button', { name: /Contas com recebimento/ }).click();
   await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
+  await expect(month.getByRole('region', { name: 'Ritmo da meta mensal' })).toHaveCount(0);
   await expect(page.getByRole('region', {name:'Origem e pagamento'}).getByText('Pix', {exact:true})).toBeVisible();
   await expect(page.getByRole('region', {name:'Atenção agora'}).getByText('2 ingredientes com estoque baixo')).toBeVisible();
   await month.getByRole('button', { name: '17/08: 1 · Hoje parcial', exact: true }).click();
