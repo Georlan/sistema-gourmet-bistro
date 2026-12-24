@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import calendar
 import datetime
 from collections import defaultdict
 from decimal import Decimal
@@ -31,6 +30,7 @@ from ..services.financial_read import (
     load_period_totals,
     load_today_financial_summary,
     peak_hour_rows,
+    report_activity,
 )
 
 from ..services.menu_intelligence import order_entry_hour_rows
@@ -165,10 +165,6 @@ def get_relatorio_visao_geral_financeiro(
     period_days = (snapshot.period.end_day - snapshot.period.start_day).days + 1
     prev_end = snapshot.period.start_day - datetime.timedelta(days=1)
     prev_start = prev_end - datetime.timedelta(days=period_days - 1)
-    prev_totals, prev_sales_count = load_period_comparison(
-        db, rest_id, prev_start.isoformat(), prev_end.isoformat()
-    )
-
     raw_monthly_goal = (
         db.query(ConfiguracaoRestaurante.meta_mensal)
         .filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
@@ -176,19 +172,8 @@ def get_relatorio_visao_geral_financeiro(
     )
     monthly_goal = _float(raw_monthly_goal or 0)
 
-    op_today = current_operational_day(db, rest_id)
-    month_start = op_today.replace(day=1)
-    month_days = calendar.monthrange(op_today.year, op_today.month)[1]
-    month_totals = (snapshot.totals
-                    if snapshot.period.start_day == month_start and snapshot.period.end_day == op_today
-                    else load_period_totals(db, rest_id, month_start.isoformat(), op_today.isoformat()))
-    month_net = month_totals.vendas_liquidas
-    month_goal = money(monthly_goal)
-    remaining = max(Decimal("0.00"), money(month_goal - month_net))
-    goal_pct = round(float(month_net / month_goal * Decimal("100")), 1) if month_goal > 0 else 0.0
-    projection = money(month_net / max(1, op_today.day) * month_days)
-    days_left = max(1, month_days - op_today.day)
-    daily_needed = money(remaining / days_left)
+    activity, goal_fields = report_activity(db, rest_id, snapshot, prev_start, prev_end, money(monthly_goal))
+    prev_sales_count = activity.previous_count
 
     active_clients = int(
         db.query(func.count(Cliente.id)).filter(Cliente.restaurante_id == rest_id).scalar() or 0
@@ -205,11 +190,7 @@ def get_relatorio_visao_geral_financeiro(
         "ticket_medio_bruto": _float(avg_ticket_gross),
         "clientes_ativos": active_clients,
         "meta_mensal": monthly_goal,
-        "meta_realizada": _float(month_net),
-        "meta_restante": _float(remaining),
-        "meta_percentual": goal_pct,
-        "meta_projecao": _float(projection),
-        "meta_media_diaria_necessaria": _float(daily_needed),
+        **goal_fields,
         "vendas_por_dia": daily_financial_rows(snapshot),
         "horarios_pico": peak_hour_rows(snapshot),
         "entrada_pedidos_por_hora": order_entry_hour_rows(db, rest_id, snapshot.period),
@@ -222,10 +203,10 @@ def get_relatorio_visao_geral_financeiro(
         "fonte_financeira": "pagamentos_aprovados_menos_estornos_por_data_evento",
         "comparativo_anterior": {
             "tem_base_anterior": prev_sales_count > 0,
-            "faturamento_anterior": _float(prev_totals.vendas_liquidas),
-            "vendas_brutas_anteriores": _float(prev_totals.vendas_brutas),
-            "estornos_anteriores": _float(prev_totals.estornos),
-            "variacao_faturamento_pct": _pct(net, prev_totals.vendas_liquidas),
+            "faturamento_anterior": _float(activity.previous_net),
+            "vendas_brutas_anteriores": _float(activity.previous_gross),
+            "estornos_anteriores": _float(activity.previous_gross - activity.previous_net),
+            "variacao_faturamento_pct": _pct(net, activity.previous_net),
             "pedidos_anteriores": prev_sales_count,
             "variacao_pedidos_pct": (
                 round((total_sales - prev_sales_count) / prev_sales_count * 100.0, 1)

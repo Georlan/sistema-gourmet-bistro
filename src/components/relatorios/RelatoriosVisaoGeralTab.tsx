@@ -30,6 +30,9 @@ import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { ReportActionBar } from './ReportActionBar';
 import { ReportDataLoading } from './ReportDataLoading';
+import { MonthlyGoal } from './MonthlyGoal';
+import { calendarGoalPace, economicVariance } from './monthlyGoalPace';
+import { PriorReceipts, ReportSparklines, priorReportPeriod } from './ReportComparisons';
 import { useSharedReportPeriod } from './useSharedReportPeriod';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -158,17 +161,19 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
 
   const handleExportCsv = () => {
     if (!data) return;
+    const goal = calendarGoalPace(data.corte_local, data.meta_realizada, data.meta_mensal, data.meta_historico);
     let csv = `Período;${formatDate(dataInicio)} a ${formatDate(dataFim)}\nCritério;Data do pagamento e do estorno\nMétrica;Valor\n`;
     csv += `Recebimentos Líquidos (R$);${data.faturamento_total}\n`;
     csv += `Contas únicas;${data.total_pedidos}\n`;
-    csv += `Ticket Médio (R$);${data.ticket_medio}\n`;
+    csv += `Ticket Médio (R$);${data.total_pedidos > 0 ? data.ticket_medio : '—'}\n`;
     csv += `Clientes Ativos;${data.clientes_ativos}\n`;
     csv += `Meta Mensal (R$);${data.meta_mensal}\n`;
     csv += `Meta Realizada (R$);${data.meta_realizada}\n`;
     csv += `Meta Restante (R$);${data.meta_restante}\n`;
     csv += `Progresso Meta (%);${data.meta_percentual}%\n`;
-    csv += `Projeção Ritmo Atual (R$);${data.meta_projecao}\n`;
-    csv += `Média Diária Necessária (R$);${data.meta_media_diaria_necessaria}\n`;
+    csv += `Corte da meta;${data.corte_local ?? '—'}\n`;
+    csv += `Projeção linear (R$);${goal?.projection?.toFixed(2) ?? '—'}\n`;
+    csv += `Média Diária Necessária (R$);${goal?.neededDaily.toFixed(2) ?? '—'}\n`;
 
     csv += '\nData;Contas com recebimento por Dia;Recebido (R$)\n';
     (data.vendas_por_dia || []).forEach((v: any) => {
@@ -202,12 +207,9 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
 
   const quickRead = useMemo(() => {
     const comparison = data?.comparativo_anterior || {};
-    const hasPrevious = Boolean(
-      comparison.tem_base_anterior
-      ?? (Number(comparison.faturamento_anterior || 0) > 0 || Number(comparison.pedidos_anteriores || 0) > 0)
-    );
-    const revenueDelta = Number(comparison.variacao_faturamento_pct || 0);
-    const ordersDelta = Number(comparison.variacao_pedidos_pct || 0);
+    const hasPrevious = comparison.faturamento_anterior > 0 && Number.isFinite(data?.faturamento_total);
+    const revenueDelta = hasPrevious ? economicVariance(data.faturamento_total, comparison.faturamento_anterior).percent : null;
+    const ordersDelta = comparison.pedidos_anteriores > 0 ? comparison.variacao_pedidos_pct : null;
     const peak = [...(data?.entrada_pedidos_por_hora || [])]
       .filter((row: any) => Number(row.total_pedidos || 0) > 0)
       .sort((a: any, b: any) => Number(b.total_pedidos || 0) - Number(a.total_pedidos || 0))[0];
@@ -218,7 +220,9 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
       revenueDelta,
       ordersDelta,
       peak,
-      refundRate: gross > 0 ? (refunds / gross) * 100 : 0,
+      refundRate: gross > 0 ? (refunds / gross) * 100 : null,
+      refundChange: Number.isFinite(comparison.estornos_anteriores)
+        ? economicVariance(refunds, comparison.estornos_anteriores, 'cost') : null,
       refunds,
     };
   }, [data]);
@@ -244,11 +248,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className={clsx('h-2 w-2 rounded-full', isLoading ? 'motion-safe:animate-pulse bg-amber-500' : hasError ? 'bg-koma-danger-text' : 'bg-emerald-500')} />
           <span>{isLoading || !data && !hasError ? 'Atualizando indicadores…' : hasError ? data ? 'Última leitura disponível' : 'Indicadores indisponíveis' : 'Recebido no dia do pagamento, menos estornos do período'}</span>
-          {quickRead.hasPrevious && (
-            <span className={quickRead.revenueDelta < 0 ? 'font-bold text-rose-700 dark:text-rose-300' : 'font-bold text-emerald-700 dark:text-emerald-300'}>
-              Recebido {quickRead.revenueDelta >= 0 ? '+' : ''}{quickRead.revenueDelta.toLocaleString('pt-BR')}% vs. período anterior
-            </span>
-          )}
+          <PriorReceipts start={dataInicio} end={dataFim} current={data?.faturamento_total} base={data?.comparativo_anterior?.faturamento_anterior}/>
         </div>
       )}>
           <button
@@ -301,15 +301,17 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         <section className="grid grid-cols-1 gap-3 lg:grid-cols-3" aria-label="Leitura rápida para decisão">
           <article className={clsx('rounded-2xl border p-4', quickRead.hasPrevious && quickRead.revenueDelta < 0 ? 'border-rose-500/30 bg-rose-500/10' : 'border-koma-border bg-koma-panel')}>
             <div className="flex items-start gap-3">
-              {quickRead.revenueDelta < 0
+              {quickRead.revenueDelta !== null && quickRead.revenueDelta !== 0 && (quickRead.revenueDelta < 0
                 ? <TrendingDown size={17} className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-300" />
-                : <TrendingUp size={17} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" />}
+                : <TrendingUp size={17} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" />)}
               <div>
                 <strong className="block text-xs text-koma-foreground">
-                  {quickRead.hasPrevious ? `Recebido ${quickRead.revenueDelta >= 0 ? 'subiu' : 'caiu'} ${Math.abs(quickRead.revenueDelta).toLocaleString('pt-BR')}%` : 'Primeiro período comparável'}
+                  {quickRead.hasPrevious
+                    ? quickRead.revenueDelta === 0 ? 'Recebido estável' : `Recebido ${quickRead.revenueDelta > 0 ? 'subiu' : 'caiu'} ${Math.abs(quickRead.revenueDelta).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`
+                    : 'Sem base positiva para comparar o recebido'}
                 </strong>
                 <span className="mt-1 block text-[10px] text-koma-muted">
-                  {quickRead.hasPrevious ? `O número de contas variou ${quickRead.ordersDelta >= 0 ? '+' : ''}${quickRead.ordersDelta.toLocaleString('pt-BR')}%.` : 'O próximo período mostrará a evolução dos recebimentos e contas.'}
+                  {Number.isFinite(quickRead.ordersDelta) && `Contas ${quickRead.ordersDelta >= 0 ? '+' : ''}${quickRead.ordersDelta.toLocaleString('pt-BR')}% · `}Base de {priorReportPeriod(dataInicio, dataFim)}
                 </span>
               </div>
             </div>
@@ -327,12 +329,18 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
             </div>
           </article>
 
-          <article className={clsx('rounded-2xl border p-4', quickRead.refunds > 0 ? 'border-rose-500/30 bg-rose-500/10' : 'border-koma-border bg-koma-panel')}>
+          <article className="rounded-2xl border border-koma-border bg-koma-panel p-4">
             <div className="flex items-start gap-3">
-              <ShieldCheck size={17} className={quickRead.refunds > 0 ? 'mt-0.5 shrink-0 text-rose-600 dark:text-rose-300' : 'mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300'} />
+              <ShieldCheck size={17} className="mt-0.5 shrink-0 text-koma-secondary" />
               <div>
-                <strong className="block text-xs text-koma-foreground">{quickRead.refunds > 0 ? `${quickRead.refundRate.toFixed(1).replace('.', ',')}% devolvido` : 'Nenhum estorno no período'}</strong>
-                <span className="mt-1 block text-[10px] text-koma-muted">{quickRead.refunds > 0 ? `${formatMoney(quickRead.refunds)} em estornos pedem revisão.` : 'A receita líquida não sofreu redução por devoluções.'}</span>
+                <strong className="block text-xs text-koma-foreground">
+                  Estornos · {formatMoney(quickRead.refunds)} {quickRead.refundRate !== null && `(${quickRead.refundRate.toFixed(1).replace('.', ',')}% do bruto)`}
+                </strong>
+                {quickRead.refundChange && <span className="mt-1 block text-xs text-koma-secondary">
+                  <strong className={quickRead.refundChange.impact < 0 ? 'text-koma-danger-text' : quickRead.refundChange.impact > 0 ? 'text-koma-success-text' : ''}>
+                    {quickRead.refundChange.difference > 0 ? '+' : ''}{formatMoney(quickRead.refundChange.difference)}
+                  </strong> vs. {priorReportPeriod(dataInicio, dataFim)}
+                </span>}
               </div>
             </div>
           </article>
@@ -358,17 +366,11 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
             {vendasPorDiaChartData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={vendasPorDiaChartData} margin={{ top: 10, right: 10, left: 12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="emeraldGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="var(--koma-border-default)" vertical={false} opacity={0.6} />
                   <XAxis dataKey="data" stroke="var(--koma-text-muted)" fontSize={11} tickLine={false} axisLine={false} />
                   <YAxis stroke="var(--koma-text-muted)" fontSize={11} width={58} tickLine={false} axisLine={false} allowDecimals={dailyMetric === 'faturamento'} tickFormatter={(v) => dailyMetric === 'faturamento' ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : String(v)} />
                   <Tooltip content={<CustomChartTooltip />} cursor={{ stroke: '#059669', strokeWidth: 1, strokeDasharray: '3 3' }} />
-                  <Area isAnimationActive={false} type="linear" dataKey={dailyMetric} name={dailyMetric === 'faturamento' ? 'Recebido (R$)' : 'Contas'} stroke="#059669" strokeWidth={2.5} fillOpacity={1} fill="url(#emeraldGradient)" />
+                  <Area isAnimationActive={false} type="linear" dataKey={dailyMetric} name={dailyMetric === 'faturamento' ? 'Recebido (R$)' : 'Contas'} stroke="var(--koma-text-secondary)" strokeWidth={2} fillOpacity={0.12} fill="var(--koma-text-secondary)" baseValue={0} />
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
@@ -392,7 +394,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                   <XAxis dataKey="hora" stroke="var(--koma-text-muted)" fontSize={11} tickLine={false} axisLine={false} />
                   <YAxis stroke="var(--koma-text-muted)" fontSize={11} width={28} tickLine={false} axisLine={false} />
                   <Tooltip content={<CustomChartTooltip />} cursor={{ fill: 'var(--koma-border-default)', opacity: 0.3 }} />
-                  <Bar isAnimationActive={false} dataKey="pedidos" name="Pedidos que entraram" fill="#059669" radius={[6, 6, 0, 0]} />
+                  <Bar isAnimationActive={false} dataKey="pedidos" name="Pedidos que entraram" fill="var(--koma-text-secondary)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -404,7 +406,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
 
       {/* Meta Mensal Block */}
       <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-xs">
-        <div className="flex justify-between items-center border-b border-koma-border pb-3">
+        <div className="flex flex-wrap gap-2 justify-between items-center border-b border-koma-border pb-3">
           <div className="flex items-center gap-2">
             <Target size={18} className="text-emerald-700 dark:text-emerald-400" />
             <span className="font-serif font-bold text-sm text-koma-foreground">Meta do mês atual</span>
@@ -466,49 +468,10 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
             </button>
           </div>
         ) : (
-          <>
-            <div className="space-y-2">
-              <div className="flex justify-between items-center text-[10px] font-mono">
-                <span className="text-koma-subtle">
-                  Realizado: <strong className="text-koma-foreground">{formatMoney(data?.meta_realizada)}</strong>
-                </span>
-                <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                  {data?.meta_percentual ?? 0}% Alcançado
-                </span>
-                <span className="text-koma-subtle">
-                  Meta: <strong className="text-koma-foreground">{formatMoney(data?.meta_mensal)}</strong>
-                </span>
-              </div>
-
-              <div className="w-full h-3 bg-koma-input border border-koma-border rounded-full overflow-hidden p-0.5">
-                <div
-                  className="h-full bg-[#10b981] rounded-full transition-all duration-500"
-                  style={{ width: `${Math.min(100, data?.meta_percentual || 0)}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-[10px]">
-              <div className="bg-koma-raised/60 border border-koma-border/60 p-3 rounded-2xl space-y-1">
-                <span className="text-koma-subtle text-[8px] font-bold uppercase tracking-wider block">Valor Restante</span>
-                <strong className="text-sm font-mono text-koma-foreground block">
-                  {formatMoney(data?.meta_restante)}
-                </strong>
-              </div>
-              <div className="bg-koma-raised/60 border border-koma-border/60 p-3 rounded-2xl space-y-1">
-                <span className="text-koma-subtle text-[8px] font-bold uppercase tracking-wider block">Projeção no Ritmo Atual</span>
-                <strong className="text-sm font-mono text-emerald-700 dark:text-emerald-300 block">
-                  {formatMoney(data?.meta_projecao)}
-                </strong>
-              </div>
-              <div className="bg-koma-raised/60 border border-koma-border/60 p-3 rounded-2xl space-y-1">
-                <span className="text-koma-subtle text-[8px] font-bold uppercase tracking-wider block">Média Diária Necessária</span>
-                <strong className="text-sm font-mono text-amber-700 dark:text-amber-300 block">
-                  {formatMoney(data?.meta_media_diaria_necessaria)} / dia
-                </strong>
-              </div>
-            </div>
-          </>
+          <MonthlyGoal cutoff={data.corte_local} month={{
+            recebido: data.meta_realizada, pedidos: data.meta_quantidade_pedidos,
+            historico: data.meta_historico ?? [], meta: { valor: data.meta_mensal },
+          }}/>
         )}
       </div>
 
@@ -523,6 +486,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
           <div className="flex justify-between items-center border-b border-koma-border pb-2">
             <span className="font-serif font-bold text-sm text-koma-foreground">Contas e recebimentos por dia</span>
           </div>
+          <ReportSparklines days={data.vendas_por_dia ?? []} cutoff={data.corte_local}/>
 
           <div className="overflow-x-auto border border-koma-border rounded-xl sm:rounded-2xl">
             <table className="w-full text-left text-[10px]">
@@ -541,7 +505,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                     <tr key={v.data} className="hover:bg-koma-raised/50 transition-colors">
                       <td className="p-2.5 sm:p-3 font-mono font-semibold text-koma-foreground">{formattedDate}</td>
                       <td className="p-2.5 sm:p-3 font-mono text-center font-bold text-koma-foreground">{v.quantidade_pedidos}</td>
-                      <td className="p-2.5 sm:p-3 font-mono text-right font-extrabold text-emerald-700 dark:text-emerald-400">
+                      <td className="p-2.5 sm:p-3 font-mono text-right font-extrabold text-koma-foreground">
                         {formatMoney(v.total)}
                       </td>
                     </tr>
