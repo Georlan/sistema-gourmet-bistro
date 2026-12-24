@@ -1,11 +1,12 @@
 import React from 'react';
 import clsx from 'clsx';
 import { LucideIcon } from 'lucide-react';
+import { KomaCompactEmptyState } from './KomaCompactEmptyState';
 
 export interface KomaEmptyStateProps {
   icon?: LucideIcon | React.ReactNode;
   title: string;
-  titleAs?: 'h2' | 'h4' | 'p';
+  titleAs?: 'h4' | 'p';
   description?: string;
   action?: React.ReactNode | {
     label: string;
@@ -84,6 +85,12 @@ export const KomaEmptyState: React.FC<KomaEmptyStateProps> = ({
     </div>;
   }
 
+  if (isCompact) {
+    const Icon = typeof icon === 'function' || (icon && !React.isValidElement(icon)) ? icon as LucideIcon : null;
+    return <KomaCompactEmptyState title={title} titleAs={Title} description={description} action={renderAction()}
+      icon={Icon ? <Icon size={22} /> : React.isValidElement(icon) ? icon : null} className={className} />;
+  }
+
   if (isInline) {
     return (
       <div className={clsx('py-8 px-4 text-center space-y-1', className)}>
@@ -98,9 +105,7 @@ export const KomaEmptyState: React.FC<KomaEmptyStateProps> = ({
     <div
       className={clsx(
         'flex flex-col items-center justify-center text-center mx-auto transition-all',
-        isCompact
-          ? 'py-6 px-4 space-y-1.5'
-          : 'bg-koma-panel border border-koma-border rounded-3xl p-8 sm:p-12 space-y-2.5 max-w-lg shadow-xs my-4',
+        'bg-koma-panel border border-koma-border rounded-3xl p-8 sm:p-12 space-y-2.5 max-w-lg shadow-xs my-4',
         className
       )}
     >

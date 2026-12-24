@@ -15,7 +15,7 @@ import { CaixaAtividadeRecente, CaixaTurnoResumo } from '../../types';
 import { normalizeOperationalTimestamp } from '../../domain';
 import { CashShiftActionArt } from './CashShiftActionArt';
 import { formatBackendDateTime } from '../../utils/dateTime';
-import { KomaEmptyState } from '../shared/KomaEmptyState';
+import { KomaCompactEmptyState } from '../shared/KomaCompactEmptyState';
 import { EstornoModal } from './EstornoModal';
 
 interface CaixaTurnoAtualTabProps {
@@ -180,7 +180,7 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
   if (!isTurnoAberto) {
     return (
       <section className="rounded-lg border border-koma-border bg-koma-panel">
-        <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={Lock}
+        <KomaCompactEmptyState icon={<Lock size={22} />}
           title="Caixa fechado" titleAs="h2" description="Informe o dinheiro inicial para abrir o caixa."
           action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">
             <DollarSign size={14} aria-hidden="true" /> Abrir caixa
@@ -309,7 +309,7 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           {activities.length > 0 ? (
             <ul>{activities.map(activity => <ActivityRow key={activity.id} activity={activity} onRefund={setRefundPaymentId} />)}</ul>
           ) : (
-            <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={History}
+            <KomaCompactEmptyState icon={<History size={22} />}
               title="O turno ainda não teve movimentações" titleAs="p"
               description="Vendas recebidas, devoluções, entradas e retiradas aparecerão aqui." />
           )}

@@ -17,7 +17,7 @@ import {
 import { CaixaTurnoResumo, FechamentoCaixaResult } from '../../types';
 import { imprimirComprovanteFechamento } from '../../config/caixaService';
 import { formatBackendDateTime } from '../../utils/dateTime';
-import { KomaEmptyState } from '../shared/KomaEmptyState';
+import { KomaCompactEmptyState } from '../shared/KomaCompactEmptyState';
 import { MoneyInput } from '../MoneyInput';
 import { buildWhatsAppShiftReceipt, shareDigitalReceipt } from './digital-receipt/digitalReceipt';
 
@@ -420,7 +420,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   if (!isTurnoAberto) {
     return (
       <section className="rounded-lg border border-koma-border bg-koma-panel">
-        <KomaEmptyState variant="compact" className="koma-workspace-empty" icon={Lock}
+        <KomaCompactEmptyState icon={<Lock size={22} />}
           title="Nenhum turno aberto" titleAs="h2"
           description="Abra o caixa para registrar vendas, movimentações e realizar a conferência ao final do expediente."
           action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">

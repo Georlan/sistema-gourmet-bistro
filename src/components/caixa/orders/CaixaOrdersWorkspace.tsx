@@ -6,7 +6,7 @@ import { CashierOrderMark } from './CashierOrderMark';
 import { CashierCardEdge } from './CashierCardEdge';
 import { CashierColumnHeader } from './CashierColumnHeader';
 import { sortNewestFirst } from './cashierOrderSorting';
-import { KomaEmptyState } from '../../shared/KomaEmptyState';
+import { KomaCompactEmptyState } from '../../shared/KomaCompactEmptyState';
 import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1330,7 +1330,7 @@ export function CaixaOrdersWorkspaceView({
                   case 'finalization': return renderDigitalClosing(entry.card);
                 }
               })}
-              {lane.count === 0 && <KomaEmptyState variant="compact" titleAs="p" className="koma-workspace-empty orders-empty-state"
+              {lane.count === 0 && <KomaCompactEmptyState titleAs="p" className="orders-empty-state"
                 icon={<img width="40" height="40" alt="" src={lane.id === 'delivery' ? '/brand/cashier/detail-delivery-v2.svg' : '/brand/cashier/salon-empty-v1.svg'} />}
                 title={searchQuery ? 'Nenhum resultado para a busca' : 'Nenhum pedido nesta fila'} />}
             </div>

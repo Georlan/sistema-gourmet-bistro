@@ -26,7 +26,7 @@ import {
 import { PeriodoCalendarioModal } from './PeriodoCalendarioModal';
 import { VendasDetalhesDrawer, VendaDetalheItem } from './VendasDetalhesDrawer';
 import { MoneyInput } from '../MoneyInput';
-import { KomaEmptyState } from '../shared/KomaEmptyState';
+import { KomaCompactEmptyState } from '../shared/KomaCompactEmptyState';
 import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { ReportActionBar } from './ReportActionBar';
@@ -375,7 +375,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <KomaEmptyState variant="compact" className="koma-workspace-empty" title="Sem dados no período" titleAs="p" />
+              <KomaCompactEmptyState title="Sem dados no período" titleAs="p" />
             )}
           </div>
         </div>
@@ -399,7 +399,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <KomaEmptyState variant="compact" className="koma-workspace-empty" title="Nenhum pedido registrado nos horários" titleAs="p" />
+              <KomaCompactEmptyState title="Nenhum pedido registrado nos horários" titleAs="p" />
             )}
           </div>
         </div>
