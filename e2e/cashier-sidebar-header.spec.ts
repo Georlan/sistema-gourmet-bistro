@@ -1,0 +1,108 @@
+import { expect, test } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+
+const fixture = { hoje: { recebido: 130, pedidos: 1, ticket_medio: 130 }, ontem: { recebido: 80, pedidos: 1, ticket_medio: 80 }, variacao_recebido_pct: 62.5, corte_local: '2026-08-17T12:00:00-03:00', fuso: 'America/Fortaleza', ritmo: {amostras:4,mediana:80,p25:60,p75:100,metodo:'mesmo_dia_semana_mesmo_horario',curva:[{minuto:0,recebido:0,mediana:0,p25:0,p75:0},{minuto:720,recebido:130,mediana:80,p25:60,p75:100},{minuto:1440,recebido:null,mediana:400,p25:250,p75:550}]}, financeiro_disponivel: true, ativacao: null, alertas: [{id:'estoque_minimo',quantidade:2}],
+mes: { recebido: 430, pedidos: 4, ticket_medio: 107.5, inicio: '2026-08-01', variacao_recebido_pct: 20, meta: { valor: 500, percentual: 86 }, origens: [{id:'cardapio',valor:330,percentual:76.7},{id:'balcao',valor:100,percentual:23.3}], pagamentos: [{id:'pix',valor:330,percentual:76.7},{id:'dinheiro',valor:100,percentual:23.3}], dias: [
+  { data: '2026-08-15', total: 100, quantidade_pedidos: 1 },
+  { data: '2026-08-16', total: 200, quantidade_pedidos: 2 },
+  { data: '2026-08-17', total: 130, quantidade_pedidos: 1 },
+] }, mes_anterior: { recebido: 358.33, pedidos: 3, ticket_medio: 119.44, fim: '2026-07-17' } };
+
+for (const state of ['closed', 'open'] as const) {
+  test(`Cabeçalho lateral · turno ${state}`, async ({ page }, info) => {
+    test.skip(!['desktop-1366', 'mobile-360', 'mobile-390'].includes(info.project.name));
+    const desktop = info.project.name === 'desktop-1366';
+    const capture = async (name: string) => {
+      const dir = process.env.KOMA_HEADER_SCREENSHOTS;
+      if (!dir) return;
+      await mkdir(dir, { recursive: true });
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: `${dir}/${info.project.name}-${state}-${name}.png`, animations: 'disabled' });
+    };
+    await mockCashierBackend(page);
+    await seedCashierSession(page);
+    await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+    await page.route('**/relatorios/hoje', route => route.fulfill({json:fixture}));
+    await page.route('**/api/online-orders/control', route => route.fulfill({json:{paused:true, counts:{active:0}, level:'paused'}}));
+    if (state === 'closed') {
+      await page.route('**/caixa/turno/atual', route => route.fulfill({json:null}));
+      await page.route('**/caixa/turno-atual/resumo', route => route.fulfill({json:null}));
+    }
+    await page.addInitScript(() => {
+      localStorage.setItem('@koma:theme', 'dark');
+      sessionStorage.setItem('koma_active_tab','inicio');
+      sessionStorage.setItem('koma_active_subtab','resumo');
+    });
+    await page.goto('/?view=caixa');
+    if (!desktop) {
+      await expect(page.getByRole('button', { name: 'Abrir menu principal' })).toBeVisible();
+      await capture('menu-fechado');
+      await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    }
+    const sidebar = page.locator('.cashier-sidebar:visible');
+    const status = sidebar.getByRole('button', {name: new RegExp(`Turno atual: Caixa ${state === 'closed' ? 'Fechado' : 'Aberto'}`)});
+    await expect(status).toBeVisible();
+    await capture('expandido');
+    if (desktop) {
+      const toggle = sidebar.getByRole('button', {name:'Recolher menu'});
+      await toggle.click();
+      await expect(sidebar.getByRole('button', {name:'Expandir menu'})).toBeVisible();
+      await page.waitForTimeout(250);
+      await capture('recolhido');
+      await sidebar.getByRole('button', {name:'Expandir menu'}).click();
+      await expect(toggle).toBeVisible();
+      await page.waitForTimeout(250);
+    }
+    const brand = sidebar.locator('.cashier-sidebar__brand');
+    expect(await brand.evaluate(el=>el.tagName)).not.toBe('BUTTON');
+    const label = status.locator('small');
+    await expect(label).toBeVisible();
+    expect(await label.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(11);
+    await expect(status.locator('.cashier-shift-card__chevron')).toBeVisible();
+    const color = await status.locator('strong').evaluate(el => getComputedStyle(el).color);
+    const dot = status.locator('.cashier-shift-card__dot');
+    expect(await dot.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(color);
+    if (!desktop) {
+      await sidebar.getByRole('button',{name:'Fechar menu'}).click();
+      await expect(page.locator('#mobile-caixa-sidebar')).toHaveCount(0);
+      return;
+    }
+    const toggle = sidebar.getByRole('button', {name:'Recolher menu'});
+    const prefs = sidebar.getByRole('button',{name:'Abrir conta e preferências'});
+    const b = (await toggle.boundingBox())!;
+    const p = (await prefs.boundingBox())!;
+    expect(b.width).toBeGreaterThanOrEqual(36);
+    expect(b.width).toBeLessThanOrEqual(38);
+    expect(Math.abs(b.width - p.width)).toBeLessThanOrEqual(1);
+    await toggle.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Recolher menu');
+    await toggle.evaluate(el => { for (let i = 0; i < 6; i++) (el as HTMLButtonElement).click(); });
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    const mascot = page.locator('.cashier-topbar__art');
+    await expect(mascot).toBeVisible();
+    const mascotBefore = await mascot.boundingBox();
+    const control = sidebar.locator('.cashier-sidebar__toggle');
+    await control.evaluate(async el => { for (let i = 0; i < 6; i++) { (el as HTMLButtonElement).click(); await new Promise(resolve => setTimeout(resolve, 20)); } });
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    await page.waitForTimeout(250);
+    await expect(mascot).toBeVisible();
+    expect(await mascot.boundingBox()).toEqual(mascotBefore);
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    const expand = sidebar.getByRole('button',{name:'Expandir menu'});
+    await expect(expand).toHaveAttribute('aria-expanded','false');
+    await page.waitForTimeout(250);
+    const compactBox = (await expand.boundingBox())!;
+    expect(compactBox.width).toBeGreaterThanOrEqual(36);
+    expect(compactBox.width).toBeLessThanOrEqual(38);
+    expect(await dot.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(color);
+    await status.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Turno atual');
+    await expand.focus();
+    await page.keyboard.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded','true');
+    await expect(toggle).toBeFocused();
+    await expect(page.locator('.cashier-topbar h2')).toHaveText('Hoje');
+  });
+}

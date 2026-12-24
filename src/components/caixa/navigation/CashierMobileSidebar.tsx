@@ -1,5 +1,5 @@
+import { CashierShiftStatus } from './CashierShiftStatus';
 import { trapOverlayTab } from '../../shared/trapOverlayTab';
-import clsx from 'clsx';
 import { useSidebarSwipe } from './useSidebarSwipe';
 import { SlidersHorizontal, X } from 'lucide-react';
 import React from 'react';
@@ -84,7 +84,7 @@ export function CashierMobileSidebar({
             aria-label="Menu principal"
             className="cashier-sidebar cashier-sidebar--mobile relative w-[17rem] max-w-[88vw] flex flex-col justify-between shrink-0 h-full z-10 border-r border-koma-border overflow-y-auto"
           >
-            <SidebarHeader className="cashier-sidebar__header p-3">
+            <SidebarHeader data-koma-theme="dark" className="cashier-sidebar__header p-3">
               <div className="cashier-sidebar__brand-row">
                 <div className="cashier-sidebar__brand">
                   <span className="cashier-sidebar__logo-wrap"><KomaLogo size="md" withText variant="dark" /></span>
@@ -101,7 +101,7 @@ export function CashierMobileSidebar({
                     title="Conta e preferências"
                     aria-label="Abrir conta e preferências"
                   >
-                    <SlidersHorizontal size={15} />
+                    <SlidersHorizontal size={20} aria-hidden="true"/>
                   </button>
                   <button
                     type="button"
@@ -109,38 +109,15 @@ export function CashierMobileSidebar({
                     className="cashier-sidebar__utility-button"
                     aria-label="Fechar menu"
                   >
-                    <X size={16} />
+                    <X size={20} aria-hidden="true"/>
                   </button>
                 </div>
               </div>
 
               {!setupMode && (
-                <div className={clsx('cashier-shift-card', shiftOpen ? 'is-open' : shiftClosed ? 'is-closed' : 'is-loading')}>
-                  <button
-                    type="button"
-                    onClick={() => handleSidebarNavigation('financeiro', true)}
-                    className="cashier-shift-card__status flex-1 bg-transparent border-0 p-0 text-left cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                    aria-label={`Turno atual: ${shiftLabel}. Ir para Caixa`}
-                  >
-                    <span className="cashier-shift-card__dot" aria-hidden="true" />
-                    <span className="cashier-shift-card__copy">
-                      <small>Turno atual</small>
-                      <strong>{shiftLabel}</strong>
-                    </span>
-                  </button>
-                  {shiftClosed && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowAbrirModal(true);
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      className="cashier-shift-card__action is-open"
-                    >
-                      Abrir caixa
-                    </button>
-                  )}
-                </div>
+                <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
+                  onNavigate={() => handleSidebarNavigation('financeiro', true)}
+                  onOpenShift={shiftClosed ? () => { setShowAbrirModal(true); setIsMobileSidebarOpen(false); } : undefined} />
               )}
             </SidebarHeader>
 

@@ -55,10 +55,13 @@ export const SidebarProvider = React.forwardRef<
     // Controlled or uncontrolled open state
     const [_open, _setOpen] = React.useState(defaultOpen);
     const open = openProp ?? _open;
+    const openIntent = React.useRef(open);
+    React.useLayoutEffect(() => { openIntent.current = open; }, [open]);
 
     const setOpen = React.useCallback(
       (value: boolean | ((value: boolean) => boolean)) => {
-        const openState = typeof value === "function" ? value(open) : value;
+        const openState = typeof value === "function" ? value(openIntent.current) : value;
+        openIntent.current = openState;
         if (setOpenProp) {
           setOpenProp(openState);
         } else {
@@ -66,7 +69,7 @@ export const SidebarProvider = React.forwardRef<
         }
         document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
       },
-      [setOpenProp, open]
+      [setOpenProp]
     );
 
     // Responsive check for mobile screen width (< 768px)
