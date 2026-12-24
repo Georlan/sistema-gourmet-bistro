@@ -37,9 +37,15 @@ test('Hoje abre o estado real e navega para Caixa ou Pedidos sem subabas', async
   await expect(month.getByRole('heading', { name: 'Contas com recebimento por dia' })).toBeVisible();
   await expect(page.getByRole('region', {name:'Origem e pagamento'}).getByText('Pix', {exact:true})).toBeVisible();
   await expect(page.getByRole('region', {name:'Atenção agora'}).getByText('2 ingredientes com estoque baixo')).toBeVisible();
-  await month.getByRole('button', { name: '17/08: 1', exact: true }).click();
+  await month.getByRole('button', { name: '17/08: 1 · Hoje parcial', exact: true }).click();
   await expect(month.getByText('17/08 ·', { exact: false })).toBeVisible();
   await month.getByRole('button', { name: /Recebido no mês/ }).click();
+  const current = month.getByRole('button', { name: /17\/08:.*Hoje parcial/ });
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
+  await current.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(month.getByRole('button', { name: /16\/08:/ })).toHaveAttribute('aria-pressed','true');
+  await expect(month.getByRole('region',{name:'Ritmo da meta mensal'})).toBeVisible();
   await page.evaluate(() => document.querySelector('main .cashier-content')?.scrollTo(0, 0));
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })).toHaveCount(0);
   await expect(page.getByText('Mapa de construção')).toHaveCount(0);
