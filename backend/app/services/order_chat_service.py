@@ -556,6 +556,7 @@ def _advance_read_watermark(
     restaurante_id: int,
     conversation_id: str,
     reader: str,
+    through_seq: int | None = None,
 ) -> datetime.datetime | None:
     """Avança leitura somente até a última mensagem oposta já observável no banco.
 
@@ -587,6 +588,9 @@ def _advance_read_watermark(
         OrderMessage.conversation_id == conversation_id,
         OrderMessage.sender_type == sender_type,
     )
+    if through_seq is not None:
+        # Uma mensagem que chegou depois do clique não foi vista pela equipe.
+        latest_query = latest_query.filter(OrderMessage.feed_seq <= through_seq)
     if current_watermark is not None:
         latest_query = latest_query.filter(OrderMessage.created_at > current_watermark)
 
@@ -624,6 +628,8 @@ def mark_staff_read(
     db: Session,
     restaurante_id: int,
     conversation_id: str,
+    *,
+    through_seq: int | None = None,
 ) -> bool:
     """Marca apenas mensagens do cliente realmente observáveis pela equipe."""
     return _advance_read_watermark(
@@ -631,6 +637,7 @@ def mark_staff_read(
         restaurante_id=restaurante_id,
         conversation_id=conversation_id,
         reader="staff",
+        through_seq=through_seq,
     ) is not None
 
 def serialize_message(msg: OrderMessage) -> dict[str, Any]:
@@ -830,21 +837,27 @@ def list_caixa_conversations(
     return results
 
 
-def get_caixa_unread_summary(db: Session, restaurante_id: int) -> int:
-    """Calcula não lidas em uma única query agregada e apenas no hot path ativo."""
-    total = (
-        db.query(func.count(OrderMessage.id))
+def get_caixa_unread_snapshot(db: Session, restaurante_id: int) -> dict[str, Any]:
+    """Mesmo conjunto e instante para o total e a primeira mensagem ainda não lida."""
+    total, oldest = (
+        db.query(func.count(OrderMessage.id), func.min(OrderMessage.created_at))
         .join(OrderConversation, OrderConversation.id == OrderMessage.conversation_id)
         .filter(
             OrderConversation.restaurante_id == restaurante_id,
             OrderConversation.closed_at.is_(None),
+            OrderMessage.restaurante_id == restaurante_id,
             OrderMessage.sender_type == "customer",
             or_(
                 OrderConversation.staff_last_read_at.is_(None),
                 OrderMessage.created_at > OrderConversation.staff_last_read_at,
             ),
         )
-        .scalar()
-        or 0
+        .one()
     )
-    return int(total)
+    if oldest is not None and oldest.tzinfo is None:
+        oldest = oldest.replace(tzinfo=datetime.timezone.utc)
+    return {"total_unread": int(total), "oldest_unread_at": oldest.isoformat() if oldest else None}
+
+
+def get_caixa_unread_summary(db: Session, restaurante_id: int) -> int:
+    return get_caixa_unread_snapshot(db, restaurante_id)["total_unread"]

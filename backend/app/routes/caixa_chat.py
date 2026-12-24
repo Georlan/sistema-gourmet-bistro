@@ -23,7 +23,7 @@ from ..order_chat_models import OrderConversation
 from ..security import require_permission
 from ..services.order_chat_hub import order_chat_hub
 from ..services.order_chat_service import (
-    get_caixa_unread_summary,
+    get_caixa_unread_snapshot,
     list_feed_page,
     list_caixa_conversations,
     list_recent_messages,
@@ -73,8 +73,7 @@ def obter_total_nao_lidas(
     """Retorna a contagem global de mensagens de clientes não lidas para exibição do badge."""
     restaurante_id = _get_tenant_id(current_user)
     with tenant_session_scope(db, restaurante_id):
-        total = get_caixa_unread_summary(db, restaurante_id)
-        return {"total_unread": total}
+        return get_caixa_unread_snapshot(db, restaurante_id)
 
 
 @router.get("/{conversation_id}/messages", summary="Histórico de mensagens de uma conversa")
@@ -152,13 +151,14 @@ def responder_cliente(
 @router.post("/{conversation_id}/read", summary="Marca conversa como lida pelo operador")
 def marcar_lida_operador(
     conversation_id: str,
+    through_seq: int | None = Query(None, ge=1),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("caixa:operar")),
 ):
     """Atualiza o timestamp de leitura da equipe para zerar as notificações pendentes."""
     restaurante_id = _get_tenant_id(current_user)
     with tenant_session_scope(db, restaurante_id):
-        changed = mark_staff_read(db, restaurante_id, conversation_id)
+        changed = mark_staff_read(db, restaurante_id, conversation_id, through_seq=through_seq)
         db.commit()
         return {"status": "ok", "changed": changed}
 

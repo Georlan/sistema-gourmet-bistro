@@ -57,7 +57,8 @@ interface CashierConversationsDrawerProps {
   authorization: string;
   onClose: () => void;
   onInspectOrder?: (pedidoId: string) => void;
-  onUnreadCountChange?: (count: number) => void;
+  totalUnread: number;
+  onRefreshUnread: () => Promise<void>;
   realtimeEvent?: CashierChatStreamSnapshot | null;
   realtimeHealth?: CashierChatHealth;
   draftScope?: string;
@@ -82,7 +83,6 @@ interface FetchConversationsOptions {
 
 interface LoadMessagesOptions {
   background?: boolean;
-  markRead?: boolean;
 }
 
 const QUICK_REPLIES = [
@@ -209,7 +209,7 @@ const conversationTimestamp = (conversation: CaixaConversationItem) => {
 };
 
 const isWaitingForStaff = (conversation: CaixaConversationItem) =>
-  conversation.last_message?.sender_type === 'customer';
+  !isTerminalConversation(conversation) && conversation.last_message?.sender_type === 'customer';
 
 export const isTerminalConversation = (conversation: CaixaConversationItem) =>
   Boolean(conversation.closed_at) || TERMINAL_CHAT_STATUSES.has(normalizeStatus(conversation.status_pedido || ''));
@@ -218,10 +218,7 @@ export const isTerminalConversation = (conversation: CaixaConversationItem) =>
  * Defesa visual para snapshots atrasados: pedido terminal nunca volta para a
  * fila operacional e a escrita continua bloqueada pelo backend.
  */
-export const isArchivedConversation = (conversation: CaixaConversationItem) =>
-  isTerminalConversation(conversation)
-  && conversation.unread_count <= 0
-  && !isWaitingForStaff(conversation);
+export const isArchivedConversation = isTerminalConversation;
 
 const matchesConversationSearch = (conversation: CaixaConversationItem, rawQuery: string) => {
   const query = rawQuery.trim().toLocaleLowerCase('pt-BR');
@@ -242,7 +239,8 @@ export function CashierConversationsDrawer({
   authorization,
   onClose,
   onInspectOrder,
-  onUnreadCountChange,
+  totalUnread,
+  onRefreshUnread,
   realtimeEvent = null,
   realtimeHealth = 'idle',
   draftScope = 'default',
@@ -250,7 +248,10 @@ export function CashierConversationsDrawer({
   const [conversations, setConversations] = useState<CaixaConversationItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messageState, setMessageState] = useState<MessageState>({ conversationId: null, items: [] });
-  const [loadingList, setLoadingList] = useState(false);
+  const [loadingList, setLoadingList] = useState(true);
+  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [readError, setReadError] = useState('');
+  const listGenerationRef = useRef(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
@@ -267,7 +268,6 @@ export function CashierConversationsDrawer({
   const messageAbortRef = useRef<AbortController | null>(null);
   const visibleMessageLoadRef = useRef(false);
   const markReadInFlightRef = useRef<Set<string>>(new Set());
-  const unreadByConversationRef = useRef<Map<string, number>>(new Map());
   const pendingSendRef = useRef<{ conversationId: string; body: string; id: string } | null>(null);
 
   useEffect(() => {
@@ -275,12 +275,6 @@ export function CashierConversationsDrawer({
   }, [selectedId]);
 
   useEffect(() => { messageStateRef.current = messageState; }, [messageState]);
-
-  useEffect(() => {
-    unreadByConversationRef.current = new Map(
-      conversations.map((conversation) => [conversation.id, Math.max(0, conversation.unread_count || 0)]),
-    );
-  }, [conversations]);
 
   useEffect(() => {
     pruneCashierDrafts(draftScope);
@@ -307,12 +301,10 @@ export function CashierConversationsDrawer({
 
   const messages = messageState.conversationId === selectedId ? messageState.items : [];
 
-  const totalUnread = useMemo(
-    () => conversations
-      .filter((conversation) => !isArchivedConversation(conversation))
-      .reduce((acc, conversation) => acc + (conversation.unread_count || 0), 0),
-    [conversations],
-  );
+  // O resumo é global. A lista de conversas é limitada e nunca substitui o badge.
+  const archivedUnread = conversations.reduce((total, conversation) =>
+    total + (isArchivedConversation(conversation) && !conversation.closed_at ? conversation.unread_count : 0), 0);
+  const latestCustomer = messages.filter(message => message.sender_type === 'customer').at(-1);
 
   const waitingForStaffCount = useMemo(
     () => conversations.filter((conversation) => !isArchivedConversation(conversation) && isWaitingForStaff(conversation)).length,
@@ -328,10 +320,6 @@ export function CashierConversationsDrawer({
     setReplyText('');
     setErrorText(null);
   }, []);
-
-  useEffect(() => {
-    if (isOpen && !loadingList) onUnreadCountChange?.(totalUnread);
-  }, [isOpen, loadingList, totalUnread, onUnreadCountChange]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -368,6 +356,7 @@ export function CashierConversationsDrawer({
 
   const fetchConversations = useCallback(async ({ background = false }: FetchConversationsOptions = {}) => {
     if (!authorization) return;
+    const generation = ++listGenerationRef.current;
     try {
       if (!background) setLoadingList(true);
       const response = await fetch(`${API_BASE_URL}/api/caixa/conversas`, {
@@ -376,49 +365,49 @@ export function CashierConversationsDrawer({
       });
       if (!response.ok) throw new Error(`Falha ao listar conversas (${response.status}).`);
       const data: CaixaConversationItem[] = await response.json();
-      setConversations(Array.isArray(data) ? data : []);
+      if (generation !== listGenerationRef.current) return;
+      if (!Array.isArray(data)) throw new Error('Resposta inválida.');
+      setConversations(data);
       setListError('');
       const currentSelection = selectedIdRef.current;
       if (currentSelection && !data.some((conversation) => conversation.id === currentSelection)) {
         clearSelection();
       }
     } catch (error) {
+      if (generation !== listGenerationRef.current) return;
       setListError('Não foi possível atualizar as conversas. Tente atualizar novamente.');
       console.warn('Erro ao listar conversas do Caixa:', error);
     } finally {
-      if (!background) setLoadingList(false);
+      if (generation === listGenerationRef.current) setLoadingList(false);
     }
   }, [authorization, clearSelection]);
 
-  const markConversationRead = useCallback(async (
-    conversationId: string,
-    { force = false }: { force?: boolean } = {},
-  ) => {
-    if (!authorization || markReadInFlightRef.current.has(conversationId)) return;
-    if (!force && (unreadByConversationRef.current.get(conversationId) || 0) <= 0) return;
-
+  const markConversationRead = async () => {
+    if (!authorization || !selectedConv || selectedConv.closed_at || selectedConv.unread_count <= 0 || !latestCustomer) return;
+    const conversationId = selectedConv.id;
+    if (markReadInFlightRef.current.has(conversationId)) return;
     markReadInFlightRef.current.add(conversationId);
-    unreadByConversationRef.current.set(conversationId, 0);
-    setConversations((current) => current.map((conversation) => (
-      conversation.id === conversationId ? { ...conversation, unread_count: 0 } : conversation
-    )));
+    setMarkingId(conversationId);
+    setReadError('');
     try {
-      const response = await fetch(`${API_BASE_URL}/api/caixa/conversas/${conversationId}/read`, {
+      const suffix = latestCustomer.seq ? `?through_seq=${latestCustomer.seq}` : '';
+      const response = await fetch(`${API_BASE_URL}/api/caixa/conversas/${conversationId}/read${suffix}`, {
         method: 'POST',
         headers: { Authorization: authorization },
       });
-      if (!response.ok) throw new Error(`Falha ao marcar conversa como lida (${response.status}).`);
+      if (!response.ok) throw new Error();
+      await Promise.all([fetchConversations({ background: true }), onRefreshUnread()]);
     } catch {
-      // O próximo snapshot autoritativo restaura a contagem se a marcação falhar.
-      void fetchConversations({ background: true });
+      if (selectedIdRef.current === conversationId) setReadError('Não foi possível confirmar a leitura. Tente de novo.');
     } finally {
       markReadInFlightRef.current.delete(conversationId);
+      setMarkingId(current => current === conversationId ? null : current);
     }
-  }, [authorization, fetchConversations]);
+  };
 
   const loadMessages = useCallback(async (
     conversationId: string,
-    { background = false, markRead = true }: LoadMessagesOptions = {},
+    { background = false }: LoadMessagesOptions = {},
   ) => {
     if (!authorization) return;
     if (background && visibleMessageLoadRef.current) return;
@@ -476,7 +465,6 @@ export function CashierConversationsDrawer({
           hasMore: background ? current.hasMore : page.has_more,
         };
       });
-      if (markRead) void markConversationRead(conversationId);
       if (!background) window.setTimeout(() => scrollToBottom(false), 50);
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -488,7 +476,7 @@ export function CashierConversationsDrawer({
         setLoadingMessages(false);
       }
     }
-  }, [authorization, markConversationRead, scrollToBottom]);
+  }, [authorization, scrollToBottom]);
 
   const loadOlderMessages = useCallback(async () => {
     if (!authorization || !selectedId || !messages[0]?.seq) return;
@@ -506,6 +494,7 @@ export function CashierConversationsDrawer({
   const openConversation = useCallback((conversationId: string) => {
     selectedIdRef.current = conversationId;
     setSelectedId(conversationId);
+    setReadError('');
     setErrorText(null);
   }, []);
 
@@ -541,12 +530,6 @@ export function CashierConversationsDrawer({
     return () => window.clearTimeout(timer);
   }, [draftScope, replyText, selectedId]);
 
-  useEffect(() => {
-    if (isOpen && !showArchive && !selectedId && sortedConversations.length > 0 && window.innerWidth >= 640) {
-      openConversation(sortedConversations[0].id);
-    }
-  }, [isOpen, openConversation, selectedId, sortedConversations, showArchive]);
-
   const appendRealtimeMessage = useCallback((data: Record<string, unknown> | null) => {
     const eventConversationId = typeof data?.conversation_id === 'string' ? data.conversation_id : null;
     const messageId = typeof data?.id === 'string' ? data.id : null;
@@ -581,11 +564,8 @@ export function CashierConversationsDrawer({
           items: [...items, message].sort((a, b) => (a.seq || 0) - (b.seq || 0)) };
       });
       window.setTimeout(() => scrollToBottom(true), 50);
-      if (senderType === 'customer' && document.visibilityState === 'visible') {
-        void markConversationRead(eventConversationId, { force: true });
-      }
     }
-  }, [markConversationRead, scrollToBottom]);
+  }, [scrollToBottom]);
 
   useEffect(() => {
     if (!isOpen || !realtimeEvent) return;
@@ -595,7 +575,7 @@ export function CashierConversationsDrawer({
       case 'reconnected': {
         void fetchConversations({ background: true });
         const current = selectedIdRef.current;
-        if (current) void loadMessages(current, { background: true, markRead: false });
+        if (current) void loadMessages(current, { background: true });
         return;
       }
       case 'new_message':
@@ -609,13 +589,7 @@ export function CashierConversationsDrawer({
         void fetchConversations({ background: true });
         return;
       case 'read_update':
-        if (eventConversationId && data?.reader === 'staff') {
-          setConversations((current) => current.map((conversation) => (
-            conversation.id === eventConversationId
-              ? { ...conversation, unread_count: 0 }
-              : conversation
-          )));
-        }
+        if (eventConversationId && data?.reader === 'staff') void fetchConversations({ background: true });
         return;
       default:
         return;
@@ -628,7 +602,7 @@ export function CashierConversationsDrawer({
       if (document.hidden) return;
       void fetchConversations({ background: true });
       const current = selectedIdRef.current;
-      if (current) void loadMessages(current, { background: true, markRead: false });
+      if (current) void loadMessages(current, { background: true });
     }, 15000);
     return () => window.clearInterval(interval);
   }, [fetchConversations, isOpen, loadMessages, realtimeHealth]);
@@ -684,7 +658,6 @@ export function CashierConversationsDrawer({
         conversation.id === targetConversationId
           ? {
               ...conversation,
-              unread_count: 0,
               last_message: {
                 id: sentMessage.id,
                 sender_type: sentMessage.sender_type,
@@ -739,12 +712,12 @@ export function CashierConversationsDrawer({
                 <h2 className="text-base font-bold text-koma-foreground">Central de Conversas</h2>
                 {totalUnread > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-400 text-emerald-950 text-[10px] font-black" aria-live="polite">
-                    {totalUnread} {totalUnread === 1 ? 'não lida' : 'não lidas'}
+                    {totalUnread} {totalUnread === 1 ? 'mensagem não lida' : 'mensagens não lidas'} {realtimeHealth === 'degraded' && '· desatualizado'}
                   </span>
                 )}
                 {waitingForStaffCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full border border-amber-400/30 bg-amber-400/10 text-amber-300 text-[10px] font-bold">
-                    {waitingForStaffCount} aguardando resposta
+                    {waitingForStaffCount} {waitingForStaffCount === 1 ? 'pedido ativo' : 'pedidos ativos'} aguardando resposta
                   </span>
                 )}
               </div>
@@ -755,7 +728,7 @@ export function CashierConversationsDrawer({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void fetchConversations()}
+              onClick={() => { void fetchConversations(); void onRefreshUnread(); }}
               disabled={loadingList}
               className="p-2 rounded-xl border border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground transition disabled:opacity-50"
               title="Atualizar conversas"
@@ -785,8 +758,10 @@ export function CashierConversationsDrawer({
           >
             <div className="shrink-0 border-b border-koma-border bg-koma-panel px-3 py-2 backdrop-blur space-y-2">
               <div className="flex items-center justify-between rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-[10px] font-bold text-koma-secondary">
-                <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)} className="cashier-pdv-payment-option">Pedidos ativos · {activeCount}</button>
-                <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)} className="cashier-pdv-payment-option">Arquivadas · {conversations.length - activeCount}</button>
+                <button type="button" aria-pressed={!showArchive} onClick={() => setShowArchive(false)} className="cashier-pdv-payment-option">Pedidos ativos · {(loadingList || listError) && !conversations.length ? '—' : activeCount}</button>
+                <button type="button" aria-pressed={showArchive} onClick={() => setShowArchive(true)} className="cashier-pdv-payment-option">Arquivadas · {(loadingList || listError) && !conversations.length ? '—' : conversations.length - activeCount}
+                  {archivedUnread > 0 && <span className="block text-koma-secondary">{archivedUnread} {archivedUnread === 1 ? 'não lida' : 'não lidas'}</span>}
+                </button>
               </div>
               <input
                 type="search"
@@ -837,7 +812,7 @@ export function CashierConversationsDrawer({
                             </span>
                             {archived && <span className="text-[9px] font-bold text-koma-muted">Arquivada</span>}
                           </div>
-                          {conversation.unread_count > 0 && (
+                          {!conversation.closed_at && conversation.unread_count > 0 && (
                             <span className="min-w-5 h-5 px-1 rounded-full bg-emerald-400 text-emerald-950 text-[10px] font-black flex items-center justify-center">
                               {conversation.unread_count}
                             </span>
@@ -911,6 +886,17 @@ export function CashierConversationsDrawer({
                   )}
                 </div>
 
+                {!selectedConv.closed_at && selectedConv.unread_count > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-koma-border px-4 text-xs text-koma-secondary">
+                    <span>{selectedConv.unread_count} {selectedConv.unread_count === 1 ? 'não lida' : 'não lidas'}</span>
+                    <button type="button" className="min-h-11 font-semibold text-koma-foreground underline disabled:opacity-50"
+                      disabled={loadingMessages || !latestCustomer || markingId === selectedId}
+                      onClick={() => void markConversationRead()}>
+                      {markingId === selectedId ? 'Confirmando…' : 'Marcar como lida'}
+                    </button>
+                    {readError && <p role="alert" className="w-full pb-2 text-koma-danger-text">{readError}</p>}
+                  </div>
+                )}
                 <div ref={chatScrollRef} className="ko-chat__messages flex-1 p-4 overflow-y-auto space-y-3 scroll-smooth">
                   {messageState.conversationId === selectedId && messageState.hasMore && (
                     <button type="button" onClick={() => void loadOlderMessages()}
