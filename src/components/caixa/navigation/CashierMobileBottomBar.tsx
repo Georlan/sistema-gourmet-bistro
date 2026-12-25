@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChefHat, CirclePlus, Lock, Menu, ReceiptText, Wallet } from 'lucide-react';
+import { ChefHat, CirclePlus, Home, Lock, Menu, ReceiptText, Wallet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CashierTab } from '../cashierContracts';
 
@@ -73,7 +73,7 @@ const DockAction: React.FC<DockActionProps> = ({
 );
 
 /**
- * Main mobile shortcuts. Keep the five destinations and their permission-aware
+ * Main mobile shortcuts. Keep the six destinations and their permission-aware
  * navigation callbacks independent from the presentation of the dock.
  */
 export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
@@ -95,6 +95,7 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
   return (
     <nav aria-label="Navegação móvel principal" className="cashier-mobile-bottom-bar lg:hidden">
       <div className="cashier-mobile-bottom-bar__items">
+        <DockAction icon={Home} label="Início" active={activeTab === 'inicio'} onClick={() => onNavigate('inicio')} />
         <DockAction
           icon={ReceiptText}
           label="Pedidos"

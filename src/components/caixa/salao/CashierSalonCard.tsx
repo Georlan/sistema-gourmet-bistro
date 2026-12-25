@@ -18,10 +18,10 @@ export function CashierSalonCard({ card, actions }: { card: SalonCard; actions: 
   const canInspect = tableOrders.length > 0 && (isOccupied || hasPendingPayment || isMerged);
   const destinationId = card.displayMesaId;
   // Merged origins can only inspect an existing destination; never start a second service.
-  const canActivate = !isMerged || canInspect;
+  const canActivate = canInspect || (!isMerged && actions.allowNewOrders !== false);
   const actionLabel = isMerged
     ? canInspect ? `Ver mesa ${String(destinationId).padStart(2, '0')}` : 'Mesa unida'
-    : canInspect ? 'Ver comanda' : isOccupied || hasPendingPayment ? 'Adicionar consumo' : 'Abrir pedido';
+    : canInspect ? 'Ver comanda' : actions.allowNewOrders===false ? 'Atendimento desativado' : isOccupied || hasPendingPayment ? 'Adicionar consumo' : 'Abrir pedido';
   const displayNumber = String(table.id).padStart(2, '0');
   const fullName = table.nome?.trim() || `Mesa ${displayNumber}`;
   const defaultName = /^mesa\s*0*\d+$/i.test(fullName);

@@ -488,3 +488,13 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     handleSidebarNavigation,
   };
 }
+
+/** Keeps direct/restored physical routes coherent with the same menu policy. */
+export function useCashierPhysicalNavigation({ showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab }: {
+  showSalon: boolean; presencialEnabled: boolean; activeTab: CashierTab; activeSubTab: string; setActiveSubTab: (tab: string) => void;
+}) {
+  useEffect(() => {
+    if (!showSalon && activeTab === 'operacao' && activeSubTab === 'mesas') setActiveSubTab('pedidos');
+    if (!presencialEnabled && activeTab === 'impressao_salao' && ['mesas', 'garcom'].includes(activeSubTab)) setActiveSubTab('atendimento');
+  }, [showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab]);
+}

@@ -430,7 +430,7 @@ test('desktop and mobile delegate nested rendering to the same component', () =>
   );
   for (const source of [desktop, mobile]) {
     assert.match(source, /CashierSidebarNavigation/);
-    assert.match(source, /getCashierSidebarGroupsForPlan\(planId, entitlements, showSalon\)/);
+    assert.match(source, /getCashierSidebarGroupsForPlan\(planId, entitlements, showSalon, showPhysicalConfig\)/);
     assert.match(source, /groups=\{mainGroups\}/);
     assert.match(source, /groups=\{footerGroups\}/);
     assert.doesNotMatch(source, /group\.items\.map/);

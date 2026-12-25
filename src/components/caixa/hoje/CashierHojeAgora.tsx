@@ -25,11 +25,15 @@ export interface CashierHojeAgoraProps {
   authorization?: string;
   nowTimestamp?: number;
   shiftOperator?: string;
+  shiftCashBalance?: number;
   shiftState: 'open' | 'closed' | 'loading' | 'error';
   shiftDurationMinutes?: number;
   forgottenShift: boolean;
   pendingAcceptanceCount?: number;
   queueOldestMinutes?: number;
+  chatHealth?: 'idle' | 'loading' | 'healthy' | 'degraded';
+  waitingConversations?: number | null;
+  waitingSince?: number | null;
   onNavigate: (navigationId: string) => void;
   canNavigate?: (navigationId: string) => boolean;
   onRetry: () => void;
@@ -45,8 +49,9 @@ type ExceptionItem = {
   onAction?: () => void;
 };
 
-/** Flat command surface: exception (0 or 1), Store, Cash Shift, and exactly 1 primary emerald button.
- * Intentionally omits Queue and Conversations (they already have dedicated navigation icons).
+/** Flat command surface: one priority exception, a separately confirmed old
+ * conversation when present, store, cash shift and one primary emerald action.
+ * The topbar owns unread counts; a confirmed waiting age is not an unread count.
  */
 export function CashierHojeAgora({
   onlineMenu = false,
@@ -55,10 +60,15 @@ export function CashierHojeAgora({
   authorization,
   nowTimestamp,
   shiftState,
+  shiftOperator,
+  shiftCashBalance,
   shiftDurationMinutes,
   forgottenShift,
   pendingAcceptanceCount = 0,
   queueOldestMinutes,
+  chatHealth,
+  waitingConversations,
+  waitingSince,
   onNavigate,
   canNavigate = () => true,
   onRetry,
@@ -80,6 +90,8 @@ export function CashierHojeAgora({
   }, [optimisticPaused, serverPaused, store]);
   const paused = optimisticPaused ?? serverPaused;
   const duration = formatShiftDuration(shiftDurationMinutes);
+  const waitingMinutes = chatHealth === 'healthy' && waitingSince != null && nowTimestamp != null && Number.isFinite(waitingSince) && waitingSince <= nowTimestamp ? (nowTimestamp - waitingSince) / 60000 : null;
+  const waitingAge = waitingMinutes != null && waitingMinutes >= 4 ? formatShiftDuration(waitingMinutes) : undefined;
 
   const pauseAge = (() => {
     const raw = store?.pauseStartedAt;
@@ -170,22 +182,22 @@ export function CashierHojeAgora({
                 }
               : canNavigate('vendas_pedidos')
                 ? {
-                    label: 'Ver pedidos',
+                    label: pendingAcceptanceCount > 0 && (queueOldestMinutes ?? 0) >= 4 ? 'Revisar fila' : 'Ver pedidos',
                     dest: 'vendas_pedidos',
                     icon: null,
-                    run: () => onNavigate('vendas_pedidos'),
+                    run: () => onNavigate(pendingAcceptanceCount > 0 && (queueOldestMinutes ?? 0) >= 4 ? 'hoje_fila' : 'vendas_pedidos'),
                   }
                 : null;
 
   // Deterministic 0 or 1 exception item (zero pixels when absent)
   const exception: ExceptionItem | null = (() => {
-    if (pendingAcceptanceCount > 0 && (queueOldestMinutes ?? 0) >= 4 && primary?.dest !== 'vendas_pedidos') {
-      const ageLabel = queueOldestMinutes != null ? ` · há ${formatShiftDuration(queueOldestMinutes) ?? `${Math.round(queueOldestMinutes)} min`}` : '';
+    if (pendingAcceptanceCount > 0 && (queueOldestMinutes ?? 0) >= 4) {
+      const ageLabel = queueOldestMinutes != null ? ` · ${pendingAcceptanceCount > 1 ? 'mais antigo ' : ''}há ${formatShiftDuration(queueOldestMinutes) ?? `${Math.round(queueOldestMinutes)} min`}` : '';
       return {
         tone: (queueOldestMinutes ?? 0) >= 5 ? 'wine' : 'amber',
         text: `${pendingAcceptanceCount} ${pendingAcceptanceCount === 1 ? 'pedido' : 'pedidos'} aguardando aceite${ageLabel}`,
-        actionLabel: canNavigate('vendas_pedidos') ? 'Aceitar' : undefined,
-        onAction: canNavigate('vendas_pedidos') ? () => onNavigate('vendas_pedidos') : undefined,
+        actionLabel: canNavigate('vendas_pedidos') && primary?.dest !== 'vendas_pedidos' ? 'Revisar fila' : undefined,
+        onAction: canNavigate('vendas_pedidos') && primary?.dest !== 'vendas_pedidos' ? () => onNavigate('hoje_fila') : undefined,
       };
     }
     if (shiftState === 'closed' && (!store || store.status === 'aberta') && primary?.dest !== 'caixa_turno_atual') {
@@ -199,7 +211,7 @@ export function CashierHojeAgora({
     if (paused && primary?.dest !== 'online_pedidos') {
       return {
         tone: 'amber',
-        text: `Loja pausada${pauseAge ? ` há ${pauseAge}` : ''}${store?.pauseReason ? ` · ${store.pauseReason}` : ''}`,
+        text: "Loja pausada",
       };
     }
     if (forgottenShift && shiftState === 'open' && primary?.dest !== 'caixa_turno_atual') {
@@ -213,8 +225,15 @@ export function CashierHojeAgora({
     return null;
   })();
 
+  const shiftException = exception?.text.startsWith('Caixa aberto há');
+  const shiftMeta = [shiftException ? null : duration, shiftOperator].filter(Boolean).join(' · ');
+  const pauseReason = store?.pauseReason === 'Pausa rápida pela tela Hoje' ? 'Pausa manual' : store?.pauseReason;
+  const pauseDeadline = store?.pauseUntil ? Date.parse(store.pauseUntil) : NaN;
+  const returnLabel = Number.isFinite(pauseDeadline)
+    ? `Retorno previsto ${new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short',timeZone:'America/Fortaleza'}).format(pauseDeadline)}`
+    : store?.status === 'pausada' ? 'Sem hora de retorno' : null;
   const storeMeta = paused
-    ? [pauseAge ? `Há ${pauseAge}` : null, store?.pauseReason || null].filter(Boolean).join(' · ')
+    ? [pauseAge ? `Há ${pauseAge}` : null, pauseReason || null, store?.pauseActor ? `Por ${store.pauseActor}` : null, returnLabel].filter(Boolean).join(' · ')
     : store?.opening
       ? `Abre às ${store.opening}`
       : null;
@@ -243,6 +262,12 @@ export function CashierHojeAgora({
         </div>
       )}
 
+      {waitingAge && waitingConversations != null && waitingConversations > 0 && canNavigate('hoje_conversas') && (
+        <div role="status" className="koma-hoje__exception">
+          <span className="koma-hoje__exception-copy"><AlertTriangle size={16} aria-hidden="true"/><span className="koma-hoje__exception-text">{waitingConversations} {waitingConversations === 1 ? 'conversa aguardando' : 'conversas aguardando'} · {waitingConversations > 1 ? 'mais antiga ' : ''}há {waitingAge}</span></span>
+          <button type="button" className="koma-hoje__exception-action" onClick={() => onNavigate('hoje_conversas')}>Atender</button>
+        </div>
+      )}
       <section
         aria-label="Estado da operação"
         className="koma-hoje__surface koma-hoje__stagger koma-hoje__stagger--2"
@@ -302,8 +327,11 @@ export function CashierHojeAgora({
                 <span className="koma-hoje__status-text koma-hoje__status-text--neutral">A confirmar</span>
               )}
             </div>
-            {shiftState === 'open' && duration && (
-              <span className="koma-hoje__row-meta">{duration}</span>
+            {shiftState === 'open' && shiftMeta && (
+              <span className="koma-hoje__row-meta">{shiftMeta}</span>
+            )}
+            {shiftState === 'open' && typeof shiftCashBalance === 'number' && Number.isFinite(shiftCashBalance) && (
+              <span className="koma-hoje__row-meta">Dinheiro esperado: {new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(shiftCashBalance)}</span>
             )}
           </div>
           <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />

@@ -60,6 +60,7 @@ export function CashierHojeNumbers({ data }: { data: TodaySummary }) {
         <strong className="koma-hoje__number-value">
           {hasOrders ? fmtExactMoney(data.hoje.ticket_medio) : '—'}
         </strong>
+        {!hasOrders && <span className="koma-hoje__number-delta">Sem contas pagas</span>}
       </div>
     </section>
   );

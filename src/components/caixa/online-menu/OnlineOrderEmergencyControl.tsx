@@ -24,7 +24,16 @@ import {
   invalidateOnlineOrdersControlCache,
 } from './onlineOrdersControlClient';
 
+export type EffectiveChannel = {
+  configured: boolean;
+  effective: 'active' | 'disabled' | 'paused_with_store' | 'unavailable';
+  reason?: string | null;
+  available_for_configuration?: boolean;
+};
+
 type OperationalStatus = {
+  effective_channels?: Record<string, EffectiveChannel>;
+  tipos_pedido_ativos?: string[];
   paused: boolean;
   pause_reason: string | null;
   pause_until: string | null;
@@ -203,6 +212,8 @@ function useAvailability(visibleOwner: boolean, isWsConnected: boolean, subscrip
         : (current?.counts ?? { analise: 0, pendente: 0, producao: 0, pronto: 0, active: 0 });
       return {
         paused: nextPaused,
+        effective_channels: (raw.effective_channels as OperationalStatus['effective_channels']) ?? current?.effective_channels,
+        tipos_pedido_ativos: Array.isArray(raw.tipos_pedido_ativos) ? raw.tipos_pedido_ativos as string[] : current?.tipos_pedido_ativos,
         pause_reason: typeof raw.pause_reason === 'string' ? raw.pause_reason : (nextPaused ? (current?.pause_reason ?? null) : null),
         pause_until: typeof raw.pause_until === 'string' ? raw.pause_until : (nextPaused ? (current?.pause_until ?? null) : null),
         pause_started_at: typeof raw.pause_started_at === 'string' ? raw.pause_started_at : (nextPaused ? current?.pause_started_at : null),
@@ -240,7 +251,7 @@ export function useOnlineStatus(cutoff?: string) {
   if (!model?.authorized || !model.statusData?.counts) return null;
   const opening = model.availability.status === 'fechada_horario' && model.menuConfig?.origem_disponibilidade === 'schedule'
     ? nextOpeningToday(model.menuConfig.horarios_funcionamento, cutoff) : null;
-  return {...model.availability, opening, pauseStartedAt:model.statusData.pause_started_at, pauseActor:model.statusData.pause_actor};
+  return {...model.availability, opening, pauseStartedAt:model.statusData.pause_started_at, pauseActor:model.statusData.pause_actor, effectiveChannels:model.statusData.effective_channels, onlineOrderTypes:model.statusData.tipos_pedido_ativos};
 }
 
 export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {

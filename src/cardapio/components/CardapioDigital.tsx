@@ -58,6 +58,7 @@ import {
   KomaOrderStatusAsset,
   KomaPickupAsset,
 } from "../v2/KomaVisualAssets";
+import { fulfillmentUnavailableMessage, getFulfillmentAvailability, isPublicFulfillmentAvailable } from "../fulfillment";
 import { getCheckoutPaymentMethods, getPaymentSelectionError } from "../paymentMethods";
 import { isLocalOrderSimulation } from "../devSimulation";
 import {
@@ -342,6 +343,11 @@ export default function CardapioDigital({
     }
   };
 
+  // Do not treat a disabled channel as evidence about a previous uncertain submission.
+  const unavailableNewMode = !getFulfillmentAvailability(activeBrand)[deliveryMethod]
+    && pendingSubmissionsForRestaurant(Number(activeBrand.id), Date.now()).length === 0;
+  const modeUnavailableMessage = fulfillmentUnavailableMessage(deliveryMethod);
+
   const handlePlaceOrder = async (confirmedNewSubmission: string | null = null, confirmedReplayQuote: string | null = null) => {
     if (isSubmittingRef.current) return;
     setSupportCode("");
@@ -462,6 +468,13 @@ export default function CardapioDigital({
       setErrorMessage("A tentativa mudou ou expirou. Nenhum novo pedido foi enviado. Confira a sacola antes de continuar.");
     };
     if (confirmedReplayQuote && confirmedReplayQuote !== replayToken) return stopRecovery();
+    if (!previous && !getFulfillmentAvailability(activeBrand)[deliveryMethod]) {
+      setCanCorrectSubmission(true);
+      setReviewBenefits({ delivery: true });
+      setRequiresCartReview(true);
+      setErrorMessage(modeUnavailableMessage);
+      return;
+    }
     if (requiresNewConfirmation(pending)) return;
 
     const originalQuote = previous?.quote;
@@ -596,6 +609,13 @@ export default function CardapioDigital({
           throw new Error("Não foi possível atualizar o cardápio para confirmar a sacola. Tente novamente.");
         }
         const latestCatalog = await catalogResponse.json();
+        if (!eligibleReplay && !isPublicFulfillmentAvailable(latestCatalog.restaurante, deliveryMethod)) {
+          diagnosticOutcome = 'catalog_changed';
+          setCanCorrectSubmission(true);
+          setReviewBenefits({ delivery: true });
+          setRequiresCartReview(true);
+          throw new Error(modeUnavailableMessage);
+        }
         const outdatedProducts = findOutdatedCartProducts(cart, latestCatalog);
         if (outdatedProducts.length) {
           diagnosticOutcome = 'catalog_changed';
@@ -724,6 +744,15 @@ export default function CardapioDigital({
         diagnostic.finish('catalog_changed');
         setRequiresCartReview(true);
         setErrorMessage(`O valor mudou desde a revisão.${newTotal} Confira a sacola para continuar.`);
+        return;
+      }
+      if (!eligibleReplay && response.status === 409 && data?.detail === "Esta modalidade de pedido está desativada para o restaurante.") {
+        clearPendingSubmission(idempotencyKey);
+        diagnostic.finish('catalog_changed');
+        setCanCorrectSubmission(true);
+        setReviewBenefits({ delivery: true });
+        setRequiresCartReview(true);
+        setErrorMessage(modeUnavailableMessage);
         return;
       }
       if (isOrderingBlockConflict(response.status, data?.detail)) {
@@ -1361,6 +1390,9 @@ export default function CardapioDigital({
                 <p className="mt-1 text-[var(--km-ink)]">A tentativa anterior foi enviada com total de {formatPrice(replayQuoteConfirmation.originalTotal / 100)}. Confira esse envio antes de fazer outro pedido.</p>
               </div>
             )}
+            {unavailableNewMode && !isSubmitting && !requiresCartReview && (
+              <div className="mb-3 rounded-2xl border border-[var(--km-alert-border)] bg-[var(--km-alert-soft)] p-3 text-xs font-semibold text-[var(--km-alert-text)]" role="status">{modeUnavailableMessage}</div>
+            )}
             {errorMessage && !newSubmissionConfirmation && !replayQuoteConfirmation && (
               <div
                 className="mb-3 rounded-2xl border p-3 text-xs"
@@ -1419,13 +1451,13 @@ export default function CardapioDigital({
             )}
             <button
               type="button"
-              onClick={requiresCartReview || newSubmissionConfirmation ? () => returnToCart() : () => void handlePlaceOrder(null, replayQuoteConfirmation?.token)}
-              disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && Boolean(paymentError || schedulePaymentError))}
+              onClick={unavailableNewMode && !requiresCartReview ? () => returnToCart("cart-receive-methods") : requiresCartReview || newSubmissionConfirmation ? () => returnToCart() : () => void handlePlaceOrder(null, replayQuoteConfirmation?.token)}
+              disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && !unavailableNewMode && Boolean(paymentError || schedulePaymentError))}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-5 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
               id="btn-place-order-final"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
-              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : newSubmissionConfirmation ? "Voltar à sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : replayQuoteConfirmation || submissionUncertain ? "Conferir tentativa anterior" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
+              <span>{isSubmitting ? "Enviando pedido…" : requiresCartReview ? "Revisar sacola" : unavailableNewMode ? "Escolher outra modalidade" : newSubmissionConfirmation ? "Voltar à sacola" : paymentError || schedulePaymentError ? "Confira o pagamento" : replayQuoteConfirmation || submissionUncertain ? "Conferir tentativa anterior" : errorMessage ? "Tentar novamente" : scheduleMode === "scheduled" ? "Agendar pedido" : "Enviar pedido"}</span>
             </button>
           </footer>
         )}

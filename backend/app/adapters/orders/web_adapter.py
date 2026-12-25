@@ -68,7 +68,7 @@ from ...services.clientes import normalizar_telefone_cliente
 from ...services.customer_status_whatsapp import checkout_status_consent
 from ...services.order_financials import payable_total
 from ...services.online_order_policy import evaluate_online_order_policy
-from ...services.operational_modes import mode_is_allowed
+from ...services.operational_modes import online_order_types
 from ...services.online_payments import (
     OnlinePaymentConfigurationError,
     OnlinePaymentService,
@@ -565,7 +565,7 @@ class CardapioWebAdapter:
                             if configuracao is not None
                             else None
                         )
-                    if not mode_is_allowed(configuracao, modalidade):
+                    if modalidade not in online_order_types(configuracao):
                         raise HTTPException(
                             status_code=status.HTTP_409_CONFLICT,
                             detail="Esta modalidade de pedido está desativada para o restaurante.",

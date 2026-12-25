@@ -25,6 +25,7 @@ export interface MesasViewProps {
   onFilterChange?: (filter: 'todos' | 'livres' | 'ocupadas' | 'prontas') => void;
   showOperationalStatus?: boolean;
   readOnly?: boolean;
+  allowNewOrders?: boolean;
   rows?: readonly WaiterSalonRow[];
 }
 
@@ -53,6 +54,7 @@ export function MesasView({
   onFilterChange,
   showOperationalStatus = true,
   readOnly = false,
+  allowNewOrders = true,
   rows,
 }: MesasViewProps) {
   const [internalFilter, setInternalFilter] = useState<'todos' | 'livres' | 'ocupadas' | 'prontas'>('todos');
@@ -139,7 +141,8 @@ export function MesasView({
                 else if (tab === 'consumo' && onOpenConsumption) onOpenConsumption(id);
                 else if (onTableClick) onTableClick(id, tab);
               }}
-              onOpenOrderEntry={!readOnly ? onOpenOrderEntry : undefined}
+              allowNewOrders={allowNewOrders}
+              onOpenOrderEntry={!readOnly && allowNewOrders ? onOpenOrderEntry : undefined}
               onOpenConsumption={!readOnly ? onOpenConsumption : undefined}
               hasPendingPayment={hasPendingPayment}
               mergedSources={mergedSources}

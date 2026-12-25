@@ -117,9 +117,9 @@ test('Gráfico compacto desenha zero real, destaca hoje e usa eixo limpo sem int
   );
 
   // Eixo limpo 0 / 250 / 500 (sem 218,1 ou 436,1)
-  assert.match(html, />500</);
-  assert.match(html, />250</);
-  assert.match(html, />0</);
+  assert.match(html, /R\$[^<]*500</);
+  assert.match(html, /R\$[^<]*250</);
+  assert.match(html, /R\$[^<]*0</);
   assert.doesNotMatch(html, /218,1|436,1|-35,9%/);
 
   // Zero real (ponto) + dia atual destacado
@@ -154,9 +154,9 @@ test('Gráfico preserva recebimento líquido negativo com escala assinada', () =
   );
 
   assert.match(html, /koma-hoje__bar is-negative/);
-  assert.match(html, />-100</);
-  assert.match(html, />0</);
-  assert.match(html, />200</);
+  assert.match(html, />-R\$[^<]*100</);
+  assert.match(html, /R\$[^<]*0</);
+  assert.match(html, /R\$[^<]*200</);
   assert.equal((html.match(/koma-hoje__zero-dot/g) ?? []).length, 1);
 });
 
@@ -233,8 +233,11 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   const html = renderToStaticMarkup(
     React.createElement(CashierHojeChannels, {
       onlineMenu: true,
-      store: common.store,
-      activeOrderTypes: ['delivery', 'retirada'],
+      store: { ...common.store, onlineOrderTypes: ['delivery','retirada'], effectiveChannels: {
+        delivery: {configured:true,effective:'active',available_for_configuration:true},
+        retirada: {configured:true,effective:'active',available_for_configuration:true},
+        consumo_local: {configured:false,effective:'disabled',available_for_configuration:true},
+      } },
       apiBaseUrl: 'http://localhost:8000',
       authorization: 'Bearer test',
       canToggleStore: true,
@@ -251,7 +254,7 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   assert.match(html, /Desligado/);
   assert.doesNotMatch(html, /99Food|Keeta/i);
 
-  // Loja pausada: Entrega e Retirada mostram Pausado com a loja (nunca Ativo!)
+  // Pausa do cardápio afeta todas as modalidades web, sem inferir estado do PDV.
   const pausedHtml = renderToStaticMarkup(
     React.createElement(CashierHojeChannels, {
       onlineMenu: true,
@@ -262,8 +265,9 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
         tone: 'warning',
         acceptingOrders: false,
         pauseReason: 'Cozinha lotada',
+        onlineOrderTypes: ['delivery','retirada','consumo_local'],
+        effectiveChannels: Object.fromEntries(['delivery','retirada','consumo_local'].map(id => [id,{configured:true,effective:'paused_with_store' as const,available_for_configuration:true}])),
       },
-      activeOrderTypes: ['delivery', 'retirada', 'consumo_local'],
       apiBaseUrl: 'http://localhost:8000',
       authorization: 'Bearer test',
       canToggleStore: true,
@@ -273,7 +277,7 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
       canNavigate: () => true,
     }),
   );
-  assert.equal((pausedHtml.match(/Pausado com a loja/g) ?? []).length, 2);
+  assert.equal((pausedHtml.match(/Pausado com a loja/g) ?? []).length, 3);
   assert.match(pausedHtml, /Consumo no local/);
 });
 
@@ -284,4 +288,47 @@ test('Selo NOVO expira após 30 dias ou ao marcar como lida', () => {
   assert.equal(isUpdateBadgeFresh('2026-12-20', false, now), true);
   assert.equal(isUpdateBadgeFresh('2026-12-20', true, now), false);
   assert.equal(isUpdateBadgeFresh('2026-11-01', false, now), false);
+});
+
+test('Início apresenta pendências antigas confirmadas uma vez e mantém operador do turno', () => {
+  const now = Date.parse('2026-12-25T18:00:00Z');
+  const html = renderAgora({
+    nowTimestamp: now, shiftOperator: 'Operador QA', forgottenShift: true, shiftDurationMinutes: 3000,
+    pendingAcceptanceCount: 2, queueOldestMinutes: 90,
+    chatHealth: 'healthy', waitingConversations: 3, waitingSince: now - 50*60000,
+  });
+  assert.match(html, /Operador QA/);
+  assert.match(html, /2 pedidos aguardando aceite/);
+  assert.match(html, /1h 30min/);
+  assert.match(html, /3 conversas aguardando/);
+  assert.match(html, /50 min/);
+  assert.equal((html.match(/2 dias 2h/g) ?? []).length, 1);
+});
+
+
+test('Início não deduz espera de conversas degradadas e mantém uma ação para fila antiga', () => {
+  const now = Date.parse('2026-12-25T18:00:00Z');
+  const html = renderAgora({nowTimestamp:now, pendingAcceptanceCount:2, queueOldestMinutes:90,
+    chatHealth:'degraded', waitingConversations:3, waitingSince:now-50*60000});
+  assert.match(html,/2 pedidos aguardando aceite · mais antigo há 1h 30min/);
+  assert.equal((html.match(/Revisar fila/g)??[]).length,1);
+  assert.doesNotMatch(html,/conversas aguardando/);
+});
+
+
+test('Pausa histórica preserva motivo persistido e apresenta nome atual, responsável e retorno', () => {
+  const html = renderAgora({store: {...common.store,status:'pausada',label:'Pausada',tone:'warning',acceptingOrders:false,
+    pauseReason:'Pausa rápida pela tela Hoje',pauseActor:'Operador QA',pauseUntil:'2026-12-25T22:30:00Z'},
+    nowTimestamp:Date.parse('2026-12-25T22:00:00Z')});
+  assert.match(html,/Pausa manual/);
+  assert.match(html,/Por Operador QA/);
+  assert.match(html,/Retorno previsto.*19:30/);
+  assert.doesNotMatch(html,/Pausa rápida pela tela Hoje/);
+});
+
+
+test('Saldo esperado em dinheiro só aparece quando confirmado pelo resumo do turno', () => {
+  assert.doesNotMatch(renderAgora(), /Dinheiro esperado/);
+  assert.match(renderAgora({shiftCashBalance: 0}), /Dinheiro esperado: R\$\s*0,00/);
+  assert.doesNotMatch(renderAgora({shiftState:'closed',shiftCashBalance:100}), /Dinheiro esperado/);
 });

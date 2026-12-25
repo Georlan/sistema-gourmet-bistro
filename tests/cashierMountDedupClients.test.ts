@@ -79,3 +79,26 @@ test('fetchOnlineOrdersControl coalesce chamadas concorrentes e invalida após m
     invalidateOnlineOrdersControlCache();
   }
 });
+
+test('config invalidada durante GET não ressuscita cache anterior à confirmação', async () => {
+  invalidateCaixaConfiguracoesCache();
+  let release!: (response: Response) => void;
+  let calls=0;
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=(async()=>{
+    calls++;
+    if(calls===1)return new Promise<Response>(resolve=>{release=resolve;});
+    return new Response(JSON.stringify({restaurante_id:1,tipos_pedido_ativos:['retirada','consumo_local']}));
+  }) as typeof fetch;
+  const headers={Authorization:'Bearer qa-config-epoch'};
+  try{
+    const stale=fetchCaixaConfiguracoes('http://127.0.0.1:8000',headers);
+    invalidateCaixaConfiguracoesCache();
+    const fresh=await fetchCaixaConfiguracoes('http://127.0.0.1:8000',headers,{force:true});
+    release(new Response(JSON.stringify({restaurante_id:1,tipos_pedido_ativos:['retirada']})));
+    await stale;
+    const cached=await fetchCaixaConfiguracoes('http://127.0.0.1:8000',headers);
+    assert.deepEqual(cached.data,fresh.data);
+    assert.equal(calls,2);
+  }finally{globalThis.fetch=originalFetch;invalidateCaixaConfiguracoesCache();}
+});

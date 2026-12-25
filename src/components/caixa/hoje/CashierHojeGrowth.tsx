@@ -238,7 +238,7 @@ export function CashierHojeGrowth({
           <Sparkles size={14} aria-hidden="true" />
           <span className="koma-hoje__updates-text">
             {latestUnread
-              ? `#${latestUnread.number} · ${latestUnread.title}`
+              ? latestUnread.title
               : 'Novidades e sugestões'}
           </span>
           {showNewBadge && <span className="koma-hoje__pill koma-hoje__pill--warning">Novo</span>}
@@ -310,7 +310,7 @@ export function CashierHojeGrowth({
                       <div className="koma-hoje__row-body">
                         <div className="koma-hoje__row-head">
                           <span className="koma-hoje__row-label">
-                            #{item.number} · {item.title}
+                            {item.title}
                           </span>
                           {isRead ? (
                             <span className="koma-hoje__status-text koma-hoje__status-text--neutral">Lida</span>

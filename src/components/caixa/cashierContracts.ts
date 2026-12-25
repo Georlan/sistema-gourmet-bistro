@@ -31,6 +31,10 @@ export interface CaixaPanelProps {
   catalogReady?: boolean;
   onRefreshCategorias: () => Promise<void>;
   restauranteConfig?: any;
+  onRefreshRestaurantConfig?: (authorization: string) => Promise<boolean>;
+  onConfirmPresencialTypes?: (types: string[] | null, authorization: string) => boolean;
+  presencialScopeKey?: string;
+  canManagePresencial?: boolean;
   fetchError?: string | null;
   onOptimisticUpdateItemStatus?: (itemId: string | string[], newStatus: 'preparando' | 'pronto' | 'entregue') => void;
   onOptimisticAddOrder?: (newOrder: any) => void;

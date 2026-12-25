@@ -1,3 +1,5 @@
+import { isPresencialEnabled, allowedPdvTypesFromGlobal } from '../domain/operationalOrderTypes';
+import { usePresencialControl } from './caixa/settings/usePresencialControl';
 import { AvailabilityProvider } from './caixa/online-menu/OnlineOrderEmergencyControl';
 import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
@@ -36,14 +38,12 @@ import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { oldestUnreadLabel, useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
 import { CashierMobileBottomBar } from './caixa/navigation/CashierMobileBottomBar';
-import { CashierQaMenuActions } from './caixa/online-menu/CashierQaMenuActions';
 import { CashierSubNavigation } from './caixa/navigation/CashierSubNavigation';
 import { shouldShowSalon } from '../domain/cashierSalonVisibility';
-import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
+import { useCashierNavigation, useCashierPhysicalNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
 import { useSidebarSwipe } from './caixa/navigation/useSidebarSwipe';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
-import { CashierShiftOrderHistory } from './caixa/orders/CashierShiftOrderHistory';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
@@ -89,11 +89,13 @@ import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
 import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
 import { formatShiftDuration } from './caixa/shift/formatShiftDuration';
 import { CashierHojeWorkspace, type TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
-import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
-import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
 import './shared/komaThemeTransition.css';
 import './shared/tableOperationalVisual.css';
+const CashierQaMenuActions = React.lazy(() => import('./caixa/online-menu/CashierQaMenuActions').then(module => ({default:module.CashierQaMenuActions})));
+const PanelPendingRoadmapView = React.lazy(() => import('./caixa/navigation/PanelPendingRoadmapView').then(module => ({default:module.PanelPendingRoadmapView})));
+const PendingFeaturePlaceholder = React.lazy(() => import('./shared/PendingFeaturePlaceholder').then(module => ({default:module.PendingFeaturePlaceholder})));
+const CashierShiftOrderHistory = React.lazy(() => import('./caixa/orders/CashierShiftOrderHistory').then(module => ({ default: module.CashierShiftOrderHistory })));
 const loadCashierInventory = () => import('./caixa/inventory/CashierInventory');
 const loadCashierCatalog = () => import('./caixa/catalog/CashierCatalog');
 const loadCashierCustomers = () => import('./caixa/customers/CashierCustomers');
@@ -170,12 +172,19 @@ export function CaixaPanel({
   catalogReady = false,
   onRefreshCategorias,
   restauranteConfig,
+  onRefreshRestaurantConfig,
+  onConfirmPresencialTypes,
+  presencialScopeKey,
+  canManagePresencial = false,
   fetchError,
   onOptimisticUpdateItemStatus,
   onOptimisticAddOrder,
   onRemovePendingPaymentOptimistic,
 }: CaixaPanelProps) {
   const restId = Number(restauranteConfig?.restaurante_id || restauranteConfig?.id);
+  const rawOrderTypes=restauranteConfig?.tipos_pedido_ativos;
+  const presencialEnabled=isPresencialEnabled(rawOrderTypes);
+  const presencialControl=usePresencialControl({apiBaseUrl,authorization:authHeaders.Authorization||'',scopeKey:presencialScopeKey,rawTypes:rawOrderTypes,ready:Boolean(restauranteConfig),allowed:canManagePresencial,onRefresh:onRefreshRestaurantConfig,onConfirm:onConfirmPresencialTypes});
   const currentPlanId = normalizeSubscriptionPlan(
     restauranteConfig?.plano_efetivo ?? restauranteConfig?.plano,
   );
@@ -302,13 +311,18 @@ export function CaixaPanel({
   const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
   const todayViewRef=useRef<{identity:string;value:TodayViewState}>({identity:billingIdentity,value:{snapshot:{}}});
   if(todayViewRef.current.identity!==billingIdentity)todayViewRef.current={identity:billingIdentity,value:{snapshot:{}}};
-  const { paymentBlock, onSalesRestriction } = useCashierSalesRestriction(billingIdentity);
+  const { paymentBlock, onSalesRestriction, startBillingSlot, setStartBillingSlot } = useCashierSalesRestriction(billingIdentity);
   const handleSidebarNavigation = (id: string, closeMobile = false) => {
     if (paymentBlock && id === 'vendas_novo_pedido') return;
     navigateCashier(id, closeMobile);
   };
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    return () => { window.history.scrollRestoration = previous; };
+  }, []);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
   const catalogHeaderRef = useRef<HTMLDivElement>(null);
   const promotionsFocusPending = useRef(false);
@@ -630,6 +644,7 @@ export function CaixaPanel({
     apiCategorias,
     dynamicMenu,
     pdvTableOptions,
+    allowedOrderTypes: allowedPdvTypesFromGlobal(rawOrderTypes),
     cardapioAtivoId: catalog.cardapio_ativo_id,
     cardapiosAtivosIds: catalog.cardapios_ativos_ids,
   });
@@ -770,6 +785,7 @@ export function CaixaPanel({
   const navigationCounts: Record<string, number> = { cardapio_produtos: apiProdutos.length, cardapio_preparo: apiCategorias.length };
   if (sidebarOrderCount > 0) navigationCounts.vendas_pedidos = sidebarOrderCount;
   const handleOpenSalonTableOrder = (tableId: number) => {
+    if(!presencialEnabled){showToast('Atendimento presencial desativado. Conclua as comandas existentes.', 'info');return;}
     setPdvOrderType('dine_in');
     setPdvTargetMesaId(tableId);
     setBalcaoMobileView('produtos');
@@ -850,11 +866,13 @@ export function CaixaPanel({
     : undefined;
 
   const hasLocalServiceWork = tableOrdersInProduction.length > 0 || tableOrdersReady.length > 0
-    || deliveryOrders.some(order => order.modalidade === 'dine_in');
+    || salonTableCards.some(card => card.isOccupied || card.hasPendingPayment)
+    || [...deliveryOrders,...pendingAcceptanceOrders].some(order => order.modalidade === 'dine_in');
   const hasLocalPendingPayment = pagamentosPendentes.some(payment => orders.some(order =>
     order.id === payment.comanda_id && Number(order.mesaId) > 0,
   ));
-  const showSalon = shouldShowSalon(restauranteConfig?.tipos_pedido_ativos, hasLocalServiceWork || hasLocalPendingPayment);
+  const showSalon = shouldShowSalon(rawOrderTypes, hasLocalServiceWork || hasLocalPendingPayment);
+  useCashierPhysicalNavigation({ showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab });
 
   return (
     <div
@@ -887,6 +905,7 @@ export function CaixaPanel({
                 planId={currentPlanId}
                 entitlements={planEntitlements}
                 showSalon={showSalon}
+                showPhysicalConfig={presencialEnabled}
                 hasOnlineMenu={hasOnlineMenu}
                 isWsConnected={isWsConnected}
                 isSidebarTabActive={isSidebarTabActive}
@@ -909,6 +928,7 @@ export function CaixaPanel({
           planId={currentPlanId}
           entitlements={planEntitlements}
           showSalon={showSalon}
+                showPhysicalConfig={presencialEnabled}
           hasOnlineMenu={hasOnlineMenu}
           isWsConnected={isWsConnected}
           isSidebarTabActive={isSidebarTabActive}
@@ -1008,7 +1028,7 @@ export function CaixaPanel({
                   <MessageSquare size={15} />
                   <span>Conversas</span>
                   {chatUnreadCount > 0 && (
-                    <span role="status" aria-live="polite" className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-black text-[10px] font-black leading-tight">
+                    <span role="status" aria-live="polite" className="cashier-chat-unread-badge">
                       {chatUnreadCount}
                     </span>
                   )}
@@ -1027,6 +1047,7 @@ export function CaixaPanel({
               <KomaBillingNotice
                 key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
+                startNoticeSlot={activeTab === 'inicio' ? startBillingSlot : null}
                 onSalesRestriction={onSalesRestriction}
                 salesBannerVisible={activeTab === 'operacao'}
                 apiBaseUrl={apiBaseUrl}
@@ -1041,7 +1062,11 @@ export function CaixaPanel({
           </FeatureErrorBoundary>
 
           {restauranteConfig?.cardapio_teste_disponivel === true && (
-            <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+            <FeatureErrorBoundary label="Cardápio de teste">
+              <React.Suspense fallback={<div className="min-h-11" role="status" aria-label="Carregando acesso de teste" />}>
+                <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+              </React.Suspense>
+            </FeatureErrorBoundary>
           )}
 
           {activeTab === 'operacao' && paymentBlock && (
@@ -1070,6 +1095,7 @@ export function CaixaPanel({
             planId={currentPlanId}
             entitlements={planEntitlements}
             showSalon={showSalon}
+                showPhysicalConfig={presencialEnabled}
             setupMode={setupMode}
             onNavigate={handleSidebarNavigation}
             counts={navigationCounts}
@@ -1115,11 +1141,14 @@ export function CaixaPanel({
               <CashierHojeWorkspace
                 key={billingIdentity}
                 viewState={todayViewRef.current.value}
+                billingNoticeRef={setStartBillingSlot}
                 apiBaseUrl={apiBaseUrl}
                 authorization={authHeaders.Authorization || ''}
                 hasAdvancedReports={hasAdvancedReports}
                 onlineMenu={hasOnlineMenu}
-                activeOrderTypes={restauranteConfig?.tipos_pedido_ativos}
+                activeOrderTypes={rawOrderTypes}
+                presencialControl={presencialControl}
+                hasPresencialPending={hasLocalServiceWork||hasLocalPendingPayment}
                 restaurantSlug={typeof restauranteConfig?.slug === 'string' ? restauranteConfig.slug : null}
                 restaurantName={typeof restauranteConfig?.nome === 'string' ? restauranteConfig.nome : null}
                 operationalAlerts={todayAlerts}
@@ -1127,6 +1156,7 @@ export function CaixaPanel({
                 shiftState={cashShiftUiState}
                 shiftDurationMinutes={isTurnoResumoReady ? turnoResumo?.tempo_aberto_minutos : undefined}
                 shiftOperator={isTurnoResumoReady ? turnoResumo?.operador_nome ?? undefined : undefined}
+                shiftCashBalance={isTurnoResumoReady ? turnoResumo?.saldo_esperado_dinheiro : undefined}
                 nowTimestamp={nowTimestamp}
                 queueOldestMinutes={(() => {
                   const ages=pendingAcceptanceOrders.flatMap(order => {
@@ -1144,38 +1174,47 @@ export function CaixaPanel({
                 queueState={deliveryOrdersLoadState}
                 pendingOrders={pendingAcceptanceOrders}
                 onNavigate={(id) => { if (id === 'hoje_conversas') setIsChatDrawerOpen(true); else if(id==='hoje_fila'){handleSidebarNavigation('vendas_pedidos');setIsDrawerOpen(true);} else handleSidebarNavigation(id); }}
-                canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements).some(group => group.items.some(item => item.id === (id==='hoje_fila'?'vendas_pedidos':id) || item.children?.some(child => child.id === (id==='hoje_fila'?'vendas_pedidos':id)))))}
+                canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements, showSalon, presencialEnabled).some(group => group.items.some(item => item.id === (id==='hoje_fila'?'vendas_pedidos':id) || item.children?.some(child => child.id === (id==='hoje_fila'?'vendas_pedidos':id)))))}
                 onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); void refreshChatUnreadCount(); }}
               />
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (
-              <PanelPendingRoadmapView
-                section="pix_online"
-                entitlements={planEntitlements}
-              />
+              <FeatureErrorBoundary label="Pix online">
+                <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
+                  <PanelPendingRoadmapView section="pix_online" entitlements={planEntitlements} />
+                </React.Suspense>
+              </FeatureErrorBoundary>
             )}
             {(() => {
               const pendingId = getPendingSubtabFeatureId(activeTab, activeSubTab);
               const pendingFeature = pendingId ? getPendingFeatureMeta(pendingId) : undefined;
               if (!pendingFeature) return null;
               return (
-                <PendingFeaturePlaceholder
-                  feature={pendingFeature}
-                  locked={isFeatureLockedForCapabilities(
-                    pendingFeature.id,
-                    planEntitlements as Readonly<Record<string, boolean | undefined>> | undefined,
-                  )}
-                />
+                <FeatureErrorBoundary label="Recurso em preparação">
+                  <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
+                    <PendingFeaturePlaceholder
+                      feature={pendingFeature}
+                      locked={isFeatureLockedForCapabilities(
+                        pendingFeature.id,
+                        planEntitlements as Readonly<Record<string, boolean | undefined>> | undefined,
+                      )}
+                    />
+                  </React.Suspense>
+                </FeatureErrorBoundary>
               );
             })()}
             {activeTab === 'operacao' && activeSubTab === 'historico_pedidos' && (
-              <CashierShiftOrderHistory
-                key={`${billingIdentity}:${turno?.id ?? 'sem-turno'}`}
-                apiBaseUrl={apiBaseUrl}
-                authorization={authHeaders.Authorization}
-                shiftState={cashShiftUiState}
-                onRetryShift={() => { void fetchTurno(); void fetchTurnoResumo(); }}
-              />
+              <FeatureErrorBoundary label="Histórico">
+                <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando histórico…</div>}>
+                  <CashierShiftOrderHistory
+                    key={`${billingIdentity}:${turno?.id ?? 'sem-turno'}`}
+                    apiBaseUrl={apiBaseUrl}
+                    authorization={authHeaders.Authorization}
+                    shiftState={cashShiftUiState}
+                    onRetryShift={() => { void fetchTurno(); void fetchTurnoResumo(); }}
+                  />
+                </React.Suspense>
+              </FeatureErrorBoundary>
             )}
             {activeTab === 'operacao' && activeSubTab === 'pedidos' && (
               <>
@@ -1269,7 +1308,7 @@ export function CaixaPanel({
               <div className="pointer-events-none absolute inset-0 z-40 bg-koma-canvas/80" aria-hidden="true" />
             )}
 
-            {activeTab === 'operacao' && activeSubTab === 'mesas' && (
+            {showSalon && activeTab === 'operacao' && activeSubTab === 'mesas' && (
               <FeatureErrorBoundary label="Salão">
                 <React.Suspense fallback={null}>
                   <CaixaSalonTab
@@ -1287,7 +1326,7 @@ export function CaixaPanel({
                       }
                       return onRefreshOrders?.();
                     }}
-                    actions={{ inspectTable: handleInspectSalonTable, openTableOrder: handleOpenSalonTableOrder }}
+                    actions={{ inspectTable: handleInspectSalonTable, openTableOrder: handleOpenSalonTableOrder, allowNewOrders: presencialEnabled }}
                   />
                 </React.Suspense>
               </FeatureErrorBoundary>
@@ -1389,7 +1428,8 @@ export function CaixaPanel({
                 showToast,
                 setActiveTab,
                 hasPrinting,
-                hasWaiterApp: operationalEntitlementEnabled(planEntitlements, 'waiter_app'),
+                hasWaiterApp: presencialEnabled && operationalEntitlementEnabled(planEntitlements, 'waiter_app'),
+                presencialEnabled, presencialControl, hasPresencialPending: hasLocalServiceWork||hasLocalPendingPayment,
                 salonTables,
                 salonTableCards,
                 onCreateMesa,

@@ -285,7 +285,7 @@ test('mobile menu keeps stable areas and the workspace owns all horizontal subta
   assert.doesNotMatch(sidebarNavigation, /cashier-settings-expand/);
   assert.doesNotMatch(sidebarNavigation, /data-cashier-chat-entry/);
   const subnav = readFileSync(new URL('../src/components/caixa/navigation/CashierSubNavigation.tsx', import.meta.url), 'utf8');
-  assert.match(subnav, /getCashierHorizontalItems\(activeTab, planId, entitlements, setupMode, showSalon\)/);
+  assert.match(subnav, /getCashierHorizontalItems\(activeTab, planId, entitlements, setupMode, showSalon, showPhysicalConfig\)/);
   assert.doesNotMatch(subnav, /sectionGroup\?\.sections/);
   assert.match(caixaPanel, /<CashierSubNavigation/);
   assert.doesNotMatch(caixaPanel, /cashier-subnav__mobile-select/);

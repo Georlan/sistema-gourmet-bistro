@@ -94,7 +94,7 @@ test('UI expõe seleção, nome acessível do bairro e endereço legível sem al
 test('resumo não promete total final, mostra mínimo e preserva bloqueio de loja pausada', () => {
   assert.match(cart, /Total estimado/);
   assert.match(cart, /remainingMinimum > 0 &&/);
-  assert.match(cart, /disabled=\{!orderingEnabled \|\| availablePayments.length === 0\}/);
+  assert.match(cart, /disabled=\{!orderingEnabled \|\| availablePayments.length === 0 \|\| unavailableSelection\}/);
 });
 
 test('UI impede selecionar entrega desativada sem bloquear retirada', () => {

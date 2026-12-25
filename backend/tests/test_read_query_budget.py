@@ -1,5 +1,6 @@
 """Read budgets in isolated SQLite: no requests to hosted services."""
 from contextlib import contextmanager
+import datetime
 import json
 import uuid
 import pytest
@@ -44,7 +45,55 @@ def modifier_group(char_setup):
             db.commit()
 
 
-def test_public_menu_has_no_duplicate_link_reads_or_private_configuration(char_client, char_setup, modifier_group):
+@pytest.fixture(params=[
+    (None, "open"), (False, "open"), (True, "open"),
+    (True, "temporary"), (True, "indefinite"),
+], ids=["implicit-off", "explicit-off", "explicit-on", "temporary-pause", "indefinite-pause"])
+def scheduled_state(char_setup, request):
+    from app.online_order_control_models import OnlineOrderControl
+    from app.smartpos_models import RestauranteCapability
+
+    rid = char_setup["restaurant_id"]
+    enabled, pause = request.param
+    with SessionLocal(restaurante_id=rid) as db:
+        capability = db.query(RestauranteCapability).filter_by(restaurante_id=rid, capability="scheduled_orders").first()
+        before_capability = (capability.enabled, capability.source) if capability else None
+        if enabled is None and capability is not None:
+            db.delete(capability)
+        elif enabled is not None:
+            if capability is None:
+                capability = RestauranteCapability(restaurante_id=rid, capability="scheduled_orders", source="manual")
+                db.add(capability)
+            capability.enabled = enabled
+        control = db.query(OnlineOrderControl).filter_by(restaurante_id=rid).one_or_none()
+        before_control = (control.paused, control.pause_until) if control else None
+        if control is None:
+            control = OnlineOrderControl(restaurante_id=rid)
+            db.add(control)
+        control.paused = pause != "open"
+        control.pause_until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=30) if pause == "temporary" else None
+        db.commit()
+    try:
+        yield enabled, pause
+    finally:
+        with SessionLocal(restaurante_id=rid) as db:
+            capability = db.query(RestauranteCapability).filter_by(restaurante_id=rid, capability="scheduled_orders").first()
+            if before_capability is None and capability is not None:
+                db.delete(capability)
+            elif before_capability is not None:
+                if capability is None:
+                    capability = RestauranteCapability(restaurante_id=rid, capability="scheduled_orders")
+                    db.add(capability)
+                capability.enabled, capability.source = before_capability
+            control = db.query(OnlineOrderControl).filter_by(restaurante_id=rid).one()
+            if before_control is None:
+                db.delete(control)
+            else:
+                control.paused, control.pause_until = before_control
+            db.commit()
+
+
+def test_public_menu_has_no_duplicate_link_reads_or_private_configuration(char_client, char_setup, modifier_group, scheduled_state):
     rid = char_setup['restaurant_id']
     with reads() as queries:
         response = char_client.get('/api/cardapio-digital/public', params={'restaurante_id': rid})
@@ -60,6 +109,10 @@ def test_public_menu_has_no_duplicate_link_reads_or_private_configuration(char_c
     assert sum('FROM restaurante_operation_profiles' in sql for sql, _ in queries) == 1
     assert len(queries) <= 15
     assert sum('FROM restaurante_capabilities' in sql for sql, _ in queries) == 1
+    enabled, pause = scheduled_state
+    restaurant = response.json()["restaurante"]
+    assert restaurant["aceitando_agendamentos"] is (enabled is True and pause != "indefinite")
+    assert restaurant["aceitando_pedidos"] is (pause == "open")
     product = next(p for p in response.json()['produtos'] if p['id'] == 'prod-char-simples')
     group = next(g for g in product['grupos_modificadores'] if g['id'] == modifier_group)
     assert (group['min_selecoes'], group['max_selecoes']) == (1, 2)

@@ -724,6 +724,23 @@ export function CardapioDigitalSettingsPanel({
           </div>
         </section>
 
+        {/* Identidade de rascunho na implantação, sem catálogo fictício ou publicação. */}
+        {onSetupComplete && (
+          <aside aria-label="Prévia da identidade do cardápio" className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+            <h3 className="text-sm font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
+              Prévia da identidade
+            </h3>
+            <div className="mt-3 flex min-w-0 items-center gap-3 rounded-xl border border-koma-border bg-koma-raised p-3">
+              {config.logo_url && <img src={config.logo_url} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" />}
+              <div className="min-w-0">
+                <p className="break-words text-base font-bold text-koma-foreground">{config.nome.trim() || 'Nome público do restaurante'}</p>
+                {config.endereco.trim() && <p className="mt-1 break-words text-xs text-koma-secondary">{config.endereco}</p>}
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-koma-muted">Prévia de rascunho: não publica nem libera pedidos.</p>
+          </aside>
+        )}
+
         {/* 3. Identidade */}
         {!onSetupComplete && (
           <section

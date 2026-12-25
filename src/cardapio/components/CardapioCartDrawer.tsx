@@ -6,7 +6,7 @@ import type { CheckoutBenefitReview } from '../checkoutReview';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getFulfillmentAvailability, resolveFulfillmentSelection, type CardapioFulfillment } from "../fulfillment";
+import { fulfillmentUnavailableMessage, getFulfillmentAvailability, resolveFulfillmentSelection, type CardapioFulfillment } from "../fulfillment";
 import {
   getCardapioCartItemLineTotal,
   getCardapioCartItemUnitPrice,
@@ -212,8 +212,10 @@ export default function CardapioCartDrawer({
       setSelectedFulfillment(initialFulfillment);
     }
   }, [initialFulfillment, selectedFulfillment]);
-  const deliveryMethod = resolveFulfillmentSelection(brandConfig, selectedFulfillment);
-  const { pickup: pickupEnabled, dine_in: dineInEnabled, delivery: deliveryEnabled } = getFulfillmentAvailability(brandConfig);
+  const availableFulfillments = getFulfillmentAvailability(brandConfig);
+  const unavailableSelection = Boolean(brandConfig && selectedFulfillment && !availableFulfillments[selectedFulfillment]);
+  const deliveryMethod = unavailableSelection ? null : resolveFulfillmentSelection(brandConfig, selectedFulfillment);
+  const { pickup: pickupEnabled, dine_in: dineInEnabled, delivery: deliveryEnabled } = availableFulfillments;
   const setDeliveryMethod = (method: CardapioFulfillment) => {
     setSelectedFulfillment(method);
     onFulfillmentChange?.(method);
@@ -851,7 +853,7 @@ export default function CardapioCartDrawer({
     }
     if (sectionId === "cart-receive-methods") {
       if (!deliveryMethod) {
-        reportValidationError("Nenhuma modalidade de recebimento disponível.", "cart-receive-methods");
+        reportValidationError(unavailableSelection && selectedFulfillment ? fulfillmentUnavailableMessage(selectedFulfillment) : "Nenhuma modalidade de recebimento disponível.", "cart-receive-methods");
         return false;
       }
 
@@ -2362,6 +2364,12 @@ export default function CardapioCartDrawer({
                   )}
                 </div>
               )}
+              {unavailableSelection && selectedFulfillment && (
+                <div className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs ${ALERT_SURFACE}`} role="status">
+                  <span>{fulfillmentUnavailableMessage(selectedFulfillment)}</span>
+                  {activeSection !== "cart-receive-methods" && <button type="button" className="min-h-11 font-bold underline underline-offset-2" onClick={() => jumpToSection("cart-receive-methods")}>Escolher outra modalidade</button>}
+                </div>
+              )}
               {remainingMinimum > 0 && orderingEnabled && availablePayments.length > 0 && (
                 <div
                   className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs ${ALERT_SURFACE}`}
@@ -2409,7 +2417,7 @@ export default function CardapioCartDrawer({
                       if (nextSection) navigateToStep(nextSection);
                       else handleCheckout();
                     }}
-                    disabled={!orderingEnabled || availablePayments.length === 0}
+                    disabled={!orderingEnabled || availablePayments.length === 0 || unavailableSelection}
                     aria-label={buttonLabel}
                     className="mt-2.5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-4 py-2.5 text-center text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
                     id="btn-confirm-order"

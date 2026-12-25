@@ -17,6 +17,7 @@ export type CashierFunctionSearchEntry = {
 };
 
 const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  inicio: ['hoje', 'tela inicial', 'painel inicial'],
   vendas_pedidos: ['fila', 'fila de pedidos'],
   vendas_novo_pedido: ['pdv', 'balcao', 'balcão', 'comanda', 'abrir pedido'],
   vendas_salao: ['atendimento salao', 'atendimento salão'],
@@ -76,6 +77,7 @@ const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
 
 // Index capabilities actually present in each screen, not customer/order data.
 const FUNCTION_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  inicio: 'Estado da operação, controle de canais e números do dia',
   vendas_pedidos: 'Fila de pedidos e etapas do atendimento',
   vendas_entregas: 'Fila operacional do turno, despacho e acertos de entregas',
   caixa_movimentacoes: 'Sangria, suprimento e ajustes do caixa',
@@ -192,6 +194,10 @@ export function buildCashierFunctionSearchEntries(
       }));
 
       // A same-name child is a more precise result than a duplicate parent.
+      if (item.id === 'inicio' && hasOnlineMenu) {
+        return [parent, {id:'inicio_canais',label:'Controle de canais',context:'Operação › Início',navigationId:'inicio',
+          aliases:['canais de venda','ativar entrega','ativar retirada','consumo no local'], description:'Controle de canais na tela Início'}, ...children];
+      }
       return children.some((child) => child.label === parent.label) ? children : [parent, ...children];
     }),
   );
