@@ -136,12 +136,13 @@ test('official operational navigation opens every registered screen', async ({ p
     } else {
       await sidebar.locator(`[data-navigation-id="${visualParent}"]`).click();
       if (parent === 'permissoes_cargos' && !entry!.child) await page.locator('.cashier-subnav').getByRole('button',{name:'Pessoas',exact:true}).click();
-      await expect(sidebar.locator('[aria-current]'), id).toHaveAttribute('data-navigation-id', visualParent);
+      await expect(sidebar.locator('.cashier-nav-item[aria-current]'), id).toHaveAttribute('data-navigation-id', visualParent);
     }
     if(entry!.child) {
       const child=page.locator(`.cashier-subnav [data-navigation-id="${id}"]`);
       await child.click();
       await expect(child,id).toHaveAttribute('aria-current','page');
+      if(parent!=='assinatura_pix') await expect(sidebar.locator(`[data-navigation-child-id="${id}"]`),id).toHaveAttribute('aria-current','page');
     }
     await expect(page.locator('main').first(), id).toBeVisible();
   }

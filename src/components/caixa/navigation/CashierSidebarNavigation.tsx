@@ -1,7 +1,7 @@
 import { useActiveMarker } from './useCashierMotion';
 import clsx from 'clsx';
-import { ChevronDown, Lock } from 'lucide-react';
-import { Fragment, useState, useId } from 'react';
+import { Lock } from 'lucide-react';
+import { useId } from 'react';
 import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import {
   SidebarGroup,
@@ -22,7 +22,7 @@ type Props = Pick<
 > & {
   groups: readonly CashierNavigationGroup[];
   closeMobile?: boolean;
-  expandSidebar?: () => void;
+  expandActiveChildren?: boolean;
   footer?: boolean;
 };
 
@@ -32,14 +32,13 @@ export function CashierSidebarNavigation({
   hasOnlineMenu,
   newSalesBlocked = false,
   isSidebarTabActive,
-  sidebarOrderCount,
+  sidebarOrderCount, counts = {},
   handleSidebarNavigation,
   closeMobile = false,
-  expandSidebar, footer = false,
+  expandActiveChildren = !closeMobile, footer = false,
 }: Props) {
   const online = useOnlineStatus();
-  const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const settingsId = useId();
+  const navigationId = useId();
   const root = useActiveMarker('.cashier-nav-item[data-active="true"]');
   return (
     <div ref={root} className={clsx("shrink-0 cashier-nav-simple", footer && "cashier-nav-system")}>
@@ -54,17 +53,20 @@ export function CashierSidebarNavigation({
                 const isPending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
                 const paymentLocked = newSalesBlocked && item.id === 'vendas_novo_pedido';
                 const isActive = isSidebarTabActive(item.id) || Boolean(item.sections?.some(section => isSidebarTabActive(section.id)));
-                const isSettings = item.id === 'impressao_salao';
-                const settingsChildren = isSettings && !closeMobile ? item.children?.filter(child => !child.navigationHidden) ?? [] : [];
+                const children = item.children?.filter(child => !child.navigationHidden) ?? [];
+                const hasChildren = !closeMobile && children.length > 0;
+                const expanded = hasChildren && expandActiveChildren && isActive;
+                const childrenId = `${navigationId}-${item.id}-children`;
                 const onlineState = item.id === 'cardapio_digital' && !isLocked ? online : null;
-                const onlineDescriptionId = onlineState ? `${settingsId}-online-status` : undefined;
+                const onlineDescriptionId = onlineState ? `${navigationId}-online-status` : undefined;
                 return (
-                  <Fragment key={item.id}><SidebarMenuItem>
-                    <div className={isSettings ? 'cashier-settings-nav-row' : undefined} data-expanded={isSettings && settingsExpanded ? 'true' : undefined}>
+                  <SidebarMenuItem key={item.id}>
                     <SidebarMenuButton
                       disabled={paymentLocked}
                       isActive={isActive}
                       aria-current={isActive ? 'page' : undefined}
+                      aria-expanded={hasChildren ? expanded : undefined}
+                      aria-controls={expanded ? childrenId : undefined}
                       onClick={() => handleSidebarNavigation(item.id, closeMobile)}
                       className="cashier-nav-item" data-navigation-id={item.id} aria-label={item.label}
                       aria-describedby={onlineDescriptionId}
@@ -87,21 +89,24 @@ export function CashierSidebarNavigation({
                       )}
                     </SidebarMenuButton>
 
-                    {settingsChildren.length > 0 && <button type="button" className="cashier-settings-expand"
-                      aria-label={settingsExpanded ? 'Fechar subabas de Configurações' : 'Abrir subabas de Configurações'}
-                      aria-expanded={settingsExpanded} aria-controls={settingsId}
-                      onClick={() => { if (!settingsExpanded) expandSidebar?.(); setSettingsExpanded(value => !value); }}>
-                      <ChevronDown size={18} aria-hidden="true" className={settingsExpanded ? 'is-expanded' : ''}/>
-                    </button>}
-                    </div>
-                    {settingsExpanded && settingsChildren.length > 0 && <div id={settingsId} role="group" className="cashier-nav-children cashier-settings-children" aria-label="Subabas de Configurações">
-                      {settingsChildren.map(child => <button key={child.id} type="button" className="cashier-nav-child"
-                        aria-label={child.label} aria-current={isSidebarTabActive(child.id) ? 'page' : undefined} onClick={() => handleSidebarNavigation(child.id, closeMobile)}>
-                        <span>{child.label}</span>{child.pendingFeatureId && isFeaturePending(child.pendingFeatureId) && <small>Pendente</small>}
-                      </button>)}
+                    {expanded && <div id={childrenId} role="group" className="cashier-nav-children cashier-context-children" aria-label={`Subabas de ${item.label}`}>
+                      {children.map(child => {
+                        const childLocked = newSalesBlocked && child.id === 'vendas_novo_pedido';
+                        const childPending = Boolean(child.pendingFeatureId && isFeaturePending(child.pendingFeatureId));
+                        const childCount = counts[child.id];
+                        return <button key={child.id} type="button" className="cashier-nav-child"
+                          data-navigation-child-id={child.id} aria-label={child.label}
+                          aria-current={isSidebarTabActive(child.id) ? 'page' : undefined}
+                          disabled={childLocked} title={childLocked ? 'Bloqueado por falta de pagamento' : undefined}
+                          onClick={() => handleSidebarNavigation(child.id, closeMobile)}>
+                          {childLocked && <Lock size={12} aria-hidden="true" className="shrink-0"/>}
+                          <span className="cashier-nav-child__label">{child.label}</span>
+                          {childCount !== undefined && <small className="cashier-nav-child__count">{childCount}</small>}
+                          {childPending && <small className="cashier-nav-child__pending">Pendente</small>}
+                        </button>;
+                      })}
                     </div>}
                   </SidebarMenuItem>
-                  </Fragment>
                 );
               })}
             </SidebarMenu>

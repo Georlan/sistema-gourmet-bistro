@@ -1416,35 +1416,28 @@
 /* Settings expands in the same scroll owner as the navigation, never the fixed footer. */
 /* System destinations follow the main stack without jumping when expanded. */
 .cashier-shell .cashier-sidebar__content .cashier-nav-system { margin-top:0; padding-top:0; }
-.cashier-shell .cashier-settings-nav-row { position:relative; display:flex; align-items:center; gap:4px; }
-.cashier-shell .cashier-settings-nav-row > .cashier-nav-item { flex:1; min-width:0; }
-.cashier-shell .cashier-settings-expand { display:grid; place-items:center; flex:0 0 36px; width:36px; height:40px; border-radius:6px; color:var(--kc-chrome-ink); }
-.cashier-shell .cashier-settings-expand:hover { background:var(--koma-surface-raised); }
-.cashier-shell .cashier-settings-expand:focus-visible { outline:2px solid var(--koma-accent-text); outline-offset:-2px; }
-.cashier-shell .cashier-settings-expand svg { transition:transform 180ms ease-out; }
-.cashier-shell .cashier-settings-expand svg.is-expanded { transform:rotate(180deg); }
-.cashier-shell .cashier-settings-children { margin-left:20px; padding:2px 0 2px 8px; border-left:1px solid var(--koma-border-default); }
-.cashier-shell .cashier-settings-children .cashier-nav-child { display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%; min-height:36px; padding:6px 8px; border-radius:6px; color:var(--koma-text-primary); text-align:left; font-size:.8rem; }
-.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"] { background:var(--kc-chrome-selected); color:var(--kc-chrome-on-selected); font-weight:700; }
-.cashier-shell .cashier-settings-children .cashier-nav-child:hover:not([aria-current="page"]) { background:var(--kc-chrome-operator); color:var(--kc-chrome-ink); }
+.cashier-shell .cashier-context-children { margin:2px 2px 4px 20px; padding:2px 0 2px 8px; border-left:1px solid var(--koma-border-default); }
+.cashier-shell .cashier-context-children .cashier-nav-child { display:flex; align-items:center; justify-content:flex-start; gap:4px; width:100%; min-height:36px; padding:6px 8px; border-radius:6px; color:var(--koma-text-primary); text-align:left; font-size:.8rem; }
+.cashier-shell .cashier-context-children .cashier-nav-child[aria-current="page"] { background:var(--kc-chrome-selected); color:var(--kc-chrome-on-selected); font-weight:700; }
+.cashier-shell .cashier-context-children .cashier-nav-child:hover:not([aria-current="page"]) { background:var(--kc-chrome-operator); color:var(--kc-chrome-ink); }
 /* Change foreground and surface atomically to avoid a low-contrast frame. */
-.cashier-shell .cashier-settings-children .cashier-nav-child { transition-property:none; }
-.cashier-shell .cashier-settings-children .cashier-nav-child:focus-visible { outline:2px solid var(--kc-chrome-selected); outline-offset:-2px; }
-.cashier-shell .cashier-settings-children .cashier-nav-child[aria-current="page"]:focus-visible { outline-color:var(--kc-chrome-on-selected); }
-.cashier-shell .cashier-settings-children .cashier-nav-child small { font-size:.65rem; }
-.cashier-shell [data-collapsible="icon"] :is(.cashier-settings-expand,.cashier-settings-children) { display:none; }
-@media(max-width:1023px) { .cashier-shell .cashier-settings-expand,.cashier-shell .cashier-settings-children .cashier-nav-child { min-height:44px; } }
-@media(prefers-reduced-motion:reduce) { .cashier-shell .cashier-settings-expand svg { transition:none; } }
+.cashier-shell .cashier-context-children .cashier-nav-child { transition-property:none; }
+.cashier-shell .cashier-context-children .cashier-nav-child:focus-visible { outline:2px solid var(--kc-chrome-selected); outline-offset:-2px; }
+.cashier-shell .cashier-context-children .cashier-nav-child[aria-current="page"]:focus-visible { outline-color:var(--kc-chrome-on-selected); }
+.cashier-shell .cashier-context-children .cashier-nav-child small { flex:none; font-size:.65rem; }
+.cashier-shell .cashier-context-children .cashier-nav-child__label { flex:1; min-width:0; overflow-wrap:anywhere; }
+.cashier-shell .cashier-context-children .cashier-nav-child__pending { font-weight:600; }
+.cashier-shell .cashier-context-children .cashier-nav-child:disabled { opacity:.65; cursor:not-allowed; text-decoration:line-through; }
 
 /* Tabs keep their intrinsic width, including badge and large text. Scrolling stays local. */
 .cashier-shell .cashier-subnav .cashier-subnav__button { flex:0 0 auto; min-inline-size:max-content; white-space:nowrap; gap:6px; }
 .cashier-shell .cashier-subnav__button > :is(.cashier-subnav__label, span:not(.cashier-marker)) { flex-shrink:0; }
 .cashier-shell .cashier-subnav__scroll { padding-block:2px 4px; }
 
-.cashier-shell .cashier-settings-nav-row[data-expanded="true"] { position:sticky; top:0; z-index:2; background:var(--koma-surface-panel); }
 .cashier-shell .cashier-subnav .cashier-subnav__scroll { padding-inline:2px; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; }
 
-/* The shell brand is continuous; only the closed turn header signals wine. */
+/* Command block and navigation use distinct approved green surfaces.
+   This distinction is intentional; closed shift continues to dominate in wine. */
 .cashier-shell .cashier-sidebar {
   --koma-surface-panel: var(--kc-chrome-brand);
   --koma-surface-raised: var(--koma-operation-raised);
@@ -1458,11 +1451,22 @@
 .cashier-shell .cashier-sidebar :is(.cashier-sidebar__content,.cashier-sidebar__footer) {
   background: var(--kc-chrome-brand);
 }
-.cashier-shell .cashier-sidebar__header[data-shift-state]:not([data-shift-state="closed"]) { background: var(--kc-chrome-brand); }
+.cashier-shell .cashier-sidebar__header[data-shift-state] {
+  --kc-command-surface: var(--koma-operation-canvas);
+  background:var(--kc-command-surface);
+  border-bottom:1px solid var(--koma-border-strong);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] {
+  --kc-command-surface:var(--kc-closed-header);
+  border-bottom-color:var(--kc-closed-line);
+}
+/* Rail status outlines follow their actual backing surface in every state. */
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state] :is(.cashier-store-dot,.cashier-shift-card__dot) {
+  outline-color:var(--kc-command-surface);
+}
 .cashier-shell .cashier-sidebar__content .cashier-nav-item:not([data-active="true"]),
 .cashier-shell .cashier-sidebar__content .cashier-nav-child { color: var(--kc-chrome-ink); }
 .cashier-shell .cashier-sidebar .cashier-nav-item:not([data-active="true"]):hover { background: var(--koma-operation-raised); }
-.cashier-shell .cashier-sidebar .cashier-settings-expand { color: var(--kc-chrome-ink); }
 
 /* Intrinsic single track, one shared arrow grammar. Fade is contained inside
    the fixed gutters, never painted over active or focused text. */
@@ -1511,4 +1515,46 @@
 @media (max-width: 1023px) {
   .cashier-shell .cashier-sidebar--mobile .cashier-sidebar__content { gap: 2px; }
   .cashier-shell .cashier-sidebar--mobile .cashier-nav-item { min-height: 44px; }
+}
+
+/* The chrome controls and operational states are separate reading groups.
+   Keep the original wine header/green turn surface; use one quiet separator. */
+.cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block {
+  border-top:1px solid var(--koma-border-strong);
+  border-radius:0;
+  padding-top:8px;
+  gap:4px;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] .cashier-sidebar__status-block {
+  border-top-color:var(--kc-closed-line);
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger {
+  min-height:44px;
+  box-shadow:none;
+  transition:background-color 160ms ease-out;
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger:not(:disabled):hover {
+  background:var(--koma-operation-raised) !important;
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger:focus-visible {
+  outline:2px solid var(--koma-focus-ring); outline-offset:2px;
+}
+.cashier-shell .cashier-sidebar__header .cashier-online-status__row { gap:8px; }
+.cashier-shell .cashier-sidebar__header .cashier-online-status__label {
+  display:block; font-size:11px; line-height:14px; font-weight:550; color:var(--koma-operation-muted);
+}
+.cashier-shell .cashier-sidebar__header .cashier-online-status__value {
+  display:block; font-size:14px; line-height:18px; font-weight:700; overflow-wrap:anywhere;
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger[data-availability-status="pausada"] .cashier-online-status__value {
+  color:var(--koma-warning-text);
+}
+.cashier-shell .cashier-sidebar__header .cashier-online-status__unknown-dot { background:var(--koma-operation-muted); }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] #online-orders-emergency-trigger:not(:disabled):hover {
+  background:var(--kc-closed-hover) !important;
+}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header .cashier-sidebar__status-block { padding-top:4px; gap:2px; }
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header #online-orders-emergency-trigger .cashier-online-status__row { justify-content:center; }
+@media (min-width:1024px) and (max-height:700px) {
+  .cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding-top:4px; }
 }

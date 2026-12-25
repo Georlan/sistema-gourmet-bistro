@@ -82,8 +82,10 @@ for (const state of ['closed', 'open'] as const) {
     }
     expect(paint.minContrast).toBeGreaterThanOrEqual(4.5);
     expect(paint.logoContrast).toBeGreaterThanOrEqual(3);
-    if (state === 'closed') expect(paint.sidebarBody).not.toBe(paint.background);
-    else expect(paint.sidebarBody).toBe(paint.background);
+    // Founder decision: the whole command header must distinguish from navigation.
+    expect(paint.sidebarBody).toBe('rgb(11, 62, 50)');
+    expect(paint.sidebarBody).not.toBe(paint.background);
+    if (state === 'open') expect(paint.background).toBe('rgb(13, 29, 23)');
     if (desktop) {
       const toggle = sidebar.getByRole('button', {name:'Recolher menu'});
       await toggle.click();

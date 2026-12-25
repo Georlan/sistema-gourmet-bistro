@@ -68,17 +68,16 @@ test('menu oito áreas e acesso preservado',async({page},info)=>{
   await capture('online');
   if(!desktop)await menu();
   const settingsToggle=sidebar.getByRole('button',{name:'Abrir subabas de Configurações',exact:true});
+  await expect(settingsToggle).toHaveCount(0);
+  await sidebar.getByRole('button',{name:'Configurações',exact:true}).click();
   if(desktop) {
-    await settingsToggle.click();
     const children=sidebar.getByRole('group',{name:'Subabas de Configurações'});
     await expect(children.getByRole('button',{name:'Mesas',exact:true})).toBeVisible();
     await children.getByRole('button',{name:'Entregadores',exact:true}).scrollIntoViewIfNeeded();
     await expect(children.getByRole('button',{name:'Entregadores',exact:true})).toBeInViewport();
     await children.getByRole('button',{name:'Mesas',exact:true}).click();
   } else {
-    await expect(settingsToggle).toHaveCount(0);
     await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);
-    await sidebar.getByRole('button',{name:'Configurações',exact:true}).click();
   }
   const settings=page.locator('.cashier-subnav');
   await expect(settings.getByRole('button',{name:'Geral',exact:true})).toHaveCount(0);
