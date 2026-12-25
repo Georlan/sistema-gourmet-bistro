@@ -115,6 +115,18 @@ def schedule_order_in_session(
 
 def print_scheduled_order_in_session(db: Session, comanda: Comanda) -> None:
     """Imprime na chegada; aceite posterior reutiliza a mesma chave por setor."""
+    has_launch = (
+        db.query(Lancamento.id)
+        .filter(
+            Lancamento.restaurante_id == comanda.restaurante_id,
+            Lancamento.comanda_id == comanda.id,
+        )
+        .first()
+        is not None
+    )
+    if not has_launch:
+        return
+
     from ..application.printing.acceptance import try_first_accept_print
 
     # Savepoint failures in the print Core must not discard the order/schedule.
