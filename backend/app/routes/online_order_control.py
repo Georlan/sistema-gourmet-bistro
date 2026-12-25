@@ -18,7 +18,7 @@ from ..application.orders.lifecycle import OrderLifecycleCoordinator
 from ..database import get_db, require_tenant_id
 from ..domain.orders.errors import InvalidOrderTransitionError, OrderValidationError
 from ..domain.orders.types import OrderStatus, normalize_to_order_status
-from ..models import Comanda, Usuario
+from ..models import Comanda, ConfiguracaoRestaurante, Usuario
 from ..online_order_control_models import OnlineOrderCustomerBlock, OnlineOrderOperationalAudit
 from ..security import require_roles
 from ..services.online_order_control import (
@@ -53,6 +53,10 @@ class CapacityPayload(BaseModel):
 
 class AutoAcceptPayload(BaseModel):
     enabled: bool
+
+
+class OrderTypesPayload(BaseModel):
+    tipos_pedido_ativos: list[Literal["consumo_local", "retirada", "delivery"]] = Field(min_length=1)
 
 
 class BlockCustomerPayload(BaseModel):
@@ -198,6 +202,47 @@ def configure_auto_accept(
     result = operational_status(db, rid)
     _notify_orders(background_tasks, rid)
     return result
+
+
+@router.put("/order-types")
+def configure_order_types(
+    payload: OrderTypesPayload,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(_authorized_operator),
+):
+    """Atualiza canais de pedido ativos (delivery, retirada, consumo_local) do restaurante."""
+    rid = require_tenant_id()
+    normalized: list[str] = []
+    for item in payload.tipos_pedido_ativos:
+        if item not in normalized:
+            normalized.append(item)
+
+    config = (
+        db.query(ConfiguracaoRestaurante)
+        .filter(ConfiguracaoRestaurante.restaurante_id == rid)
+        .first()
+    )
+    if config is None:
+        config = ConfiguracaoRestaurante(
+            restaurante_id=rid,
+            tipos_pedido_ativos=normalized,
+        )
+        db.add(config)
+    else:
+        config.tipos_pedido_ativos = normalized
+
+    db.add(
+        OnlineOrderOperationalAudit(
+            restaurante_id=rid,
+            action="order_types_updated",
+            actor_user_id=str(current_user.id),
+            reason=",".join(normalized),
+        )
+    )
+    db.commit()
+    _notify_public_menu(background_tasks, rid)
+    return {"tipos_pedido_ativos": normalized}
 
 
 @router.put("/capacity")

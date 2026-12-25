@@ -1130,6 +1130,7 @@ export function CaixaPanel({
                 authorization={authHeaders.Authorization || ''}
                 hasAdvancedReports={hasAdvancedReports}
                 onlineMenu={hasOnlineMenu}
+                activeOrderTypes={restauranteConfig?.tipos_pedido_ativos}
                 operationalAlerts={todayAlerts}
                 onOpenShift={() => setShowAbrirModal(true)}
                 shiftState={cashShiftUiState}

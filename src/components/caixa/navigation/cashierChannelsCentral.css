@@ -77,6 +77,15 @@
   transform: rotate(180deg);
 }
 
+@media (max-width: 390px) {
+  .cashier-channels-trigger {
+    gap: 0.25rem;
+    padding: 0.3rem 0.45rem;
+    font-size: 0.8125rem;
+    max-width: min(12rem, 42vw);
+  }
+}
+
 @media (min-width: 640px) {
   .cashier-channels-trigger {
     max-width: min(24rem, 44vw);
