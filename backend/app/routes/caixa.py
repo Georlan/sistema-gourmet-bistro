@@ -1865,7 +1865,7 @@ def atualizar_atendimento_presencial(
     db.query(Restaurante.id).filter(Restaurante.id == rid).with_for_update().one()
     config = db.query(ConfiguracaoRestaurante).filter(
         ConfiguracaoRestaurante.restaurante_id == rid,
-    ).with_for_update().one_or_none()
+    ).with_for_update(of=ConfiguracaoRestaurante).one_or_none()
     if config is None:
         raise HTTPException(409, "Configurações do restaurante ainda não foram provisionadas.")
     before = explicit_order_types(config)

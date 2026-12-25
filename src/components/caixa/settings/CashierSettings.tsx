@@ -224,7 +224,7 @@ export default function CashierSettings({
                 setEditTableNome={setEditTableNome}
                 setIsConfirmingDelete={setIsConfirmingDelete}
               />}
-              {isAttendance && presencialControl&&<PresencialControlRow context="settings" control={presencialControl} hasPending={hasPresencialPending}/>}
+              {isAttendance && presencialControl&&<PresencialControlRow context="settings" control={presencialControl} hasPending={hasPresencialPending} onOpenPending={()=>{setActiveTab('operacao');setActiveSubTab('mesas');}}/>}
 
               <CashierServiceTaxSettings
                 printingSettingsTab={isAttendance ? 'taxa' : operationalSettingsTab}

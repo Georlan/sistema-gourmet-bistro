@@ -1,4 +1,4 @@
-import { expect, Page, test } from '@playwright/test';
+import { expect, Page, test, type WebSocketRoute } from '@playwright/test';
 import { ORDERING_BLOCK_CONFLICT_DETAIL } from '../src/cardapio/orderingBlockUi';
 
 for (const variant of ['editorial', 'artistic-total'] as const) {
@@ -75,6 +75,7 @@ type BackendOptions = {
   orderClosed?: boolean;
   restaurant?: Partial<typeof basePublicMenuPayload.restaurante> & {
     delivery_ativo?: boolean;
+    tipos_pedido_ativos?: string[];
     pagamento_online_ativo?: boolean;
     avisos_whatsapp_disponiveis?: boolean;
     pedido_minimo?: number;
@@ -595,6 +596,125 @@ test('sacola orienta o visitante até cada campo inválido e bloqueia a página 
   await page.locator('#btn-close-cart').click();
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
   expect(capturedOrders).toHaveLength(0);
+});
+
+test('modalidade removida ao vivo exige escolha explícita na sacola e na revisão', async ({ page }) => {
+  const orders: CapturedOrder[] = [];
+  const restaurant = { tipos_pedido_ativos: ['delivery', 'retirada', 'consumo_local'] };
+  await mockPublicMenuBackend(page, orders, { restaurant });
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws/cliente?*', ws => { socket = ws; });
+  await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+  await page.locator('#btn-fast-add-101').click();
+  await openCart(page);
+  const cart = page.locator('#cart-drawer-container');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('Como devemos chamar você?').fill('Ana Teste');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('(00) 00000-0000').fill('85999999999');
+  await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+  const dineIn = cart.getByRole('button', { name: /^Consumo local/ });
+  await dineIn.click();
+  await expect(dineIn).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => Boolean(socket)).toBe(true);
+  restaurant.tipos_pedido_ativos = ['delivery', 'retirada'];
+  socket!.send(JSON.stringify({ type: 'config_updated' }));
+  await expect(dineIn).toBeDisabled();
+  await expect(cart.getByText(/Consumo local não está mais disponível/)).toBeVisible();
+  await expect(cart.getByRole('button', { name: /^Entrega\b/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(cart.getByRole('button', { name: /^Retirada/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(cart.locator('#btn-confirm-order')).toBeDisabled();
+  restaurant.tipos_pedido_ativos = ['delivery', 'retirada', 'consumo_local'];
+  socket!.send(JSON.stringify({ type: 'config_updated' }));
+  await expect(dineIn).toBeEnabled();
+  await expect(dineIn).toHaveAttribute('aria-pressed', 'true');
+  await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
+  restaurant.tipos_pedido_ativos = ['delivery', 'retirada'];
+  socket!.send(JSON.stringify({ type: 'config_updated' }));
+  const checkout = page.locator('#checkout-card');
+  await expect(checkout.getByText(/Consumo local não está mais disponível/)).toBeVisible();
+  await checkout.getByRole('button', { name: 'Escolher outra modalidade' }).click();
+  await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
+  await expect(dineIn).toBeDisabled();
+  await expect(cart.getByRole('button', { name: /^Retirada/ })).toHaveAttribute('aria-pressed', 'false');
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
+  await checkout.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
+  expect(orders).toHaveLength(1);
+  expect(orders[0].tipo_pedido).toBe('retirada');
+});
+
+test('preflight bloqueia modalidade revogada sem evento websocket antes do POST', async ({ page }) => {
+  const orders: CapturedOrder[] = [];
+  const restaurant = { tipos_pedido_ativos: ['delivery', 'retirada', 'consumo_local'] };
+  await mockPublicMenuBackend(page, orders, { restaurant });
+  await page.routeWebSocket('**/ws/**', () => {});
+  await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+  await page.locator('#btn-fast-add-101').click();
+  await openCart(page);
+  const cart = page.locator('#cart-drawer-container');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('Como devemos chamar você?').fill('Ana Teste');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('(00) 00000-0000').fill('85999999999');
+  await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+  await cart.getByRole('button', { name: /^Consumo local/ }).click();
+  await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
+  restaurant.tipos_pedido_ativos = ['retirada'];
+  await page.getByRole('button', { name: 'Enviar pedido' }).click();
+  await expect(page.getByText(/Consumo local não está mais disponível/)).toBeVisible();
+  expect(orders).toHaveLength(0);
+  await page.getByRole('button', { name: 'Revisar sacola' }).click();
+  await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
+  await expect(cart.getByRole('button', { name: /^Consumo local/ })).toBeDisabled();
+});
+
+test('replay de envio incerto conserva chave mesmo com modalidade desativada', async ({ page }) => {
+  const restaurant = { tipos_pedido_ativos: ['delivery', 'retirada', 'consumo_local'] };
+  await mockPublicMenuBackend(page, [], { restaurant });
+  let socket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws/cliente?*', ws => { socket = ws; });
+  const sent: Array<{ key: string | undefined; body: unknown }> = [];
+  await page.route(`${API_ORIGIN}/cardapio/pedidos`, async route => {
+    sent.push({ key: route.request().headers()['x-idempotency-key'], body: route.request().postDataJSON() });
+    await route.fulfill(sent.length === 1
+      ? { status: 503, json: { detail: 'Resposta indisponível' } }
+      : { status: 201, json: { comanda_id: 'pedido-replay', numero_pedido: 4321, total: 48 } });
+  });
+  await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+  await page.locator('#btn-fast-add-101').click();
+  await openCart(page);
+  const cart = page.locator('#cart-drawer-container');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('Como devemos chamar você?').fill('Ana Teste');
+  await cart.getByRole('button', { name: 'Contato', exact: true }).click();
+  await page.getByPlaceholder('(00) 00000-0000').fill('85999999999');
+  await cart.getByRole('button', { name: 'Receber', exact: true }).click();
+  await cart.getByRole('button', { name: /^Consumo local/ }).click();
+  await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
+  await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
+  const recover = page.getByRole('button', { name: 'Conferir tentativa anterior' });
+  await expect(recover).toBeVisible();
+  const refresh = page.waitForResponse(res => res.url().includes('/api/cardapio-digital/public') && res.ok());
+  restaurant.tipos_pedido_ativos = ['retirada'];
+  await expect.poll(() => Boolean(socket)).toBe(true);
+  socket!.send(JSON.stringify({ type: 'config_updated' }));
+  await refresh;
+  await expect(page.getByRole('list', { name: 'Modalidades disponíveis' }).getByText('Consumo local')).toHaveCount(0);
+  await recover.click();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[0].key).toBeTruthy();
+  expect(sent[1]).toEqual(sent[0]);
 });
 
 test('visitante conclui retirada sem depender do WhatsApp em todos os tamanhos de tela', async ({ page }) => {

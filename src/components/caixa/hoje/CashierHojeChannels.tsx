@@ -156,7 +156,7 @@ export function CashierHojeChannels({
         <span className="koma-hoje__section-title">Canais de venda</span>
       </div>
 
-      {presencialControl&&<PresencialControlRow control={presencialControl} hasPending={hasPresencialPending}/>}
+      {presencialControl&&<PresencialControlRow control={presencialControl} hasPending={hasPresencialPending} onOpenPending={canNavigate('vendas_salao')?()=>onNavigate('vendas_salao'):undefined}/>}
       {showOnline && (
         <div className="koma-hoje__row koma-hoje__row--compact">
           <Globe size={16} className="koma-hoje__row-icon" aria-hidden="true" />
@@ -220,6 +220,7 @@ export function CashierHojeChannels({
                     </span>
                   )}
                 </div>
+                {id==='consumo_local'&&<span className="koma-hoje__row-meta">Só pedidos pelo cardápio online. Salão e garçom não mudam.</span>}
                 {status === 'unavailable' && channel?.reason && <span className="koma-hoje__row-meta">{channel.reason}</span>}
                 {verified && !channel?.available_for_configuration && <span className="koma-hoje__row-meta">Desativado nas modalidades da loja</span>}
               </div>

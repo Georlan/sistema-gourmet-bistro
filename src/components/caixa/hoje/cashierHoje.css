@@ -545,6 +545,20 @@ button.koma-hoje__row:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.koma-hoje__pending-link {
+  min-height: 32px;
+  color: var(--koma-text-primary);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.koma-hoje__pending-link:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 2px;
+}
+
 /* Status resolvido = texto puro semântico; pendente = pill retangular não interativo */
 .koma-hoje__status-text {
   font-size: 0.875rem;

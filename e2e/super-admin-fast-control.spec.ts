@@ -243,6 +243,16 @@ test('Super Admin simplificado cria restaurante sem travas e opera plano, módul
     return route.fulfill({ json: {} });
   });
 
+  // HTTP mocks cover all administrative data; use the same synthetic boundary
+  // for the real-time channel, not a live API or filtered console errors.
+  // Font CDN availability is unrelated to this administrative behavior test.
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
+  await page.routeWebSocket(/\/ws\/super-admin$/, socket => {
+    socket.send(JSON.stringify({ type: 'central_ready' }));
+    socket.onMessage(message => {
+      if (message === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
+    });
+  });
   await page.goto('/super-admin');
   await expect(page.locator('html')).toHaveAttribute('data-koma-theme', 'dark');
 

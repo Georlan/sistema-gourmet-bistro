@@ -38,10 +38,9 @@ import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { oldestUnreadLabel, useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
 import { CashierMobileBottomBar } from './caixa/navigation/CashierMobileBottomBar';
-import { CashierQaMenuActions } from './caixa/online-menu/CashierQaMenuActions';
 import { CashierSubNavigation } from './caixa/navigation/CashierSubNavigation';
 import { shouldShowSalon } from '../domain/cashierSalonVisibility';
-import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
+import { useCashierNavigation, useCashierPhysicalNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
 import { useSidebarSwipe } from './caixa/navigation/useSidebarSwipe';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
@@ -90,11 +89,12 @@ import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
 import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
 import { formatShiftDuration } from './caixa/shift/formatShiftDuration';
 import { CashierHojeWorkspace, type TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
-import { PanelPendingRoadmapView } from './caixa/navigation/PanelPendingRoadmapView';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
-import { PendingFeaturePlaceholder } from './shared/PendingFeaturePlaceholder';
 import './shared/komaThemeTransition.css';
 import './shared/tableOperationalVisual.css';
+const CashierQaMenuActions = React.lazy(() => import('./caixa/online-menu/CashierQaMenuActions').then(module => ({default:module.CashierQaMenuActions})));
+const PanelPendingRoadmapView = React.lazy(() => import('./caixa/navigation/PanelPendingRoadmapView').then(module => ({default:module.PanelPendingRoadmapView})));
+const PendingFeaturePlaceholder = React.lazy(() => import('./shared/PendingFeaturePlaceholder').then(module => ({default:module.PendingFeaturePlaceholder})));
 const CashierShiftOrderHistory = React.lazy(() => import('./caixa/orders/CashierShiftOrderHistory').then(module => ({ default: module.CashierShiftOrderHistory })));
 const loadCashierInventory = () => import('./caixa/inventory/CashierInventory');
 const loadCashierCatalog = () => import('./caixa/catalog/CashierCatalog');
@@ -309,7 +309,7 @@ export function CaixaPanel({
   const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
   const todayViewRef=useRef<{identity:string;value:TodayViewState}>({identity:billingIdentity,value:{snapshot:{}}});
   if(todayViewRef.current.identity!==billingIdentity)todayViewRef.current={identity:billingIdentity,value:{snapshot:{}}};
-  const { paymentBlock, onSalesRestriction } = useCashierSalesRestriction(billingIdentity);
+  const { paymentBlock, onSalesRestriction, startBillingSlot, setStartBillingSlot } = useCashierSalesRestriction(billingIdentity);
   const handleSidebarNavigation = (id: string, closeMobile = false) => {
     if (paymentBlock && id === 'vendas_novo_pedido') return;
     navigateCashier(id, closeMobile);
@@ -322,7 +322,6 @@ export function CaixaPanel({
     return () => { window.history.scrollRestoration = previous; };
   }, []);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
-  const [startBillingSlot, setStartBillingSlot] = useState<HTMLDivElement | null>(null);
   const catalogHeaderRef = useRef<HTMLDivElement>(null);
   const promotionsFocusPending = useRef(false);
 
@@ -871,10 +870,7 @@ export function CaixaPanel({
     order.id === payment.comanda_id && Number(order.mesaId) > 0,
   ));
   const showSalon = shouldShowSalon(rawOrderTypes, hasLocalServiceWork || hasLocalPendingPayment);
-  useEffect(()=>{
-    if(!showSalon && activeTab==='operacao'&&activeSubTab==='mesas')setActiveSubTab('pedidos');
-    if(!presencialEnabled&&activeTab==='impressao_salao'&&['mesas','garcom'].includes(activeSubTab))setActiveSubTab('atendimento');
-  },[showSalon,presencialEnabled,activeTab,activeSubTab,setActiveSubTab]);
+  useCashierPhysicalNavigation({ showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab });
 
   return (
     <div
@@ -1064,7 +1060,11 @@ export function CaixaPanel({
           </FeatureErrorBoundary>
 
           {restauranteConfig?.cardapio_teste_disponivel === true && (
-            <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+            <FeatureErrorBoundary label="Cardápio de teste">
+              <React.Suspense fallback={<div className="min-h-11" role="status" aria-label="Carregando acesso de teste" />}>
+                <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+              </React.Suspense>
+            </FeatureErrorBoundary>
           )}
 
           {activeTab === 'operacao' && paymentBlock && (
@@ -1177,23 +1177,28 @@ export function CaixaPanel({
               />
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (
-              <PanelPendingRoadmapView
-                section="pix_online"
-                entitlements={planEntitlements}
-              />
+              <FeatureErrorBoundary label="Pix online">
+                <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
+                  <PanelPendingRoadmapView section="pix_online" entitlements={planEntitlements} />
+                </React.Suspense>
+              </FeatureErrorBoundary>
             )}
             {(() => {
               const pendingId = getPendingSubtabFeatureId(activeTab, activeSubTab);
               const pendingFeature = pendingId ? getPendingFeatureMeta(pendingId) : undefined;
               if (!pendingFeature) return null;
               return (
-                <PendingFeaturePlaceholder
-                  feature={pendingFeature}
-                  locked={isFeatureLockedForCapabilities(
-                    pendingFeature.id,
-                    planEntitlements as Readonly<Record<string, boolean | undefined>> | undefined,
-                  )}
-                />
+                <FeatureErrorBoundary label="Recurso em preparação">
+                  <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
+                    <PendingFeaturePlaceholder
+                      feature={pendingFeature}
+                      locked={isFeatureLockedForCapabilities(
+                        pendingFeature.id,
+                        planEntitlements as Readonly<Record<string, boolean | undefined>> | undefined,
+                      )}
+                    />
+                  </React.Suspense>
+                </FeatureErrorBoundary>
               );
             })()}
             {activeTab === 'operacao' && activeSubTab === 'historico_pedidos' && (

@@ -335,7 +335,7 @@ test('cadastro comercial salva dados e horários na própria tela e só avança 
   await expect(guided.getByText(/Não foi possível confirmar o próximo passo/)).toBeVisible();
   failValidation = false;
   await guided.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
-  await expect(guided.getByRole('heading', { name: 'Horários do restaurante' })).toBeVisible();
+  await expect(guided.getByRole('heading', { name: 'Horários do cardápio online' })).toBeVisible();
   await expect(page).toHaveURL(/\/ativar\?resume=1$/);
   await expect(guided.getByRole('heading', { name: 'Pedidos agendados' })).toHaveCount(0);
   const readsBeforeEmptyHours = statusReads;

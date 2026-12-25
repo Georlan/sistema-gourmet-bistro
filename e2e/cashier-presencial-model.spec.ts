@@ -38,6 +38,7 @@ test(`modelo presencial independente do online (${theme})`,async ({page},info)=>
   await expect(page.locator('html')).toHaveAttribute('data-koma-theme',theme);
   const row=page.locator('[data-channel="presencial"]');
   await expect(row.getByText('Desativado',{exact:true})).toBeVisible();
+  await expect(row.getByText(/App Garçom depende do plano contratado/)).toBeVisible();
   await expect(page.locator('[data-channel="delivery"]').getByText('Ativo',{exact:true})).toBeVisible();
   await expect(page.locator('[data-channel="retirada"]').getByText('Ativo',{exact:true})).toBeVisible();
   await expect(page.locator('[data-channel="consumo_local"]').getByText('Indisponível',{exact:true})).toBeVisible();
@@ -50,6 +51,8 @@ test(`modelo presencial independente do online (${theme})`,async ({page},info)=>
   await capture('dark-kitchen');
   await row.getByRole('button',{name:'Ativar atendimento presencial'}).click();
   await expect(row.getByText('Ativo',{exact:true})).toBeVisible();
+  await expect(row.getByText(/Desativar impede novos atendimentos no salão/)).toBeVisible();
+  await expect(page.locator('[data-channel="consumo_local"]').getByText(/Só pedidos pelo cardápio online/)).toBeVisible();
   await expect(page.locator('[data-channel="consumo_local"]').getByText('Desligado',{exact:true})).toBeVisible();
   await capture('salon');
   await row.getByRole('button',{name:'Desativar atendimento presencial'}).click();
@@ -61,7 +64,7 @@ test(`modelo presencial independente do online (${theme})`,async ({page},info)=>
 }
 
 test('pendência física permanece acessível após desativação; caixa não pode mudar configuração',async ({page},info)=>{
-  test.skip(info.project.name!=='desktop-1366');
+  test.skip(!['mobile-360','mobile-390','desktop-1366'].includes(info.project.name));
   await mockCashierBackend(page);
   await page.route('**/caixa/configuracoes',route=>route.fulfill({json:{...cashierConfig,tipos_pedido_ativos:['delivery','retirada']}}));
   await page.route('**/comandas/detalhes/todos*',route=>route.fulfill({json:commands}));
@@ -79,9 +82,10 @@ test('pendência física permanece acessível após desativação; caixa não po
   const row=page.locator('[data-channel="presencial"]');
   await expect(row.getByText('Desativado',{exact:true})).toBeVisible();
   await expect(row.getByText(/Pendências no salão/)).toBeVisible();
-  await expect(row.getByRole('button')).toHaveCount(0);
-  await page.getByRole('button',{name:'Pedidos',exact:true}).first().click();
+  await expect(row.getByRole('button',{name:'Ativar atendimento presencial'})).toHaveCount(0);
+  await row.getByRole('button',{name:'Concluir pendências'}).click();
   await expect(page.getByRole('button',{name:'Salão',exact:true}).first()).toBeVisible();
+  await expect(page.locator('[data-navigation-id="vendas_salao"][aria-current="page"]').first()).toBeVisible();
 });
 
 test('app Garçom mantém acesso ao consumo legado, sem novos lançamentos de salão',async ({page},info)=>{

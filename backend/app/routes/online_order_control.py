@@ -225,7 +225,8 @@ def configure_order_types(
     config = (
         db.query(ConfiguracaoRestaurante)
         .filter(ConfiguracaoRestaurante.restaurante_id == rid)
-        .with_for_update()
+        # The model eagerly LEFT JOINs Restaurante; lock only the configuration row.
+        .with_for_update(of=ConfiguracaoRestaurante)
         .first()
     )
     before = online_order_types(config)

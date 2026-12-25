@@ -61,7 +61,7 @@ jobs:
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|marketplace_inbox_consumer)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
+          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|marketplace_inbox_consumer|online_order_types|online_sales_channel_boundary|presential_operation_model|super_admin_profile_onboarding)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
             echo "run_pg=true" >> "$GITHUB_OUTPUT"
           else
             echo "No PostgreSQL-critical backend files changed; skipping suite cleanly."
@@ -154,6 +154,7 @@ jobs:
               "saas_billing": r"(saas_(asaas|billing|tariff|pricing)|super_admin_finance|super_admin_billing_v5)",
               "inventory": r'(inventory|estoque|orders/service|routes/orders|schemas\.py|test_b1_cancel_payment_guard)',
               "orders": r'(atendimentos|transfer|online_order_control|web_adapter|orders/service|operational_models|test_online_order_reasoned_rejection)',
+              "channel_policy": r'(webmodes|operational_modes|online_order_control|online_order_types|online_sales_channel_boundary|online_channel_policy_postgres|presential_operation_model|super_admin_profile_onboarding|web_adapter|waiter_adapter|waiter_modifiers_adapter|cardapio_digital|routes/(caixa|onboarding|orders_core|super_admin_onboarding)|services/atendimentos|schemas\.py)',
               "crm": r'(crm|customer_crm)',
               "chat": r'(order_chat|caixa_chat|order_tracking|order_rejection_notice|test_order_chat)',
               "catalog": r'(marmitaria|modificadores|modifier_create_intent|products|catalog_addons|linked_complements|product_image|storage_paths|cardapio_digital)',
@@ -166,7 +167,7 @@ jobs:
           }
 
           for key, pat in patterns.items():
-              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog"})
+              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog", "channel_policy"})
               print(f"{key}={'true' if enabled else 'false'}")
           PY
 
@@ -221,6 +222,8 @@ jobs:
           CREATE DATABASE koma_saas_billing_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_inventory_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_orders_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_channel_policy_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_channel_rls_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_catalog_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_mcp_boundary_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_mcp_catalog_test TEMPLATE koma_pg_migrated;
@@ -359,6 +362,31 @@ jobs:
         run: |
           python -m pytest -q -ra -x backend/tests/test_online_order_reasoned_rejection.py::test_concurrent_accept_and_reject_only_one_transition_wins
           python -m pytest -q -ra -x backend/tests/test_transfer_postgres_concurrency.py backend/tests/test_transfer_database_conflicts.py
+
+      - name: Verify physical and web order channel boundaries on migrated PostgreSQL
+        if: steps.pg_domains.outputs.channel_policy == 'true'
+        env:
+          PGPASSWORD: pg-ci-test-only-password
+          DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_channel_policy_test
+          MIGRATION_DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_channel_policy_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+        run: |
+          set -euo pipefail
+          # Migrated seed uses an explicit restaurant ID; reserve the sequence in this clone only.
+          psql -h 127.0.0.1 -U postgres -d koma_channel_policy_test -v ON_ERROR_STOP=1 \
+            -c "SELECT setval(pg_get_serial_sequence('public.restaurantes', 'id'), 820000)"
+          python -m pytest -q -ra -x \
+            backend/tests/test_online_order_types.py \
+            backend/tests/test_online_sales_channel_boundary.py \
+            backend/tests/test_presential_operation_model.py \
+            backend/tests/test_super_admin_profile_onboarding.py | tee /tmp/koma-channel-policy-pg.log
+          grep -Eq '^[0-9]+ passed' /tmp/koma-channel-policy-pg.log
+          ! grep -Eq '[0-9]+ skipped' /tmp/koma-channel-policy-pg.log
+          DATABASE_URL=postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_channel_rls_test \
+            MIGRATION_DATABASE_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_channel_rls_test \
+            python -m pytest -q -ra -x backend/tests/test_online_channel_policy_postgres.py | tee /tmp/koma-channel-rls-pg.log
+          grep -Eq '^4 passed' /tmp/koma-channel-rls-pg.log
+          ! grep -Eq '[0-9]+ skipped' /tmp/koma-channel-rls-pg.log
 
       - name: Verify order chat PostgreSQL contracts
         if: steps.pg_domains.outputs.chat == 'true'

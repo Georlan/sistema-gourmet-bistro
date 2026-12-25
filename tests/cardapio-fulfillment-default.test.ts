@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BrandConfig } from '../src/cardapio/CardapioTypes';
-import { getFulfillmentAvailability, resolveFulfillmentSelection } from '../src/cardapio/fulfillment';
+import { getFulfillmentAvailability, isPublicFulfillmentAvailable, resolveFulfillmentSelection } from '../src/cardapio/fulfillment';
 
 const brand = (patch: Partial<BrandConfig> = {}) => ({
   id: '2', activeOrderTypes: ['delivery', 'retirada', 'consumo_local'], deliveryEnabled: true, ...patch,
@@ -33,4 +33,12 @@ test('async configuration selects nothing prematurely and preserves a choice aft
 });
 test('legacy loaded configuration keeps its existing enabled modalities', () => {
   assert.equal(resolveFulfillmentSelection(brand({ activeOrderTypes: undefined, deliveryEnabled: undefined })), 'delivery');
+});
+
+test('fresh public snapshot blocks only revoked online modalities', () => {
+  assert.equal(isPublicFulfillmentAvailable({ tipos_pedido_ativos: ['delivery', 'retirada'] }, 'dine_in'), false);
+  assert.equal(isPublicFulfillmentAvailable({ tipos_pedido_ativos: ['delivery', 'retirada'] }, 'pickup'), true);
+  assert.equal(isPublicFulfillmentAvailable({ tipos_pedido_ativos: [], delivery_ativo: true }, 'delivery'), false);
+  assert.equal(isPublicFulfillmentAvailable({ delivery_ativo: false }, 'delivery'), false);
+  assert.equal(isPublicFulfillmentAvailable({ delivery_ativo: false }, 'dine_in'), true);
 });

@@ -388,6 +388,7 @@ def update_super_admin_operations(
             restaurante = (
                 db.query(Restaurante)
                 .filter(Restaurante.id == tenant_id_int)
+                .with_for_update(of=Restaurante)
                 .one_or_none()
             )
             if restaurante is None:
@@ -396,7 +397,7 @@ def update_super_admin_operations(
             config = (
                 db.query(ConfiguracaoRestaurante)
                 .filter(ConfiguracaoRestaurante.restaurante_id == tenant_id_int)
-                .with_for_update()
+                .with_for_update(of=ConfiguracaoRestaurante)
                 .one_or_none()
             )
             if config is None:

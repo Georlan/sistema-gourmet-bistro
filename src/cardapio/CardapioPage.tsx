@@ -1504,6 +1504,7 @@ export default function CardapioPage() {
               return next;
             })}
             onPlaceOrder={(request) => {
+              setFulfillmentChoice({ restaurantId: activeBrand.id, method: request.deliveryMethod });
               trackAnalyticsEvent('public_checkout_initiated', {
                 restaurant_id: activeBrand.id,
                 delivery_method: request.deliveryMethod,

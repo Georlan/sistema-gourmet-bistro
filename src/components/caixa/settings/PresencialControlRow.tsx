@@ -1,7 +1,7 @@
 import { Store } from 'lucide-react';
 import type { PresencialControl } from './usePresencialControl';
 
-export function PresencialControlRow({control,hasPending,context='inicio'}:{control:PresencialControl;hasPending:boolean;context?:'inicio'|'settings'}){
+export function PresencialControlRow({control,hasPending,onOpenPending,context='inicio'}:{control:PresencialControl;hasPending:boolean;onOpenPending?:()=>void;context?:'inicio'|'settings'}){
   const content=<>
     <div className="koma-hoje__row koma-hoje__row--compact" data-channel="presencial">
       <Store size={16} className="koma-hoje__row-icon" aria-hidden="true"/>
@@ -10,7 +10,8 @@ export function PresencialControlRow({control,hasPending,context='inicio'}:{cont
           <span className="koma-hoje__row-label">Atendimento presencial</span>
           <span className={control.ready&&control.enabled?'koma-hoje__status-text koma-hoje__status-text--open':'koma-hoje__status-text koma-hoje__status-text--neutral'}>{!control.ready?'A confirmar':control.enabled?'Ativo':'Desativado'}</span>
         </div>
-        <span className="koma-hoje__row-meta">{control.ready&&!control.enabled&&hasPending?'Pendências no salão continuam disponíveis para concluir.':'Salão e mesas. Ativar não liga o consumo no cardápio online.'}</span>
+        <span className="koma-hoje__row-meta">{control.enabled?'Desativar impede novos atendimentos no salão e o consumo local online.':'Ativa salão e mesas, sem ligar pedidos no cardápio online.'} App Garçom depende do plano contratado.</span>
+        {control.ready&&!control.enabled&&hasPending&&<span className="koma-hoje__row-meta">Pendências no salão continuam disponíveis.{onOpenPending&&<> <button type="button" className="koma-hoje__pending-link" onClick={onOpenPending}>Concluir pendências</button></>}</span>}
       </div>
       {control.allowed&&<button type="button" className="koma-hoje__channel-btn" aria-label={control.enabled?'Desativar atendimento presencial':'Ativar atendimento presencial'} aria-pressed={control.enabled} disabled={!control.ready||control.busy} onClick={()=>void control.change(!control.enabled)}>{control.busy?'Salvando…':control.enabled?'Desativar':'Ativar'}</button>}
     </div>
