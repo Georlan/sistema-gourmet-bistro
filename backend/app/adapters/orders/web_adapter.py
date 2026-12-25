@@ -580,6 +580,7 @@ class CardapioWebAdapter:
                         modalidade=modalidade,
                         now=policy_now,
                         is_provisional=False,
+                        is_scheduled=is_scheduled,
                         qa_token=qa_token,
                     )
                     if not policy.accepting_orders:

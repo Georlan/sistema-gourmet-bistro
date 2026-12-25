@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..domain.orders.events import OrderCreated
 from ..domain.orders.types import FulfillmentType, OrderChannel, normalize_to_fulfillment
-from ..models import Comanda, Lancamento
+from ..models import CaixaTurno, Comanda, Lancamento
 from ..scheduled_models import ScheduledOrder
 from .capabilities import has_capability
 from .outbox import enqueue_outbox_event_in_session
@@ -57,6 +57,18 @@ def validate_schedule_request(
     return target
 
 
+def _has_open_cash_shift(db: Session, restaurante_id: int) -> bool:
+    return (
+        db.query(CaixaTurno.id)
+        .filter(
+            CaixaTurno.restaurante_id == restaurante_id,
+            CaixaTurno.status == "aberto",
+        )
+        .first()
+        is not None
+    )
+
+
 def schedule_order_in_session(
     db: Session,
     *,
@@ -91,7 +103,8 @@ def schedule_order_in_session(
     db.add(record)
     db.flush()
     _publish_created_event(db, comanda)
-    print_scheduled_order_in_session(db, comanda)
+    if _has_open_cash_shift(db, restaurante_id):
+        print_scheduled_order_in_session(db, comanda)
     from .online_order_control import auto_accept_online_order_if_enabled
     auto_accept_online_order_if_enabled(
         db, restaurante_id=restaurante_id, comanda=comanda,
@@ -177,6 +190,11 @@ def release_due_scheduled_orders_in_session(
         if comanda.online_payment_status == "pending":
             comanda.online_payment_status = None
             _publish_created_event(db, comanda)
+            if _has_open_cash_shift(db, restaurante_id):
+                print_scheduled_order_in_session(db, comanda)
+        elif _has_open_cash_shift(db, restaurante_id):
+            # Reaproveita a mesma chave idempotente por setor caso o pedido tenha
+            # chegado com o caixa fechado e não tenha sido impresso na chegada.
             print_scheduled_order_in_session(db, comanda)
         record.released_at = now
         # autoflush está desativado globalmente; publique a liberação antes de

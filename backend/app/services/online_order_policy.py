@@ -333,13 +333,19 @@ def evaluate_online_order_policy(
     now: datetime.datetime | None = None,
     cash_open: bool | None = None,
     is_provisional: bool | None = None,
+    is_scheduled: bool = False,
+    scheduled_orders_enabled: bool | None = None,
     qa_token: str | None = None,
 ) -> OnlineOrderPolicy:
     """Calcula se o servidor aceita um novo pedido e qual taxa deve aplicar.
 
-    O horário cadastrado é informativo. Novos pedidos exigem turno de caixa
-    aberto neste restaurante, inclusive com override legado Forçado Aberto.
-    A pausa operacional e o fechamento manual continuam bloqueando pedidos.
+    O horário cadastrado é informativo para pedidos imediatos, que exigem turno
+    de caixa aberto neste restaurante, inclusive com override legado Forçado Aberto.
+    Pedidos agendados (``is_scheduled=True``) podem ser recebidos com caixa fechado
+    somente quando a capability ``scheduled_orders`` está ativa e o horário futuro
+    está dentro de ``horarios_funcionamento``; preparação provisória, fechamento
+    manual, pausa operacional efetiva naquele horário e restrições de modalidade
+    continuam bloqueando.
 
     Restaurantes em fase de preparação provisória têm a operação comercial
     bloqueada por padrão, impedindo que o cardápio público anuncie recebimento
@@ -417,13 +423,58 @@ def evaluate_online_order_policy(
         else (_infer_open_cash_shift(restaurante) if cash_open is None else cash_open)
     )
     if not cash_shift_open:
-        return OnlineOrderPolicy(
-            accepting_orders=False,
-            delivery_enabled=delivery_enabled,
-            pickup_enabled=pickup_enabled,
-            reason="O estabelecimento está fechado até a abertura do caixa.",
-            source="cash_closed",
+        if not is_scheduled:
+            return OnlineOrderPolicy(
+                accepting_orders=False,
+                delivery_enabled=delivery_enabled,
+                pickup_enabled=pickup_enabled,
+                reason="O estabelecimento está fechado até a abertura do caixa.",
+                source="cash_closed",
+            )
+
+        resolved_scheduled_enabled = scheduled_orders_enabled
+        if resolved_scheduled_enabled is None:
+            if db is not None and rest_id is not None:
+                from .capabilities import has_capability
+                from .scheduled_orders import SCHEDULED_ORDERS_CAPABILITY
+
+                resolved_scheduled_enabled = has_capability(
+                    db,
+                    rest_id,
+                    SCHEDULED_ORDERS_CAPABILITY,
+                )
+            else:
+                resolved_scheduled_enabled = False
+
+        if not resolved_scheduled_enabled:
+            return OnlineOrderPolicy(
+                accepting_orders=False,
+                delivery_enabled=delivery_enabled,
+                pickup_enabled=pickup_enabled,
+                reason="O estabelecimento está fechado até a abertura do caixa.",
+                source="cash_closed",
+            )
+
+        schedule_open = schedule_is_open(
+            getattr(restaurante, "horarios_funcionamento", None),
+            now=now,
         )
+        if schedule_open is None:
+            return OnlineOrderPolicy(
+                accepting_orders=False,
+                delivery_enabled=delivery_enabled,
+                pickup_enabled=pickup_enabled,
+                reason="O estabelecimento está fechado até a abertura do caixa.",
+                source="cash_closed",
+            )
+        if schedule_open is False:
+            return OnlineOrderPolicy(
+                accepting_orders=False,
+                delivery_enabled=delivery_enabled,
+                pickup_enabled=pickup_enabled,
+                reason="Escolha um horário dentro do funcionamento do restaurante para agendar.",
+                source="schedule_closed",
+            )
 
     normalized_mode = _normalize_text(modalidade)
     if normalized_mode == "delivery" and not delivery_enabled:
@@ -439,5 +490,57 @@ def evaluate_online_order_policy(
         accepting_orders=True,
         delivery_enabled=delivery_enabled,
         pickup_enabled=pickup_enabled,
-        source="cash_open",
+        source="cash_open" if cash_shift_open else "scheduled_cash_closed",
     )
+
+
+def accepts_scheduled_orders(
+    restaurante: Any,
+    *,
+    policy: OnlineOrderPolicy | None = None,
+    scheduled_orders_enabled: bool | None = None,
+    now: datetime.datetime | None = None,
+) -> bool:
+    """Informa se o cardápio público pode oferecer agendamento sem vazar dados internos."""
+    if policy is not None and policy.source in {"provisional_preparation", "forced_closed"}:
+        return False
+
+    db = _restaurant_session(restaurante)
+    rest_id = getattr(restaurante, "id", None)
+    resolved_enabled = scheduled_orders_enabled
+    if resolved_enabled is None:
+        if db is not None and rest_id is not None:
+            from .capabilities import has_capability
+            from .scheduled_orders import SCHEDULED_ORDERS_CAPABILITY
+
+            resolved_enabled = has_capability(db, rest_id, SCHEDULED_ORDERS_CAPABILITY)
+        else:
+            resolved_enabled = False
+    if not resolved_enabled:
+        return False
+
+    if policy is not None and policy.accepting_orders:
+        return True
+
+    # Pausa indefinida (pause_until IS NULL) bloqueia também agendamentos.
+    # Pausa temporária permite agendar para depois do término (validado no checkout).
+    if db is not None and rest_id is not None and (policy is None or policy.source == "operational_pause"):
+        from ..online_order_control_models import OnlineOrderControl
+
+        control = db.query(OnlineOrderControl).options(
+            load_only(OnlineOrderControl.paused, OnlineOrderControl.pause_until, raiseload=True),
+        ).filter(
+            OnlineOrderControl.restaurante_id == rest_id,
+        ).first()
+        if control is not None and bool(control.paused) and control.pause_until is None:
+            return False
+
+    if policy is not None and policy.source == "cash_closed":
+        local_now = now or get_operational_now()
+        schedule = getattr(restaurante, "horarios_funcionamento", None)
+        return (
+            schedule_is_open(schedule, now=local_now) is True
+            or next_schedule_opening(schedule, now=local_now) is not None
+        )
+
+    return True
