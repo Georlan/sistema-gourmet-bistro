@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..domain.orders.types import requires_manual_pix_order_acceptance
-from ..models import Comanda, Lancamento
+from ..models import Comanda, ConfiguracaoRestaurante, Lancamento
 from ..online_order_control_models import (
     OnlineOrderControl,
     OnlineOrderCustomerBlock,
@@ -139,9 +139,52 @@ def operational_status(db: Session, restaurante_id: int) -> dict[str, Any]:
     else:
         level = "normal"
 
+    paused_at_iso = None
+    if paused:
+        last_pause = (
+            db.query(OnlineOrderOperationalAudit.created_at)
+            .filter(
+                OnlineOrderOperationalAudit.restaurante_id == restaurante_id,
+                OnlineOrderOperationalAudit.action == "online_orders_paused",
+            )
+            .order_by(OnlineOrderOperationalAudit.created_at.desc())
+            .first()
+        )
+        if last_pause and last_pause[0]:
+            paused_at_iso = last_pause[0].isoformat()
+        elif control.updated_at:
+            paused_at_iso = control.updated_at.isoformat()
+
+    config_row = (
+        db.query(ConfiguracaoRestaurante.tipos_pedido_ativos)
+        .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
+        .first()
+    )
+    raw_types = config_row[0] if config_row and isinstance(config_row[0], list) else None
+    configured_types = [
+        t for t in (raw_types or ["delivery", "retirada", "consumo_local"])
+        if t in ("delivery", "retirada", "consumo_local")
+    ] or ["delivery", "retirada", "consumo_local"]
+
+    pause_reason_val = control.pause_reason if paused else None
+    effective_channels = {}
+    for ch in ("delivery", "retirada", "consumo_local"):
+        is_configured = ch in configured_types
+        if not is_configured:
+            effective_channels[ch] = {"configured": False, "effective": "disabled", "reason": None}
+        elif paused and ch in ("delivery", "retirada"):
+            effective_channels[ch] = {
+                "configured": True,
+                "effective": "paused_with_store",
+                "reason": pause_reason_val or "Loja pausada",
+            }
+        else:
+            effective_channels[ch] = {"configured": True, "effective": "active", "reason": None}
+
     return {
         "paused": paused,
-        "pause_reason": control.pause_reason if paused else None,
+        "paused_at": paused_at_iso,
+        "pause_reason": pause_reason_val,
         "pause_until": control.pause_until.isoformat() if paused and control.pause_until else None,
         "max_active_orders": capacity,
         "auto_pause": bool(control.auto_pause),
@@ -149,6 +192,8 @@ def operational_status(db: Session, restaurante_id: int) -> dict[str, Any]:
         "counts": counts,
         "capacity_ratio": round(ratio, 4) if ratio is not None else None,
         "level": level,
+        "tipos_pedido_ativos": configured_types,
+        "effective_channels": effective_channels,
     }
 
 

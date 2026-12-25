@@ -224,6 +224,51 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     return () => { cancelled = true; };
   }, [activeTab, activeSubTab]);
 
+  // Real browser Back/Forward history across cashier screens without breaking pathname deep-links.
+  const isPoppingHistoryRef = useRef(false);
+  const hasHydratedHistoryRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.pushState) return;
+    const state = { komaCashierTab: activeTab, komaCashierSubTab: activeSubTab };
+    if (!hasHydratedHistoryRef.current) {
+      hasHydratedHistoryRef.current = true;
+      try {
+        window.history.replaceState({ ...window.history.state, ...state }, '');
+      } catch { /* ignore */ }
+      return;
+    }
+    if (isPoppingHistoryRef.current) {
+      isPoppingHistoryRef.current = false;
+      return;
+    }
+    const prev = window.history.state as { komaCashierTab?: string; komaCashierSubTab?: string } | null;
+    if (prev?.komaCashierTab === activeTab && prev?.komaCashierSubTab === activeSubTab) return;
+    const nextHash = activeTab === 'inicio' ? '' : `#${activeTab}${activeSubTab ? `/${activeSubTab}` : ''}`;
+    try {
+      window.history.pushState(
+        state,
+        '',
+        `${window.location.pathname}${window.location.search}${nextHash}`,
+      );
+    } catch { /* ignore */ }
+  }, [activeTab, activeSubTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as { komaCashierTab?: CashierTab; komaCashierSubTab?: string } | null;
+      if (state?.komaCashierTab) {
+        isPoppingHistoryRef.current = true;
+        setActiveTab(state.komaCashierTab);
+        if (typeof state.komaCashierSubTab === 'string') {
+          setActiveSubTab(state.komaCashierSubTab);
+        }
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [mobileOrdersStage, setMobileOrdersStage] = useState<OrdersStage>('salon');
 

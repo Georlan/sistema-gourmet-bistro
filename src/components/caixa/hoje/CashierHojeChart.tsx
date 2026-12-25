@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import type { TodaySummary } from './CashierHojeFinanceiro';
-import { useAnimatedNumber } from './useAnimatedNumber';
 
 export type ChartMetric = 'recebido' | 'pedidos';
 
@@ -49,14 +48,16 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
   const days = month.dias;
 
   const targetTotal = metric === 'recebido' ? month.recebido : month.pedidos;
-  const animatedTotal = useAnimatedNumber(targetTotal, 240);
 
+  // Never animate money through fake intermediate centavos — show exact confirmed value immediately.
   const formattedTotal = useMemo(() => {
-    if (metric === 'pedidos') return integerFmt.format(Math.round(animatedTotal));
-    return Number.isInteger(targetTotal) && Math.abs(animatedTotal - targetTotal) < 0.01
+    if (metric === 'pedidos') {
+      return `${integerFmt.format(targetTotal)} ${targetTotal === 1 ? 'conta' : 'contas'}`;
+    }
+    return Number.isInteger(targetTotal)
       ? moneyWholeFmt.format(targetTotal)
-      : moneyCentsFmt.format(animatedTotal);
-  }, [animatedTotal, metric, targetTotal]);
+      : moneyCentsFmt.format(targetTotal);
+  }, [metric, targetTotal]);
 
   const { rawMax, rawMin } = useMemo(() => {
     let max = 0;

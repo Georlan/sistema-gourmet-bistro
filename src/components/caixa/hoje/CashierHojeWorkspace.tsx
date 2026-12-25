@@ -26,6 +26,9 @@ const CashierHojeChart = React.lazy(() =>
 const CashierHojeChannels = React.lazy(() =>
   import('./CashierHojeChannels').then((m) => ({ default: m.CashierHojeChannels })),
 );
+const CashierHojeGrowth = React.lazy(() =>
+  import('./CashierHojeGrowth').then((m) => ({ default: m.CashierHojeGrowth })),
+);
 
 export type TodayViewState = {
   snapshot: TodaySnapshotCache;
@@ -41,6 +44,9 @@ type Props = Omit<CashierHojeAgoraProps, 'store' | 'pendingAcceptanceCount'> & {
   hasAdvancedReports: boolean;
   onlineMenu: boolean;
   activeOrderTypes?: readonly string[] | null;
+  restaurantSlug?: string | null;
+  restaurantName?: string | null;
+  onOrderTypesUpdated?: (nextTypes: ('delivery' | 'retirada' | 'consumo_local')[]) => void;
   operationalAlerts: TodayAlert[];
   pendingOrders?: readonly unknown[];
   queueState?: 'loaded' | 'loading' | 'error';
@@ -90,6 +96,9 @@ export function CashierHojeWorkspace({
   authorization,
   onlineMenu,
   activeOrderTypes,
+  restaurantSlug,
+  restaurantName,
+  onOrderTypesUpdated,
   operationalAlerts,
   viewState,
   pendingOrders = [],
@@ -168,8 +177,8 @@ export function CashierHojeWorkspace({
     try {
       const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
       const body = nextPaused
-        ? JSON.stringify({ reason: 'Pausa rápida pela tela Hoje', duration_minutes: null })
-        : JSON.stringify({ reason: 'Reabertura rápida pela tela Hoje' });
+        ? JSON.stringify({ reason: 'Pausa manual', duration_minutes: null })
+        : JSON.stringify({ reason: 'Reabertura manual' });
       const res = await fetch(`${apiBaseUrl}${endpoint}`, {
         method: 'POST',
         headers: {
@@ -207,8 +216,9 @@ export function CashierHojeWorkspace({
     [canNavigate],
   );
 
-  const initialMetric: ChartMetric =
-    viewState?.metric === 'pedidos' ? 'pedidos' : 'recebido';
+  const [chartMetric, setChartMetric] = useState<ChartMetric>(
+    viewState?.metric === 'pedidos' ? 'pedidos' : 'recebido',
+  );
   const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
 
   return (
@@ -236,6 +246,7 @@ export function CashierHojeWorkspace({
             canToggleStore={canToggleStore}
             storeBusy={channelBusy}
             onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
+            onOrderTypesUpdated={onOrderTypesUpdated}
             onNavigate={onNavigate}
             canNavigate={canNavigate}
           />
@@ -324,8 +335,9 @@ export function CashierHojeWorkspace({
               <CashierHojeChart
                 month={finance.mes}
                 cutoff={finance.corte_local}
-                initialMetric={initialMetric}
+                initialMetric={chartMetric}
                 onMetricChange={(next) => {
+                  setChartMetric(next);
                   if (viewState) viewState.metric = next;
                 }}
               />
@@ -342,9 +354,20 @@ export function CashierHojeWorkspace({
                 </button>
               </div>
             )}
-            <CashierHojeGoal month={finance.mes} cutoff={finance.corte_local} />
+            {chartMetric === 'recebido' && (
+              <CashierHojeGoal month={finance.mes} cutoff={finance.corte_local} />
+            )}
           </FeatureErrorBoundary>
         ) : null}
+
+        <React.Suspense fallback={null}>
+          <CashierHojeGrowth
+            restaurantSlug={restaurantSlug}
+            restaurantName={restaurantName}
+            onNavigate={onNavigate}
+            canNavigate={canNavigate}
+          />
+        </React.Suspense>
 
         {canNavigate('relatorios_visao_geral') && (
           <button type="button" className="koma-hoje__reports-link" onClick={openReports}>

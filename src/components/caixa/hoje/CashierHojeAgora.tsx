@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronRight,
@@ -69,6 +69,8 @@ export function CashierHojeAgora({
   const [storeBusy, setStoreBusy] = useState(false);
   const [optimisticPaused, setOptimisticPaused] = useState<boolean | null>(null);
   const [undoState, setUndoState] = useState<{ previousPaused: boolean; message: string } | null>(null);
+  const [storeError, setStoreError] = useState<string | null>(null);
+  const storeSeqRef = useRef(0);
 
   const serverPaused = store?.status === 'pausada';
   useEffect(() => {
@@ -89,15 +91,17 @@ export function CashierHojeAgora({
   const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
 
   const toggleStore = async (nextPaused: boolean, isUndo = false) => {
-    if (!apiBaseUrl || storeBusy) return;
+    if (!apiBaseUrl) return;
+    const seq = ++storeSeqRef.current;
     setStoreBusy(true);
+    setStoreError(null);
     const prevPaused = paused;
     setOptimisticPaused(nextPaused);
     try {
       const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
       const body = nextPaused
-        ? JSON.stringify({ reason: 'Pausa rápida pela tela Hoje', duration_minutes: null })
-        : JSON.stringify({ reason: 'Reabertura rápida pela tela Hoje' });
+        ? JSON.stringify({ reason: 'Pausa manual', duration_minutes: null })
+        : JSON.stringify({ reason: 'Reabertura manual' });
       const res = await fetch(`${apiBaseUrl}${endpoint}`, {
         method: 'POST',
         headers: {
@@ -107,6 +111,7 @@ export function CashierHojeAgora({
         body,
       });
       if (!res.ok) throw new Error('STORE_TOGGLE_FAILED');
+      if (seq !== storeSeqRef.current) return;
       invalidateOnlineOrdersControlCache();
       window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
       if (isUndo) {
@@ -118,9 +123,11 @@ export function CashierHojeAgora({
         });
       }
     } catch {
+      if (seq !== storeSeqRef.current) return;
       setOptimisticPaused(null);
+      setStoreError('Não foi possível atualizar o estado da loja.');
     } finally {
-      setStoreBusy(false);
+      if (seq === storeSeqRef.current) setStoreBusy(false);
     }
   };
 
@@ -313,6 +320,11 @@ export function CashierHojeAgora({
             >
               Desfazer
             </button>
+          </div>
+        )}
+        {storeError && (
+          <div className="koma-hoje__undo" role="alert">
+            <span>{storeError}</span>
           </div>
         )}
       </section>

@@ -91,6 +91,31 @@ def test_order_types_update_dedup_and_tenant_isolation():
     assert r_b.status_code == 200
     assert r_b.json() == {"tipos_pedido_ativos": ["consumo_local"]}
 
+    # Quando Tenant A pausa a loja, delivery e retirada viram paused_with_store (nunca active!)
+    r_pause = client.post(
+        "/api/online-orders/pause",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"reason": "Cozinha lotada", "duration_minutes": 30},
+    )
+    assert r_pause.status_code == 200
+    paused_payload = r_pause.json()
+    assert paused_payload["paused"] is True
+    assert paused_payload["paused_at"] is not None
+    assert paused_payload["effective_channels"]["delivery"]["effective"] == "paused_with_store"
+    assert paused_payload["effective_channels"]["retirada"]["effective"] == "paused_with_store"
+    assert paused_payload["effective_channels"]["consumo_local"]["effective"] == "disabled"
+
+    # Reabre loja para deixar limpo
+    r_resume = client.post(
+        "/api/online-orders/resume",
+        headers={"Authorization": f"Bearer {token_a}"},
+        json={"reason": "Reabertura manual"},
+    )
+    assert r_resume.status_code == 200
+    resumed_payload = r_resume.json()
+    assert resumed_payload["effective_channels"]["delivery"]["effective"] == "active"
+    assert resumed_payload["effective_channels"]["retirada"]["effective"] == "active"
+
     db = SessionLocal()
     try:
         with tenant_session_scope(db, rid_a):

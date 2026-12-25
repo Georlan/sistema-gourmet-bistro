@@ -188,7 +188,8 @@ test('Hoje em números exibe zero real sem frase motivacional e comparação só
       },
     }),
   );
-  assert.match(compHtml, /\+50% vs\. típico/);
+  assert.match(compHtml, /\+50% vs\. típico \(R\$\s*100\)/);
+  assert.match(compHtml, /Contas pagas/);
 });
 
 test('Meta do mês não renderiza sem meta configurada', () => {
@@ -249,4 +250,38 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   assert.match(html, /Consumo no local/);
   assert.match(html, /Desligado/);
   assert.doesNotMatch(html, /99Food|Keeta/i);
+
+  // Loja pausada: Entrega e Retirada mostram Pausado com a loja (nunca Ativo!)
+  const pausedHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeChannels, {
+      onlineMenu: true,
+      store: {
+        ...common.store,
+        status: 'pausada',
+        label: 'Pausada',
+        tone: 'warning',
+        acceptingOrders: false,
+        pauseReason: 'Cozinha lotada',
+      },
+      activeOrderTypes: ['delivery', 'retirada', 'consumo_local'],
+      apiBaseUrl: 'http://localhost:8000',
+      authorization: 'Bearer test',
+      canToggleStore: true,
+      storeBusy: false,
+      onToggleStore: () => {},
+      onNavigate: () => {},
+      canNavigate: () => true,
+    }),
+  );
+  assert.equal((pausedHtml.match(/Pausado com a loja/g) ?? []).length, 2);
+  assert.match(pausedHtml, /Consumo no local/);
+});
+
+import { isUpdateBadgeFresh } from '../src/components/caixa/hoje/CashierHojeGrowth';
+
+test('Selo NOVO expira após 30 dias ou ao marcar como lida', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z');
+  assert.equal(isUpdateBadgeFresh('2026-12-20', false, now), true);
+  assert.equal(isUpdateBadgeFresh('2026-12-20', true, now), false);
+  assert.equal(isUpdateBadgeFresh('2026-11-01', false, now), false);
 });
