@@ -37,10 +37,17 @@ for (const theme of ['light','dark'] as const) {
       await page.screenshot({path:`${dir}/${info.project.name}-${theme}-${name}.png`});
     };
     await capture('unavailable');
+    const surface = await header.evaluate(el => ({
+      header: getComputedStyle(el).backgroundColor,
+      navigation: getComputedStyle(el.nextElementSibling!).backgroundColor,
+      divider: parseFloat(getComputedStyle(el).borderBottomWidth),
+    }));
+    expect(surface).toEqual({header:'rgb(13, 29, 23)',navigation:'rgb(11, 62, 50)',divider:1});
     if (desktop) {
       await sidebar.getByRole('button',{name:'Recolher menu'}).click();
       await page.waitForTimeout(250);
       await capture('rail');
+      expect(await header.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(surface.header);
       await menu.hover();
       await expect(page.getByRole('tooltip')).toContainText(/indisponível/i);
       await sidebar.getByRole('button',{name:'Expandir menu'}).click();

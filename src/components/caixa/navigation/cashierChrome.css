@@ -1436,7 +1436,8 @@
 
 .cashier-shell .cashier-subnav .cashier-subnav__scroll { padding-inline:2px; flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; }
 
-/* The shell brand is continuous; only the closed turn header signals wine. */
+/* Command block and navigation use distinct approved green surfaces.
+   This distinction is intentional; closed shift continues to dominate in wine. */
 .cashier-shell .cashier-sidebar {
   --koma-surface-panel: var(--kc-chrome-brand);
   --koma-surface-raised: var(--koma-operation-raised);
@@ -1450,7 +1451,19 @@
 .cashier-shell .cashier-sidebar :is(.cashier-sidebar__content,.cashier-sidebar__footer) {
   background: var(--kc-chrome-brand);
 }
-.cashier-shell .cashier-sidebar__header[data-shift-state]:not([data-shift-state="closed"]) { background: var(--kc-chrome-brand); }
+.cashier-shell .cashier-sidebar__header[data-shift-state] {
+  --kc-command-surface: var(--koma-operation-canvas);
+  background:var(--kc-command-surface);
+  border-bottom:1px solid var(--koma-border-strong);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] {
+  --kc-command-surface:var(--kc-closed-header);
+  border-bottom-color:var(--kc-closed-line);
+}
+/* Rail status outlines follow their actual backing surface in every state. */
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header[data-shift-state] :is(.cashier-store-dot,.cashier-shift-card__dot) {
+  outline-color:var(--kc-command-surface);
+}
 .cashier-shell .cashier-sidebar__content .cashier-nav-item:not([data-active="true"]),
 .cashier-shell .cashier-sidebar__content .cashier-nav-child { color: var(--kc-chrome-ink); }
 .cashier-shell .cashier-sidebar .cashier-nav-item:not([data-active="true"]):hover { background: var(--koma-operation-raised); }
