@@ -24,6 +24,7 @@ interface Props {
 const IFOOD_LABEL_MAP: Record<string, { label: string; tone: 'open' | 'warning' | 'wine' | 'neutral' }> = {
   conectado: { label: 'Conectado', tone: 'open' },
   ativo: { label: 'Ativo', tone: 'open' },
+  aguardando_autorizacao: { label: 'Pendente', tone: 'warning' },
   pendente: { label: 'Pendente', tone: 'warning' },
   acao_necessaria: { label: 'Ação necessária', tone: 'wine' },
   erro: { label: 'Erro', tone: 'wine' },

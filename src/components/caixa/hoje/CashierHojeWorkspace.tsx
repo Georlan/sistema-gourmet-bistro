@@ -191,7 +191,7 @@ export function CashierHojeWorkspace({
         { id: 'cardapio_produtos', label: 'Cardápio', icon: BookOpen },
         { id: 'estoque_ingredientes', label: 'Estoque', icon: Package },
         { id: 'config_impressao', label: 'Impressão', icon: Printer },
-        { id: 'config_equipe', label: 'Equipe', icon: Users },
+        { id: 'permissoes_cargos', label: 'Equipe', icon: Users },
       ].filter((item) => canNavigate(item.id)),
     [canNavigate],
   );
