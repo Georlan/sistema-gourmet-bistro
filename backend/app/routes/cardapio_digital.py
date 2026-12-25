@@ -70,6 +70,7 @@ from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
 from ..services.online_order_policy import (
+    accepts_scheduled_orders,
     evaluate_online_order_policy,
     next_schedule_opening,
     next_schedule_opening_label,
@@ -432,6 +433,7 @@ def _public_restaurant_payload(
         "google_maps_url": restaurante.google_maps_url,
         "status_override": restaurante.status_override,
         "aceitando_pedidos": policy.accepting_orders,
+        "aceitando_agendamentos": accepts_scheduled_orders(restaurante, policy=policy),
         "motivo_indisponibilidade": policy.reason,
         "origem_disponibilidade": policy.source,
         "proxima_abertura": next_opening.isoformat() if next_opening is not None else None,

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..domain.orders.events import OrderCreated
 from ..domain.orders.types import FulfillmentType, OrderChannel, normalize_to_fulfillment
-from ..models import Comanda, Lancamento
+from ..models import CaixaTurno, Comanda, Lancamento
 from ..scheduled_models import ScheduledOrder
 from .capabilities import has_capability
 from .outbox import enqueue_outbox_event_in_session
@@ -57,6 +57,18 @@ def validate_schedule_request(
     return target
 
 
+def _has_open_cash_shift(db: Session, restaurante_id: int) -> bool:
+    return (
+        db.query(CaixaTurno.id)
+        .filter(
+            CaixaTurno.restaurante_id == restaurante_id,
+            CaixaTurno.status == "aberto",
+        )
+        .first()
+        is not None
+    )
+
+
 def schedule_order_in_session(
     db: Session,
     *,
@@ -91,7 +103,8 @@ def schedule_order_in_session(
     db.add(record)
     db.flush()
     _publish_created_event(db, comanda)
-    print_scheduled_order_in_session(db, comanda)
+    if _has_open_cash_shift(db, restaurante_id):
+        print_scheduled_order_in_session(db, comanda)
     from .online_order_control import auto_accept_online_order_if_enabled
     auto_accept_online_order_if_enabled(
         db, restaurante_id=restaurante_id, comanda=comanda,
@@ -102,6 +115,18 @@ def schedule_order_in_session(
 
 def print_scheduled_order_in_session(db: Session, comanda: Comanda) -> None:
     """Imprime na chegada; aceite posterior reutiliza a mesma chave por setor."""
+    has_launch = (
+        db.query(Lancamento.id)
+        .filter(
+            Lancamento.restaurante_id == comanda.restaurante_id,
+            Lancamento.comanda_id == comanda.id,
+        )
+        .first()
+        is not None
+    )
+    if not has_launch:
+        return
+
     from ..application.printing.acceptance import try_first_accept_print
 
     # Savepoint failures in the print Core must not discard the order/schedule.
@@ -156,11 +181,12 @@ def release_due_scheduled_orders_in_session(
     restaurante_id: int,
 ) -> int:
     now = _utc_now()
+    cash_open = _has_open_cash_shift(db, restaurante_id)
     due = db.query(ScheduledOrder).filter(
         ScheduledOrder.restaurante_id == restaurante_id,
         ScheduledOrder.released_at.is_(None),
         ScheduledOrder.scheduled_for <= now,
-    ).with_for_update().all()
+    ).with_for_update(skip_locked=True).all()
 
     released = 0
     for record in due:
@@ -173,16 +199,22 @@ def release_due_scheduled_orders_in_session(
             record.released_at = now
             continue
 
-        # Compatibilidade com agendados criados antes da separação do pagamento.
-        if comanda.online_payment_status == "pending":
-            comanda.online_payment_status = None
-            _publish_created_event(db, comanda)
-            print_scheduled_order_in_session(db, comanda)
+        if not cash_open:
+            # Preserva o registro com released_at=NULL até o próximo turno aberto
+            # para não perder a impressão diferida nem o autoaceite.
+            continue
+
         record.released_at = now
         # autoflush está desativado globalmente; publique a liberação antes de
         # consultar a política para que o helper não enxergue o próprio agendamento
         # como ainda pendente.
         db.flush()
+
+        # Compatibilidade com agendados criados antes da separação do pagamento.
+        if comanda.online_payment_status == "pending":
+            comanda.online_payment_status = None
+            _publish_created_event(db, comanda)
+        print_scheduled_order_in_session(db, comanda)
 
         from .online_order_control import auto_accept_online_order_if_enabled
         auto_accept_online_order_if_enabled(
