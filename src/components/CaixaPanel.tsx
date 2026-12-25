@@ -955,9 +955,7 @@ export function CaixaPanel({
                 {hasOnlineMenuHeader && 'Cardápio online'}
               </h2>
               {hasCatalogHeader && <div ref={catalogHeaderRef} className="cashier-topbar__catalog-slot" />}
-              {activeTab !== 'inicio' && (
-                <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
-              )}
+              <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
               <div className="cashier-topbar__status" role="status" aria-live="polite" aria-atomic="true">
                 {toastData && toastData.type !== 'error' && (
                   <span className="cashier-topbar__status-message" data-testid="cashier-status-notice" data-tone={toastData.type}>
