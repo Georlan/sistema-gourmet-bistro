@@ -35,6 +35,7 @@ export interface CashierHojeAgoraProps {
   onRetry: () => void;
   onOpenShift?: () => void;
   onNewOrder?: () => void;
+  hideInlineStoreToggle?: boolean;
 }
 
 type ExceptionItem = {
@@ -63,6 +64,7 @@ export function CashierHojeAgora({
   onRetry,
   onOpenShift,
   onNewOrder,
+  hideInlineStoreToggle = false,
 }: CashierHojeAgoraProps) {
   const [storeBusy, setStoreBusy] = useState(false);
   const [optimisticPaused, setOptimisticPaused] = useState<boolean | null>(null);
@@ -210,7 +212,7 @@ export function CashierHojeAgora({
       ? `Abre às ${store.opening}`
       : null;
 
-  const storeButtonVisible = canToggleStore && !paused;
+  const storeButtonVisible = canToggleStore && !paused && !hideInlineStoreToggle;
 
   return (
     <div className="koma-hoje__col">

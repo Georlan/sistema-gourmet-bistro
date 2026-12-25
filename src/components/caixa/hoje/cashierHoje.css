@@ -23,10 +23,232 @@
 
 @media (min-width: 1024px) {
   .koma-hoje {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.38fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
     align-items: start;
     gap: 20px;
     padding: 8px 0 12px;
+  }
+}
+
+/* Cabeçalhos de seção e blocos novos */
+.koma-hoje__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+
+.koma-hoje__section-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--koma-text-secondary);
+}
+
+.koma-hoje__row--compact {
+  min-height: 52px;
+  padding: 8px 14px;
+}
+
+.koma-hoje__channel-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: none;
+  transition: transform 120ms var(--hoje-ease-state), border-color 150ms var(--hoje-ease-state);
+}
+
+.koma-hoje__channel-btn:hover:not(:disabled) {
+  border-color: var(--koma-border-strong);
+}
+
+.koma-hoje__channel-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* Hoje em números (3 colunas planas com divisor fino) */
+.koma-hoje__numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.72fr) minmax(0, 1.08fr);
+}
+
+.koma-hoje__number-cell {
+  min-width: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.koma-hoje__number-cell + .koma-hoje__number-cell {
+  border-left: 1px solid var(--koma-border-subtle);
+}
+
+.koma-hoje__number-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.koma-hoje__number-value {
+  font-family: var(--koma-font-display);
+  font-size: clamp(1.1rem, 3.2vw, 1.5rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--koma-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__number-delta {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__number-delta.is-up {
+  color: var(--koma-success-text);
+}
+
+.koma-hoje__number-delta.is-down {
+  color: var(--koma-warning-text);
+}
+
+/* Atalhos de chegada (máx 4) */
+.koma-hoje__shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 1024px) {
+  .koma-hoje__shortcuts {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+
+  .koma-hoje__shortcut-btn {
+    flex: 1 1 0;
+  }
+}
+
+.koma-hoje__shortcut-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--koma-border-subtle);
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: none;
+  transition: background-color 150ms var(--hoje-ease-state),
+              color 150ms var(--hoje-ease-state),
+              transform 120ms var(--hoje-ease-state);
+}
+
+.koma-hoje__shortcut-btn:hover {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__shortcut-btn:active {
+  transform: scale(0.975);
+}
+
+/* Meta e ritmo (renderiza só com meta > 0) */
+.koma-hoje__goal {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.koma-hoje__goal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.koma-hoje__goal-pct {
+  font-family: var(--koma-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--koma-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__goal-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--koma-surface-raised);
+  overflow: visible;
+}
+
+.koma-hoje__goal-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--koma-action-bg);
+  transition: width 220ms var(--hoje-ease-enter);
+}
+
+.koma-hoje__goal-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: var(--koma-text-primary);
+}
+
+.koma-hoje__goal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 0.75rem;
+  color: var(--koma-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__goal-behind {
+  color: var(--koma-warning-text);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .koma-hoje__shortcuts {
+    display: none;
   }
 }
 
@@ -480,7 +702,7 @@ button.koma-hoje__row:focus-visible {
 
 @media (min-width: 1024px) {
   .koma-hoje__yaxis {
-    height: 156px;
+    height: 216px;
   }
 }
 
@@ -502,7 +724,7 @@ button.koma-hoje__row:focus-visible {
 
 @media (min-width: 1024px) {
   .koma-hoje__bars-plot {
-    height: 138px;
+    height: 198px;
     gap: 5px;
   }
 }

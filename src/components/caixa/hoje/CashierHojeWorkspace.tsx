@@ -1,9 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, BarChart3, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  Package,
+  Printer,
+  Users,
+  X,
+} from 'lucide-react';
 import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
+import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
+import { CashierHojeChannels } from './CashierHojeChannels';
+import { CashierHojeNumbers } from './CashierHojeNumbers';
+import { CashierHojeGoal } from './CashierHojeGoal';
 import type { ChartMetric } from './CashierHojeChart';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
@@ -47,6 +59,15 @@ function dismissStorageKey(id: string): string {
   return `koma_hoje_advisory_dismissed_${id}`;
 }
 
+function emitAdvisoryEvent(action: 'impression' | 'click' | 'dismiss', ruleId: string) {
+  try {
+    const ph = (window as unknown as { posthog?: { capture?: (e: string, p: Record<string, string>) => void } }).posthog;
+    ph?.capture?.('koma_hoje_advisory', { action, rule_id: ruleId });
+  } catch {
+    // telemetry never breaks operational UI
+  }
+}
+
 export function CashierHojeWorkspace({
   hasAdvancedReports,
   apiBaseUrl,
@@ -64,6 +85,7 @@ export function CashierHojeWorkspace({
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
   const store = useOnlineStatus(finance?.corte_local);
   const initialLoading = !summary.data && summary.state === 'loading';
+  const [channelBusy, setChannelBusy] = useState(false);
 
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
@@ -111,12 +133,47 @@ export function CashierHojeWorkspace({
     return null;
   }, [summary.data?.alertas, dismissedIds, canNavigate]);
 
+  const lastImpressionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (advisory && lastImpressionRef.current !== advisory.id) {
+      lastImpressionRef.current = advisory.id;
+      emitAdvisoryEvent('impression', advisory.id);
+    }
+  }, [advisory]);
+
   const dismissAdvisory = (id: string) => {
+    emitAdvisoryEvent('dismiss', id);
     setDismissedIds((prev) => ({ ...prev, [id]: true }));
     try {
       window.sessionStorage.setItem(dismissStorageKey(id), '1');
     } catch {
       // ignore
+    }
+  };
+
+  const toggleOnlineChannel = async (nextPaused: boolean) => {
+    if (!apiBaseUrl || channelBusy) return;
+    setChannelBusy(true);
+    try {
+      const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
+      const body = nextPaused
+        ? JSON.stringify({ reason: 'Pausa rápida pela tela Hoje', duration_minutes: null })
+        : JSON.stringify({ reason: 'Reabertura rápida pela tela Hoje' });
+      const res = await fetch(`${apiBaseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authorization ? { Authorization: authorization } : {}),
+        },
+        body,
+      });
+      if (!res.ok) throw new Error('CHANNEL_TOGGLE_FAILED');
+      invalidateOnlineOrdersControlCache();
+      window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
+    } catch {
+      // silent revert handled by authoritative provider
+    } finally {
+      setChannelBusy(false);
     }
   };
 
@@ -128,8 +185,20 @@ export function CashierHojeWorkspace({
     onNavigate('relatorios_visao_geral');
   };
 
+  const shortcuts = useMemo(
+    () =>
+      [
+        { id: 'cardapio_produtos', label: 'Cardápio', icon: BookOpen },
+        { id: 'estoque_ingredientes', label: 'Estoque', icon: Package },
+        { id: 'config_impressao', label: 'Impressão', icon: Printer },
+        { id: 'config_equipe', label: 'Equipe', icon: Users },
+      ].filter((item) => canNavigate(item.id)),
+    [canNavigate],
+  );
+
   const initialMetric: ChartMetric =
     viewState?.metric === 'pedidos' ? 'pedidos' : 'recebido';
+  const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
 
   return (
     <div className="koma-hoje">
@@ -143,7 +212,39 @@ export function CashierHojeWorkspace({
           pendingAcceptanceCount={queueState === 'loaded' ? pendingOrders.length : 0}
           onNavigate={onNavigate}
           canNavigate={canNavigate}
+          hideInlineStoreToggle={onlineMenu}
         />
+
+        <CashierHojeChannels
+          onlineMenu={onlineMenu}
+          store={store}
+          apiBaseUrl={apiBaseUrl}
+          authorization={authorization}
+          canToggleStore={canToggleStore}
+          storeBusy={channelBusy}
+          onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
+          onNavigate={onNavigate}
+          canNavigate={canNavigate}
+        />
+
+        {shortcuts.length > 0 && (
+          <section
+            aria-label="Atalhos de chegada"
+            className="koma-hoje__shortcuts koma-hoje__stagger koma-hoje__stagger--4"
+          >
+            {shortcuts.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="koma-hoje__shortcut-btn"
+                onClick={() => onNavigate(id)}
+              >
+                <Icon size={15} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </section>
+        )}
 
         {advisory && (
           <div className="koma-hoje__advisory koma-hoje__stagger koma-hoje__stagger--4" role="status">
@@ -151,7 +252,10 @@ export function CashierHojeWorkspace({
             <button
               type="button"
               className="koma-hoje__advisory-action"
-              onClick={() => onNavigate(advisory.destination)}
+              onClick={() => {
+                emitAdvisoryEvent('click', advisory.id);
+                onNavigate(advisory.destination);
+              }}
             >
               <span>{advisory.actionLabel}</span>
               <ArrowRight size={14} aria-hidden="true" />
@@ -168,7 +272,9 @@ export function CashierHojeWorkspace({
         )}
       </div>
 
-      <div className="koma-hoje__col koma-hoje__stagger koma-hoje__stagger--3">
+      <div className="koma-hoje__col koma-hoje__stagger koma-hoje__stagger--2">
+        {finance && <CashierHojeNumbers data={finance} />}
+
         {initialLoading && hasAdvancedReports ? (
           <div
             role="status"
@@ -177,7 +283,7 @@ export function CashierHojeWorkspace({
             className="koma-hoje__surface koma-hoje__chart-panel"
           >
             <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
-            <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 112 }} />
+            <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 156 }} />
           </div>
         ) : summary.state === 'error' && !finance?.mes ? (
           <div role="alert" className="koma-hoje__surface koma-hoje__chart-panel">
@@ -197,7 +303,7 @@ export function CashierHojeWorkspace({
                   className="koma-hoje__surface koma-hoje__chart-panel"
                 >
                   <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
-                  <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 112 }} />
+                  <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 156 }} />
                 </div>
               }
             >
@@ -222,6 +328,7 @@ export function CashierHojeWorkspace({
                 </button>
               </div>
             )}
+            <CashierHojeGoal month={finance.mes} cutoff={finance.corte_local} />
           </FeatureErrorBoundary>
         ) : null}
 

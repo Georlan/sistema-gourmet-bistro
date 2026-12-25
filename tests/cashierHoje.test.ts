@@ -159,3 +159,69 @@ test('Gráfico preserva recebimento líquido negativo com escala assinada', () =
   assert.match(html, />200</);
   assert.equal((html.match(/koma-hoje__zero-dot/g) ?? []).length, 1);
 });
+
+import { CashierHojeNumbers } from '../src/components/caixa/hoje/CashierHojeNumbers';
+import { CashierHojeGoal } from '../src/components/caixa/hoje/CashierHojeGoal';
+
+test('Hoje em números exibe zero real sem frase motivacional e comparação só com base', () => {
+  const zeroHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeNumbers, {
+      data: {
+        hoje: { recebido: 0, pedidos: 0, ticket_medio: 0 },
+        corte_local: '2026-12-25T15:28:00-03:00',
+        fuso: 'America/Fortaleza',
+        ritmo: { amostras: 2, mediana: null, p25: null, p75: null, metodo: 'mesmo_dia' },
+      },
+    }),
+  );
+  assert.match(zeroHtml, /Recebido hoje/);
+  assert.match(zeroHtml, />R\$\s*0</);
+  assert.doesNotMatch(zeroHtml, /vs\. típico|Aprendendo seu ritmo/i);
+
+  const compHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeNumbers, {
+      data: {
+        hoje: { recebido: 150, pedidos: 5, ticket_medio: 30 },
+        corte_local: '2026-12-25T15:28:00-03:00',
+        fuso: 'America/Fortaleza',
+        ritmo: { amostras: 6, mediana: 100, p25: 80, p75: 120, metodo: 'mesmo_dia' },
+      },
+    }),
+  );
+  assert.match(compHtml, /\+50% vs\. típico/);
+});
+
+test('Meta do mês não renderiza sem meta configurada', () => {
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeGoal, {
+      cutoff: '2026-12-25T15:28:00-03:00',
+      month: {
+        recebido: 538.3,
+        pedidos: 18,
+        ticket_medio: 29.91,
+        inicio: '2026-12-01',
+        variacao_recebido_pct: null,
+        meta: null,
+        dias: [],
+      },
+    }),
+  );
+  assert.equal(emptyHtml, '');
+
+  const withGoalHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeGoal, {
+      cutoff: '2026-12-25T15:28:00-03:00',
+      month: {
+        recebido: 500,
+        pedidos: 18,
+        ticket_medio: 29.91,
+        inicio: '2026-12-01',
+        variacao_recebido_pct: null,
+        meta: { valor: 1000, percentual: 50 },
+        dias: [],
+      },
+    }),
+  );
+  assert.match(withGoalHtml, /Meta do mês/);
+  assert.match(withGoalHtml, /50%/);
+});
