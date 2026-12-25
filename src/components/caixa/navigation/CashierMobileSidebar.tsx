@@ -7,7 +7,6 @@ import { KomaLogo } from '../../KomaLogo';
 import { StoreSwitchButton } from '../../auth/StoreSwitchButton';
 import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import { SidebarContent, SidebarFooter, SidebarHeader } from '../../ui/sidebar';
-import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
 import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan, getCashierPresentationGroups } from './cashierNavigation';
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
@@ -141,9 +140,6 @@ export function CashierMobileSidebar({
             </SidebarContent>
 
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
-
-              {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl mobile isWsConnected={isWsConnected}
-                subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos', true)}/>}
               <CashierSidebarFooter
                 restaurantName={restaurantName}
                 restaurantLogo={restaurantLogo}

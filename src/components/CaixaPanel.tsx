@@ -1,3 +1,4 @@
+import { ChannelsCentral } from './caixa/navigation/ChannelsCentral';
 import { AvailabilityProvider } from './caixa/online-menu/OnlineOrderEmergencyControl';
 import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
@@ -940,7 +941,7 @@ export function CaixaPanel({
               <h2
                 aria-hidden={activeTab === 'clientes' || isSidebarTabActive('relatorios_visao_geral') || undefined}
                 role={isSidebarTabActive('estoque_inventario') ? 'presentation' : undefined}
-                className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground cashier-topbar__title"}
+                className="sr-only cashier-topbar__title"
               >
                 {activeTab === 'inicio' && 'Hoje'}
                 {(activeTab === 'relatorios' || activeTab === 'dashboard') && 'Relatórios'}
@@ -954,6 +955,16 @@ export function CaixaPanel({
                 {(activeTab === 'assinatura_pix' || (activeTab === 'configuracoes' && activeSubTab === 'planos')) && 'Conta & assinatura'}
                 {hasOnlineMenuHeader && 'Cardápio online'}
               </h2>
+              <ChannelsCentral
+                restaurantName={String(restauranteConfig?.nome || 'KÔMA')}
+                restaurantId={Number.isFinite(restId) && restId > 0 ? restId : null}
+                apiBaseUrl={apiBaseUrl}
+                authHeaders={authHeaders}
+                hasOnlineMenu={hasOnlineMenu}
+                setupMode={setupMode}
+                subscriptionBlocked={Boolean(paymentBlock)}
+                onNavigate={(tabId) => handleSidebarNavigation(tabId)}
+              />
               {hasCatalogHeader && <div ref={catalogHeaderRef} className="cashier-topbar__catalog-slot" />}
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
               <div className="cashier-topbar__status" role="status" aria-live="polite" aria-atomic="true">

@@ -32,6 +32,7 @@ type OperationalStatus = {
   pause_actor?: string | null;
   max_active_orders: number | null;
   auto_pause: boolean;
+  auto_accept?: boolean;
   counts: {
     analise: number;
     pendente: number;
@@ -44,10 +45,13 @@ type OperationalStatus = {
 };
 
 type MenuScheduleSnapshot = {
+  id?: number | null;
+  slug?: string | null;
   status_override?: string | null;
   horarios_funcionamento?: unknown;
   origem_disponibilidade?: string | null;
   aceitando_pedidos?: boolean | null;
+  delivery_ativo?: boolean | null;
 };
 
 export interface OnlineOrderEmergencyControlProps {
@@ -199,6 +203,10 @@ export function AvailabilityProvider({enabled, isWsConnected, subscriptionBlocke
 }>) {
   const model = useAvailability(enabled, isWsConnected, subscriptionBlocked);
   return <Availability.Provider value={enabled ? model : null}>{children}</Availability.Provider>;
+}
+
+export function useAvailabilityContext() {
+  return React.useContext(Availability);
 }
 
 export function useOnlineStatus(cutoff?: string) {

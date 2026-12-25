@@ -15,7 +15,6 @@ import {
   SidebarHeader,
   useSidebar,
 } from '../../ui/sidebar';
-import { OnlineOrderEmergencyControl } from '../online-menu/OnlineOrderEmergencyControl';
 import type { CashierSidebarProps } from './cashierNavigationContracts';
 import { getCashierSetupSidebarGroupsForPlan, getCashierSidebarGroupsForPlan, getCashierPresentationGroups } from './cashierNavigation';
 import { CashierOnboardingShortcut } from './CashierOnboardingShortcut';
@@ -135,9 +134,6 @@ export function CashierDesktopSidebar({
             </SidebarContent>
 
       <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
-
-        {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl isWsConnected={isWsConnected}
-          subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}/>}
         <CashierSidebarFooter
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}
