@@ -77,7 +77,8 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(sidebarIndicator).toHaveAttribute('data-readonly', 'true');
     await expect(sidebarIndicator).toHaveAttribute('data-availability-status', 'aberta');
     await expect(sidebarIndicator).toContainText('Aberta');
-    await expect(sidebarIndicator).toContainText('Horários e pedidos');
+    await expect(sidebarIndicator.getByText('Cardápio online', { exact: true })).toBeVisible();
+    await expect(sidebarIndicator).toHaveAccessibleName('Cardápio online: Aberta. Ir para Horários e pedidos');
 
     await sidebarIndicator.click();
     await expect(page.getByRole('dialog', { name: 'Pausar cardápio online' })).toHaveCount(0);
