@@ -27,7 +27,7 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
   await expect(history).toBeVisible({ timeout: 20_000 });
   if (page.viewportSize()!.width >= 1024) {
     const children = page.locator('.cashier-nav-children .cashier-nav-child');
-    await expect(children).toHaveCount(0);
+    await expect.poll(()=>children.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-navigation-child-id')))).toEqual(await salesNav.locator('.cashier-subnav__button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-navigation-id'))));
     await expect(salesNav.locator('[data-navigation-id="vendas_historico"]')).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -38,6 +38,7 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
 
   await history.click();
   await expect(history).toHaveAttribute('aria-current', 'page');
+  if(page.viewportSize()!.width>=1024) await expect(page.locator('.cashier-nav-child[data-navigation-child-id=vendas_historico]')).toHaveAttribute('aria-current','page');
   const tabs = page.getByRole('navigation', { name: 'Situação no histórico do turno' });
   await expect(tabs.getByRole('button', { name: 'Concluídos' })).toHaveAttribute('aria-pressed', 'true');
   const closed = page.getByRole('region', { name: 'Pedidos concluídos' });

@@ -66,7 +66,7 @@ for(const theme of ['dark','light'] as const) {
       }
     }
   });
-  test(`lateral usa superfície de marca, status acessível e configurações sem expandir no celular — ${theme}`,async({page})=>{
+  test(`lateral distingue bloco de comando e navegação, status acessível e configurações sem expandir no celular — ${theme}`,async({page})=>{
     test.setTimeout(90_000); await start(page,theme);
     for(const width of [360,390,1366]){
       await page.setViewportSize({width,height:844});
@@ -77,11 +77,17 @@ for(const theme of ['dark','light'] as const) {
       await capture(page,`${theme}-${width}-lateral`);
       const header=sidebar.locator('.cashier-sidebar__header');
       const content=sidebar.locator('.cashier-sidebar__content');
-      await expect.poll(async()=>({head:await header.evaluate(el=>getComputedStyle(el).backgroundColor),body:await content.evaluate(el=>getComputedStyle(el).backgroundColor)})).toEqual({head:'rgb(11, 62, 50)',body:'rgb(11, 62, 50)'});
+      const expectCommandSurface = async () => {
+        await expect(header).toHaveCSS('background-color','rgb(13, 29, 23)');
+        await expect(header).toHaveCSS('border-bottom-width','1px');
+        await expect(content).toHaveCSS('background-color','rgb(11, 62, 50)');
+      };
+      await expectCommandSurface();
       const online=sidebar.locator('[data-navigation-id=cardapio_digital]');
       await expect(online).toHaveAccessibleDescription(/pausada/i);
       const toggle=sidebar.getByRole('button',{name:'Abrir subabas de Configurações'});
-      if(desktop){await expect(toggle).toBeVisible();await sidebar.getByRole('button',{name:'Recolher menu'}).click();await capture(page,`${theme}-${width}-trilho`);}
+      await expect(toggle).toHaveCount(0);
+      if(desktop){await sidebar.getByRole('button',{name:'Configurações',exact:true}).click();await expect(sidebar.getByRole('group',{name:'Subabas de Configurações'})).toBeVisible();await sidebar.getByRole('button',{name:'Recolher menu'}).click();await expect(sidebar.locator('.cashier-context-children')).toHaveCount(0);await expectCommandSurface();await capture(page,`${theme}-${width}-trilho`);}
       else {await expect(toggle).toHaveCount(0);await sidebar.getByRole('button',{name:'Fechar menu'}).click();}
     }
   });
@@ -107,6 +113,7 @@ test('fonte gigante e turno fechado mantêm chat, título e destinos inteiros', 
   await page.getByRole('button',{name:'Abrir menu principal'}).click();
   const sidebar=page.locator('.cashier-sidebar:visible');
   await expect(sidebar.locator('.cashier-sidebar__header')).toHaveCSS('background-color','rgb(75, 34, 43)');
+  await expect(sidebar.locator('.cashier-sidebar__header')).toHaveCSS('border-bottom-width','1px');
   await expect(sidebar.locator('.cashier-sidebar__content')).toHaveCSS('background-color','rgb(11, 62, 50)');
   await capture(page,'gigante-320-fechado');
 });

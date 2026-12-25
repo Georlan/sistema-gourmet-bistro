@@ -36,9 +36,10 @@ for (const theme of ['dark','light'] as const) {
         expect(geometry.height).toBeGreaterThanOrEqual(44);
         await expect(sidebar.getByRole('button',{name:'Abrir subabas de Configurações'})).toHaveCount(0);
       } else {
-        await expect(sidebar.getByRole('button',{name:'Abrir subabas de Configurações'})).toBeVisible();
+        await expect(sidebar.getByRole('button',{name:'Abrir subabas de Configurações'})).toHaveCount(0);
       }
       await config.click();
+      if(desktop) await expect(sidebar.getByRole('group',{name:'Subabas de Configurações'})).toBeVisible();
       const subnav=page.getByRole('navigation',{name:'Telas desta área'});
       await expect(subnav.getByRole('button',{name:'Mesas',exact:true})).toHaveAttribute('aria-current','page');
       await expect(subnav.getByRole('button',{name:'Entregadores',exact:true})).toBeAttached();
@@ -55,7 +56,7 @@ for (const theme of ['dark','light'] as const) {
     await page.setViewportSize({width:1366,height:768});
     await mockCashierBackend(page); await seedCashierSession(page);
     await page.routeWebSocket(/\/ws\//,s=>s.onMessage(()=>{}));
-    await page.addInitScript(t=>{localStorage.setItem('@koma:theme',t);sessionStorage.setItem('koma_active_tab','relatorios');sessionStorage.setItem('koma_active_subtab','visao_geral');},theme);
+    await page.addInitScript(t=>{localStorage.setItem('@koma:theme',t);sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');},theme);
     await page.goto('/?view=caixa');
     const sidebar=page.locator('.cashier-sidebar:visible');
     const content=sidebar.locator('.cashier-sidebar__content');
@@ -67,12 +68,13 @@ for (const theme of ['dark','light'] as const) {
     const before=await gap();const footerY=(await footer.boundingBox())!.y;
     const dir=process.env.KOMA_CONFIG_SPACING_SCREENSHOTS;
     if(dir){await mkdir(dir,{recursive:true});await page.screenshot({path:`${dir}/${theme}-desktop-collapsed.png`,animations:'disabled'});}
-    await sidebar.getByRole('button',{name:'Abrir subabas de Configurações'}).click();
+    await expect(sidebar.getByRole('button',{name:'Abrir subabas de Configurações'})).toHaveCount(0);
+    await config.click();
     const children=sidebar.getByRole('group',{name:'Subabas de Configurações'});
     await expect(children).toBeVisible();
     await content.evaluate(el=>el.scrollTop=0);
     const expanded=await gap();
-    const mesas=children.getByRole('button',{name:'Mesas',exact:true});
+    const mesas=children.getByRole('button',{name:'Atendimento',exact:true});
     const contrast=()=>mesas.evaluate(el=>{
       const rgb=(value:string)=>(value.match(/[\d.]+/g)??[]).slice(0,3).map(Number);
       const l=(c:number[])=>c.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
@@ -92,7 +94,7 @@ for (const theme of ['dark','light'] as const) {
     expect.soft(hovered.ratio).toBeGreaterThanOrEqual(4.5);
     expect.soft(active.ratio).toBeGreaterThanOrEqual(4.5);
     expect.soft(Math.abs((await footer.boundingBox())!.y-footerY)).toBeLessThanOrEqual(2);
-    await expect(page.getByRole('navigation',{name:'Telas desta área'}).getByRole('button',{name:'Mesas',exact:true})).toHaveAttribute('aria-current','page');
+    await expect(page.getByRole('navigation',{name:'Telas desta área'}).getByRole('button',{name:'Atendimento',exact:true})).toHaveAttribute('aria-current','page');
     if(dir)await page.screenshot({path:`${dir}/${theme}-desktop-active.png`,animations:'disabled'});
   });
 }

@@ -52,7 +52,6 @@ type MenuScheduleSnapshot = {
 
 export interface OnlineOrderEmergencyControlProps {
   mobile?: boolean;
-  header?: boolean;
   isWsConnected?: boolean;
   subscriptionBlocked?: boolean;
   onNavigateToSettings?: () => void;
@@ -210,7 +209,7 @@ export function useOnlineStatus(cutoff?: string) {
   return {...model.availability, opening, pauseStartedAt:model.statusData.pause_started_at, pauseActor:model.statusData.pause_actor};
 }
 
-export function OnlineOrderEmergencyControl({mobile = false, header = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
+export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
   const model = React.useContext(Availability);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   useEffect(() => {
@@ -239,19 +238,19 @@ export function OnlineOrderEmergencyControl({mobile = false, header = false, onN
           mobile ? '' : 'group-data-[collapsible=icon]:px-2',
         )}
         title={statusLoading ? 'Sincronizando cardápio online' : 'Tentar consultar cardápio online novamente'}
+        data-cashier-tip={statusLoading ? 'Cardápio online · Sincronizando' : 'Cardápio online · Indisponível · Tentar novamente'}
+        data-availability-unavailable={!statusLoading}
         aria-label={statusLoading ? 'Sincronizando cardápio online' : 'Estado do cardápio online indisponível. Tentar novamente'}
         id="online-orders-emergency-trigger"
+        data-koma-theme="dark"
       >
-        <div className="flex items-center gap-2.5">
-          {statusLoading ? <Loader2 size={17} className="animate-spin" /> : <RefreshCw size={17} />}
+        <div className="cashier-online-status__row flex items-center gap-2.5">
+          <span className="cashier-store-dot cashier-online-status__unknown-dot size-2 shrink-0 rounded-full" aria-hidden="true"/>
           <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-            <strong className="cashier-footer-pause__title">
-              {statusLoading ? 'Sincronizando cardápio online' : 'Estado do cardápio indisponível'}
-            </strong>
-            <small className="cashier-footer-pause__count">
-              {statusLoading ? 'Consultando disponibilidade' : 'Clique para tentar novamente'}
-            </small>
+            <small className="cashier-online-status__label">Cardápio online</small>
+            <strong className="cashier-online-status__value">{statusLoading ? 'Sincronizando' : 'Indisponível'}</strong>
           </div>
+          {statusLoading ? <Loader2 size={17} className="shrink-0 animate-spin" aria-hidden="true"/> : <RefreshCw size={17} className="shrink-0" aria-hidden="true"/>}
         </div>
       </button>
     );
@@ -279,23 +278,19 @@ export function OnlineOrderEmergencyControl({mobile = false, header = false, onN
       data-cashier-tip={`Loja · ${availability.label}`} title={`${availability.label} — gerenciar em Horários e pedidos`}
       aria-label={`Cardápio online: ${availability.label}. Ir para Horários e pedidos`}
       id="online-orders-emergency-trigger"
+      data-koma-theme="dark"
       data-readonly="true"
       data-availability-status={availability.status}
       data-paused={statusData.paused}
       data-high-demand={highDemand}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="cashier-online-status__row flex items-center gap-2.5">
         <Store size={20} strokeWidth={1.8} className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
         <span className="cashier-store-dot size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
         <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-          <strong className="cashier-footer-pause__title">
-            {header ? `Loja · ${availability.label}` : availability.label}
-          </strong>
-          <small className="cashier-footer-pause__count">
-            {highDemand && availability.status === 'aberta'
-              ? `Alta demanda · ${countSummary}`
-              : 'Horários e pedidos'}
-          </small>
+          <small className="cashier-online-status__label">Cardápio online</small>
+          <strong className="cashier-online-status__value">{availability.label}</strong>
+          {highDemand && availability.status === 'aberta' && <small className="cashier-footer-pause__count">Alta demanda · {countSummary}</small>}
         </div>
         {highDemand && availability.status === 'aberta' ? (
           <AlertTriangle size={15} className="shrink-0 group-data-[collapsible=icon]:hidden" aria-hidden="true" />

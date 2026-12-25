@@ -332,10 +332,9 @@ test('configurações permitem acesso direto na faixa e expansão lateral no not
   for (const label of [...labels,'Pessoas','Funções e acessos','Entregadores']) {
     await expect(subnav.getByRole('button', { name: label, exact: true })).toBeAttached();
   }
-  await sidebar.getByRole('button',{name:'Abrir subabas de Configurações'}).click();
+  await expect(sidebar.getByRole('button',{name:'Abrir subabas de Configurações'})).toHaveCount(0);
   const group=sidebar.getByRole('group',{name:'Subabas de Configurações'});
   for (const label of [...labels,'Pessoas','Funções e acessos','Entregadores']) await expect(group.getByRole('button',{name:label,exact:true})).toBeAttached();
-  await sidebar.getByRole('button',{name:'Fechar subabas de Configurações'}).click();
 
   await navigateHorizontal(page, 'Mesas');
   await expect(sidebar.getByRole('button', { name: 'Configurações', exact: true })).toHaveAttribute('aria-current','page');
@@ -356,7 +355,8 @@ test('menu lateral marca somente a área atual ao trocar de Cardápio online par
     await expect(page.locator('.cashier-subnav [aria-current="page"]')).toHaveText(subTab);
     if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
     await expect(sidebar.getByRole('button', { name: area, exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(sidebar.locator('[aria-current]')).toHaveCount(1);
+    await expect(sidebar.locator('.cashier-nav-item[aria-current]')).toHaveCount(1);
+    if((page.viewportSize()?.width ?? 0)>=1024) await expect(sidebar.locator('.cashier-nav-child[aria-current=page]')).toHaveText(subTab);
   }
 });
 
