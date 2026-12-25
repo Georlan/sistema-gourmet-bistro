@@ -105,10 +105,8 @@ export function CashierDesktopSidebar({
         {setupMode ? <CashierOnboardingShortcut /> : <>
           <CashierSidebarSearch groups={groups} entitlements={entitlements} hasOnlineMenu={hasOnlineMenu}
             newSalesBlocked={newSalesBlocked} handleSidebarNavigation={handleSidebarNavigation}/>
-          <div className="cashier-sidebar__status-block" aria-label="Estado da loja e do caixa">
+          <div className="cashier-sidebar__status-block" aria-label="Estado do caixa">
             <StoreSwitchButton name={restaurantName === 'KÔMA' ? undefined : restaurantName}/>
-            {hasOnlineMenu && <OnlineOrderEmergencyControl header isWsConnected={isWsConnected}
-              subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}/>}
             <CashierShiftStatus state={shiftOpen ? 'open' : shiftClosed ? 'closed' : 'loading'} label={shiftLabel}
               onNavigate={() => handleSidebarNavigation('financeiro')}
               onOpenShift={shiftClosed && !onToday ? () => setShowAbrirModal(true) : undefined} collapsed={!open} />
@@ -138,6 +136,8 @@ export function CashierDesktopSidebar({
 
       <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
 
+        {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl isWsConnected={isWsConnected}
+          subscriptionBlocked={Boolean(newSalesBlocked)} onNavigateToSettings={() => handleSidebarNavigation('online_pedidos')}/>}
         <CashierSidebarFooter
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}

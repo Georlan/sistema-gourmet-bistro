@@ -52,7 +52,6 @@ type MenuScheduleSnapshot = {
 
 export interface OnlineOrderEmergencyControlProps {
   mobile?: boolean;
-  header?: boolean;
   isWsConnected?: boolean;
   subscriptionBlocked?: boolean;
   onNavigateToSettings?: () => void;
@@ -210,7 +209,7 @@ export function useOnlineStatus(cutoff?: string) {
   return {...model.availability, opening, pauseStartedAt:model.statusData.pause_started_at, pauseActor:model.statusData.pause_actor};
 }
 
-export function OnlineOrderEmergencyControl({mobile = false, header = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
+export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSettings}: OnlineOrderEmergencyControlProps) {
   const model = React.useContext(Availability);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   useEffect(() => {
@@ -243,6 +242,7 @@ export function OnlineOrderEmergencyControl({mobile = false, header = false, onN
         data-availability-unavailable={!statusLoading}
         aria-label={statusLoading ? 'Sincronizando cardápio online' : 'Estado do cardápio online indisponível. Tentar novamente'}
         id="online-orders-emergency-trigger"
+        data-koma-theme="dark"
       >
         <div className="cashier-online-status__row flex items-center gap-2.5">
           <span className="cashier-store-dot cashier-online-status__unknown-dot size-2 shrink-0 rounded-full" aria-hidden="true"/>
@@ -278,6 +278,7 @@ export function OnlineOrderEmergencyControl({mobile = false, header = false, onN
       data-cashier-tip={`Loja · ${availability.label}`} title={`${availability.label} — gerenciar em Horários e pedidos`}
       aria-label={`Cardápio online: ${availability.label}. Ir para Horários e pedidos`}
       id="online-orders-emergency-trigger"
+      data-koma-theme="dark"
       data-readonly="true"
       data-availability-status={availability.status}
       data-paused={statusData.paused}
@@ -287,7 +288,7 @@ export function OnlineOrderEmergencyControl({mobile = false, header = false, onN
         <Store size={20} strokeWidth={1.8} className="hidden group-data-[collapsible=icon]:block" aria-hidden="true" />
         <span className="cashier-store-dot size-2 shrink-0 rounded-full" style={{backgroundColor: availability.tokens.dot}} aria-hidden="true" />
         <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-          <small className="cashier-online-status__label">{header ? 'Cardápio online' : 'Loja'}</small>
+          <small className="cashier-online-status__label">Cardápio online</small>
           <strong className="cashier-online-status__value">{availability.label}</strong>
           {highDemand && availability.status === 'aberta' && <small className="cashier-footer-pause__count">Alta demanda · {countSummary}</small>}
         </div>

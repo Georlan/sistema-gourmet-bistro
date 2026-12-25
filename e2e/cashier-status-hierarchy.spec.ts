@@ -24,7 +24,7 @@ for (const theme of ['light','dark'] as const) {
     if (!desktop) await page.getByRole('button',{name:'Abrir menu principal'}).click();
     const sidebar = page.locator('.cashier-sidebar:visible');
     const header = sidebar.locator('.cashier-sidebar__header');
-    const menu = header.locator('#online-orders-emergency-trigger');
+    const menu = sidebar.locator('.cashier-sidebar__footer #online-orders-emergency-trigger');
     const shift = header.getByRole('button',{name:/Turno atual: Caixa Aberto/});
     await expect(menu).toHaveAccessibleName(/indisponível. Tentar novamente/);
     await expect(shift).toBeVisible();

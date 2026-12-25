@@ -62,7 +62,15 @@ test('five destinations, benefit tabs, legacy restoration and module return shar
   await expect(page.locator('.cashier-subnav__button:visible')).toHaveCount(7);
   await expect(page.getByLabel('Localização no Relacionamento')).toHaveCount(0);
   const visibleSidebarChildren = page.locator('.cashier-sidebar:visible .cashier-nav-child:visible');
-  await expect(visibleSidebarChildren).toHaveCount(0);
+  if ((page.viewportSize()?.width ?? 0) >= 1024) {
+    await expect(visibleSidebarChildren).toHaveCount(7);
+    const horizontalIds = await page.locator('.cashier-subnav__button:visible').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-navigation-id')));
+    const verticalIds = await visibleSidebarChildren.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-navigation-child-id')));
+    expect(verticalIds).toEqual(horizontalIds);
+    await expect(page.locator('.cashier-sidebar:visible .cashier-nav-child[aria-current="page"]')).toHaveAttribute('data-navigation-child-id', horizontalIds[0]!);
+  } else {
+    await expect(visibleSidebarChildren).toHaveCount(0);
+  }
   // Edge controls keep a stable slot so showing an arrow cannot resize
   // the scroller and pull the selected tab back during a swipe.
   const navLeft = await page.getByRole('navigation', { name: 'Telas desta área' })
