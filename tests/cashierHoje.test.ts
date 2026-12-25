@@ -225,3 +225,28 @@ test('Meta do mês não renderiza sem meta configurada', () => {
   assert.match(withGoalHtml, /Meta do mês/);
   assert.match(withGoalHtml, /50%/);
 });
+
+import { CashierHojeChannels } from '../src/components/caixa/hoje/CashierHojeChannels';
+
+test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(CashierHojeChannels, {
+      onlineMenu: true,
+      store: common.store,
+      activeOrderTypes: ['delivery', 'retirada'],
+      apiBaseUrl: 'http://localhost:8000',
+      authorization: 'Bearer test',
+      canToggleStore: true,
+      storeBusy: false,
+      onToggleStore: () => {},
+      onNavigate: () => {},
+      canNavigate: () => true,
+    }),
+  );
+  assert.match(html, /Cardápio online/);
+  assert.match(html, /Entrega/);
+  assert.match(html, /Retirada/);
+  assert.match(html, /Consumo no local/);
+  assert.match(html, /Desligado/);
+  assert.doesNotMatch(html, /99Food|Keeta/i);
+});

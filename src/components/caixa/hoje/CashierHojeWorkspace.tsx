@@ -13,7 +13,6 @@ import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPerio
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
-import { CashierHojeChannels } from './CashierHojeChannels';
 import { CashierHojeNumbers } from './CashierHojeNumbers';
 import { CashierHojeGoal } from './CashierHojeGoal';
 import type { ChartMetric } from './CashierHojeChart';
@@ -23,6 +22,9 @@ import './cashierHoje.css';
 
 const CashierHojeChart = React.lazy(() =>
   import('./CashierHojeChart').then((m) => ({ default: m.CashierHojeChart })),
+);
+const CashierHojeChannels = React.lazy(() =>
+  import('./CashierHojeChannels').then((m) => ({ default: m.CashierHojeChannels })),
 );
 
 export type TodayViewState = {
@@ -38,6 +40,7 @@ type Props = Omit<CashierHojeAgoraProps, 'store' | 'pendingAcceptanceCount'> & {
   authorization: string;
   hasAdvancedReports: boolean;
   onlineMenu: boolean;
+  activeOrderTypes?: readonly string[] | null;
   operationalAlerts: TodayAlert[];
   pendingOrders?: readonly unknown[];
   queueState?: 'loaded' | 'loading' | 'error';
@@ -55,8 +58,21 @@ type AdvisoryItem = {
   destination: string;
 };
 
-function dismissStorageKey(id: string): string {
-  return `koma_hoje_advisory_dismissed_${id}`;
+const ADVISORY_SNOOZE_MS = 24 * 60 * 60 * 1000;
+
+function snoozeStorageKey(id: string): string {
+  return `koma_hoje_advisory_snooze_until_${id}`;
+}
+
+function isAdvisorySnoozed(id: string): boolean {
+  try {
+    const raw = window.localStorage.getItem(snoozeStorageKey(id));
+    if (!raw) return false;
+    const until = Number(raw);
+    return Number.isFinite(until) && until > Date.now();
+  } catch {
+    return false;
+  }
 }
 
 function emitAdvisoryEvent(action: 'impression' | 'click' | 'dismiss', ruleId: string) {
@@ -73,6 +89,7 @@ export function CashierHojeWorkspace({
   apiBaseUrl,
   authorization,
   onlineMenu,
+  activeOrderTypes,
   operationalAlerts,
   viewState,
   pendingOrders = [],
@@ -89,14 +106,8 @@ export function CashierHojeWorkspace({
 
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
-    try {
-      for (const id of ['estoque_minimo', 'contas_pagar', 'contas_receber']) {
-        if (window.sessionStorage.getItem(dismissStorageKey(id)) === '1') {
-          map[id] = true;
-        }
-      }
-    } catch {
-      // ignore storage errors
+    for (const id of ['estoque_minimo', 'contas_pagar', 'contas_receber']) {
+      if (isAdvisorySnoozed(id)) map[id] = true;
     }
     return map;
   });
@@ -145,7 +156,7 @@ export function CashierHojeWorkspace({
     emitAdvisoryEvent('dismiss', id);
     setDismissedIds((prev) => ({ ...prev, [id]: true }));
     try {
-      window.sessionStorage.setItem(dismissStorageKey(id), '1');
+      window.localStorage.setItem(snoozeStorageKey(id), String(Date.now() + ADVISORY_SNOOZE_MS));
     } catch {
       // ignore
     }
@@ -215,17 +226,20 @@ export function CashierHojeWorkspace({
           hideInlineStoreToggle={onlineMenu}
         />
 
-        <CashierHojeChannels
-          onlineMenu={onlineMenu}
-          store={store}
-          apiBaseUrl={apiBaseUrl}
-          authorization={authorization}
-          canToggleStore={canToggleStore}
-          storeBusy={channelBusy}
-          onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
-          onNavigate={onNavigate}
-          canNavigate={canNavigate}
-        />
+        <React.Suspense fallback={null}>
+          <CashierHojeChannels
+            onlineMenu={onlineMenu}
+            store={store}
+            activeOrderTypes={activeOrderTypes}
+            apiBaseUrl={apiBaseUrl}
+            authorization={authorization}
+            canToggleStore={canToggleStore}
+            storeBusy={channelBusy}
+            onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
+            onNavigate={onNavigate}
+            canNavigate={canNavigate}
+          />
+        </React.Suspense>
 
         {shortcuts.length > 0 && (
           <section
