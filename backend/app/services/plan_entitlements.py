@@ -100,10 +100,12 @@ def resolve_plan_entitlements(
     *,
     stored_plan: Optional[str] = None,
     entitlements: Iterable[str] | None = None,
+    explicit_only: Iterable[str] = (),
 ) -> dict[str, bool]:
-    """Read overrides once; use the baseline only for capabilities without overrides.
+    """Read overrides once; use the baseline only for commercial entitlements.
 
-    This is request-local resolution, never a cache of permissions or revocations.
+    Explicit-only flags (e.g. scheduled orders) never inherit plan or Founders
+    access. They share the same tenant-scoped, request-local read.
     """
     from ..database import _effective_tenant_id, tenant_session_scope
 
@@ -111,7 +113,10 @@ def resolve_plan_entitlements(
         _normalize_entitlement(key)
         for key in (KNOWN_ENTITLEMENTS if entitlements is None else entitlements)
     })
-    if not selected:
+    explicit_keys = sorted({key.strip().lower() for key in explicit_only if key.strip()})
+    selected = sorted(set(selected) - set(explicit_keys))
+    queried = sorted(set(selected) | set(explicit_keys))
+    if not queried:
         return {}
 
     def _resolve():
@@ -120,7 +125,7 @@ def resolve_plan_entitlements(
 
         overrides = dict(db.query(RestauranteCapability.capability, RestauranteCapability.enabled).filter(
             RestauranteCapability.restaurante_id == restaurante_id,
-            RestauranteCapability.capability.in_(selected),
+            RestauranteCapability.capability.in_(queried),
         ).all())
         baseline = frozenset()
         if any(key not in overrides for key in selected):
@@ -141,7 +146,10 @@ def resolve_plan_entitlements(
                     .first()
                 )
                 baseline = KNOWN_ENTITLEMENTS if founders_grant is not None else baseline
-        return {key: bool(overrides[key]) if key in overrides else key in baseline for key in selected}
+        return {
+            **{key: bool(overrides[key]) if key in overrides else key in baseline for key in selected},
+            **{key: bool(overrides.get(key, False)) for key in explicit_keys},
+        }
 
     if _effective_tenant_id(db) == int(restaurante_id):
         return _resolve()

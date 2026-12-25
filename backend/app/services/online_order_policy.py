@@ -49,6 +49,9 @@ class OnlineOrderPolicy:
     pickup_enabled: bool
     reason: str | None = None
     source: str = "automatic"
+    # Internal request-local snapshot, never serialized in the public menu.
+    cash_open_snapshot: bool | None = None
+    indefinite_pause_snapshot: bool | None = None
 
 
 def _normalize_text(value: Any) -> str:
@@ -279,15 +282,15 @@ def _infer_pause_and_cash_shift(
     *,
     include_cash_shift: bool,
     now: datetime.datetime | None = None,
-) -> tuple[bool, bool | None]:
-    """Lê pausa operacional e existência de turno aberto em uma única consulta SQL."""
+) -> tuple[bool, bool | None, bool]:
+    """Lê pausa operacional, pausa indefinida e turno em uma única consulta SQL."""
 
     restaurante_id = getattr(restaurante, "id", None)
     if not restaurante_id:
-        return False, (False if include_cash_shift else None)
+        return False, (False if include_cash_shift else None), False
     db = _restaurant_session(restaurante)
     if db is None:
-        return False, (False if include_cash_shift else None)
+        return False, (False if include_cash_shift else None), False
 
     from ..online_order_control_models import OnlineOrderControl
     from .online_order_control import is_effectively_paused
@@ -322,7 +325,7 @@ def _infer_pause_and_cash_shift(
         if paused_val is not None
         else None
     )
-    return is_effectively_paused(control, now=now), cash_open_val
+    return is_effectively_paused(control, now=now), cash_open_val, bool(paused_val and pause_until_val is None)
 
 
 def evaluate_online_order_policy(
@@ -393,14 +396,20 @@ def evaluate_online_order_policy(
     pickup_enabled = True
     is_forced_closed = "forcado fechado" in override or override == "fechado"
 
-    emergency_paused, fetched_cash_open = _infer_pause_and_cash_shift(
+    emergency_paused, fetched_cash_open, indefinite_pause = _infer_pause_and_cash_shift(
         restaurante,
         include_cash_shift=(cash_open is None and not is_forced_closed),
         now=now,
     )
 
+    snapshot = {
+        "cash_open_snapshot": cash_open if cash_open is not None else fetched_cash_open,
+        "indefinite_pause_snapshot": indefinite_pause,
+    }
+
     if emergency_paused:
         return OnlineOrderPolicy(
+            **snapshot,
             accepting_orders=False,
             delivery_enabled=delivery_enabled,
             pickup_enabled=pickup_enabled,
@@ -410,6 +419,7 @@ def evaluate_online_order_policy(
 
     if is_forced_closed:
         return OnlineOrderPolicy(
+            **snapshot,
             accepting_orders=False,
             delivery_enabled=delivery_enabled,
             pickup_enabled=pickup_enabled,
@@ -425,6 +435,7 @@ def evaluate_online_order_policy(
     if not cash_shift_open:
         if not is_scheduled:
             return OnlineOrderPolicy(
+                **snapshot,
                 accepting_orders=False,
                 delivery_enabled=delivery_enabled,
                 pickup_enabled=pickup_enabled,
@@ -448,6 +459,7 @@ def evaluate_online_order_policy(
 
         if not resolved_scheduled_enabled:
             return OnlineOrderPolicy(
+                **snapshot,
                 accepting_orders=False,
                 delivery_enabled=delivery_enabled,
                 pickup_enabled=pickup_enabled,
@@ -461,6 +473,7 @@ def evaluate_online_order_policy(
         )
         if schedule_open is None:
             return OnlineOrderPolicy(
+                **snapshot,
                 accepting_orders=False,
                 delivery_enabled=delivery_enabled,
                 pickup_enabled=pickup_enabled,
@@ -469,6 +482,7 @@ def evaluate_online_order_policy(
             )
         if schedule_open is False:
             return OnlineOrderPolicy(
+                **snapshot,
                 accepting_orders=False,
                 delivery_enabled=delivery_enabled,
                 pickup_enabled=pickup_enabled,
@@ -479,6 +493,7 @@ def evaluate_online_order_policy(
     normalized_mode = _normalize_text(modalidade)
     if normalized_mode == "delivery" and not delivery_enabled:
         return OnlineOrderPolicy(
+            **snapshot,
             accepting_orders=False,
             delivery_enabled=False,
             pickup_enabled=pickup_enabled,
@@ -487,6 +502,7 @@ def evaluate_online_order_policy(
         )
 
     return OnlineOrderPolicy(
+        **snapshot,
         accepting_orders=True,
         delivery_enabled=delivery_enabled,
         pickup_enabled=pickup_enabled,
@@ -526,7 +542,10 @@ def accepts_scheduled_orders(
 
     # Pausa indefinida (pause_until IS NULL) bloqueia também agendamentos.
     # Pausa temporária permite agendar para depois do término (validado no checkout).
-    if db is not None and rest_id is not None:
+    if policy is not None and policy.indefinite_pause_snapshot is not None:
+        if policy.indefinite_pause_snapshot:
+            return False
+    elif db is not None and rest_id is not None:
         from ..online_order_control_models import OnlineOrderControl
 
         control = db.query(OnlineOrderControl).options(
@@ -539,7 +558,9 @@ def accepts_scheduled_orders(
 
     resolved_cash_open = cash_open
     if resolved_cash_open is None:
-        if policy is not None and policy.source == "cash_open":
+        if policy is not None and policy.cash_open_snapshot is not None:
+            resolved_cash_open = policy.cash_open_snapshot
+        elif policy is not None and policy.source == "cash_open":
             resolved_cash_open = True
         elif policy is not None and policy.source == "cash_closed":
             resolved_cash_open = False

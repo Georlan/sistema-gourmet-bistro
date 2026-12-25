@@ -1099,6 +1099,7 @@ class CardapioPublicRestaurantResponse(BaseModel):
     google_maps_url: Optional[str] = None
     status_override: Optional[str] = "Automático"
     aceitando_pedidos: bool = True
+    aceitando_agendamentos: bool = False
     motivo_indisponibilidade: Optional[str] = None
     origem_disponibilidade: str = "automatic"
     proxima_abertura: Optional[str] = None

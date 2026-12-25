@@ -70,6 +70,7 @@ from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
 from ..services.operational_modes import online_order_types
+from ..services.scheduled_orders import SCHEDULED_ORDERS_CAPABILITY
 from ..services.online_order_policy import (
     accepts_scheduled_orders,
     evaluate_online_order_policy,
@@ -338,11 +339,12 @@ def public_tenant_scope(
         yield rest_id
 
 
-def _public_benefit_capabilities(db: Session, restaurante_id: int, stored_plan: str | None = None) -> dict[str, bool]:
+def _public_benefit_capabilities(db: Session, restaurante_id: int, stored_plan: str | None = None) -> tuple[dict[str, bool], bool]:
     """Publica capacidades efetivas sem expor plano, saldos ou cupons privados."""
     capabilities = resolve_plan_entitlements(
         db, restaurante_id, stored_plan=stored_plan,
         entitlements=(ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY),
+        explicit_only=(SCHEDULED_ORDERS_CAPABILITY,),
     )
     coupons = False
     if capabilities[ENTITLEMENT_COUPONS]:
@@ -358,7 +360,7 @@ def _public_benefit_capabilities(db: Session, restaurante_id: int, stored_plan: 
         coupons = bool(db.query(usable_coupon).scalar())
     loyalty = capabilities[ENTITLEMENT_LOYALTY]
     # Pausar ou trocar a modalidade de acúmulo preserva saldos já conquistados.
-    return {"coupons": coupons, "loyalty": loyalty, "cashback": loyalty}
+    return {"coupons": coupons, "loyalty": loyalty, "cashback": loyalty}, capabilities[SCHEDULED_ORDERS_CAPABILITY]
 
 
 def _public_configuration(db: Session, restaurante_id: int) -> ConfiguracaoRestaurante | None:
@@ -411,6 +413,7 @@ def _public_restaurant_payload(
     qa_token: Optional[str] = None,
     *,
     display_name: Optional[str] = None,
+    scheduled_orders_enabled: bool | None = None,
 ) -> dict:
     policy = evaluate_online_order_policy(restaurante, configuracao, qa_token=qa_token)
     next_opening = (
@@ -435,7 +438,9 @@ def _public_restaurant_payload(
         "google_maps_url": restaurante.google_maps_url,
         "status_override": restaurante.status_override,
         "aceitando_pedidos": policy.accepting_orders,
-        "aceitando_agendamentos": accepts_scheduled_orders(restaurante, policy=policy),
+        "aceitando_agendamentos": accepts_scheduled_orders(
+            restaurante, policy=policy, scheduled_orders_enabled=scheduled_orders_enabled,
+        ),
         "motivo_indisponibilidade": policy.reason,
         "origem_disponibilidade": policy.source,
         "proxima_abertura": next_opening.isoformat() if next_opening is not None else None,
@@ -552,9 +557,11 @@ def obter_config_cardapio_digital(
                 Cardapio.restaurante_id == rest_id,
                 Cardapio.id == cardapio_ativo_id,
             ).scalar()
+        beneficios, scheduled_orders_enabled = _public_benefit_capabilities(db, rest_id, restaurante.plano)
         return _public_restaurant_payload(
             restaurante, configuracao, pagamento_online_ativo,
-            _public_benefit_capabilities(db, rest_id, restaurante.plano),
+            beneficios,
+            scheduled_orders_enabled=scheduled_orders_enabled,
             documento_pix_obrigatorio=documento_pix_obrigatorio,
             pix_proprio=pix_proprio,
             cardapio_ativo_id=cardapio_ativo_id,
@@ -716,12 +723,14 @@ def obter_cardapio_publico(
         from ..services.restaurant_provisioning import validate_operational_qa_token
         qa_mode_active = bool(qa_token and validate_operational_qa_token(db, rest_id, qa_token))
 
+        beneficios, scheduled_orders_enabled = _public_benefit_capabilities(db, rest_id, restaurante.plano)
         payload = {
             "restaurante": _public_restaurant_payload(
                 restaurante,
                 configuracao,
                 pagamento_online_ativo,
-                _public_benefit_capabilities(db, rest_id, restaurante.plano),
+                beneficios,
+                scheduled_orders_enabled=scheduled_orders_enabled,
                 documento_pix_obrigatorio=documento_pix_obrigatorio,
                 pix_proprio=pix_proprio,
                 cardapio_ativo_id=cardapio_ativo_id,
