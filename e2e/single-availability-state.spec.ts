@@ -68,20 +68,18 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(vendasToggle).toBeChecked();
     await expect(vendasAutoAccept).toContainText('Ativo');
 
-    // 2) Na lateral, o status é somente leitura ("Aberta") e navega para Horários e pedidos (sem abrir modal de pausa)
-    if (isMobile) {
-      await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
-    }
-    const sidebarIndicator = page.locator('#online-orders-emergency-trigger:visible');
-    await expect(sidebarIndicator).toBeVisible();
-    await expect(sidebarIndicator).toHaveAttribute('data-readonly', 'true');
-    await expect(sidebarIndicator).toHaveAttribute('data-availability-status', 'aberta');
-    await expect(sidebarIndicator).toContainText('Aberta');
-    await expect(sidebarIndicator.getByText('Cardápio online', { exact: true })).toBeVisible();
-    await expect(sidebarIndicator).toHaveAccessibleName('Cardápio online: Aberta. Ir para Horários e pedidos');
+    // 2) No cabeçalho global, o atalho da loja mostra o status ("Aberta") e abre a Central sem mudar rota
+    const centralTrigger = page.locator('#btn-channels-central-trigger');
+    await expect(centralTrigger).toBeVisible();
+    await expect(centralTrigger).toHaveAttribute('data-availability-status', 'aberta');
+    await expect(page.locator('#online-orders-emergency-trigger')).toHaveCount(0);
 
-    await sidebarIndicator.click();
-    await expect(page.getByRole('dialog', { name: 'Pausar cardápio online' })).toHaveCount(0);
+    await centralTrigger.click();
+    const centralPanel = page.getByTestId('channels-central-panel');
+    await expect(centralPanel).toBeVisible();
+    await expect(centralPanel.getByTestId('channels-central-status-badge')).toHaveText('Aberta');
+    await centralPanel.getByRole('button', { name: 'Horários e pedidos' }).click();
+    await expect(centralPanel).toHaveCount(0);
     await expect(page.locator('#online-menu-availability-control')).toBeVisible();
     await expect(page.getByTestId('online-availability-badge')).toHaveText('Aberta');
 
@@ -102,15 +100,15 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(autoAcceptSwitch).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByTestId('online-auto-accept-state')).toHaveText('Manual');
 
-    // 5) Lateral reflete "Pausada"
+    // 5) Cabeçalho global reflete "Pausada"
+    await expect(page.locator('#btn-channels-central-trigger')).toHaveAttribute('data-availability-status', 'pausada');
+    await expect(page.locator('#btn-channels-central-trigger')).toHaveAttribute('data-paused', 'true');
     if (isMobile) {
       await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
+      await page.getByRole('button', { name: /Pedidos/ }).first().click();
+    } else {
+      await page.getByRole('button', { name: /Pedidos/ }).first().click();
     }
-    await expect(page.locator('#online-orders-emergency-trigger:visible')).toHaveAttribute('data-availability-status', 'pausada');
-    await expect(page.locator('#online-orders-emergency-trigger:visible')).toContainText('Pausada');
-
-    // 6) Voltar para Vendas reflete aceite automático "Manual" sincronizado no toggle nativo
-    await page.getByRole('button', { name: /Pedidos/ }).first().click();
     await expect(page.locator('.orders-board')).toBeVisible();
     await expect(vendasAutoAccept).toHaveAttribute('data-auto-accept', 'false');
     await expect(vendasToggle).not.toBeChecked();
