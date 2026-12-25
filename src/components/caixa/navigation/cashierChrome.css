@@ -1558,3 +1558,90 @@
 @media (min-width:1024px) and (max-height:700px) {
   .cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding-top:4px; }
 }
+
+/* A command is not a status or a destination. Both tools use a quiet solid
+   surface; status rows use the existing command surface and semantic ink. */
+.cashier-shell .cashier-sidebar__header[data-shift-state] {
+  --kc-command-tool:var(--koma-operation-surface);
+  --kc-command-hover:var(--koma-operation-raised);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] {
+  --kc-command-tool:var(--kc-closed-control);
+  --kc-command-hover:var(--kc-closed-hover);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state] :is(.cashier-sidebar__utility-button,.cashier-search-trigger) {
+  background:var(--kc-command-tool) !important;
+  color:var(--kc-chrome-ink);
+  border:1px solid transparent !important;
+  border-radius:8px;
+  box-shadow:none;
+  transition:background-color 160ms ease-out;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state] :is(.cashier-sidebar__utility-button,.cashier-search-trigger):hover {
+  background:var(--kc-command-hover) !important;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state] :is(.cashier-sidebar__utility-button,.cashier-search-trigger):focus-visible {
+  outline:2px solid var(--koma-focus-ring); outline-offset:2px;
+}
+.cashier-shell .cashier-sidebar .cashier-shift-card.is-closed {
+  border:0; background:var(--kc-closed-header);
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state] :is(#online-orders-emergency-trigger,.cashier-shift-card__status) {
+  background:transparent !important;
+  border:1px solid transparent !important;
+  border-radius:8px;
+  min-height:44px;
+  padding:6px 8px;
+  gap:8px;
+  box-shadow:none;
+}
+.cashier-shell .cashier-sidebar__header[data-shift-state] :is(#online-orders-emergency-trigger,.cashier-shift-card__status):not(:disabled):hover {
+  background:var(--kc-command-hover) !important;
+}
+.cashier-shell .cashier-sidebar__header .cashier-shift-card__copy { gap:0; }
+.cashier-shell .cashier-sidebar__header :is(.cashier-online-status__label,.cashier-shift-card__copy small) {
+  color:var(--koma-operation-muted);
+  font-size:11px;
+  line-height:14px;
+  font-weight:550;
+  letter-spacing:normal;
+  text-transform:none;
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger[data-availability-status="aberta"] .cashier-online-status__value {
+  color:var(--koma-success-text);
+}
+.cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger[data-availability-status="aberta"] .cashier-store-dot {
+  background-color:var(--koma-success-text) !important;
+}
+.cashier-shell .cashier-sidebar__header .cashier-online-status__row .cashier-store-dot {
+  align-self:flex-start;
+  margin-top:3px;
+}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header :is(.cashier-sidebar__utility-button,.cashier-search-trigger,#online-orders-emergency-trigger,.cashier-shift-card__status) {
+  border-radius:8px;
+}
+.cashier-shell [data-collapsible="icon"] .cashier-sidebar__header .cashier-online-status__row .cashier-store-dot {
+  margin-top:0;
+}
+/* The expanded area remains context, not a second selected destination.
+   If no visible child owns the route (mobile/rail), the parent keeps the mint fill. */
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"][data-active="true"]:has(+ .cashier-context-children [aria-current="page"]) {
+  background:transparent !important;
+  border-color:transparent !important;
+  color:var(--kc-chrome-ink) !important;
+}
+.cashier-shell .cashier-sidebar [data-sidebar="menu-button"][data-active="true"]:has(+ .cashier-context-children [aria-current="page"]):hover {
+  background:var(--kc-chrome-operator) !important;
+}
+.cashier-shell .cashier-sidebar .cashier-nav-item[data-active="true"]:has(+ .cashier-context-children [aria-current="page"]) .cashier-nav-icon {
+  color:var(--kc-chrome-ink);
+  background:transparent;
+  border:0;
+}
+.cashier-shell .cashier-sidebar .cashier-nav-item[data-active="true"]:has(+ .cashier-context-children [aria-current="page"]) .cashier-marker {
+  color:var(--kc-chrome-selected);
+}
+.cashier-shell .cashier-sidebar .cashier-nav-item[data-active="true"]:has(+ .cashier-context-children [aria-current="page"]) [data-sidebar="menu-badge"] {
+  background:var(--kc-chrome-operator);
+  color:var(--kc-chrome-ink);
+}
