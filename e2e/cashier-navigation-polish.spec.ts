@@ -81,7 +81,8 @@ for(const theme of ['dark','light'] as const) {
       const online=sidebar.locator('[data-navigation-id=cardapio_digital]');
       await expect(online).toHaveAccessibleDescription(/pausada/i);
       const toggle=sidebar.getByRole('button',{name:'Abrir subabas de Configurações'});
-      if(desktop){await expect(toggle).toBeVisible();await sidebar.getByRole('button',{name:'Recolher menu'}).click();await capture(page,`${theme}-${width}-trilho`);}
+      await expect(toggle).toHaveCount(0);
+      if(desktop){await sidebar.getByRole('button',{name:'Configurações',exact:true}).click();await expect(sidebar.getByRole('group',{name:'Subabas de Configurações'})).toBeVisible();await sidebar.getByRole('button',{name:'Recolher menu'}).click();await expect(sidebar.locator('.cashier-nav-children')).toHaveCount(0);await capture(page,`${theme}-${width}-trilho`);}
       else {await expect(toggle).toHaveCount(0);await sidebar.getByRole('button',{name:'Fechar menu'}).click();}
     }
   });

@@ -124,13 +124,14 @@ export function CashierDesktopSidebar({
         )}
         <CashierSidebarNavigation
           groups={mainGroups}
+          expandActiveChildren={open}
           hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked}
           isSidebarTabActive={isSidebarTabActive}
           counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}
         />
-      <CashierSidebarNavigation groups={footerGroups} footer expandSidebar={() => setOpen(true)} hasOnlineMenu={hasOnlineMenu}
+      <CashierSidebarNavigation groups={footerGroups} footer expandActiveChildren={open} hasOnlineMenu={hasOnlineMenu}
           newSalesBlocked={newSalesBlocked} isSidebarTabActive={isSidebarTabActive} counts={counts} sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}/>
             </SidebarContent>
