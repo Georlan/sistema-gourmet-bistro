@@ -98,7 +98,7 @@ export function ChannelsCentralPanel({
     if (restaurantId && cfgId && Number(cfgId) !== restaurantId) return null;
     const clean = slug.trim();
     if (!clean) return null;
-    return `${window.location.origin}/${clean}`;
+    return `${window.location.origin}/c/${encodeURIComponent(clean)}`;
   }, [model?.menuConfig?.slug, model?.menuConfig?.id, restaurantId]);
 
   const resolvedPauseReason = useMemo(() => (
@@ -146,15 +146,18 @@ export function ChannelsCentralPanel({
       if (!response.ok) {
         throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível atualizar o recebimento.');
       }
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        model.applyStatusUpdate(data as Record<string, unknown>);
+      }
       setPauseFormOpen(false);
       setCustomReason('');
       setFeedback({
         kind: 'success',
         text: action === 'pause' ? 'Cardápio próprio pausado.' : 'Cardápio próprio retomado.',
       });
-      await model.loadStatus(true);
       window.dispatchEvent(new Event('koma_online_order_control_updated'));
       window.dispatchEvent(new Event('koma_orders_updated'));
+      void model.loadStatus(true);
     } catch (error) {
       setFeedback({
         kind: 'error',
@@ -181,12 +184,15 @@ export function ChannelsCentralPanel({
       if (!response.ok || typeof data?.auto_accept !== 'boolean') {
         throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível atualizar aceite automático.');
       }
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        model.applyStatusUpdate(data as Record<string, unknown>);
+      }
       setFeedback({
         kind: 'success',
         text: data.auto_accept ? 'Aceite automático ativado.' : 'Aceite automático desativado.',
       });
-      await model.loadStatus(true);
       window.dispatchEvent(new Event('koma_online_order_control_updated'));
+      void model.loadStatus(true);
     } catch (error) {
       setFeedback({
         kind: 'error',

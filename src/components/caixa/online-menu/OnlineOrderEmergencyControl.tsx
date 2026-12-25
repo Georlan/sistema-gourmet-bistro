@@ -193,7 +193,33 @@ function useAvailability(visibleOwner: boolean, isWsConnected: boolean, subscrip
     ],
   );
 
-  return { authorized, statusData, statusLoading, setStatusLoading, loadStatus, availability, menuConfig };
+  const applyStatusUpdate = useCallback((raw: Record<string, unknown>) => {
+    if (!mountedRef.current || !raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    setAuthorized(true);
+    setStatusData((current) => {
+      const nextPaused = typeof raw.paused === 'boolean' ? raw.paused : (current?.paused ?? false);
+      const nextCounts = (raw.counts && typeof raw.counts === 'object' && !Array.isArray(raw.counts))
+        ? (raw.counts as OperationalStatus['counts'])
+        : (current?.counts ?? { analise: 0, pendente: 0, producao: 0, pronto: 0, active: 0 });
+      return {
+        paused: nextPaused,
+        pause_reason: typeof raw.pause_reason === 'string' ? raw.pause_reason : (nextPaused ? (current?.pause_reason ?? null) : null),
+        pause_until: typeof raw.pause_until === 'string' ? raw.pause_until : (nextPaused ? (current?.pause_until ?? null) : null),
+        pause_started_at: typeof raw.pause_started_at === 'string' ? raw.pause_started_at : (nextPaused ? current?.pause_started_at : null),
+        pause_actor: typeof raw.pause_actor === 'string' ? raw.pause_actor : (nextPaused ? current?.pause_actor : null),
+        max_active_orders: typeof raw.max_active_orders === 'number' ? raw.max_active_orders : (current?.max_active_orders ?? null),
+        auto_pause: typeof raw.auto_pause === 'boolean' ? raw.auto_pause : (current?.auto_pause ?? false),
+        auto_accept: typeof raw.auto_accept === 'boolean' ? raw.auto_accept : current?.auto_accept,
+        counts: nextCounts,
+        capacity_ratio: typeof raw.capacity_ratio === 'number' ? raw.capacity_ratio : (current?.capacity_ratio ?? null),
+        level: raw.level === 'high' || raw.level === 'full' || raw.level === 'paused' || raw.level === 'normal'
+          ? raw.level
+          : (nextPaused ? 'paused' : (current?.level ?? 'normal')),
+      };
+    });
+  }, []);
+
+  return { authorized, statusData, statusLoading, setStatusLoading, loadStatus, applyStatusUpdate, availability, menuConfig };
 }
 
 const Availability = React.createContext<ReturnType<typeof useAvailability> | null>(null);
