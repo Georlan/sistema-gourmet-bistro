@@ -126,7 +126,7 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
               <div className="koma-hoje__gridline" style={{ top: '0%' }} />
               <div className="koma-hoje__gridline" style={{ top: '50%' }} />
 
-              {days.map((day) => {
+              {days.map((day, index) => {
                 const value = metric === 'recebido' ? day.total : day.quantidade_pedidos;
                 const isToday = day.data === todayDate;
                 if (value <= 0) {
@@ -137,11 +137,12 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
                   );
                 }
                 const heightPct = Math.max(4, Math.min(100, (value / axisMax) * 100));
+                const delayMs = Math.min(120, index * 8);
                 return (
                   <div key={day.data} className="koma-hoje__bar-slot">
                     <span
                       className={`koma-hoje__bar${isToday ? ' is-today' : ''}`}
-                      style={{ height: `${heightPct}%` }}
+                      style={{ height: `${heightPct}%`, animationDelay: `${delayMs}ms` }}
                     />
                   </div>
                 );

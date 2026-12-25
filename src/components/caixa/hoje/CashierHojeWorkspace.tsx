@@ -4,10 +4,14 @@ import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
-import { CashierHojeChart, type ChartMetric } from './CashierHojeChart';
+import type { ChartMetric } from './CashierHojeChart';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
 import './cashierHoje.css';
+
+const CashierHojeChart = React.lazy(() =>
+  import('./CashierHojeChart').then((m) => ({ default: m.CashierHojeChart })),
+);
 
 export type TodayViewState = {
   snapshot: TodaySnapshotCache;
@@ -177,14 +181,28 @@ export function CashierHojeWorkspace({
           </div>
         ) : finance?.mes ? (
           <FeatureErrorBoundary label="Resumo do mês">
-            <CashierHojeChart
-              month={finance.mes}
-              cutoff={finance.corte_local}
-              initialMetric={initialMetric}
-              onMetricChange={(next) => {
-                if (viewState) viewState.metric = next;
-              }}
-            />
+            <React.Suspense
+              fallback={
+                <div
+                  role="status"
+                  aria-busy="true"
+                  aria-label="Carregando resumo do mês"
+                  className="koma-hoje__surface koma-hoje__chart-panel"
+                >
+                  <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
+                  <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 112 }} />
+                </div>
+              }
+            >
+              <CashierHojeChart
+                month={finance.mes}
+                cutoff={finance.corte_local}
+                initialMetric={initialMetric}
+                onMetricChange={(next) => {
+                  if (viewState) viewState.metric = next;
+                }}
+              />
+            </React.Suspense>
           </FeatureErrorBoundary>
         ) : null}
 

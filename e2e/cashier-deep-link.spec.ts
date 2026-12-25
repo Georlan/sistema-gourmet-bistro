@@ -238,7 +238,7 @@ test('a different invalid destination invalidates the old pending intent without
   await loginQa(page);
   await expect(page.getByText('Link de destino inválido ou indisponível.')).toBeVisible();
   // A fresh session now lands on Hoje, not Vendas; an invalid link must not revive the old intent.
-  await expect(page.getByRole('region', { name: 'Agora', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Estado da operação', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => [
     sessionStorage.getItem('koma_active_tab'),
     sessionStorage.getItem('koma_active_subtab'),
