@@ -259,7 +259,6 @@ def test_agendado_pausa_temporaria_vs_indefinida_e_nao_impressao_com_caixa_fecha
 
         # Com caixa aberto, a impressão ocorre na chegada.
         turno = CaixaTurno(
-            id=f"turno-open-{RESTAURANTE_ID}",
             restaurante_id=RESTAURANTE_ID,
             aberto_por_id=USUARIO_ID,
             status="aberto",
