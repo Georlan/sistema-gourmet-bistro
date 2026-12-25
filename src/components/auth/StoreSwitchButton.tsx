@@ -8,8 +8,7 @@ import { getOperatorSession } from '../../utils/authSession';
 import { authRequestErrorMessage } from '../../utils/authRequest';
 import { canSwitchStore, commitStoreSwitch, getStoreIndex, requestStoreSwitch, type StoreIndex, type StoreSwitchSession } from '../../utils/storeSwitch';
 
-export function StoreSwitchButton({name}: {name?: string}) {
-  const [open, setOpen] = useState(false);
+export function useMultiStoreAccess(): { token: string | null; isMultiUnit: boolean } {
   const session = getOperatorSession('caixa');
   const token = session && !sessionStorage.getItem('koma_support_session') && !String(session.user.id).startsWith('support:') &&
     canSwitchStore(session.user.role || session.user.cargo) ? session.token : null;
@@ -23,7 +22,13 @@ export function StoreSwitchButton({name}: {name?: string}) {
     }).catch(() => { if (!request.signal.aborted) setSingle(null); });
     return () => request.abort();
   }, [token]);
-  if (!token || single !== null) return (single || name) ? <span title={single || name} className="truncate px-3 text-xs text-koma-secondary group-data-[collapsible=icon]:hidden">{single || name}</span> : null;
+  return { token, isMultiUnit: Boolean(token && single === null) };
+}
+
+export function StoreSwitchButton({name}: {name?: string}) {
+  const [open, setOpen] = useState(false);
+  const { token, isMultiUnit } = useMultiStoreAccess();
+  if (!token || !isMultiUnit) return name ? <span title={name} className="truncate px-3 text-xs text-koma-secondary group-data-[collapsible=icon]:hidden">{name}</span> : null;
   return <>
     <button type="button" onClick={() => setOpen(true)} title="Minhas lojas" aria-label="Minhas lojas"
       className="flex w-full items-center gap-2 rounded-xl border border-koma-border bg-koma-raised/40 px-3 py-2.5 text-left text-xs font-bold text-koma-foreground hover:bg-koma-raised group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
@@ -33,7 +38,7 @@ export function StoreSwitchButton({name}: {name?: string}) {
   </>;
 }
 
-function StoreSwitchDialog({ sourceToken, onClose }: { sourceToken: string; onClose: () => void }) {
+export function StoreSwitchDialog({ sourceToken, onClose }: { sourceToken: string; onClose: () => void }) {
   const [index, setIndex] = useState<StoreIndex | null>(null);
   const [candidate, setCandidate] = useState<StoreSwitchSession | null>(null);
   const [error, setError] = useState('');

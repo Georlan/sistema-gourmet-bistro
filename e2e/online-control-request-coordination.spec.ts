@@ -30,10 +30,7 @@ test('avisos próximos produzem uma consulta e aba oculta não consulta controle
     return route.fulfill({ json: status(false) });
   });
   await page.goto('/?view=caixa');
-      if ((page.viewportSize()?.width || 1280) < 1024) {
-        await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-      }
-  await expect(page.locator('#online-orders-emergency-trigger:visible')).toContainText('Aberta');
+  await expect(page.locator('#btn-channels-central-trigger')).toHaveAttribute('data-availability-status', 'aberta');
   const beforeBurst = reads;
   await page.evaluate(() => {
     for (let index = 0; index < 4; index++) window.dispatchEvent(new Event('koma_orders_updated'));
@@ -80,22 +77,16 @@ test('outro terminal pausa o cardápio e o Caixa reconcilia após WebSocket', as
         return route.fulfill({ json: status(paused) });
       });
       await page.goto('/?view=caixa');
-      if ((page.viewportSize()?.width || 1280) < 1024) {
-        await page.getByRole('button', { name: 'Abrir menu principal' }).click();
-      }
-      await expect(page.locator('#online-orders-emergency-trigger:visible')).toContainText('Aberta');
+      await expect(page.locator('#btn-channels-central-trigger')).toHaveAttribute('data-availability-status', 'aberta');
     }
     await expect.poll(() => Boolean(cashierSocket)).toBe(true);
     const before = cashierReads;
-    await peer.locator('#online-orders-emergency-trigger:visible').click();
-    await peer.locator('#online-menu-pause-toggle').click();
-    await peer.getByRole('dialog', { name: 'Pausar cardápio online', exact: true }).getByRole('button', { name: 'Pausar cardápio online', exact: true }).click();
-    if ((peer.viewportSize()?.width || 1280) < 1024) {
-      await peer.getByRole('button', { name: 'Abrir menu principal' }).click();
-    }
-    await expect(peer.locator('#online-orders-emergency-trigger:visible')).toContainText('Pausada');
+    await peer.locator('#btn-channels-central-trigger').click();
+    await peer.getByTestId('channels-central-pause-toggle').click();
+    await peer.getByTestId('channels-central-confirm-pause').click();
+    await expect(peer.locator('#btn-channels-central-trigger')).toHaveAttribute('data-availability-status', 'pausada');
     cashierSocket!.send(JSON.stringify({ event: 'config_updated', source: 'online_order_control' }));
-    await expect(cashier.locator('#online-orders-emergency-trigger:visible')).toContainText('Pausada');
+    await expect(cashier.locator('#btn-channels-central-trigger')).toHaveAttribute('data-availability-status', 'pausada');
     expect(cashierReads).toBe(before + 1);
   } finally {
     await contextA.close();
