@@ -233,6 +233,7 @@ def test_agendado_pausa_temporaria_vs_indefinida_e_nao_impressao_com_caixa_fecha
         comanda = Comanda(
             id=f"cmd-sched-closed-{RESTAURANTE_ID}",
             restaurante_id=RESTAURANTE_ID,
+            garcom_id=USUARIO_ID,
             identificador="Cliente Teste",
             tipo="Retirada",
             numero_pedido=101,
@@ -267,6 +268,7 @@ def test_agendado_pausa_temporaria_vs_indefinida_e_nao_impressao_com_caixa_fecha
         comanda_open = Comanda(
             id=f"cmd-sched-open-{RESTAURANTE_ID}",
             restaurante_id=RESTAURANTE_ID,
+            garcom_id=USUARIO_ID,
             identificador="Cliente Teste 2",
             tipo="Retirada",
             numero_pedido=102,
