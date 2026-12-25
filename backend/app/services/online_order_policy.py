@@ -499,10 +499,15 @@ def accepts_scheduled_orders(
     *,
     policy: OnlineOrderPolicy | None = None,
     scheduled_orders_enabled: bool | None = None,
+    cash_open: bool | None = None,
     now: datetime.datetime | None = None,
 ) -> bool:
     """Informa se o cardápio público pode oferecer agendamento sem vazar dados internos."""
-    if policy is not None and policy.source in {"provisional_preparation", "forced_closed"}:
+    if policy is not None and policy.source == "provisional_preparation":
+        return False
+
+    override = _normalize_text(getattr(restaurante, "status_override", "automatico"))
+    if "forcado fechado" in override or override == "fechado":
         return False
 
     db = _restaurant_session(restaurante)
@@ -519,12 +524,9 @@ def accepts_scheduled_orders(
     if not resolved_enabled:
         return False
 
-    if policy is not None and policy.accepting_orders:
-        return True
-
     # Pausa indefinida (pause_until IS NULL) bloqueia também agendamentos.
     # Pausa temporária permite agendar para depois do término (validado no checkout).
-    if db is not None and rest_id is not None and (policy is None or policy.source == "operational_pause"):
+    if db is not None and rest_id is not None:
         from ..online_order_control_models import OnlineOrderControl
 
         control = db.query(OnlineOrderControl).options(
@@ -535,7 +537,16 @@ def accepts_scheduled_orders(
         if control is not None and bool(control.paused) and control.pause_until is None:
             return False
 
-    if policy is not None and policy.source == "cash_closed":
+    resolved_cash_open = cash_open
+    if resolved_cash_open is None:
+        if policy is not None and policy.source == "cash_open":
+            resolved_cash_open = True
+        elif policy is not None and policy.source == "cash_closed":
+            resolved_cash_open = False
+        else:
+            resolved_cash_open = _infer_open_cash_shift(restaurante)
+
+    if not resolved_cash_open:
         local_now = now or get_operational_now()
         schedule = getattr(restaurante, "horarios_funcionamento", None)
         return (

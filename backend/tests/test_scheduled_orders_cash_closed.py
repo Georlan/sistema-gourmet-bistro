@@ -14,7 +14,10 @@ from app.services.online_order_policy import (
     accepts_scheduled_orders,
     evaluate_online_order_policy,
 )
-from app.services.scheduled_orders import schedule_order_in_session
+from app.services.scheduled_orders import (
+    release_due_scheduled_orders_in_session,
+    schedule_order_in_session,
+)
 
 TZ = ZoneInfo("America/Fortaleza")
 RESTAURANTE_ID = 910301
@@ -207,6 +210,26 @@ def test_agendado_pausa_temporaria_vs_indefinida_e_nao_impressao_com_caixa_fecha
             now=INSIDE_SCHEDULE - datetime.timedelta(minutes=30),
         ) is True
 
+        # Pausa temporária + Forçado Fechado: continua bloqueando agendamento público.
+        restaurante.status_override = "Forçado Fechado"
+        assert accepts_scheduled_orders(
+            restaurante,
+            policy=public_policy,
+            scheduled_orders_enabled=True,
+            now=INSIDE_SCHEDULE - datetime.timedelta(minutes=30),
+        ) is False
+        restaurante.status_override = "Automático"
+
+        # Pausa temporária + caixa fechado + sem agenda: bloqueia agendamento público.
+        restaurante.horarios_funcionamento = []
+        assert accepts_scheduled_orders(
+            restaurante,
+            policy=public_policy,
+            scheduled_orders_enabled=True,
+            now=INSIDE_SCHEDULE - datetime.timedelta(minutes=30),
+        ) is False
+        restaurante.horarios_funcionamento = OPEN_SCHEDULE
+
         # Pausa indefinida bloqueia tanto o checkout quanto o anúncio público.
         control.pause_until = None
         db.commit()
@@ -257,7 +280,21 @@ def test_agendado_pausa_temporaria_vs_indefinida_e_nao_impressao_com_caixa_fecha
             )
             print_mock.assert_not_called()
 
-        # Com caixa aberto, a impressão ocorre na chegada.
+        # Mesmo após vencer o horário, sem caixa aberto mantém released_at=NULL (não perde impressão).
+        from app.scheduled_models import ScheduledOrder
+        sched_row = db.query(ScheduledOrder).filter(
+            ScheduledOrder.restaurante_id == RESTAURANTE_ID,
+            ScheduledOrder.comanda_id == comanda.id,
+        ).one()
+        sched_row.scheduled_for = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)
+        db.flush()
+        with patch("app.services.scheduled_orders.print_scheduled_order_in_session") as print_mock:
+            released_closed = release_due_scheduled_orders_in_session(db, restaurante_id=RESTAURANTE_ID)
+            assert released_closed == 0
+            assert sched_row.released_at is None
+            print_mock.assert_not_called()
+
+        # Com caixa aberto, a impressão ocorre na chegada e libera o vencido pendente.
         turno = CaixaTurno(
             restaurante_id=RESTAURANTE_ID,
             aberto_por_id=USUARIO_ID,

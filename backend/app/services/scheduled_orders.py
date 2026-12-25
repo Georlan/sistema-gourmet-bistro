@@ -169,6 +169,7 @@ def release_due_scheduled_orders_in_session(
     restaurante_id: int,
 ) -> int:
     now = _utc_now()
+    cash_open = _has_open_cash_shift(db, restaurante_id)
     due = db.query(ScheduledOrder).filter(
         ScheduledOrder.restaurante_id == restaurante_id,
         ScheduledOrder.released_at.is_(None),
@@ -186,16 +187,16 @@ def release_due_scheduled_orders_in_session(
             record.released_at = now
             continue
 
+        if not cash_open:
+            # Preserva o registro com released_at=NULL até o próximo turno aberto
+            # para não perder a impressão diferida nem o autoaceite.
+            continue
+
         # Compatibilidade com agendados criados antes da separação do pagamento.
         if comanda.online_payment_status == "pending":
             comanda.online_payment_status = None
             _publish_created_event(db, comanda)
-            if _has_open_cash_shift(db, restaurante_id):
-                print_scheduled_order_in_session(db, comanda)
-        elif _has_open_cash_shift(db, restaurante_id):
-            # Reaproveita a mesma chave idempotente por setor caso o pedido tenha
-            # chegado com o caixa fechado e não tenha sido impresso na chegada.
-            print_scheduled_order_in_session(db, comanda)
+        print_scheduled_order_in_session(db, comanda)
         record.released_at = now
         # autoflush está desativado globalmente; publique a liberação antes de
         # consultar a política para que o helper não enxergue o próprio agendamento
