@@ -30,7 +30,7 @@ test('trilho preserva sequência, estados, destinos e tooltip único',async({pag
   const capture=async(name:string)=>{if(!dir)return;await mkdir(dir,{recursive:true});await page.waitForTimeout(400);await page.screenshot({path:`${dir}/${info.project.name}-${name}.png`,animations:'disabled'});};
   await capture('expandido');
   await expect(header.getByRole('button',{name:'Buscar tela ou função'})).toBeVisible();
-  await expect(header.locator('#online-orders-emergency-trigger')).toHaveAttribute('data-paused','true');
+  await expect(sidebar.locator('.cashier-sidebar__footer #online-orders-emergency-trigger')).toHaveAttribute('data-paused','true');
   await expect(header.getByRole('button',{name:'Abrir conta e preferências'})).toHaveCount(0);
   const sequence=()=>sidebar.locator('[data-navigation-id]').evaluateAll(items=>items.map(n=>n.getAttribute('data-navigation-id')));
   expect(await sequence()).toEqual(expected);

@@ -20,7 +20,7 @@ for (const theme of ['dark','light'] as const) {
     const header=sidebar.locator('.cashier-sidebar__header');
     const toggle=header.locator('.cashier-sidebar__utility-button');
     const search=header.getByRole('button',{name:'Buscar tela ou função'});
-    const online=header.locator('#online-orders-emergency-trigger');
+    const online=sidebar.locator('.cashier-sidebar__footer #online-orders-emergency-trigger');
     const shift=header.getByRole('button',{name:/Turno atual: Caixa Aberto/});
     const parent=sidebar.locator('[data-navigation-id=financeiro]');
     await expect(parent).toHaveAttribute('aria-current','page');
