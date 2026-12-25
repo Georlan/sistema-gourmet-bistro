@@ -1,108 +1,328 @@
-import React from 'react';
-import { ArrowRight, Wallet, Store, ClipboardList, MessageSquare } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  Pause,
+  Play,
+  Plus,
+  Store,
+  Wallet,
+} from 'lucide-react';
 import type { OnlineAvailabilityState } from '../../../domain/onlineAvailability';
-import type { DeliveryOrderView } from '../orders/cashierWorkspaceTypes';
-import { formatShiftDuration as durationLabel } from '../shift/formatShiftDuration';
+import { formatShiftDuration } from '../shift/formatShiftDuration';
+import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 
-interface Props {
+export type StoreInfo = (OnlineAvailabilityState & {
+  opening: string | null;
+  pauseStartedAt?: string | null;
+  pauseActor?: string | null;
+}) | null;
+
+export interface CashierHojeAgoraProps {
   onlineMenu?: boolean;
-  store?: (OnlineAvailabilityState & {opening: string | null; pauseStartedAt?: string | null; pauseActor?: string | null}) | null;
+  store?: StoreInfo;
+  apiBaseUrl?: string;
+  authorization?: string;
   nowTimestamp?: number;
   shiftOperator?: string;
-  queueOldestMinutes?: number;
-  chatHealth?: 'idle'|'loading'|'healthy'|'degraded';
-  unreadCount?: number;
-  unreadAgeLabel?: string | null;
-  waitingConversations?: number | null;
-  waitingSince?: number | null;
   shiftState: 'open' | 'closed' | 'loading' | 'error';
   shiftDurationMinutes?: number;
   forgottenShift: boolean;
-  queueState: 'loaded' | 'loading' | 'error';
-  pendingOrders: readonly Pick<DeliveryOrderView, 'origemOperacional' | 'canal' | 'sourceChannel' | 'partner'>[];
+  pendingAcceptanceCount?: number;
+  queueOldestMinutes?: number;
   onNavigate: (navigationId: string) => void;
   canNavigate?: (navigationId: string) => boolean;
   onRetry: () => void;
   onOpenShift?: () => void;
+  onNewOrder?: () => void;
 }
 
-const channels = ['Cardápio online', 'Balcão e caixa', 'iFood', '99Food', 'Keeta', 'WhatsApp', 'SmartPOS', 'Salão', 'Outros'] as const;
-type Channel = typeof channels[number];
+type ExceptionItem = {
+  tone: 'amber' | 'wine';
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
 
-function channelFor(order: Props['pendingOrders'][number]): Channel {
-  if (order.partner === 'ifood' || order.sourceChannel === 'ifood') return 'iFood';
-  if (order.partner === '99food' || order.sourceChannel === '99food') return '99Food';
-  if (order.partner === 'keeta' || order.sourceChannel === 'keeta') return 'Keeta';
-  if (order.sourceChannel === 'whatsapp') return 'WhatsApp';
-  if (order.origemOperacional === 'cardapio') return 'Cardápio online';
-  if (order.origemOperacional === 'caixa') return 'Balcão e caixa';
-  if (order.origemOperacional === 'garcom') return 'Salão';
-  if (order.origemOperacional === 'smartpos' || order.canal === 'smartpos') return 'SmartPOS';
-  return 'Outros';
-}
-
-/** One command, four independently confirmed operational domains. */
+/** Flat command surface: exception (0 or 1), Store, Cash Shift, and exactly 1 primary emerald button.
+ * Intentionally omits Queue and Conversations (they already have dedicated navigation icons).
+ */
 export function CashierHojeAgora({
-  onlineMenu, store, nowTimestamp, shiftOperator, queueOldestMinutes,
-  chatHealth, unreadCount, unreadAgeLabel, waitingConversations, waitingSince,
-  shiftState, shiftDurationMinutes, forgottenShift, queueState, pendingOrders,
-  onNavigate, canNavigate = () => true, onRetry, onOpenShift,
-}: Props) {
-  const duration = durationLabel(shiftDurationMinutes);
-  const counts = new Map<Channel, number>();
-  for (const order of pendingOrders) {
-    const channel = channelFor(order);
-    counts.set(channel, (counts.get(channel) ?? 0) + 1);
-  }
-  const age = (iso: string | number | null | undefined) => {
-    const timestamp = typeof iso === 'string' ? Date.parse(iso) : iso;
-    return timestamp != null && nowTimestamp != null && timestamp <= nowTimestamp ? durationLabel((nowTimestamp-timestamp)/60000) : undefined;
+  onlineMenu = false,
+  store,
+  apiBaseUrl,
+  authorization,
+  nowTimestamp,
+  shiftState,
+  shiftDurationMinutes,
+  forgottenShift,
+  pendingAcceptanceCount = 0,
+  queueOldestMinutes,
+  onNavigate,
+  canNavigate = () => true,
+  onRetry,
+  onOpenShift,
+  onNewOrder,
+}: CashierHojeAgoraProps) {
+  const [storeBusy, setStoreBusy] = useState(false);
+  const [optimisticPaused, setOptimisticPaused] = useState<boolean | null>(null);
+  const [undoState, setUndoState] = useState<{ previousPaused: boolean; message: string } | null>(null);
+
+  const serverPaused = store?.status === 'pausada';
+  const paused = optimisticPaused ?? serverPaused;
+  const duration = formatShiftDuration(shiftDurationMinutes);
+
+  const pauseAge = (() => {
+    const raw = store?.pauseStartedAt;
+    const ts = typeof raw === 'string' ? Date.parse(raw) : raw;
+    if (ts == null || !Number.isFinite(ts) || nowTimestamp == null || ts > nowTimestamp) return undefined;
+    return formatShiftDuration((nowTimestamp - ts) / 60000);
+  })();
+
+  const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
+
+  const toggleStore = async (nextPaused: boolean, isUndo = false) => {
+    if (!apiBaseUrl || storeBusy) return;
+    setStoreBusy(true);
+    const prevPaused = paused;
+    setOptimisticPaused(nextPaused);
+    try {
+      const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
+      const body = nextPaused
+        ? JSON.stringify({ reason: 'Pausa rápida pela tela Hoje', duration_minutes: null })
+        : JSON.stringify({ reason: 'Reabertura rápida pela tela Hoje' });
+      const res = await fetch(`${apiBaseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authorization ? { Authorization: authorization } : {}),
+        },
+        body,
+      });
+      if (!res.ok) throw new Error('STORE_TOGGLE_FAILED');
+      invalidateOnlineOrdersControlCache();
+      window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
+      if (isUndo) {
+        setUndoState(null);
+      } else {
+        setUndoState({
+          previousPaused: prevPaused,
+          message: nextPaused ? 'Loja pausada' : 'Loja reaberta',
+        });
+      }
+    } catch {
+      setOptimisticPaused(null);
+    } finally {
+      setStoreBusy(false);
+    }
   };
-  const paused = store?.status === 'pausada';
-  const pauseAge = age(store?.pauseStartedAt);
-  const queueAge = durationLabel(queueOldestMinutes);
-  const waitingAge = age(waitingSince);
-  const chatReady = chatHealth === 'healthy';
-  const waitingKnown = chatReady && waitingConversations != null;
-  const queueReady = queueState === 'loaded';
-  const failed = shiftState === 'error' || queueState === 'error' || chatHealth === 'degraded';
-  const action = paused && canNavigate('online_pedidos') ? {label:'Reabrir loja',text:'Loja pausada',run:()=>onNavigate('online_pedidos')}
-    : shiftState === 'closed' && canNavigate('caixa_turno_atual') && (!store || store.status === 'aberta' || (queueReady && pendingOrders.length>0))
-      ? {label:'Abrir caixa',text:'Abra o caixa para receber pedidos',run:onOpenShift ?? (()=>onNavigate('caixa_turno_atual'))}
-    : shiftState === 'open' && queueReady && pendingOrders.length>0 && canNavigate('vendas_pedidos')
-      ? {label:'Atender agora',text:'Pedidos aguardando aceite',run:()=>onNavigate('hoje_fila')}
-    : chatReady && ((waitingConversations ?? 0)>0 || (unreadCount ?? 0)>0) && canNavigate('hoje_conversas')
-      ? {label:'Atender agora',text:waitingKnown && waitingConversations!>0?'Conversas aguardando resposta':'Mensagens não lidas',run:()=>onNavigate('hoje_conversas')}
-    : forgottenShift && shiftState === 'open' && canNavigate('caixa_turno_atual')
-      ? {label:'Revisar turno',text:'Caixa aberto há mais de um dia',run:()=>onNavigate('caixa_turno_atual')}
-    : failed ? {label:'Tentar novamente',text:'Alguns estados não puderam ser confirmados',run:onRetry} : null;
-  const card = (name: string, icon:React.ReactNode, value:string, detail:React.ReactNode, tone='text-koma-foreground', target?:string, ariaLabel?:string) => {
-    const children=<><span className="flex items-center gap-1.5 text-xs font-semibold text-koma-secondary">{icon}{name}</span><strong className={`block mt-1 text-sm sm:text-lg leading-tight tabular-nums ${tone}`}>{value}</strong>{detail && <div className="mt-1 text-xs leading-snug text-koma-secondary">{detail}</div>}</>;
-    const styles="min-w-0 min-h-[76px] px-3 py-2 text-left [overflow-wrap:anywhere]";
-    return target && canNavigate(target) ? <button type="button" aria-label={ariaLabel} className={styles+' hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-[-2px]'} onClick={()=>onNavigate(target)}>{children}</button> : <article className={styles} aria-label={ariaLabel}>{children}</article>;
-  };
-  return <section className="min-w-0 overflow-hidden rounded-lg border border-koma-border bg-koma-panel" aria-labelledby="hoje-agora-title">
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-koma-border px-3 py-2">
-      <div className="min-w-0"><h3 id="hoje-agora-title" className="text-xs font-semibold text-koma-secondary">Agora</h3>
-        <p className="text-sm font-bold text-koma-foreground">{action?.text ?? 'Situação da operação'}</p></div>
-      {action && <button type="button" className="koma-workspace-primary inline-flex min-h-11 items-center gap-2 px-3 py-2 text-sm font-semibold" onClick={action.run}>{action.label}<ArrowRight size={16} aria-hidden="true"/></button>}
-    </header>
-    <div className="grid grid-cols-2 gap-px bg-koma-border md:grid-cols-4 [&>*]:bg-koma-panel">
-      {card('Loja',<Store size={15} aria-hidden="true"/>,onlineMenu ? store?.label ?? 'A confirmar' : 'Canal indisponível',
-        paused ? <>{store?.pauseReason || 'Motivo não informado'}<br/>{pauseAge ? 'Há '+pauseAge : 'Início não informado'} · {store?.pauseActor ?? 'Operador não informado'}</>
-          : store?.opening ? 'Abre às '+store.opening : onlineMenu&&!store?'Estado indisponível':null,
-        paused?'text-koma-warning-text':store?.status==='aberta'?'text-koma-success-text':store?.status==='bloqueada_assinatura'?'text-koma-danger-text':undefined,
-        onlineMenu?'online_pedidos':undefined)}
-      {card('Caixa',<Wallet size={15} aria-hidden="true"/>,shiftState==='open'?'Caixa aberto':shiftState==='closed'?'Caixa fechado':shiftState==='loading'?'Carregando':'A confirmar',
-        shiftState==='open'?<>{duration?'Aberto há '+duration:'Horário não informado'}{shiftOperator?' · '+shiftOperator:''}{forgottenShift&&<span className="block mt-0.5 text-koma-warning-text font-medium">Turno precisa de revisão</span>}</>:null,
-        shiftState==='open'?'text-koma-success-text':shiftState==='closed'?'cash-shift-closed-label':undefined,'caixa_turno_atual')}
-      {card('Fila',<ClipboardList size={15} aria-hidden="true"/>,queueReady?`${pendingOrders.length} aguardando aceite`:queueState==='loading'?'Carregando':'A confirmar',
-        queueReady?(pendingOrders.length ? <>{queueAge&&<>Mais antigo há {queueAge}<br/></>}{channels.filter(channel=>counts.has(channel)).map(channel=>`${channel} ${counts.get(channel)}`).join(' · ')}</>:'Fila de aceite vazia'):null,
-        queueReady&&pendingOrders.length?'text-koma-warning-text':undefined,shiftState==='open'?(pendingOrders.length?'hoje_fila':'vendas_pedidos'):undefined,
-        queueReady&&pendingOrders.length===0?'Nenhum pedido aguardando aceite':undefined)}
-      {card('Conversas',<MessageSquare size={15} aria-hidden="true"/>,waitingKnown?`${waitingConversations} aguardando resposta`:chatReady?`${unreadCount??0} mensagens não lidas`:chatHealth==='loading'?'Carregando':(chatHealth==='degraded'&&(unreadCount??0)>0)?`${unreadCount} mensagens não lidas · última leitura`:'A confirmar',
-        chatReady ? <>{waitingKnown?`${unreadCount??0} mensagens não lidas`:'Espera por resposta não confirmada'}{waitingAge&&<> · Última mensagem sem resposta há {waitingAge}</>}{!waitingAge&&unreadAgeLabel&&<> · {unreadAgeLabel}</>}</>:chatHealth==='degraded'?'Contagem desatualizada':null,
-        chatReady&&((waitingConversations??0)>0||(unreadCount??0)>0)?'text-koma-warning-text':undefined,'hoje_conversas')}
+
+  // Single primary emerald button (never duplicated with exception action destination)
+  const primary =
+    paused && canNavigate('online_pedidos')
+      ? {
+          label: 'Reabrir loja',
+          dest: 'online_pedidos',
+          icon: <Play size={16} aria-hidden="true" />,
+          run: () => (canToggleStore ? void toggleStore(false) : onNavigate('online_pedidos')),
+        }
+      : shiftState === 'closed' && canNavigate('caixa_turno_atual')
+        ? {
+            label: 'Abrir caixa',
+            dest: 'caixa_turno_atual',
+            icon: <Wallet size={16} aria-hidden="true" />,
+            run: onOpenShift ?? (() => onNavigate('caixa_turno_atual')),
+          }
+        : shiftState === 'error'
+          ? {
+              label: 'Tentar novamente',
+              dest: 'retry',
+              icon: null,
+              run: onRetry,
+            }
+          : forgottenShift && shiftState === 'open' && canNavigate('caixa_turno_atual')
+            ? {
+                label: 'Revisar turno',
+                dest: 'caixa_turno_atual',
+                icon: <Wallet size={16} aria-hidden="true" />,
+                run: () => onNavigate('caixa_turno_atual'),
+              }
+            : onNewOrder
+              ? {
+                  label: 'Novo pedido',
+                  dest: 'new_order',
+                  icon: <Plus size={16} aria-hidden="true" />,
+                  run: onNewOrder,
+                }
+              : canNavigate('vendas_pedidos')
+                ? {
+                    label: 'Ver pedidos',
+                    dest: 'vendas_pedidos',
+                    icon: null,
+                    run: () => onNavigate('vendas_pedidos'),
+                  }
+                : null;
+
+  // Deterministic 0 or 1 exception item (zero pixels when absent)
+  const exception: ExceptionItem | null = (() => {
+    if (pendingAcceptanceCount > 0 && (queueOldestMinutes ?? 0) >= 4 && primary?.dest !== 'vendas_pedidos') {
+      const ageLabel = queueOldestMinutes != null ? ` · há ${formatShiftDuration(queueOldestMinutes) ?? `${Math.round(queueOldestMinutes)} min`}` : '';
+      return {
+        tone: (queueOldestMinutes ?? 0) >= 5 ? 'wine' : 'amber',
+        text: `${pendingAcceptanceCount} ${pendingAcceptanceCount === 1 ? 'pedido' : 'pedidos'} aguardando aceite${ageLabel}`,
+        actionLabel: canNavigate('vendas_pedidos') ? 'Aceitar' : undefined,
+        onAction: canNavigate('vendas_pedidos') ? () => onNavigate('vendas_pedidos') : undefined,
+      };
+    }
+    if (shiftState === 'closed' && (!store || store.status === 'aberta') && primary?.dest !== 'caixa_turno_atual') {
+      return {
+        tone: 'wine',
+        text: 'Caixa fechado com loja aberta',
+        actionLabel: canNavigate('caixa_turno_atual') ? 'Abrir caixa' : undefined,
+        onAction: canNavigate('caixa_turno_atual') ? (onOpenShift ?? (() => onNavigate('caixa_turno_atual'))) : undefined,
+      };
+    }
+    if (paused && primary?.dest !== 'online_pedidos') {
+      return {
+        tone: 'amber',
+        text: `Loja pausada${pauseAge ? ` há ${pauseAge}` : ''}${store?.pauseReason ? ` · ${store.pauseReason}` : ''}`,
+      };
+    }
+    if (forgottenShift && shiftState === 'open' && primary?.dest !== 'caixa_turno_atual') {
+      return {
+        tone: 'amber',
+        text: `Caixa aberto há ${duration ?? 'mais de 24h'}`,
+        actionLabel: canNavigate('caixa_turno_atual') ? 'Revisar' : undefined,
+        onAction: canNavigate('caixa_turno_atual') ? () => onNavigate('caixa_turno_atual') : undefined,
+      };
+    }
+    return null;
+  })();
+
+  const storeMeta = paused
+    ? [pauseAge ? `Há ${pauseAge}` : null, store?.pauseReason || null].filter(Boolean).join(' · ')
+    : store?.opening
+      ? `Abre às ${store.opening}`
+      : null;
+
+  const storeButtonVisible = canToggleStore && !paused;
+
+  return (
+    <div className="koma-hoje__col">
+      {exception && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`koma-hoje__exception koma-hoje__stagger koma-hoje__stagger--1${
+            exception.tone === 'wine' ? ' koma-hoje__exception--wine' : ''
+          }`}
+        >
+          <span className="koma-hoje__exception-copy">
+            <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <span className="koma-hoje__exception-text">{exception.text}</span>
+          </span>
+          {exception.actionLabel && exception.onAction && (
+            <button type="button" className="koma-hoje__exception-action" onClick={exception.onAction}>
+              {exception.actionLabel}
+            </button>
+          )}
+        </div>
+      )}
+
+      <section
+        aria-label="Estado da operação"
+        className="koma-hoje__surface koma-hoje__stagger koma-hoje__stagger--2"
+      >
+        {/* Linha Loja */}
+        <div className="koma-hoje__row">
+          <Store size={18} className="koma-hoje__row-icon" aria-hidden="true" />
+          <div className="koma-hoje__row-body">
+            <div className="koma-hoje__row-head">
+              <span className="koma-hoje__row-label">Loja</span>
+              {!onlineMenu ? (
+                <span className="koma-hoje__status-text koma-hoje__status-text--neutral">Indisponível</span>
+              ) : paused ? (
+                <span className="koma-hoje__pill koma-hoje__pill--warning">Pausada</span>
+              ) : store?.status === 'aberta' ? (
+                <span className="koma-hoje__status-text koma-hoje__status-text--open">Aberta</span>
+              ) : (
+                <span className="koma-hoje__status-text koma-hoje__status-text--neutral">
+                  {store?.label ?? 'A confirmar'}
+                </span>
+              )}
+            </div>
+            {storeMeta && <span className="koma-hoje__row-meta">{storeMeta}</span>}
+          </div>
+
+          {storeButtonVisible && (
+            <button
+              type="button"
+              className="koma-hoje__store-btn"
+              disabled={storeBusy}
+              onClick={() => void toggleStore(true)}
+            >
+              <Pause size={14} aria-hidden="true" />
+              <span>Pausar loja</span>
+            </button>
+          )}
+        </div>
+
+        {/* Linha Caixa */}
+        <button
+          type="button"
+          className="koma-hoje__row"
+          onClick={() => onNavigate('caixa_turno_atual')}
+          disabled={!canNavigate('caixa_turno_atual')}
+        >
+          <Wallet size={18} className="koma-hoje__row-icon" aria-hidden="true" />
+          <div className="koma-hoje__row-body">
+            <div className="koma-hoje__row-head">
+              <span className="koma-hoje__row-label">Caixa</span>
+              {shiftState === 'open' ? (
+                <span className="koma-hoje__status-text koma-hoje__status-text--open">Aberto</span>
+              ) : shiftState === 'closed' ? (
+                <span className="koma-hoje__pill koma-hoje__pill--wine">Fechado</span>
+              ) : shiftState === 'loading' ? (
+                <span className="koma-hoje__status-text koma-hoje__status-text--neutral">Carregando</span>
+              ) : (
+                <span className="koma-hoje__status-text koma-hoje__status-text--neutral">A confirmar</span>
+              )}
+            </div>
+            {shiftState === 'open' && duration && (
+              <span className="koma-hoje__row-meta">{duration}</span>
+            )}
+          </div>
+          <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />
+        </button>
+
+        {undoState && (
+          <div className="koma-hoje__undo" role="status" aria-live="polite">
+            <span>{undoState.message}</span>
+            <button
+              type="button"
+              className="koma-hoje__undo-btn"
+              disabled={storeBusy}
+              onClick={() => void toggleStore(undoState.previousPaused, true)}
+            >
+              Desfazer
+            </button>
+          </div>
+        )}
+      </section>
+
+      {primary && (
+        <div className="koma-hoje__stagger koma-hoje__stagger--3">
+          <button
+            type="button"
+            className="koma-hoje__primary"
+            disabled={storeBusy && primary.dest === 'online_pedidos'}
+            onClick={primary.run}
+          >
+            {primary.icon}
+            <span>{primary.label}</span>
+          </button>
+        </div>
+      )}
     </div>
-  </section>;
+  );
 }

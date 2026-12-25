@@ -373,7 +373,7 @@
 }
 
 .cashier-shell .cashier-mobile-bottom-bar__shift.is-open { background: #04b98e; }
-.cashier-shell .cashier-mobile-bottom-bar__shift.is-closed { background: #de9a38; }
+.cashier-shell .cashier-mobile-bottom-bar__shift.is-closed { background: var(--kc-footer-pause-line, #ad7e87); }
 .cashier-shell .cashier-mobile-bottom-bar__action[aria-current="page"] .cashier-mobile-bottom-bar__shift {
   border-color: var(--kc-chrome-selected);
 }
