@@ -74,6 +74,10 @@ def test_signup_and_outbox_claims_are_disjoint_between_processes():
             (order_id, restaurant_id, user_id),
         )
         cursor.execute(
+            "INSERT INTO caixa_turnos(restaurante_id,aberto_por_id,saldo_inicial,status) VALUES (%s,%s,0,'aberto')",
+            (restaurant_id, user_id),
+        )
+        cursor.execute(
             "INSERT INTO scheduled_orders(id,restaurante_id,comanda_id,scheduled_for,created_at) VALUES (%s,%s,%s,%s,%s)",
             (schedule_id, restaurant_id, order_id, now - dt.timedelta(minutes=1), now),
         )
@@ -137,6 +141,7 @@ def test_signup_and_outbox_claims_are_disjoint_between_processes():
             cursor.execute("DELETE FROM signup_notifications WHERE id = ANY(%s)", (signup_ids,))
             cursor.execute("DELETE FROM integration_outbox WHERE id = ANY(%s)", (outbox_ids,))
             cursor.execute("DELETE FROM scheduled_orders WHERE id = %s", (schedule_id,))
+            cursor.execute("DELETE FROM caixa_turnos WHERE restaurante_id = %s", (restaurant_id,))
             cursor.execute("DELETE FROM comandas WHERE id = %s", (order_id,))
             cursor.execute("DELETE FROM usuarios WHERE id = %s", (user_id,))
             cursor.execute("DELETE FROM restaurantes WHERE id = %s", (restaurant_id,))
