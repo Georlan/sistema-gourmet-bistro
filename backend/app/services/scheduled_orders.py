@@ -174,7 +174,7 @@ def release_due_scheduled_orders_in_session(
         ScheduledOrder.restaurante_id == restaurante_id,
         ScheduledOrder.released_at.is_(None),
         ScheduledOrder.scheduled_for <= now,
-    ).with_for_update().all()
+    ).with_for_update(skip_locked=True).all()
 
     released = 0
     for record in due:
@@ -192,16 +192,17 @@ def release_due_scheduled_orders_in_session(
             # para não perder a impressão diferida nem o autoaceite.
             continue
 
-        # Compatibilidade com agendados criados antes da separação do pagamento.
-        if comanda.online_payment_status == "pending":
-            comanda.online_payment_status = None
-            _publish_created_event(db, comanda)
-        print_scheduled_order_in_session(db, comanda)
         record.released_at = now
         # autoflush está desativado globalmente; publique a liberação antes de
         # consultar a política para que o helper não enxergue o próprio agendamento
         # como ainda pendente.
         db.flush()
+
+        # Compatibilidade com agendados criados antes da separação do pagamento.
+        if comanda.online_payment_status == "pending":
+            comanda.online_payment_status = None
+            _publish_created_event(db, comanda)
+        print_scheduled_order_in_session(db, comanda)
 
         from .online_order_control import auto_accept_online_order_if_enabled
         auto_accept_online_order_if_enabled(
