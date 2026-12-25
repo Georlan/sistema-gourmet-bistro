@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ChevronRight,
@@ -69,6 +69,11 @@ export function CashierHojeAgora({
   const [undoState, setUndoState] = useState<{ previousPaused: boolean; message: string } | null>(null);
 
   const serverPaused = store?.status === 'pausada';
+  useEffect(() => {
+    if (optimisticPaused !== null && store && serverPaused === optimisticPaused) {
+      setOptimisticPaused(null);
+    }
+  }, [optimisticPaused, serverPaused, store]);
   const paused = optimisticPaused ?? serverPaused;
   const duration = formatShiftDuration(shiftDurationMinutes);
 

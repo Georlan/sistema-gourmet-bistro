@@ -179,6 +179,13 @@ export function CashierHojeWorkspace({
             <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
             <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 112 }} />
           </div>
+        ) : summary.state === 'error' && !finance?.mes ? (
+          <div role="alert" className="koma-hoje__surface koma-hoje__chart-panel">
+            <span className="koma-hoje__kpi-label">Não foi possível consultar o resumo do mês.</span>
+            <button type="button" className="koma-hoje__store-btn" onClick={() => void summary.refresh()}>
+              Tentar novamente
+            </button>
+          </div>
         ) : finance?.mes ? (
           <FeatureErrorBoundary label="Resumo do mês">
             <React.Suspense
@@ -203,6 +210,18 @@ export function CashierHojeWorkspace({
                 }}
               />
             </React.Suspense>
+            {summary.state === 'error' && (
+              <div className="koma-hoje__advisory" role="status">
+                <span className="koma-hoje__advisory-fact">Falha ao atualizar. Exibindo última leitura.</span>
+                <button
+                  type="button"
+                  className="koma-hoje__advisory-action"
+                  onClick={() => void summary.refresh()}
+                >
+                  <span>Tentar novamente</span>
+                </button>
+              </div>
+            )}
           </FeatureErrorBoundary>
         ) : null}
 

@@ -58,11 +58,21 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
       : moneyCentsFmt.format(animatedTotal);
   }, [animatedTotal, metric, targetTotal]);
 
-  const rawMax = useMemo(
-    () => days.reduce((best, d) => Math.max(best, metric === 'recebido' ? d.total : d.quantidade_pedidos), 0),
-    [days, metric],
-  );
+  const { rawMax, rawMin } = useMemo(() => {
+    let max = 0;
+    let min = 0;
+    for (const d of days) {
+      const v = metric === 'recebido' ? d.total : d.quantidade_pedidos;
+      if (v > max) max = v;
+      if (v < min) min = v;
+    }
+    return { rawMax: max, rawMin: min };
+  }, [days, metric]);
   const axisMax = computeCleanAxisMax(rawMax, metric);
+  const axisMin = rawMin < 0 ? -computeCleanAxisMax(Math.abs(rawMin), metric) : 0;
+  const hasNegative = axisMin < 0;
+  const axisRange = axisMax - axisMin || 1;
+  const zeroTopPct = (axisMax / axisRange) * 100;
   const axisMid = Math.round(axisMax / 2);
 
   const firstDay = days[0]?.data ? `${days[0].data.slice(8, 10)}/${days[0].data.slice(5, 7)}` : '';
@@ -117,32 +127,63 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
         >
           <div className="koma-hoje__yaxis" aria-hidden="true">
             <span>{integerFmt.format(axisMax)}</span>
-            <span>{integerFmt.format(axisMid)}</span>
-            <span>0</span>
+            <span>{hasNegative ? '0' : integerFmt.format(axisMid)}</span>
+            <span>{hasNegative ? integerFmt.format(axisMin) : '0'}</span>
           </div>
 
           <div className="koma-hoje__bars-area" aria-hidden="true">
-            <div className="koma-hoje__bars-plot">
+            <div className={`koma-hoje__bars-plot${hasNegative ? ' has-negative' : ''}`}>
               <div className="koma-hoje__gridline" style={{ top: '0%' }} />
-              <div className="koma-hoje__gridline" style={{ top: '50%' }} />
+              <div className="koma-hoje__gridline" style={{ top: `${hasNegative ? zeroTopPct : 50}%` }} />
+              {hasNegative && (
+                <div className="koma-hoje__baseline" style={{ top: `${zeroTopPct}%` }} />
+              )}
 
               {days.map((day, index) => {
                 const value = metric === 'recebido' ? day.total : day.quantidade_pedidos;
                 const isToday = day.data === todayDate;
-                if (value <= 0) {
+                const delayMs = Math.min(120, index * 8);
+                if (value === 0) {
                   return (
                     <div key={day.data} className="koma-hoje__bar-slot">
-                      <span className={`koma-hoje__zero-dot${isToday ? ' is-today' : ''}`} />
+                      <span
+                        className={`koma-hoje__zero-dot${isToday ? ' is-today' : ''}`}
+                        style={hasNegative ? { position: 'absolute', top: `${zeroTopPct}%`, transform: 'translateY(-50%)' } : undefined}
+                      />
                     </div>
                   );
                 }
-                const heightPct = Math.max(4, Math.min(100, (value / axisMax) * 100));
-                const delayMs = Math.min(120, index * 8);
+                if (value < 0) {
+                  const negHeightPct = Math.max(4, Math.min(100 - zeroTopPct, (Math.abs(value) / axisRange) * 100));
+                  return (
+                    <div key={day.data} className="koma-hoje__bar-slot">
+                      <span
+                        className={`koma-hoje__bar is-negative${isToday ? ' is-today' : ''}`}
+                        style={{
+                          position: 'absolute',
+                          top: `${zeroTopPct}%`,
+                          height: `${negHeightPct}%`,
+                          animationDelay: `${delayMs}ms`,
+                        }}
+                      />
+                    </div>
+                  );
+                }
+                const posHeightPct = Math.max(4, Math.min(zeroTopPct, (value / axisRange) * 100));
                 return (
                   <div key={day.data} className="koma-hoje__bar-slot">
                     <span
                       className={`koma-hoje__bar${isToday ? ' is-today' : ''}`}
-                      style={{ height: `${heightPct}%`, animationDelay: `${delayMs}ms` }}
+                      style={
+                        hasNegative
+                          ? {
+                              position: 'absolute',
+                              bottom: `${100 - zeroTopPct}%`,
+                              height: `${posHeightPct}%`,
+                              animationDelay: `${delayMs}ms`,
+                            }
+                          : { height: `${posHeightPct}%`, animationDelay: `${delayMs}ms` }
+                      }
                     />
                   </div>
                 );

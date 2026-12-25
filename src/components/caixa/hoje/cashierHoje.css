@@ -551,6 +551,25 @@ button.koma-hoje__row:focus-visible {
   opacity: 1;
 }
 
+.koma-hoje__bar.is-negative {
+  background: var(--hoje-wine-line);
+  border-radius: 0 0 3px 3px;
+  transform-origin: top center;
+  opacity: 0.9;
+}
+
+.koma-hoje__baseline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--koma-border-default);
+  pointer-events: none;
+}
+
+.koma-hoje__bars-plot.has-negative {
+  border-bottom: 0;
+}
+
 /* Zero desenhado como zero real (sem coluna fantasma) */
 .koma-hoje__zero-dot {
   width: 3px;

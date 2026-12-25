@@ -132,3 +132,30 @@ test('Gráfico compacto desenha zero real, destaca hoje e usa eixo limpo sem int
   assert.match(html, />Recebido</);
   assert.match(html, />Contas</);
 });
+
+test('Gráfico preserva recebimento líquido negativo com escala assinada', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(CashierHojeChart, {
+      cutoff: '2026-12-25T15:28:00-03:00',
+      month: {
+        recebido: 120,
+        pedidos: 4,
+        ticket_medio: 30,
+        inicio: '2026-12-01',
+        variacao_recebido_pct: null,
+        meta: null,
+        dias: [
+          { data: '2026-12-15', total: 200, quantidade_pedidos: 4 },
+          { data: '2026-12-16', total: -80, quantidade_pedidos: 0 },
+          { data: '2026-12-25', total: 0, quantidade_pedidos: 0 },
+        ],
+      },
+    }),
+  );
+
+  assert.match(html, /koma-hoje__bar is-negative/);
+  assert.match(html, />-100</);
+  assert.match(html, />0</);
+  assert.match(html, />200</);
+  assert.equal((html.match(/koma-hoje__zero-dot/g) ?? []).length, 1);
+});
