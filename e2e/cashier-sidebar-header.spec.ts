@@ -47,6 +47,12 @@ for (const state of ['closed', 'open'] as const) {
     const status = sidebar.getByRole('button', {name: new RegExp(`Turno atual: Caixa ${state === 'closed' ? 'Fechado' : 'Aberto'}`)});
     await expect(status).toBeVisible();
     await capture('expandido');
+    await page.mouse.move(0,0);
+    await expect.poll(()=>sidebar.evaluate(el=>{const s=getComputedStyle(el);return s.transform==='none'&&Number(s.opacity)===1;})).toBe(true);
+    for(const tool of [sidebar.locator('.cashier-sidebar__utility-button'),sidebar.locator('.cashier-search-trigger')]) {
+      await expect(tool).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+      await expect(tool).toHaveCSS('border-color','rgba(0, 0, 0, 0)');
+    }
     const header = sidebar.locator('.cashier-sidebar__header');
     const paint = await status.evaluate(el => {
       const style = getComputedStyle(el);

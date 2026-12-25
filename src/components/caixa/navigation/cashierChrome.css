@@ -1262,8 +1262,8 @@
   border: 1px solid var(--koma-border-default) !important; border-radius: 8px;
   padding: 6px 8px; min-height: 40px; width: 100%; text-align: left;
 }
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger) { border-color: var(--kc-closed-line) !important; }
-.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] :is(#online-orders-emergency-trigger,.cashier-search-trigger):hover { background: var(--kc-closed-hover) !important; }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] #online-orders-emergency-trigger { border-color: var(--kc-closed-line) !important; }
+.cashier-shell .cashier-sidebar__header[data-shift-state="closed"] #online-orders-emergency-trigger:hover { background: var(--kc-closed-hover) !important; }
 .cashier-shell .cashier-sidebar__header .cashier-footer-pause__title { font-size: 12px; }
 .cashier-shell .cashier-sidebar__header .cashier-footer-pause__count { font-size: 11px; }
 .cashier-shell .cashier-sidebar__header #online-orders-emergency-trigger > div { position: static; }
@@ -1559,18 +1559,16 @@
   .cashier-shell .cashier-sidebar__header .cashier-sidebar__status-block { padding-top:4px; }
 }
 
-/* A command is not a status or a destination. Both tools use a quiet solid
-   surface; status rows use the existing command surface and semantic ink. */
+/* A command is not a status or a destination. Both tools are transparent
+   at rest; status rows use the existing command surface and semantic ink. */
 .cashier-shell .cashier-sidebar__header[data-shift-state] {
-  --kc-command-tool:var(--koma-operation-surface);
   --kc-command-hover:var(--koma-operation-raised);
 }
 .cashier-shell .cashier-sidebar__header[data-shift-state="closed"] {
-  --kc-command-tool:var(--kc-closed-control);
   --kc-command-hover:var(--kc-closed-hover);
 }
 .cashier-shell .cashier-sidebar__header[data-shift-state] :is(.cashier-sidebar__utility-button,.cashier-search-trigger) {
-  background:var(--kc-command-tool) !important;
+  background:transparent !important;
   color:var(--kc-chrome-ink);
   border:1px solid transparent !important;
   border-radius:8px;

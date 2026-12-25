@@ -27,8 +27,14 @@ for (const theme of ['dark','light'] as const) {
     await expect(online).toHaveAttribute('data-availability-status','aberta');
     await expect(shift).toBeVisible();
     const capture=async(name:string)=>{
+      // Check final paint and hit geometry, never a frame of the opening animation.
+      await page.mouse.move(0,0);
+      await expect.poll(()=>sidebar.evaluate(el=>{
+        const style=getComputedStyle(el);
+        return style.transform==='none' && Number(style.opacity)===1;
+      })).toBe(true);
       const dir=process.env.KOMA_BUTTON_SCREENSHOTS;if(!dir)return;
-      await mkdir(dir,{recursive:true});await page.mouse.move(0,0);await page.waitForTimeout(280);
+      await mkdir(dir,{recursive:true});
       await page.screenshot({path:`${dir}/${info.project.name}-${theme}-${name}.png`,animations:'disabled'});
     };
     await capture('expandido');
@@ -44,6 +50,7 @@ for (const theme of ['dark','light'] as const) {
     const [a,b]=await utilityPaint();
     expect(a).toEqual(b);
     expect(a.border).toBe('rgba(0, 0, 0, 0)');
+    expect(a.bg).toBe('rgba(0, 0, 0, 0)');
     const statusPaint=await Promise.all([online,shift].map(control=>control.evaluate(el=>{
       const s=getComputedStyle(el),small=getComputedStyle(el.querySelector('small')!),strong=getComputedStyle(el.querySelector('strong')!);
       return {bg:s.backgroundColor,border:s.borderColor,radius:s.borderRadius,label:small.fontSize,weight:small.fontWeight,transform:small.textTransform,value:strong.fontSize};
@@ -61,10 +68,13 @@ for (const theme of ['dark','light'] as const) {
     }else{
       await expect(parent).toHaveCSS('background-color','rgb(131, 227, 198)');
       await expect(sidebar.locator('.cashier-context-children')).toHaveCount(0);
-      for(const control of [toggle,search,online,shift,parent])expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      // DOM CSS pixels avoid CDP matrix rounding (e.g. 43.999987 for 44px).
+      for(const control of [toggle,search,online,shift,parent]) {
+        await expect.poll(()=>control.evaluate(el=>Math.round(el.getBoundingClientRect().height*1000)/1000)).toBeGreaterThanOrEqual(44);
+      }
     }
-    await search.hover();await page.waitForTimeout(180);
-    expect((await utilityPaint())[1].bg).not.toBe(b.bg);
+    await search.hover();
+    await expect.poll(async()=>(await utilityPaint())[1].bg).not.toBe(b.bg);
     await search.focus();await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog',{name:'Buscar no Kôma'})).toBeVisible();
     await page.keyboard.press('Escape');
