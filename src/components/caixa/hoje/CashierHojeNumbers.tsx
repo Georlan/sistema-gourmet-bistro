@@ -1,6 +1,5 @@
 import React from 'react';
 import type { TodaySummary } from './CashierHojeFinanceiro';
-import { useAnimatedNumber } from './useAnimatedNumber';
 
 const moneyFmt = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -17,20 +16,13 @@ const moneyWholeFmt = new Intl.NumberFormat('pt-BR', {
 const intFmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const pctFmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0, signDisplay: 'exceptZero' });
 
-function fmtMoney(value: number, target: number): string {
-  return Number.isInteger(target) && Math.abs(value - target) < 0.01
-    ? moneyWholeFmt.format(target)
-    : moneyFmt.format(value);
+function fmtExactMoney(value: number): string {
+  return Number.isInteger(value) ? moneyWholeFmt.format(value) : moneyFmt.format(value);
 }
 
-/** Daily operational numbers with honest comparison only when real baseline exists. */
+/** Daily operational numbers — exact currency (no misleading count-up) + explicit baseline value. */
 export function CashierHojeNumbers({ data }: { data: TodaySummary }) {
-  const rec = useAnimatedNumber(data.hoje.recebido, 240);
-  const ped = useAnimatedNumber(data.hoje.pedidos, 240);
   const hasOrders = data.hoje.pedidos > 0;
-  const ticketTarget = hasOrders ? data.hoje.ticket_medio : 0;
-  const tick = useAnimatedNumber(ticketTarget, 240);
-
   const ritmo = data.ritmo;
   const hasBaseline = Boolean(
     ritmo && ritmo.amostras >= 4 && ritmo.mediana !== null && ritmo.mediana > 0,
@@ -46,27 +38,27 @@ export function CashierHojeNumbers({ data }: { data: TodaySummary }) {
     >
       <div className="koma-hoje__number-cell">
         <span className="koma-hoje__number-label">Recebido hoje</span>
-        <strong className="koma-hoje__number-value">{fmtMoney(rec, data.hoje.recebido)}</strong>
+        <strong className="koma-hoje__number-value">{fmtExactMoney(data.hoje.recebido)}</strong>
         {deltaPct !== null && (
           <span
             className={`koma-hoje__number-delta${
               deltaPct > 0 ? ' is-up' : deltaPct < 0 ? ' is-down' : ''
             }`}
           >
-            {pctFmt.format(deltaPct)}% vs. típico
+            {pctFmt.format(deltaPct)}% vs. típico ({fmtExactMoney(ritmo!.mediana!)})
           </span>
         )}
       </div>
 
       <div className="koma-hoje__number-cell">
-        <span className="koma-hoje__number-label">Pedidos</span>
-        <strong className="koma-hoje__number-value">{intFmt.format(Math.round(ped))}</strong>
+        <span className="koma-hoje__number-label">Contas pagas</span>
+        <strong className="koma-hoje__number-value">{intFmt.format(data.hoje.pedidos)}</strong>
       </div>
 
       <div className="koma-hoje__number-cell">
         <span className="koma-hoje__number-label">Ticket</span>
         <strong className="koma-hoje__number-value">
-          {hasOrders ? fmtMoney(tick, ticketTarget) : '—'}
+          {hasOrders ? fmtExactMoney(data.hoje.ticket_medio) : '—'}
         </strong>
       </div>
     </section>

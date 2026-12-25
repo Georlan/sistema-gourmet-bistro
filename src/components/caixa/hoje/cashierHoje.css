@@ -252,6 +252,121 @@
   }
 }
 
+/* Marketing, cópia sem salto de layout e Novidades/Sugestões anti-nagging */
+.koma-hoje__inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.koma-hoje__copy-btn {
+  min-width: 86px;
+}
+
+.koma-hoje__updates-bar {
+  display: flex;
+  align-items: center;
+}
+
+.koma-hoje__updates-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--koma-border-subtle);
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: none;
+  transition: background-color 150ms var(--hoje-ease-state), color 150ms var(--hoje-ease-state);
+}
+
+.koma-hoje__updates-trigger:hover {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__updates-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.koma-hoje__updates-count {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--koma-text-muted);
+}
+
+.koma-hoje__tab-pill {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--koma-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.koma-hoje__tab-pill.is-active {
+  background: var(--koma-surface-raised);
+  border-color: var(--koma-border-default);
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__changelog-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+
+.koma-hoje__filter-chip {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--koma-border-subtle);
+  background: transparent;
+  color: var(--koma-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.koma-hoje__filter-chip.is-active {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__mark-read {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--koma-success-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.koma-hoje__changelog-empty {
+  padding: 14px;
+  font-size: 0.8125rem;
+  color: var(--koma-text-muted);
+}
+
 .koma-hoje__col {
   display: flex;
   flex-direction: column;

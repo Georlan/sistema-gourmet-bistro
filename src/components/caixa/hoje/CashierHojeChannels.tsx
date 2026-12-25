@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bike,
   ChevronRight,
@@ -29,6 +29,7 @@ interface Props {
   canToggleStore: boolean;
   storeBusy: boolean;
   onToggleStore: (nextPaused: boolean) => void;
+  onOrderTypesUpdated?: (nextTypes: OrderChannelType[]) => void;
   onNavigate: (navigationId: string) => void;
   canNavigate: (navigationId: string) => boolean;
 }
@@ -45,11 +46,12 @@ const IFOOD_LABEL_MAP: Record<string, { label: string; tone: 'open' | 'warning' 
 const ORDER_CHANNEL_META: ReadonlyArray<{
   id: OrderChannelType;
   label: string;
+  affectedByStorePause: boolean;
   icon: React.ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
 }> = [
-  { id: 'delivery', label: 'Entrega', icon: Bike },
-  { id: 'retirada', label: 'Retirada', icon: ShoppingBag },
-  { id: 'consumo_local', label: 'Consumo no local', icon: UtensilsCrossed },
+  { id: 'delivery', label: 'Entrega', affectedByStorePause: true, icon: Bike },
+  { id: 'retirada', label: 'Retirada', affectedByStorePause: true, icon: ShoppingBag },
+  { id: 'consumo_local', label: 'Consumo no local', affectedByStorePause: false, icon: UtensilsCrossed },
 ];
 
 const DEFAULT_ORDER_TYPES: OrderChannelType[] = ['delivery', 'retirada', 'consumo_local'];
@@ -62,7 +64,12 @@ function normalizeOrderTypes(raw?: readonly string[] | null): OrderChannelType[]
   return filtered.length > 0 ? filtered : DEFAULT_ORDER_TYPES;
 }
 
-/** Sales channels backed strictly by real server state. Never fabricates toggles. */
+function sameTypeSet(a: readonly OrderChannelType[], b: readonly OrderChannelType[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((item) => b.includes(item));
+}
+
+/** Sales channels backed strictly by server authority, with flicker-free monotonic reconciliation. */
 export function CashierHojeChannels({
   onlineMenu,
   store,
@@ -72,19 +79,26 @@ export function CashierHojeChannels({
   canToggleStore,
   storeBusy,
   onToggleStore,
+  onOrderTypesUpdated,
   onNavigate,
   canNavigate,
 }: Props) {
   const [ifood, setIfood] = useState<IfoodChannelStatus | null>(null);
-  const [optimisticTypes, setOptimisticTypes] = useState<OrderChannelType[] | null>(null);
-  const [typesBusy, setTypesBusy] = useState(false);
-
   const serverTypes = normalizeOrderTypes(activeOrderTypes);
-  useEffect(() => {
-    setOptimisticTypes(null);
-  }, [activeOrderTypes]);
+  const [localTypes, setLocalTypes] = useState<OrderChannelType[]>(serverTypes);
+  const [channelError, setChannelError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const inFlightCountRef = useRef(0);
+  const lastConfirmedRef = useRef<OrderChannelType[]>(serverTypes);
 
-  const currentTypes = optimisticTypes ?? serverTypes;
+  // Sync external server updates ONLY when no local mutation is in flight.
+  useEffect(() => {
+    const normalized = normalizeOrderTypes(activeOrderTypes);
+    lastConfirmedRef.current = normalized;
+    if (inFlightCountRef.current === 0) {
+      setLocalTypes((prev) => (sameTypeSet(prev, normalized) ? prev : normalized));
+    }
+  }, [activeOrderTypes]);
 
   useEffect(() => {
     if (!apiBaseUrl || !authorization) return;
@@ -111,15 +125,18 @@ export function CashierHojeChannels({
   }, [apiBaseUrl, authorization]);
 
   const toggleOrderType = async (channelId: OrderChannelType) => {
-    if (!apiBaseUrl || typesBusy) return;
-    const isActive = currentTypes.includes(channelId);
+    if (!apiBaseUrl) return;
+    const isActive = localTypes.includes(channelId);
     const next = isActive
-      ? currentTypes.filter((id) => id !== channelId)
-      : [...currentTypes, channelId];
+      ? localTypes.filter((id) => id !== channelId)
+      : [...localTypes, channelId];
     if (next.length === 0) return;
 
-    setTypesBusy(true);
-    setOptimisticTypes(next);
+    const seq = ++requestSeqRef.current;
+    inFlightCountRef.current += 1;
+    setChannelError(null);
+    setLocalTypes(next);
+
     try {
       const res = await fetch(`${apiBaseUrl}/api/online-orders/order-types`, {
         method: 'PUT',
@@ -131,14 +148,20 @@ export function CashierHojeChannels({
       });
       if (!res.ok) throw new Error('ORDER_TYPES_UPDATE_FAILED');
       const data = (await res.json()) as { tipos_pedido_ativos?: string[] };
-      if (Array.isArray(data.tipos_pedido_ativos)) {
-        setOptimisticTypes(normalizeOrderTypes(data.tipos_pedido_ativos));
-      }
-      window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
+      const confirmed = Array.isArray(data.tipos_pedido_ativos)
+        ? normalizeOrderTypes(data.tipos_pedido_ativos)
+        : next;
+      // Ignore stale responses if the operator already clicked again.
+      if (seq !== requestSeqRef.current) return;
+      lastConfirmedRef.current = confirmed;
+      setLocalTypes(confirmed);
+      onOrderTypesUpdated?.(confirmed);
     } catch {
-      setOptimisticTypes(null);
+      if (seq !== requestSeqRef.current) return;
+      setLocalTypes(lastConfirmedRef.current);
+      setChannelError('Não foi possível salvar a alteração do canal.');
     } finally {
-      setTypesBusy(false);
+      inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
     }
   };
 
@@ -179,17 +202,17 @@ export function CashierHojeChannels({
               <span className="koma-hoje__row-meta">{store.pauseReason}</span>
             )}
           </div>
-          {canToggleStore ? (
+          {canToggleStore && !paused ? (
             <button
               type="button"
               className="koma-hoje__channel-btn"
               disabled={storeBusy}
-              onClick={() => onToggleStore(!paused)}
+              onClick={() => onToggleStore(true)}
             >
-              {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-              <span>{paused ? 'Ligar' : 'Pausar'}</span>
+              <Pause size={13} aria-hidden="true" />
+              <span>Pausar</span>
             </button>
-          ) : canNavigate('online_pedidos') ? (
+          ) : !canToggleStore && canNavigate('online_pedidos') ? (
             <button
               type="button"
               className="koma-hoje__channel-btn"
@@ -203,36 +226,46 @@ export function CashierHojeChannels({
       )}
 
       {showOnline &&
-        ORDER_CHANNEL_META.map(({ id, label, icon: Icon }) => {
-          const active = currentTypes.includes(id);
-          const isLastActive = active && currentTypes.length === 1;
+        ORDER_CHANNEL_META.map(({ id, label, affectedByStorePause, icon: Icon }) => {
+          const configuredActive = localTypes.includes(id);
+          const pausedWithStore = paused && affectedByStorePause && configuredActive;
+          const isLastActive = configuredActive && localTypes.length === 1;
           return (
-            <div key={id} className="koma-hoje__row koma-hoje__row--compact">
+            <div key={id} className="koma-hoje__row koma-hoje__row--compact" data-channel={id}>
               <Icon size={16} className="koma-hoje__row-icon" aria-hidden="true" />
               <div className="koma-hoje__row-body">
                 <div className="koma-hoje__row-head">
                   <span className="koma-hoje__row-label">{label}</span>
-                  {active ? (
+                  {pausedWithStore ? (
+                    <span className="koma-hoje__pill koma-hoje__pill--warning">Pausado com a loja</span>
+                  ) : configuredActive ? (
                     <span className="koma-hoje__status-text koma-hoje__status-text--open">Ativo</span>
                   ) : (
                     <span className="koma-hoje__status-text koma-hoje__status-text--neutral">Desligado</span>
                   )}
                 </div>
               </div>
-              {canToggleStore && (
+              {canToggleStore && !pausedWithStore && (
                 <button
                   type="button"
                   className="koma-hoje__channel-btn"
-                  disabled={typesBusy || isLastActive}
+                  disabled={isLastActive}
                   title={isLastActive ? 'Mantenha ao menos 1 canal ativo' : undefined}
+                  aria-pressed={configuredActive}
                   onClick={() => void toggleOrderType(id)}
                 >
-                  <span>{active ? 'Desligar' : 'Ligar'}</span>
+                  <span>{configuredActive ? 'Desligar' : 'Ligar'}</span>
                 </button>
               )}
             </div>
           );
         })}
+
+      {channelError && (
+        <div className="koma-hoje__undo" role="alert">
+          <span>{channelError}</span>
+        </div>
+      )}
 
       {showIfood && ifood && ifoodMeta && (
         <button

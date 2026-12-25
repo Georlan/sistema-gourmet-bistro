@@ -456,7 +456,7 @@ for (const [label, reply] of [
     // Hoje is the established default entry (main #2022 onward). Verify the
     // operator can still enter the real sales workspace before testing reload.
     await expect(page.locator('.cashier-shell')).toBeVisible();
-    await expect(page.locator('.cashier-topbar h2')).toHaveText('Hoje');
+    await expect(page.locator('.cashier-topbar h2')).toHaveText('Início');
     if ((page.viewportSize()?.width ?? 1366) < 1024) await page.getByRole('button',{name:'Abrir menu principal',exact:true}).click();
     await page.locator('.cashier-sidebar:visible [data-navigation-id="operacao"]').click();
     await expect(page.locator('.orders-board')).toBeVisible();

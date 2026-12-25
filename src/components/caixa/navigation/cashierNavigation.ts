@@ -81,7 +81,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
     items: [
       {
         id: 'inicio',
-        label: 'Hoje',
+        label: 'Início',
         icon: Home,
         target: { tab: 'inicio', subTab: 'resumo' },
         pendingFeatureId: 'inicio',

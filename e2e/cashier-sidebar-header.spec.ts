@@ -150,6 +150,6 @@ for (const state of ['closed', 'open'] as const) {
     await page.keyboard.press('Space');
     await expect(toggle).toHaveAttribute('aria-expanded','true');
     await expect(toggle).toBeFocused();
-    await expect(page.locator('.cashier-topbar h2')).toHaveText('Hoje');
+    await expect(page.locator('.cashier-topbar h2')).toHaveText('Início');
   });
 }

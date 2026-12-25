@@ -66,7 +66,7 @@ test('navigation tree v2 has the intended product information architecture', () 
   assert.deepEqual(
     items.map((item) => [item.id, item.label]),
     [
-      ['inicio', 'Hoje'],
+      ['inicio', 'Início'],
       ['operacao', 'Vendas'],
       ['financeiro', 'Caixa'],
       ['cardapio', 'Cardápio'],
