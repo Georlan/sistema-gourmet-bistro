@@ -20,6 +20,7 @@ interface MesaCardProps {
   onOpenOrderEntry?: (tableId: number) => void;
   onOpenConsumption?: (tableId: number) => void;
   hasPendingPayment?: boolean;
+  allowNewOrders?: boolean;
   mergedSources?: number[];
   mergedIntoMesaId?: number | null;
   showOperationalStatus?: boolean;
@@ -29,7 +30,7 @@ interface MesaCardProps {
 /** Waiter variant owns only its navigation callback, not cashier actions. */
 export const MesaCard = React.memo<MesaCardProps>(({
   table, orders, currentTime, onClick, onOpenOrderEntry, onOpenConsumption,
-  hasPendingPayment = false, mergedIntoMesaId = null,
+  hasPendingPayment = false, mergedIntoMesaId = null, allowNewOrders = true,
   operational: projectedState, ...view
 }) => {
   const operational = projectedState ?? deriveTableOperationalState({
@@ -51,7 +52,7 @@ export const MesaCard = React.memo<MesaCardProps>(({
   const isFree = operational.occupancy === 'FREE';
   const isMerged = Boolean(operational.mergedIntoMesaId);
   const isPayment = operational.financial === 'AWAITING_PAYMENT' || operational.hasPendingConfirmation || hasPendingPayment;
-  const canAppendOrder = !isMerged && !isPayment;
+  const canAppendOrder = allowNewOrders && !isMerged && !isPayment;
 
   const handlePrimaryClick = () => {
     if (isFree) {

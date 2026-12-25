@@ -260,7 +260,8 @@ test('Super Admin simplificado cria restaurante sem travas e opera plano, módul
   await createDialog.getByLabel('Nome do responsável').fill('Maria Diniz');
   await createDialog.getByLabel('E-mail de acesso').fill('maria@semtravas.com');
   await createDialog.getByRole('button', { name: 'Gerar senha' }).click();
-  await createDialog.getByRole('button', { name: 'Criar restaurante' }).click();
+  await createDialog.getByRole('radio', { name: /Atendimento presencial/ }).check();
+    await createDialog.getByRole('button', { name: 'Criar restaurante' }).click();
 
   await expect(page.getByTestId('superadmin-new-tenant-created-dialog')).toContainText('Restaurante criado em preparação');
   expect(capturedProvisionPayload?.defer_trial).toBe(true);

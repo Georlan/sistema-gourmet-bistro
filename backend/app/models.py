@@ -1202,6 +1202,8 @@ class ConfiguracaoRestaurante(Base):
     # Política operacional canônica. NULL preserva o contrato legado até o
     # restaurante confirmar explicitamente as modalidades que aceita.
     tipos_pedido_ativos = Column(JSON, nullable=True)
+    # Restrição exclusiva do cardápio web; NULL preserva modalidades globais.
+    tipos_pedido_online_ativos = Column(JSON, nullable=True)
     pedido_minimo = Column(Numeric(14, 2, asdecimal=False), default=0.0)
     pedido_minimo_retirada = Column(Boolean, default=False, nullable=False)
     frete_gratis_valor = Column(Numeric(14, 2, asdecimal=False), default=0.0)

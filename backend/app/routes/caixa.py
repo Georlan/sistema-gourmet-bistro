@@ -2,11 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import List, Optional, Union
+from typing import List, Optional, Union, Literal
 from decimal import Decimal, ROUND_HALF_UP
 import uuid
 import datetime
 import logging
+import json
+from pydantic import BaseModel, ConfigDict
 import re
 from ..database import get_db, require_tenant_id
 from ..services.restaurant_profile import apply_restaurant_profile_update
@@ -17,7 +19,7 @@ from ..services.order_financials import has_operational_fulfillment, open_balanc
 from ..models import (
     Usuario, Comanda, Item, CaixaTurno, CaixaMovimentacao, Pagamento,
     ConfiguracaoRestaurante, ConfigFidelizacao, HistoricoFidelidade, Cliente,
-    Restaurante, Motoboy,
+    Restaurante, Motoboy, ActivityLog,
 )
 from ..schemas import (
     CaixaTurnoCreate, CaixaTurnoResponse, CaixaTurnoDetalhe,
@@ -1839,6 +1841,53 @@ def obter_configuracoes(
             db, current_user.restaurante_id, allow_qa=False,
         )
     return payload
+
+
+class PresentialModeUpdate(BaseModel):
+    enabled: bool
+    expected_order_types: list[Literal["consumo_local", "retirada", "delivery"]] | None
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.put("/configuracoes/atendimento-presencial")
+def atualizar_atendimento_presencial(
+    payload: PresentialModeUpdate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Altera o modelo presencial, sem ativar trial, salão online ou apagar mesas."""
+    from ..services.operational_modes import ALLOWED_ORDER_TYPES, explicit_order_types, set_global_order_types
+    role = str(current_user.role or current_user.cargo or "").strip().lower()
+    if role not in {"admin", "gerente"} or getattr(current_user, "is_support_mode", False):
+        raise HTTPException(403, "Somente administradores e gerentes podem alterar o modelo operacional.")
+    rid = require_tenant_id()
+    db.query(Restaurante.id).filter(Restaurante.id == rid).with_for_update().one()
+    config = db.query(ConfiguracaoRestaurante).filter(
+        ConfiguracaoRestaurante.restaurante_id == rid,
+    ).with_for_update().one_or_none()
+    if config is None:
+        raise HTTPException(409, "Configurações do restaurante ainda não foram provisionadas.")
+    before = explicit_order_types(config)
+    expected = payload.expected_order_types
+    if (before is None) != (expected is None) or (before is not None and set(before) != set(expected or [])):
+        raise HTTPException(409, "O modelo operacional mudou. Atualize e tente novamente.")
+    resolved = list(ALLOWED_ORDER_TYPES) if before is None else list(before)
+    if payload.enabled == ("consumo_local" in resolved):
+        return {"tipos_pedido_ativos": before}
+    after = [*resolved, "consumo_local"] if payload.enabled else [item for item in resolved if item != "consumo_local"]
+    if not after:
+        raise HTTPException(409, "Habilite retirada ou entrega antes de desativar o atendimento presencial.")
+    online_before = config.tipos_pedido_online_ativos
+    set_global_order_types(config, after)
+    db.add(ActivityLog(
+        restaurante_id=rid, garcom_id=current_user.id, action="PRESENTIAL_MODE_UPDATE",
+        details=json.dumps({"before": before, "after": after,
+            "online_before": online_before, "online_after": config.tipos_pedido_online_ativos}, ensure_ascii=False),
+    ))
+    db.commit()
+    background_tasks.add_task(manager.broadcast, {"event": "config_updated", "source": "operation_model"}, rid)
+    return {"tipos_pedido_ativos": after}
 
 
 @router.get("/configuracoes/delivery-suggestion")

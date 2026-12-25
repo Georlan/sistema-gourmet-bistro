@@ -281,6 +281,13 @@ export function useCashierPdv({
   // Reset defensivo de identificação ao alternar sessão/restaurante
   const pdvPendingOperationRef = React.useRef<{ fingerprint: string; phone: string; body: string } | null>(null);
 
+  useEffect(() => {
+    if (pdvCart.length === 0 && !pdvPendingOperationRef.current && !isPdvSubmittingRef.current && !allowedPdvOrderTypes.includes(pdvOrderType)) {
+      setPdvOrderType(allowedPdvOrderTypes.includes('pickup') ? 'pickup' : allowedPdvOrderTypes[0]);
+      setPdvTargetMesaId(0);
+    }
+  }, [allowedPdvOrderTypes, pdvCart.length, pdvOrderType]);
+
   const [pdvRecovery, setPdvRecovery] = useState<'unknown' | 'edited' | null>(null);
   const previousAuthScopeRef = React.useRef(authScopeKey);
   useEffect(() => {
@@ -511,6 +518,10 @@ export function useCashierPdv({
     e.preventDefault();
     if (!navigator.onLine) {
       showToast('Sem conexão com a internet. Reconecte antes de lançar o pedido.', 'error');
+      return;
+    }
+    if (!allowedPdvOrderTypes.includes(pdvOrderType)) {
+      showToast('Modalidade desativada. Escolha Entrega ou Retirada antes de finalizar.', 'error');
       return;
     }
     if (pdvRecovery === 'edited') {
@@ -875,7 +886,7 @@ export function useCashierPdv({
   // Returning to an existing draft/retry must not silently change its destination.
   const openCounter = () => {
     if (pdvCart.length === 0 && !isPdvSubmittingRef.current && !pdvPendingOperationRef.current) {
-      setPdvOrderType('pickup');
+      setPdvOrderType(allowedPdvOrderTypes.includes('pickup')?'pickup':allowedPdvOrderTypes[0]);
       setPdvPaymentMethod(null);
       setPdvTargetMesaId(0);
     }

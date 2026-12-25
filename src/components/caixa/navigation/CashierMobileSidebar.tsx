@@ -37,6 +37,7 @@ export function CashierMobileSidebar({
   planId,
   entitlements,
   showSalon = true,
+  showPhysicalConfig = showSalon,
   hasOnlineMenu,
   newSalesBlocked,
   isWsConnected,
@@ -48,7 +49,7 @@ export function CashierMobileSidebar({
 }: BoundaryProps) {
   const swipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const setupMode = readSetupMode();
-  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
+  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements, showPhysicalConfig) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon, showPhysicalConfig);
   const presentation = getCashierPresentationGroups(groups);
   const mainGroups = presentation.filter(group => group.category !== 'Sistema');
   const footerGroups = presentation.filter(group => group.category === 'Sistema');

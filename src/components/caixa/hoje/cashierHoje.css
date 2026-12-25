@@ -1,4 +1,4 @@
-/* Tela Hoje (início) do KÔMA — somente tokens existentes (--koma-* / --kc-*).
+/* Tela Início do KÔMA — somente tokens existentes (--koma-* / --kc-*).
  * Sem gradiente, sem backdrop-blur, sem glow, sem sombra difusa, sem cartão dentro de cartão.
  */
 
@@ -103,9 +103,8 @@
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--koma-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .koma-hoje__number-value {
@@ -1072,3 +1071,18 @@ button.koma-hoje__row:focus-visible {
     transform: none !important;
   }
 }
+
+/* Date comes from the confirmed report cutoff. No fabricated client date. */
+.koma-hoje__data { grid-column:1/-1; color:var(--koma-text-secondary); font-size:.75rem; font-variant-numeric:tabular-nums; }
+.koma-hoje__billing-slot:empty { display:none; }
+.cashier-shell .koma-hoje__billing-slot .cashier-billing-notice { position:static; inset:auto; width:100%; z-index:auto; }
+.cashier-shell .koma-hoje__billing-slot .cashier-billing-notice__chip {
+  display:flex; align-items:center; gap:8px; width:100%; max-width:none; height:auto;
+  min-height:44px; padding:8px 12px; border-radius:8px; border:1px solid var(--koma-border-default);
+  background:var(--koma-surface-panel); box-shadow:none; text-align:left; font-size:.8125rem;
+}
+.cashier-shell .koma-hoje__billing-slot .cashier-billing-notice__label { display:block; flex:1; min-width:0; white-space:normal; }
+.cashier-shell .koma-hoje__billing-slot .cashier-billing-notice__chevron { display:block; }
+.koma-hoje__number-value { overflow-wrap:anywhere; }
+.koma-hoje__segmented { min-width:min(156px,100%); max-width:100%; }
+.koma-hoje__segmented-btn { white-space:nowrap; }

@@ -61,7 +61,7 @@ def test_order_types_update_dedup_and_tenant_isolation():
     r_forbidden = client.put(
         "/api/online-orders/order-types",
         headers={"Authorization": f"Bearer {token_garcom}"},
-        json={"tipos_pedido_ativos": ["delivery"]},
+        json={"tipos_pedido_ativos": ["delivery"], "expected_types": ["consumo_local", "retirada", "delivery"]},
     )
     assert r_forbidden.status_code == 403
 
@@ -69,7 +69,7 @@ def test_order_types_update_dedup_and_tenant_isolation():
     r_empty = client.put(
         "/api/online-orders/order-types",
         headers={"Authorization": f"Bearer {token_a}"},
-        json={"tipos_pedido_ativos": []},
+        json={"tipos_pedido_ativos": [], "expected_types": ["consumo_local", "retirada", "delivery"]},
     )
     assert r_empty.status_code == 422
 
@@ -77,19 +77,19 @@ def test_order_types_update_dedup_and_tenant_isolation():
     r_a = client.put(
         "/api/online-orders/order-types",
         headers={"Authorization": f"Bearer {token_a}"},
-        json={"tipos_pedido_ativos": ["delivery", "retirada", "delivery"]},
+        json={"tipos_pedido_ativos": ["delivery", "retirada", "delivery"], "expected_types": ["consumo_local", "retirada", "delivery"]},
     )
     assert r_a.status_code == 200
-    assert r_a.json() == {"tipos_pedido_ativos": ["delivery", "retirada"]}
+    assert r_a.json()["tipos_pedido_ativos"] == ["delivery", "retirada"]
 
     # Tenant B mantém configuração independente
     r_b = client.put(
         "/api/online-orders/order-types",
         headers={"Authorization": f"Bearer {token_b}"},
-        json={"tipos_pedido_ativos": ["consumo_local"]},
+        json={"tipos_pedido_ativos": ["consumo_local"], "expected_types": ["consumo_local", "retirada", "delivery"]},
     )
     assert r_b.status_code == 200
-    assert r_b.json() == {"tipos_pedido_ativos": ["consumo_local"]}
+    assert r_b.json()["tipos_pedido_ativos"] == ["consumo_local"]
 
     # Quando Tenant A pausa a loja, delivery e retirada viram paused_with_store (nunca active!)
     r_pause = client.post(
@@ -113,8 +113,8 @@ def test_order_types_update_dedup_and_tenant_isolation():
     )
     assert r_resume.status_code == 200
     resumed_payload = r_resume.json()
-    assert resumed_payload["effective_channels"]["delivery"]["effective"] == "active"
-    assert resumed_payload["effective_channels"]["retirada"]["effective"] == "active"
+    assert resumed_payload["effective_channels"]["delivery"]["effective"] == "unavailable"
+    assert resumed_payload["effective_channels"]["retirada"]["effective"] == "unavailable"
 
     db = SessionLocal()
     try:
@@ -125,7 +125,8 @@ def test_order_types_update_dedup_and_tenant_isolation():
                 .first()
             )
             assert cfg_a is not None
-            assert cfg_a.tipos_pedido_ativos == ["delivery", "retirada"]
+            assert cfg_a.tipos_pedido_ativos is None
+            assert cfg_a.tipos_pedido_online_ativos == ["delivery", "retirada"]
         with tenant_session_scope(db, rid_b):
             cfg_b = (
                 db.query(ConfiguracaoRestaurante)
@@ -133,6 +134,7 @@ def test_order_types_update_dedup_and_tenant_isolation():
                 .first()
             )
             assert cfg_b is not None
-            assert cfg_b.tipos_pedido_ativos == ["consumo_local"]
+            assert cfg_b.tipos_pedido_ativos is None
+            assert cfg_b.tipos_pedido_online_ativos == ["consumo_local"]
     finally:
         db.close()

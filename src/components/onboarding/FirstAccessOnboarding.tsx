@@ -1,3 +1,4 @@
+import { OperationalModelSelector } from './OperationalModelSelector';
 import { useActionDialog } from '../shared/useActionDialog';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { ONBOARDING_SETUP_MODE_KEY, useUnsavedSetupChanges } from './setupNavigation';
@@ -173,7 +174,7 @@ const OPERATION_PROFILE_OPTIONS: Array<{ value: OperationProfile; label: string 
 
 const ORDER_TYPE_OPTIONS: Array<{ value: OrderType; label: string; description: string }> = [
   { value: 'retirada', label: 'Retirada', description: 'Pedidos retirados no balcão.' },
-  { value: 'consumo_local', label: 'Consumo no local', description: 'Pode operar com ou sem mapa de mesas.' },
+  { value: 'consumo_local', label: 'Atendimento presencial', description: 'Pode operar com ou sem mapa de mesas.' },
   { value: 'delivery', label: 'Delivery', description: 'Usa a configuração de entrega já existente.' },
 ];
 
@@ -592,9 +593,8 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     window.location.href = '/?view=caixa';
   };
 
-  const toggleOrderType = (value: OrderType) => {
+  const changeOrderTypes = (next: OrderType[]) => {
     setOperationNotice('');
-    const next = orderTypes.includes(value) ? orderTypes.filter(item => item !== value) : [...orderTypes, value];
     setOrderTypes(next);
     setGuidedDirty(next.length !== snapshot?.operations.orderTypes.length
       || next.some(item => !snapshot?.operations.orderTypes.includes(item)));
@@ -892,24 +892,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
     </div>
 
-    <div className="mt-4 grid gap-2 sm:grid-cols-3">
-      {ORDER_TYPE_OPTIONS.map((option) => {
-        const selected = orderTypes.includes(option.value);
-        return (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={selected}
-            disabled={savingOperations}
-            onClick={() => toggleOrderType(option.value)}
-            className={`rounded-xl border px-3 py-3 text-left transition ${selected ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-koma-border bg-koma-raised'}`}
-          >
-            <span className="block text-xs font-black">{option.label}</span>
-            <span className="mt-1 block text-[9px] leading-relaxed text-koma-muted">{option.description}</span>
-          </button>
-        );
-      })}
-    </div>
+    <div className="mt-4"><OperationalModelSelector value={orderTypes} onChange={changeOrderTypes} disabled={savingOperations}/></div>
 
     {(() => {
       const visibleOperationBlockers = orderTypes.length > 0

@@ -264,7 +264,7 @@
 
 .cashier-shell .cashier-mobile-bottom-bar__items {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   align-items: center;
   gap: .125rem;
   max-width: 30rem;
@@ -1645,4 +1645,16 @@
 .cashier-shell .cashier-sidebar .cashier-nav-item[data-active="true"]:has(+ .cashier-context-children [aria-current="page"]) [data-sidebar="menu-badge"] {
   background:var(--kc-chrome-operator);
   color:var(--kc-chrome-ink);
+}
+
+/* Non-reading badge remains visible even in the compact 44px toolbar. */
+.cashier-shell #btn-caixa-conversas-drawer { overflow:visible; }
+.cashier-shell #btn-caixa-conversas-drawer .cashier-chat-unread-badge {
+  display:inline-flex; flex:none; align-items:center; justify-content:center;
+  min-width:18px; min-height:18px; padding-inline:4px; border-radius:999px;
+  background:var(--koma-action-bg); color:var(--koma-action-text);
+  font-size:10px; font-weight:800; line-height:1; white-space:nowrap;
+}
+@media(max-width:639px) {
+  .cashier-shell #btn-caixa-conversas-drawer .cashier-chat-unread-badge { position:absolute; top:-2px; right:-2px; }
 }

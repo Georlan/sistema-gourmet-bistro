@@ -986,6 +986,7 @@ test.describe('03.11 Jornadas A/B + Seção 10 Homologação Visual Obrigatória
     await newTenantDialog.getByLabel(/Nome do responsável/i).fill('Operador QA');
     await newTenantDialog.getByLabel(/E-mail de acesso/i).fill(provisionalEmail);
     await newTenantDialog.locator('#new-tenant-temp-password').fill('SenhaQA2026!');
+    await newTenantDialog.getByRole('radio', { name: /Atendimento presencial/ }).check();
     await newTenantDialog.getByRole('button', { name: 'Criar restaurante', exact: true }).click();
     const createdDialog = page.getByTestId('superadmin-new-tenant-created-dialog');
     await expect(createdDialog).toBeVisible();

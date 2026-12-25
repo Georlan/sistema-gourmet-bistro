@@ -74,7 +74,8 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
   const hasNegative = axisMin < 0;
   const axisRange = axisMax - axisMin || 1;
   const zeroTopPct = (axisMax / axisRange) * 100;
-  const axisMid = Math.round(axisMax / 2);
+  const axisMid = axisMax / 2;
+  const fmtAxis = metric === 'recebido' ? moneyWholeFmt : integerFmt;
 
   const firstDay = days[0]?.data ? `${days[0].data.slice(8, 10)}/${days[0].data.slice(5, 7)}` : '';
   const hasToday = days.some((d) => d.data === todayDate);
@@ -124,12 +125,12 @@ export function CashierHojeChart({ month, cutoff, initialMetric = 'recebido', on
         <div
           className="koma-hoje__chart-frame"
           role="img"
-          aria-label={`Gráfico diário de ${metric === 'recebido' ? 'recebimentos' : 'contas'} no mês, máximo ${integerFmt.format(axisMax)}`}
+          aria-label={`Gráfico diário de ${metric === 'recebido' ? 'recebimentos' : 'contas'} no mês, máximo ${fmtAxis.format(axisMax)}`}
         >
           <div className="koma-hoje__yaxis" aria-hidden="true">
-            <span>{integerFmt.format(axisMax)}</span>
-            <span>{hasNegative ? '0' : integerFmt.format(axisMid)}</span>
-            <span>{hasNegative ? integerFmt.format(axisMin) : '0'}</span>
+            <span>{fmtAxis.format(axisMax)}</span>
+            <span>{fmtAxis.format(hasNegative ? 0 : axisMid)}</span>
+            <span>{fmtAxis.format(hasNegative ? axisMin : 0)}</span>
           </div>
 
           <div className="koma-hoje__bars-area" aria-hidden="true">

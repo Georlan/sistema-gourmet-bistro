@@ -3,7 +3,7 @@ from ..services.super_admin_rbac import require_super_admin_permission
 
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -68,6 +68,7 @@ class ProfiledTenantOnboardingRequest(TenantOnboardingRequest):
     """
 
     operation_profile: str | None = Field(default=None, max_length=64)
+    order_types: list[Literal["consumo_local", "retirada", "delivery"]] | None = Field(default=None, min_length=1)
     defer_trial: bool = Field(
         default=False,
         description="Se verdadeiro, provisiona o tenant em estado de implantação/preparação sem iniciar os 7 dias grátis",
@@ -112,6 +113,7 @@ def create_profiled_tenant(
                 explicit_subdomain=True,
                 plan=normalized["plan"],
                 operation_profile=operation_profile,
+                order_types=payload.order_types or [],
                 admin_name=normalized["admin_name"],
                 admin_email=normalized["admin_email"],
                 admin_password=payload.temporary_password,

@@ -16,14 +16,15 @@ interface Props {
   planId: SubscriptionPlanId;
   entitlements?: SubscriptionEntitlements;
   showSalon?: boolean;
+  showPhysicalConfig?: boolean;
   setupMode: boolean;
   onNavigate: (id: string) => void;
   counts?: Record<string, number>;
   newSalesBlocked?: boolean;
 }
 
-export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
-  const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon);
+export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, showPhysicalConfig = showSalon, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
+  const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon, showPhysicalConfig);
   const scrollRef = useActiveMarker('[aria-current="page"]', true);
   const position = useRef({ userPositioned: false, revealed: 0 });
   useEffect(() => { position.current = { userPositioned: false, revealed: 0 }; }, [activeTab, activeSubTab]);

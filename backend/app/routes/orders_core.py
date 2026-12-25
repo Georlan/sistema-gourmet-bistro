@@ -17,6 +17,7 @@ from ..database import get_db, current_restaurante_id, require_tenant_id, tenant
 from ..config import settings
 from ..domain.orders.state_machine import OrderStateMachine
 from ..domain.orders.types import FulfillmentType, normalize_to_fulfillment
+from ..services.operational_modes import presential_enabled_for_tenant
 from ..models import (
     CaixaTurno,
     Comanda,
@@ -291,6 +292,9 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
             numero_pedido = gerar_novo_numero_pedido(db)
     else:
         numero_pedido = gerar_novo_numero_pedido(db)
+
+    if normalize_to_fulfillment(comanda_in.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, rid):
+        raise HTTPException(409, "Atendimento presencial está desativado. Conclua as comandas existentes.")
 
     # 3. Validar se o garçom existe
     garcom = db.query(Usuario).filter(

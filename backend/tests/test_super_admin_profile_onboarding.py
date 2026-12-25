@@ -211,3 +211,42 @@ def test_administrative_preview_and_modes_preserve_commercial_release_guard():
         assert forbidden.status_code == 409, forbidden.text
     finally:
         _cleanup_tenant(tenant_id)
+
+
+def test_manual_dark_kitchen_provisioning_persists_modes_without_salon_or_trial():
+    from app.models import ConfiguracaoRestaurante, Mesa, ActivityLog
+    from app.saas_billing_models import SaaSSubscription
+    from app.services.universal_provisioning import restaurant_trials
+    payload = _payload('pizzaria')
+    payload.update(order_types=['delivery','retirada'], defer_trial=True)
+    tenant_id = None
+    try:
+        response=client.post('/api/super-admin/restaurantes/provisionar',headers=_superadmin_headers(),json=payload)
+        assert response.status_code==201,response.text
+        body=response.json()
+        tenant_id=int(body['id'])
+        assert body['trial']['status']=='pending_setup'
+        login=client.post('/auth/login',json={'username':payload['admin_email'],'password':payload['temporary_password'],'restaurante_id':tenant_id})
+        assert login.status_code==200,login.text
+        headers={'Authorization':'Bearer '+login.json()['access_token']}
+        configuration=client.get('/caixa/configuracoes',headers=headers)
+        assert configuration.status_code==200,configuration.text
+        assert set(configuration.json()['tipos_pedido_ativos'])=={'delivery','retirada'}
+        assert configuration.json()['operation_profile']=='pizzaria'
+        enabled=client.put('/caixa/configuracoes/atendimento-presencial',headers=headers,json={'enabled':True,'expected_order_types':['delivery','retirada']})
+        assert enabled.status_code==200,enabled.text
+        with SessionLocal() as db, tenant_session_scope(db,tenant_id):
+            cfg=db.query(ConfiguracaoRestaurante).filter_by(restaurante_id=tenant_id).one()
+            assert set(cfg.tipos_pedido_ativos)=={'delivery','retirada','consumo_local'}
+            assert set(cfg.tipos_pedido_online_ativos)=={'delivery','retirada'}
+            assert db.query(Mesa).filter_by(restaurante_id=tenant_id).count()==0
+            assert db.query(RestauranteOperationProfile).filter_by(restaurante_id=tenant_id).one().profile_key=='pizzaria'
+            assert db.query(Restaurante).filter_by(id=tenant_id).one().plano=='pro'
+            assert db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).count()==0
+            assert db.execute(restaurant_trials.select().where(restaurant_trials.c.restaurante_id==tenant_id)).first() is None
+    finally:
+        if tenant_id:
+            with SessionLocal() as db, tenant_session_scope(db,tenant_id):
+                db.query(ActivityLog).filter_by(restaurante_id=tenant_id).delete(synchronize_session=False)
+                db.commit()
+        _cleanup_tenant(tenant_id)

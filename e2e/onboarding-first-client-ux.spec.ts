@@ -190,7 +190,8 @@ test('modalidades mostram confirmação persistida e KÔMA Pagamentos fica clara
 
   await openOptionalSetupAfterActivation(page);
 
-  await page.getByRole('button', { name: 'Retirada', exact: false }).click();
+  await page.getByRole('radio', { name: /Dark kitchen/ }).check();
+  await page.getByRole('checkbox', { name: /Delivery/ }).uncheck();
   await page.getByRole('button', { name: 'Salvar modalidades' }).click();
 
   await page.getByRole('button', { name: /Modalidades Retirada Editar/ }).click();
@@ -278,7 +279,8 @@ test('modalidades como último essencial confirmam a revisão pelo GET canônico
   await openOptionalSetupAfterActivation(page);
   await expect(page.getByRole('heading', { name: 'Falta 1 essencial para revisão' })).toBeVisible();
   await expect(page.getByRole('button', { name: /3. Modalidades de pedido/ })).toHaveAttribute('aria-current', 'step');
-  await page.getByRole('button', { name: 'Retirada', exact: false }).click();
+  await page.getByRole('radio', { name: /Dark kitchen/ }).check();
+  await page.getByRole('checkbox', { name: /Delivery/ }).uncheck();
   const readsBeforeSave = reads;
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await expect(page.getByText('Sua parte está concluída ✓', { exact: true })).toBeVisible();
@@ -448,7 +450,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(hours).toBeDisabled();
     await expect(modes).toBeDisabled();
     await expect(catalog).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Retirada', exact: false })).toHaveCount(0);
+    await expect(page.getByRole('checkbox', { name: 'Retirada', exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Arquivo do cardápio para implantação assistida')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Deixe o primeiro turno pronto' })).not.toBeVisible();
     await page.getByLabel('Nome público do restaurante', { exact: true }).fill('Inscrição simulada');
@@ -462,11 +464,12 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByLabel('Horário', { exact: true }).fill('18:00 - 01:00');
     await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
     await expect(modes).toHaveAttribute('aria-current', 'step');
-    await page.getByRole('button', { name: 'Retirada', exact: false }).click();
+    await page.getByRole('radio', { name: /Dark kitchen/ }).check();
+  await page.getByRole('checkbox', { name: /Delivery/ }).uncheck();
     await profile.click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
     await expect(modes).toHaveAttribute('aria-current', 'step');
-    await expect(page.getByRole('button', { name: 'Retirada', exact: false })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('checkbox', { name: 'Retirada', exact: true })).toBeChecked();
     await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
     await expect(page.getByText('Modalidades ainda não confirmadas. Revise e tente novamente.')).toBeVisible();
     await expect(catalog).toBeDisabled();

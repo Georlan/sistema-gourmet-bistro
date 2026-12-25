@@ -250,6 +250,7 @@ export function KomaBillingNotice({
   authHeaders,
   onOpenBilling,
   desktopSlotRef,
+  startNoticeSlot,
   onSalesRestriction,
   visible = true,
   salesBannerVisible = false,
@@ -258,6 +259,7 @@ export function KomaBillingNotice({
   authHeaders: Record<string, string>;
   onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
   desktopSlotRef: RefObject<HTMLDivElement | null>;
+  startNoticeSlot?: HTMLDivElement | null;
   onSalesRestriction: (restriction: { canManageBilling: boolean } | null) => void;
   visible?: boolean;
   salesBannerVisible?: boolean;
@@ -377,6 +379,9 @@ export function KomaBillingNotice({
   }, [showNotice]);
 
   const isRestricted = billing?.status === 'restricted';
+  // Mandatory restrictions and pending contracts remain persistent in the chrome.
+  const inlineStart = startNoticeSlot && billing && !isRestricted && billing.new_sales_allowed && !billing.contract_acceptance_pending;
+  const noticeSlot = inlineStart ? startNoticeSlot : desktopSlot;
   const isError = Boolean(billing && (billing.gateway_error || billing.payment_state === 'gateway_error'));
 
   const contractOnly = Boolean(
@@ -433,7 +438,7 @@ export function KomaBillingNotice({
       vv?.removeEventListener('resize', updatePosition);
       vv?.removeEventListener('scroll', updatePosition);
     };
-  }, [detailsOpen, desktopSlot, updatePosition]);
+  }, [detailsOpen, noticeSlot, updatePosition]);
 
   useEffect(() => {
     if (!detailsOpen) return;
@@ -508,7 +513,7 @@ export function KomaBillingNotice({
       reduced.removeEventListener('change', pauseIfNeeded);
       document.removeEventListener('visibilitychange', pauseIfNeeded);
     };
-  }, [needsPayment, expanded, desktopSlot]);
+  }, [needsPayment, expanded, noticeSlot]);
 
   if (!billing) return null;
   const paymentConfirmed = billing.can_manage_billing !== false
@@ -735,5 +740,5 @@ export function KomaBillingNotice({
       )
     : null;
 
-  return <>{confirmation}{desktopSlot ? createPortal(notice, desktopSlot) : notice}{detailsPortal}</>;
+  return <>{confirmation}{noticeSlot ? createPortal(notice, noticeSlot) : notice}{detailsPortal}</>;
 }

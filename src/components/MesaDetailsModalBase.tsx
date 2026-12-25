@@ -1,3 +1,4 @@
+import { isPresencialEnabled } from '../domain/operationalOrderTypes';
 import { useActionDialog } from './shared/useActionDialog';
 import { MesaPrintActions } from './mesas/MesaPrintActions';
 import { findRepeatedDraft, planWaiterRepeat, type RepeatConfiguration } from '../domain/waiterRepeatItem';
@@ -201,7 +202,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const canCreateExternalOrder = activeRole !== 'garcom'
     || Boolean(restauranteConfig?.perm_garcom_delivery);
   const canAppendOrderItems = activeRole !== 'garcom'
-    || ((orders.length === 0 || Boolean(restauranteConfig?.perm_garcom_editar)) && !isPaymentLocked);
+    || (isPresencialEnabled(restauranteConfig?.tipos_pedido_ativos) && (orders.length === 0 || Boolean(restauranteConfig?.perm_garcom_editar)) && !isPaymentLocked);
   const hasPrinting = restauranteConfig?.entitlements?.printing === true
     && (activeRole !== 'garcom' || restauranteConfig?.perm_garcom_print === true);
   const canEditItems = (activeRole !== 'garcom' || Boolean(restauranteConfig?.perm_garcom_editar)) && !isPaymentLocked;

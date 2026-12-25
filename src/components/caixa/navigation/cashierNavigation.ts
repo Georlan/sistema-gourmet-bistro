@@ -303,6 +303,7 @@ export function getCashierSidebarGroupsForPlan(
   planId: SubscriptionPlanId,
   entitlements?: SubscriptionEntitlements,
   showSalon = true,
+  showPhysicalConfig = showSalon,
 ): readonly CashierNavigationGroup[] {
   return CASHIER_SIDEBAR_GROUPS
     .map((group) => ({
@@ -314,10 +315,11 @@ export function getCashierSidebarGroupsForPlan(
 
           const children = item.children
             .filter((child) => (showSalon || child.id !== 'vendas_salao')
+              && (showPhysicalConfig || child.id !== 'config_mesas')
               && isNavigationEntryAvailable(child.plans, planId, child.requiredFeature, entitlements)
               && (!child.requiredAnyFeatures?.length || child.requiredAnyFeatures.some((feature) => operationalEntitlementEnabled(entitlements, feature))))
             .map((child) => {
-              if (child.id === 'config_atendimento' && !operationalEntitlementEnabled(entitlements, 'waiter_app')) return { ...child, searchAliases: [] };
+              if (child.id === 'config_atendimento' && (!showPhysicalConfig || !operationalEntitlementEnabled(entitlements, 'waiter_app'))) return { ...child, searchAliases: [] };
               if (child.id === 'cardapio_preparo' && !operationalEntitlementEnabled(entitlements, 'printing')) {
                 return { ...child, label: 'Preparo' };
               }
@@ -369,8 +371,9 @@ const SETUP_ALLOWED_CHILD_IDS = new Set([
 export function getCashierSetupSidebarGroupsForPlan(
   planId: SubscriptionPlanId,
   entitlements?: SubscriptionEntitlements,
+  showPhysicalConfig = true,
 ): readonly CashierNavigationGroup[] {
-  return getCashierSidebarGroupsForPlan(planId, entitlements)
+  return getCashierSidebarGroupsForPlan(planId, entitlements, showPhysicalConfig, showPhysicalConfig)
     .map((group) => ({
       ...group,
       items: group.items
@@ -681,8 +684,8 @@ export function getCashierNavigationAction(id: string): CashierNavigationAction 
   return getCashierNavigationChild(id)?.action;
 }
 /** Horizontal navigation shares labels, order, capabilities and owners with the sidebar. */
-export function getCashierHorizontalItems(tab: string, planId: SubscriptionPlanId, entitlements?: SubscriptionEntitlements, setupMode = false, showSalon = true): readonly CashierNavigationChild[] {
-  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
+export function getCashierHorizontalItems(tab: string, planId: SubscriptionPlanId, entitlements?: SubscriptionEntitlements, setupMode = false, showSalon = true, showPhysicalConfig = showSalon): readonly CashierNavigationChild[] {
+  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements, showPhysicalConfig) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon, showPhysicalConfig);
   const parents = groups.flatMap(group => group.items);
   const children = (id: string) => parents.find(item => item.id === id)?.children?.filter(child => !child.navigationHidden) ?? [];
   if (tab === 'impressao_salao' || tab === 'permissoes_cargos') {

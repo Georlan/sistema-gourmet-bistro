@@ -38,7 +38,7 @@ from ..saas_billing_models import SaaSSubscription
 from ..security import get_current_user
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.onboarding_readiness import evaluate_operation_readiness
-from ..services.operational_modes import explicit_order_types
+from ..services.operational_modes import explicit_order_types, set_global_order_types
 from ..services.signup_notifications import enqueue_onboarding_ready_owner
 from ..services.table_bootstrap import bootstrap_standard_tables
 from .super_admin_onboarding import DEFAULT_TRIAL_DAYS, restaurant_trials
@@ -785,6 +785,7 @@ def update_onboarding_operations(
     config = (
         db.query(ConfiguracaoRestaurante)
         .filter(ConfiguracaoRestaurante.restaurante_id == tenant_id)
+        .with_for_update()
         .one_or_none()
     )
     if config is None:
@@ -792,7 +793,7 @@ def update_onboarding_operations(
 
     before = explicit_order_types(config)
     after = list(dict.fromkeys(payload.order_types))
-    config.tipos_pedido_ativos = after
+    set_global_order_types(config, after)
     db.add(
         ActivityLog(
             restaurante_id=tenant_id,

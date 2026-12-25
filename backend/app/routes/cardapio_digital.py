@@ -69,6 +69,7 @@ from ..services.store_appearance import StoreAppearanceUpdate, assert_appearance
 from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
+from ..services.operational_modes import online_order_types
 from ..services.online_order_policy import (
     accepts_scheduled_orders,
     evaluate_online_order_policy,
@@ -368,6 +369,7 @@ def _public_configuration(db: Session, restaurante_id: int) -> ConfiguracaoResta
         ConfiguracaoRestaurante.nicho,
         ConfiguracaoRestaurante.delivery_ativo,
         ConfiguracaoRestaurante.tipos_pedido_ativos,
+        ConfiguracaoRestaurante.tipos_pedido_online_ativos,
         ConfiguracaoRestaurante.pedido_minimo,
         ConfiguracaoRestaurante.pedido_minimo_retirada,
         ConfiguracaoRestaurante.frete_gratis_valor,
@@ -447,7 +449,7 @@ def _public_restaurant_payload(
         "beneficios": beneficios or {"coupons": False, "loyalty": False, "cashback": False},
         "conta_cliente_obrigatoria": bool(settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS),
         "avisos_whatsapp_disponiveis": customer_notices_enabled(restaurante.id, configuracao),
-        "tipos_pedido_ativos": configuracao.tipos_pedido_ativos if configuracao else None,
+        "tipos_pedido_ativos": online_order_types(configuracao),
         "delivery_ativo": configuracao.delivery_ativo is not False if configuracao else True,
         "cor_primaria": restaurante.cor_primaria,
         "cor_fundo": restaurante.cor_fundo,

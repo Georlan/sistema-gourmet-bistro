@@ -1,3 +1,4 @@
+import { isPresencialEnabled } from './domain/operationalOrderTypes';
 import { useActionDialog } from './components/shared/useActionDialog';
 import { isLocalKdsReadyEvent } from './components/caixa/kitchen/confirmKdsBatch';
 /**
@@ -238,6 +239,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   // Listen to URL changes to switch portal dynamically
   const [restauranteConfig, setRestauranteConfig] = useState<any>(null);
+  const waiterPresencialEnabled = isPresencialEnabled(restauranteConfig?.tipos_pedido_ativos);
   const [isConfigLoaded, setIsConfigLoaded] = useState(false);
   const configRequestRef = useRef<AbortController | null>(null);
   const configDirtyRef = useRef(false);
@@ -751,6 +753,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   const handleTableClick = useCallback((tableId: number, targetTab?: 'consumo' | 'lancamento') => {
     if (!isOperationalSnapshotReady) return;
+    if (activeRole === 'garcom' && !waiterPresencialEnabled) {
+      if (targetTab === 'lancamento' || !ordersRef.current.some(order => order.mesaId === tableId || order.mesaOrigemId === tableId)) return;
+      targetTab = 'consumo';
+    }
     const targetMesaId = ordersRef.current.find(o => o.mesaOrigemId === tableId)?.mesaId;
     targetModalTabRef.current = targetTab;
     if (targetMesaId) {
@@ -758,7 +764,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     } else {
       setSelectedTableId(tableId);
     }
-  }, [isOperationalSnapshotReady]);
+  }, [isOperationalSnapshotReady, activeRole, waiterPresencialEnabled]);
 
   const handleOpenOrderEntry = useCallback((tableId: number) => {
     handleTableClick(tableId, 'lancamento');
@@ -1870,9 +1876,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   const waiterTableRows = useMemo(
     () => isOperationalSnapshotReady
-      ? projectWaiterSalonTables(salonTables, orders, pagamentosPendentes, currentTime)
+      ? projectWaiterSalonTables(salonTables, orders, pagamentosPendentes, currentTime).filter(row => waiterPresencialEnabled || row.operationalState.occupancy !== "FREE" || row.operationalState.hasPendingConfirmation)
       : [],
-    [isOperationalSnapshotReady, salonTables, orders, pagamentosPendentes, currentTime],
+    [isOperationalSnapshotReady, salonTables, orders, pagamentosPendentes, currentTime, waiterPresencialEnabled],
   );
   // Drawer keeps its historical exclusive counts; the salon filters may overlap.
   const tableCounts = React.useMemo(() => {
@@ -1992,6 +1998,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             catalogReady={isProductsLoaded}
             onRefreshCategorias={fetchLiveCatalog}
             restauranteConfig={restauranteConfig}
+            onRefreshRestaurantConfig={() => fetchConfig(true)}
+            canManagePresencial={activeRole === 'admin' || activeRole === 'gerente'}
             fetchError={fetchError}
             onOptimisticUpdateItemStatus={handleOptimisticUpdateItemStatus}
             onOptimisticAddOrder={handleOptimisticAddOrder}
@@ -2145,6 +2153,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
               catalogReady={isProductsLoaded}
               onRefreshCategorias={fetchLiveCatalog}
               restauranteConfig={restauranteConfig}
+              onRefreshRestaurantConfig={() => fetchConfig(true)}
+              canManagePresencial={activeRole === 'admin' || activeRole === 'gerente'}
               fetchError={fetchError}
               onOptimisticUpdateItemStatus={handleOptimisticUpdateItemStatus}
               onOptimisticAddOrder={handleOptimisticAddOrder}
@@ -2155,7 +2165,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           /* VIEW 2: SALÃO (WAITERS OR CASHIER DASHBOARD) */
           <FeatureErrorBoundary label="Salão">
             <React.Suspense fallback={<CashierLoading />}>
-              <MesasView
+              {!waiterPresencialEnabled && activeRole === 'garcom' && (
+                <section className="rounded-lg border border-koma-border bg-koma-panel p-4" aria-label="Atendimento presencial desativado">
+                  <h2 className="font-semibold">Atendimento presencial desativado</h2>
+                  <p className="mt-1 text-sm text-koma-secondary">{waiterTableRows.length ? 'Conclua as comandas em aberto. Não é possível iniciar novos pedidos no salão.' : 'Nenhuma comanda de salão para concluir. O histórico continua disponível.'}</p>
+                </section>
+              )}
+              {(waiterPresencialEnabled || activeRole !== 'garcom' || waiterTableRows.length > 0) && <MesasView
                 rows={waiterTableRows}
                 salonTables={salonTables}
                 orders={orders}
@@ -2170,7 +2186,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
                 tableFilter={tableFilter}
                 onFilterChange={setTableFilter}
                 showOperationalStatus={isConfigLoaded && restauranteConfig?.perm_garcom_status !== false}
-              />
+                allowNewOrders={waiterPresencialEnabled || activeRole !== 'garcom'}
+              />}
             </React.Suspense>
           </FeatureErrorBoundary>
         )}
@@ -2194,7 +2211,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       </footer>
 
       {/* MODAL CONTROLLER */}
-      {selectedTable && (() => {
+      {selectedTable && (activeRole !== 'garcom' || waiterPresencialEnabled || waiterTableRows.some(row=>row.table.id===selectedTable.id)) && (() => {
         const selectedTableActiveClients = Array.from(new Set(
           selectedTableOrders.flatMap(order => {
             const arr = Array.isArray(order?.itens) ? order.itens : Array.isArray(order?.items) ? order.items : [];

@@ -18,7 +18,7 @@ from ..application.orders.lifecycle import OrderLifecycleCoordinator
 from ..database import get_db, require_tenant_id
 from ..domain.orders.errors import InvalidOrderTransitionError, OrderValidationError
 from ..domain.orders.types import OrderStatus, normalize_to_order_status
-from ..models import Comanda, ConfiguracaoRestaurante, Usuario
+from ..models import Comanda, ConfiguracaoRestaurante, Restaurante, Usuario
 from ..online_order_control_models import OnlineOrderCustomerBlock, OnlineOrderOperationalAudit
 from ..security import require_roles
 from ..services.online_order_control import (
@@ -31,6 +31,7 @@ from ..services.online_order_control import (
     update_auto_accept,
     update_capacity,
 )
+from ..services.operational_modes import online_order_types, explicit_order_types
 from ..services.order_rejection_notice import append_rejection_reason_notice
 from ..websocket_manager import manager
 
@@ -57,6 +58,7 @@ class AutoAcceptPayload(BaseModel):
 
 class OrderTypesPayload(BaseModel):
     tipos_pedido_ativos: list[Literal["consumo_local", "retirada", "delivery"]] = Field(min_length=1)
+    expected_types: list[Literal["consumo_local", "retirada", "delivery"]]
 
 
 class BlockCustomerPayload(BaseModel):
@@ -211,38 +213,47 @@ def configure_order_types(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(_authorized_operator),
 ):
-    """Atualiza canais de pedido ativos (delivery, retirada, consumo_local) do restaurante."""
+    """Altera apenas as modalidades aceitas pelo cardápio online, sem bloquear o PDV."""
     rid = require_tenant_id()
     normalized: list[str] = []
     for item in payload.tipos_pedido_ativos:
         if item not in normalized:
             normalized.append(item)
 
+    # Serializa operadores, inclusive quando a configuração ainda não existe.
+    db.query(Restaurante.id).filter(Restaurante.id == rid).with_for_update().one()
     config = (
         db.query(ConfiguracaoRestaurante)
         .filter(ConfiguracaoRestaurante.restaurante_id == rid)
+        .with_for_update()
         .first()
     )
+    before = online_order_types(config)
+    if set(payload.expected_types) != set(before):
+        raise HTTPException(409, "Os canais mudaram. Atualize e tente novamente.")
+    global_types = explicit_order_types(config)
+    if global_types is not None and not set(normalized).issubset(global_types):
+        raise HTTPException(409, "Uma modalidade está desativada na configuração do restaurante.")
     if config is None:
-        config = ConfiguracaoRestaurante(
-            restaurante_id=rid,
-            tipos_pedido_ativos=normalized,
-        )
+        config = ConfiguracaoRestaurante(restaurante_id=rid)
         db.add(config)
-    else:
-        config.tipos_pedido_ativos = normalized
+    config.tipos_pedido_online_ativos = normalized
 
     db.add(
         OnlineOrderOperationalAudit(
             restaurante_id=rid,
             action="order_types_updated",
             actor_user_id=str(current_user.id),
-            reason=",".join(normalized),
+            reason="Modalidades do cardápio online",
+            before_data={"tipos_pedido_online_ativos": before},
+            after_data={"tipos_pedido_online_ativos": normalized},
         )
     )
+    db.flush()
+    result = operational_status(db, rid)
     db.commit()
     _notify_public_menu(background_tasks, rid)
-    return {"tipos_pedido_ativos": normalized}
+    return result
 
 
 @router.put("/capacity")

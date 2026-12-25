@@ -43,6 +43,7 @@ from ...models import Comanda, Item, ItemModificador, Lancamento, Usuario
 from ...schemas import LancamentoResponse
 from ...services.order_numbers import gerar_novo_numero_pedido_atomico
 from ...services.shifts import require_open_cash_shift
+from ...services.operational_modes import presential_enabled_for_tenant
 from ...waiter_permissions import (
     require_salon_order_operator,
     require_waiter_permission,
@@ -123,6 +124,9 @@ class WaiterModifiersAdapter:
             ).first()
             if existing_launch is not None:
                 return _ensure_replay_matches(existing_launch)
+
+        if normalize_to_fulfillment(comanda.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, rid):
+            raise HTTPException(409, "Atendimento presencial está desativado. Conclua as comandas existentes.")
 
         if comanda.fechada:
             if comanda.mesa_id and comanda.tipo == "Consumo no Local":

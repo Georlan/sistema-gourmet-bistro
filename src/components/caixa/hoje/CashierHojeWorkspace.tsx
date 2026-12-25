@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { PresencialControl } from '../settings/usePresencialControl';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -8,7 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
+import { useAvailabilityContext, useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
@@ -39,11 +40,14 @@ export type TodayViewState = {
 
 type Props = Omit<CashierHojeAgoraProps, 'store' | 'pendingAcceptanceCount'> & {
   viewState?: TodayViewState;
+  billingNoticeRef?: React.Ref<HTMLDivElement>;
   apiBaseUrl: string;
   authorization: string;
   hasAdvancedReports: boolean;
   onlineMenu: boolean;
   activeOrderTypes?: readonly string[] | null;
+  presencialControl?: PresencialControl;
+  hasPresencialPending?: boolean;
   restaurantSlug?: string | null;
   restaurantName?: string | null;
   onOrderTypesUpdated?: (nextTypes: ('delivery' | 'retirada' | 'consumo_local')[]) => void;
@@ -96,11 +100,13 @@ export function CashierHojeWorkspace({
   authorization,
   onlineMenu,
   activeOrderTypes,
+  presencialControl,hasPresencialPending,
   restaurantSlug,
   restaurantName,
   onOrderTypesUpdated,
   operationalAlerts,
   viewState,
+  billingNoticeRef,
   pendingOrders = [],
   queueState,
   onNavigate,
@@ -110,6 +116,39 @@ export function CashierHojeWorkspace({
   const summary = useTodaySummary(apiBaseUrl, authorization, viewState?.snapshot);
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
   const store = useOnlineStatus(finance?.corte_local);
+  const availability = useAvailabilityContext();
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    const content = workspace?.closest<HTMLElement>('.cashier-content');
+    if (!workspace || !content || !viewState) return;
+    const mobile = window.matchMedia('(max-width: 1023px)').matches;
+    const target = mobile ? window : content;
+    const read = () => mobile ? window.scrollY : content.scrollTop;
+    const desired = viewState.scrollTop ?? 0;
+    let restoring = desired > 0;
+    const cancelRestore = () => { restoring = false; };
+    const restore = () => {
+      if (!restoring) return;
+      const maxScroll = mobile
+        ? document.documentElement.scrollHeight - window.innerHeight
+        : content.scrollHeight - content.clientHeight;
+      target.scrollTo(0, Math.min(desired, Math.max(0, maxScroll)));
+    };
+    const save = () => { if (!restoring) viewState.scrollTop = read(); };
+    const observer = new ResizeObserver(restore);
+    observer.observe(workspace);
+    const frame = window.requestAnimationFrame(restore);
+    const timeout = window.setTimeout(() => { restore(); cancelRestore(); save(); }, 1000);
+    target.addEventListener('scroll', save, {passive:true});
+    target.addEventListener('wheel', cancelRestore, {passive:true});
+    target.addEventListener('touchmove', cancelRestore, {passive:true});
+    target.addEventListener('pointerdown', cancelRestore, {passive:true});
+    return () => {
+      observer.disconnect(); window.cancelAnimationFrame(frame); window.clearTimeout(timeout);
+      target.removeEventListener('scroll', save); target.removeEventListener('wheel', cancelRestore); target.removeEventListener('touchmove', cancelRestore); target.removeEventListener('pointerdown', cancelRestore);
+    };
+  }, [viewState]);
   const initialLoading = !summary.data && summary.state === 'loading';
   const [channelBusy, setChannelBusy] = useState(false);
 
@@ -222,7 +261,10 @@ export function CashierHojeWorkspace({
   const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
 
   return (
-    <div className="koma-hoje">
+    <div className="koma-hoje" ref={workspaceRef}>
+      {finance?.corte_local && /^\d{4}-\d{2}-\d{2}/.test(finance.corte_local) && (
+        <time className="koma-hoje__data" dateTime={finance.corte_local} title="Data do último resumo confirmado">{finance.corte_local.slice(8,10)}/{finance.corte_local.slice(5,7)}/{finance.corte_local.slice(0,4)}</time>
+      )}
       <div className="koma-hoje__col">
         <CashierHojeAgora
           {...agora}
@@ -241,12 +283,16 @@ export function CashierHojeWorkspace({
             onlineMenu={onlineMenu}
             store={store}
             activeOrderTypes={activeOrderTypes}
+            presencialControl={presencialControl}
+            hasPresencialPending={hasPresencialPending}
             apiBaseUrl={apiBaseUrl}
             authorization={authorization}
             canToggleStore={canToggleStore}
             storeBusy={channelBusy}
             onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
             onOrderTypesUpdated={onOrderTypesUpdated}
+            onStatusUpdate={availability?.applyStatusUpdate}
+            onRefreshStatus={availability ? () => availability.loadStatus(true) : undefined}
             onNavigate={onNavigate}
             canNavigate={canNavigate}
           />
@@ -270,6 +316,8 @@ export function CashierHojeWorkspace({
             ))}
           </section>
         )}
+
+        <div ref={billingNoticeRef} className="koma-hoje__billing-slot" />
 
         {advisory && (
           <div className="koma-hoje__advisory koma-hoje__stagger koma-hoje__stagger--4" role="status">

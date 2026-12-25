@@ -1,3 +1,5 @@
+import { OperationalModelSelector } from '../components/onboarding/OperationalModelSelector';
+import { sanitizeOperationalOrderTypes, type OperationalOrderType } from '../domain/operationalOrderTypes';
 import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -145,6 +147,7 @@ export function SuperAdminNewTenantModal({ onClose, onCreated }: SuperAdminNewTe
   const [slugEdited, setSlugEdited] = useState(false);
   const [plan, setPlan] = useState("pocket");
   const [operationProfile, setOperationProfile] = useState("generic");
+  const [orderTypes,setOrderTypes]=useState<OperationalOrderType[]>([]);
   const [customRestaurantId, setCustomRestaurantId] = useState("");
   const [idEligibility, setIdEligibility] = useState<IdEligibilitySummary | null>(null);
   const [adminName, setAdminName] = useState("");
@@ -217,6 +220,7 @@ export function SuperAdminNewTenantModal({ onClose, onCreated }: SuperAdminNewTe
     setPlan(parsed.fields.plan);
     if (parsed.fields.adminName) setAdminName(parsed.fields.adminName);
     if (parsed.fields.adminEmail) setAdminEmail(parsed.fields.adminEmail);
+    if(parsed.fields.orderTypes.length) setOrderTypes(sanitizeOperationalOrderTypes(parsed.fields.orderTypes));
     setExpressExtra({
       phone: parsed.fields.phone,
       address: parsed.fields.address,
@@ -262,12 +266,14 @@ export function SuperAdminNewTenantModal({ onClose, onCreated }: SuperAdminNewTe
         ),
       );
 
+      if(!orderTypes.length)throw new Error("Escolha o modelo de atendimento antes de criar o restaurante.");
       const effectiveSlug = slug.trim() || slugify(name);
       const requestBody: Record<string, unknown> = {
         name: name.trim(),
         subdomain: effectiveSlug,
         plan,
         operation_profile: operationProfile,
+        order_types: orderTypes,
         admin_name: adminName.trim(),
         admin_email: adminEmail.trim(),
         ...(hasExpressExtras ? { admin_password: temporaryPassword } : { temporary_password: temporaryPassword }),
@@ -280,7 +286,7 @@ export function SuperAdminNewTenantModal({ onClose, onCreated }: SuperAdminNewTe
         if (expressExtra.phone) requestBody.phone = expressExtra.phone;
         if (expressExtra.address) requestBody.address = expressExtra.address;
         if (expressExtra.segmentPreset) requestBody.segment_preset = expressExtra.segmentPreset;
-        if (expressExtra.orderTypes.length > 0) requestBody.order_types = expressExtra.orderTypes;
+
         if (expressExtra.operatingHours.length > 0) requestBody.operating_hours = expressExtra.operatingHours;
         if (expressExtra.menuItems.length > 0) requestBody.menu_items = expressExtra.menuItems;
         requestBody.apply_segment_preset = true;
@@ -477,6 +483,7 @@ export function SuperAdminNewTenantModal({ onClose, onCreated }: SuperAdminNewTe
           </label>
         </div>
 
+        <OperationalModelSelector value={orderTypes} onChange={setOrderTypes} disabled={isSubmitting}/>
         <div className="rounded-xl border border-koma-border bg-koma-page p-4">
           <p className="mb-3 font-bold text-koma-foreground">Acesso inicial do responsável</p>
           <div className="grid gap-4 sm:grid-cols-2">

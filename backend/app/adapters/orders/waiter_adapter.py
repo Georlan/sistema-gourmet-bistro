@@ -58,6 +58,7 @@ from ...services.atendimentos import (
 )
 from ...services.order_numbers import gerar_novo_numero_pedido_atomico
 from ...services.shifts import require_open_cash_shift
+from ...services.operational_modes import presential_enabled_for_tenant
 from ...waiter_permissions import (
     require_waiter_permission,
     waiter_permission_enabled,
@@ -104,29 +105,6 @@ class WaiterAdapter:
                 detail="Comanda não encontrada",
             )
 
-        if comanda.fechada:
-            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
-                # Comanda de mesa fechada: abre uma nova comanda para a mesma mesa
-                nova_comanda = Comanda(
-                    id=f"c-{uuid.uuid4().hex[:8]}",
-                    restaurante_id=rid,
-                    mesa_id=comanda.mesa_id,
-                    garcom_id=lancamento_in.garcom_id or current_user.id,
-                    tipo="Consumo no Local",
-                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
-                    fechada=False,
-                    criado_em=datetime.datetime.now(datetime.timezone.utc),
-                )
-                db.add(nova_comanda)
-                db.flush()
-                comanda = nova_comanda
-                comanda_id = nova_comanda.id
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Comanda já fechada. Reabra antes de lançar novos itens.",
-                )
-
         # 2. Replay rápido de idempotência
         def _ensure_launch_replay_matches(existing_launch: Lancamento) -> Lancamento:
             existing_items = sorted(
@@ -167,6 +145,32 @@ class WaiterAdapter:
             )
             if existing_launch is not None:
                 return _ensure_launch_replay_matches(existing_launch)
+
+        if normalize_to_fulfillment(comanda.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, rid):
+            raise HTTPException(409, "Atendimento presencial está desativado. Conclua as comandas existentes.")
+
+        if comanda.fechada:
+            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
+                # Comanda de mesa fechada: abre uma nova comanda para a mesma mesa
+                nova_comanda = Comanda(
+                    id=f"c-{uuid.uuid4().hex[:8]}",
+                    restaurante_id=rid,
+                    mesa_id=comanda.mesa_id,
+                    garcom_id=lancamento_in.garcom_id or current_user.id,
+                    tipo="Consumo no Local",
+                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
+                    fechada=False,
+                    criado_em=datetime.datetime.now(datetime.timezone.utc),
+                )
+                db.add(nova_comanda)
+                db.flush()
+                comanda = nova_comanda
+                comanda_id = nova_comanda.id
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Comanda já fechada. Reabra antes de lançar novos itens.",
+                )
 
         # 3. Políticas de permissões e caixa
         has_existing_items = (

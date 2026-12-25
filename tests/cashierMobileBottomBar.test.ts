@@ -16,11 +16,11 @@ const renderDock = (overrides: Partial<ComponentProps<typeof CashierMobileBottom
     }),
   );
 
-test('mobile dock preserves five recognizable accessible destinations', () => {
+test('mobile dock preserves six recognizable accessible destinations', () => {
   const markup = renderDock();
   assert.match(markup, /aria-label="Navegação móvel principal"/);
-  assert.equal((markup.match(/class="cashier-mobile-bottom-bar__action"/g) ?? []).length, 5);
-  for (const label of ['Pedidos', '+ Pedido', 'Cozinha', 'Caixa']) {
+  assert.equal((markup.match(/class="cashier-mobile-bottom-bar__action"/g) ?? []).length, 6);
+  for (const label of ['Início', 'Pedidos', '+ Pedido', 'Cozinha', 'Caixa']) {
     assert.match(markup, new RegExp(`aria-label="${label.replace('+', '\\+')}"`));
   }
   assert.match(markup, /aria-label="Abrir menu completo"/);

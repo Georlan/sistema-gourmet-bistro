@@ -41,6 +41,7 @@ export function CashierDesktopSidebar({
   planId,
   entitlements,
   showSalon = true,
+  showPhysicalConfig = showSalon,
   hasOnlineMenu,
   newSalesBlocked,
   isWsConnected,
@@ -54,7 +55,7 @@ export function CashierDesktopSidebar({
   const rail = useShellMotion(open);
   const swipe = useSidebarSwipe(setOpen);
   const setupMode = readSetupMode();
-  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon);
+  const groups = setupMode ? getCashierSetupSidebarGroupsForPlan(planId, entitlements, showPhysicalConfig) : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon, showPhysicalConfig);
   const presentation = getCashierPresentationGroups(groups);
   const mainGroups = presentation.filter(group => group.category !== 'Sistema');
   const footerGroups = presentation.filter(group => group.category === 'Sistema');
@@ -70,7 +71,7 @@ export function CashierDesktopSidebar({
         : 'Sincronizando caixa';
 
   if (isMobile) return setupMode ? null : <CashierSidebarSearch shortcutOnly
-    groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+    groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon, showPhysicalConfig)}
     entitlements={entitlements} hasOnlineMenu={hasOnlineMenu} newSalesBlocked={newSalesBlocked}
     handleSidebarNavigation={handleSidebarNavigation}/>;
 

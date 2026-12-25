@@ -37,7 +37,7 @@ export const PANEL_FEATURE_REGISTRY: Readonly<Record<string, PanelFeatureEntry>>
   // P1 — Core navigable pending destinations
   inicio: {
     id: 'inicio',
-    label: 'Hoje',
+    label: 'Início',
     parent: 'Operação',
     tier: 'P1',
     status: 'active',

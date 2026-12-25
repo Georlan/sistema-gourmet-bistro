@@ -163,3 +163,11 @@ test('sidebar search usa a mesma navegação canônica das abas de configuraçõ
   assert.match(searchSource, /ArrowUp/);
   assert.doesNotMatch(settingsSource, /CASHIER_SETTINGS_TAB_REQUEST_EVENT|getRequestedCashierSettingsTab|cashier-settings-tab/);
 });
+
+
+test('Início e controle de canais levam ao destino canônico sem inventar rota', () => {
+  assert.equal(searchCashierFunctions(entries,'Início')[0]?.navigationId,'inicio');
+  assert.equal(searchCashierFunctions(entries,'controle de canais')[0]?.id,'inicio_canais');
+  assert.equal(searchCashierFunctions(entries,'controle de canais')[0]?.navigationId,'inicio');
+  assert.equal(buildCashierFunctionSearchEntries(CASHIER_SIDEBAR_GROUPS,false).some(entry=>entry.id==='inicio_canais'),false);
+});

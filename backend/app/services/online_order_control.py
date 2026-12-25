@@ -9,10 +9,10 @@ from typing import Any
 
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from ..domain.orders.types import requires_manual_pix_order_acceptance
-from ..models import Comanda, ConfiguracaoRestaurante, Lancamento
+from ..models import Comanda, ConfiguracaoRestaurante, Lancamento, Restaurante
 from ..online_order_control_models import (
     OnlineOrderControl,
     OnlineOrderCustomerBlock,
@@ -21,6 +21,7 @@ from ..online_order_control_models import (
 from ..scheduled_models import ScheduledOrder
 from .clientes import normalizar_telefone_cliente
 from .customer_auth import hash_public_rate_key
+from .operational_modes import online_order_types, explicit_order_types
 
 # Estados que ainda ocupam a capacidade operacional do restaurante.
 # ``transito`` já saiu da cozinha; finalizado/recusado também não contam.
@@ -155,31 +156,37 @@ def operational_status(db: Session, restaurante_id: int) -> dict[str, Any]:
         elif control.updated_at:
             paused_at_iso = control.updated_at.isoformat()
 
-    config_row = (
-        db.query(ConfiguracaoRestaurante.tipos_pedido_ativos)
-        .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
-        .first()
-    )
-    raw_types = config_row[0] if config_row and isinstance(config_row[0], list) else None
-    configured_types = [
-        t for t in (raw_types or ["delivery", "retirada", "consumo_local"])
-        if t in ("delivery", "retirada", "consumo_local")
-    ] or ["delivery", "retirada", "consumo_local"]
-
+    config = db.query(ConfiguracaoRestaurante).options(load_only(
+        ConfiguracaoRestaurante.tipos_pedido_ativos,
+        ConfiguracaoRestaurante.tipos_pedido_online_ativos,
+        ConfiguracaoRestaurante.delivery_ativo,
+    )).filter(
+        ConfiguracaoRestaurante.restaurante_id == restaurante_id,
+    ).first()
+    restaurant = db.get(Restaurante, restaurante_id)
+    configured_types = online_order_types(config)
+    global_types = explicit_order_types(config)
+    # Mesma política do checkout imediato, sem alterar a regra de horários.
+    from .online_order_policy import evaluate_online_order_policy
+    policy = evaluate_online_order_policy(restaurant, config)
     pause_reason_val = control.pause_reason if paused else None
     effective_channels = {}
     for ch in ("delivery", "retirada", "consumo_local"):
-        is_configured = ch in configured_types
-        if not is_configured:
-            effective_channels[ch] = {"configured": False, "effective": "disabled", "reason": None}
-        elif paused and ch in ("delivery", "retirada"):
-            effective_channels[ch] = {
-                "configured": True,
-                "effective": "paused_with_store",
-                "reason": pause_reason_val or "Loja pausada",
-            }
+        configured = ch in configured_types
+        if not configured:
+            effective, reason = "disabled", None
+        elif policy.source == "operational_pause":
+            effective, reason = "paused_with_store", pause_reason_val or "Loja pausada"
+        elif not policy.accepting_orders:
+            effective, reason = "unavailable", policy.reason
+        elif ch == "delivery" and not policy.delivery_enabled:
+            effective, reason = "unavailable", "Entrega desativada na configuração"
         else:
-            effective_channels[ch] = {"configured": True, "effective": "active", "reason": None}
+            effective, reason = "active", None
+        effective_channels[ch] = {
+            "configured": configured, "effective": effective, "reason": reason,
+            "available_for_configuration": global_types is None or ch in global_types,
+        }
 
     return {
         "paused": paused,

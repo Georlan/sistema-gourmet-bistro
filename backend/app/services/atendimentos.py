@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..models import Comanda, Item, Lancamento, Mesa
+from .operational_modes import presential_enabled_for_tenant
 from ..operational_models import (
     AtendimentoComanda,
     AtendimentoMesa,
@@ -1418,6 +1419,9 @@ def reopen_command_guarded(
         raise AtendimentoError("Comanda não encontrada", status_code=404)
     if not command.fechada:
         return command
+
+    if normalize_to_fulfillment(command.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, restaurante_id):
+        raise AtendimentoError("Atendimento presencial está desativado.", status_code=409)
 
     account = _account_for_comanda(db, restaurante_id, command.id, lock=True)
     if account is None:

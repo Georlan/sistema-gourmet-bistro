@@ -1,3 +1,5 @@
+import { PresencialControlRow } from './PresencialControlRow';
+import type { PresencialControl } from './usePresencialControl';
 import { Loader2, RefreshCw } from 'lucide-react';
 import React, { useState } from 'react';
 import { projectCashierSalonTables } from '../../../domain/cashierSalonProjection';
@@ -27,6 +29,9 @@ interface Props {
   setActiveTab: (tab: CashierTab) => void;
   hasPrinting: boolean;
   hasWaiterApp: boolean;
+  presencialEnabled?: boolean;
+  presencialControl?: PresencialControl;
+  hasPresencialPending?: boolean;
   salonTables: Table[];
   salonTableCards: ReturnType<typeof projectCashierSalonTables>;
   onCreateMesa: CaixaPanelProps['onCreateMesa'];
@@ -57,6 +62,7 @@ export default function CashierSettings({
   setActiveTab,
   hasPrinting,
   hasWaiterApp,
+  presencialEnabled=true,presencialControl,hasPresencialPending=false,
   salonTables,
   salonTableCards,
   onCreateMesa,
@@ -208,7 +214,7 @@ export default function CashierSettings({
                 setUnificarViasDelivery={setUnificarViasDelivery}
               />
 
-              <CashierTableSettings
+              {presencialEnabled&&<CashierTableSettings
                 printingSettingsTab={operationalSettingsTab}
                 salonTables={salonTables}
                 setTableFormError={setTableFormError}
@@ -217,7 +223,8 @@ export default function CashierSettings({
                 setEditTableCap={setEditTableCap}
                 setEditTableNome={setEditTableNome}
                 setIsConfirmingDelete={setIsConfirmingDelete}
-              />
+              />}
+              {isAttendance && presencialControl&&<PresencialControlRow context="settings" control={presencialControl} hasPending={hasPresencialPending}/>}
 
               <CashierServiceTaxSettings
                 printingSettingsTab={isAttendance ? 'taxa' : operationalSettingsTab}
