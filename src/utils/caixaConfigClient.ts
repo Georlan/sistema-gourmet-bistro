@@ -47,7 +47,8 @@ export function fetchCaixaConfiguracoes(
       }
       const data = (await response.json()) as Record<string, any>;
       const result: CaixaConfigResult = { ok: true, status: response.status, data };
-      recentCache.set(key, {
+      // Invalidated or superseded reads must not resurrect stale config.
+      if (inFlight.get(key) === request) recentCache.set(key, {
         expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
         result,
       });

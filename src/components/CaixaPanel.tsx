@@ -173,6 +173,8 @@ export function CaixaPanel({
   onRefreshCategorias,
   restauranteConfig,
   onRefreshRestaurantConfig,
+  onConfirmPresencialTypes,
+  presencialScopeKey,
   canManagePresencial = false,
   fetchError,
   onOptimisticUpdateItemStatus,
@@ -182,7 +184,7 @@ export function CaixaPanel({
   const restId = Number(restauranteConfig?.restaurante_id || restauranteConfig?.id);
   const rawOrderTypes=restauranteConfig?.tipos_pedido_ativos;
   const presencialEnabled=isPresencialEnabled(rawOrderTypes);
-  const presencialControl=usePresencialControl({apiBaseUrl,authorization:authHeaders.Authorization||'',rawTypes:rawOrderTypes,ready:Boolean(restauranteConfig),allowed:canManagePresencial,onRefresh:onRefreshRestaurantConfig});
+  const presencialControl=usePresencialControl({apiBaseUrl,authorization:authHeaders.Authorization||'',scopeKey:presencialScopeKey,rawTypes:rawOrderTypes,ready:Boolean(restauranteConfig),allowed:canManagePresencial,onRefresh:onRefreshRestaurantConfig,onConfirm:onConfirmPresencialTypes});
   const currentPlanId = normalizeSubscriptionPlan(
     restauranteConfig?.plano_efetivo ?? restauranteConfig?.plano,
   );

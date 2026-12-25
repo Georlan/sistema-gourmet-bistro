@@ -13,7 +13,7 @@ import './components/mesas/waiterOperational.css';
 import { useDesktopPrintPairing } from './components/printing/useDesktopPrintPairing';
 import { snapshotFetch } from './utils/snapshotFetch';
 import { createPrintActionRequests, postOrderReprint } from './utils/printActionRequest';
-import { fetchCaixaConfiguracoes } from './utils/caixaConfigClient';
+import { fetchCaixaConfiguracoes, invalidateCaixaConfiguracoesCache } from './utils/caixaConfigClient';
 import { invalidateCardapioDigitalConfigCache } from './components/caixa/online-menu/cardapioDigitalConfigClient';
 import { invalidateOnlineOrdersControlCache } from './components/caixa/online-menu/onlineOrdersControlClient';
 import { SlidersHorizontal } from 'lucide-react';
@@ -375,26 +375,26 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   const fetchConfig = async (force = false) => {
     const requestScopeKey = operationalScopeKey;
-    if (!requestScopeKey) return;
+    if (!requestScopeKey) return false;
     if (configRequestRef.current) {
       configDirtyRef.current = true;
-      return;
+      return false;
     }
     const tokenKey = portal === 'caixa' ? 'koma_caixa_token' : 'koma_waiter_token';
     const token = sessionStorage.getItem(tokenKey);
-    if (!token) return;
+    if (!token) return false;
     const controller = new AbortController();
     configRequestRef.current = controller;
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
       const requestRestaurantId = activeRestaurantId;
       const res = await fetchCaixaConfiguracoes(API_BASE_URL, getAuthHeaders(), { force });
-      if (requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return;
-      if (res.status === 401) { handleRejectedSession(); return; }
+      if (controller.signal.aborted || requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return false;
+      if (res.status === 401) { handleRejectedSession(); return false; }
       if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
       const data = res.data;
       const responseRestaurantId = Number(data?.restaurante_id || 0);
-      if (requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return;
+      if (controller.signal.aborted || requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return false;
       if (requestRestaurantId > 0 && responseRestaurantId > 0 && responseRestaurantId !== requestRestaurantId) {
         throw new Error('Restaurante divergente');
       }
@@ -402,11 +402,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       setRestauranteConfig(data);
       setIsConfigLoaded(true);
       setFetchError(current => current?.startsWith('Erro de configuração:') ? null : current);
+      return true;
     } catch (err) {
       if (requestScopeKey === operationalScopeKeyRef.current && !controller.signal.aborted) {
         console.error('Error fetching configs in App:', err);
         setFetchError('Erro de configuração: não foi possível sincronizar as permissões.');
       }
+      return false;
     } finally {
       clearTimeout(timeout);
       if (configRequestRef.current === controller) {
@@ -418,6 +420,27 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         }
       }
     }
+  };
+
+
+  // A successful PUT is authoritative for these modalities only. Preserve the
+  // rest of the tenant config and supersede any GET begun before the write.
+  const refreshPresencialConfig = (authorization: string) => {
+    if (!operationalScopeKey || operationalScopeKey !== operationalScopeKeyRef.current || getAuthHeaders().Authorization !== authorization) return Promise.resolve(false);
+    configRequestRef.current?.abort();
+    configRequestRef.current = null;
+    configDirtyRef.current = false;
+    invalidateCaixaConfiguracoesCache();
+    return fetchConfig(true);
+  };
+  const confirmPresencialTypes = (types: string[] | null, authorization: string) => {
+    if (!operationalScopeKey || operationalScopeKey !== operationalScopeKeyRef.current || getAuthHeaders().Authorization !== authorization) return false;
+    configRequestRef.current?.abort();
+    configRequestRef.current = null;
+    configDirtyRef.current = false;
+    invalidateCaixaConfiguracoesCache();
+    setRestauranteConfig((current: any) => current && operationalScopeKey === operationalScopeKeyRef.current && getAuthHeaders().Authorization === authorization ? { ...current, tipos_pedido_ativos: types } : current);
+    return true;
   };
 
   const [turnoResumo, setTurnoResumo] = useState<CaixaTurnoResumo | null>(null);
@@ -1998,7 +2021,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             catalogReady={isProductsLoaded}
             onRefreshCategorias={fetchLiveCatalog}
             restauranteConfig={restauranteConfig}
-            onRefreshRestaurantConfig={() => fetchConfig(true)}
+            onRefreshRestaurantConfig={refreshPresencialConfig}
+            onConfirmPresencialTypes={confirmPresencialTypes}
+            presencialScopeKey={operationalScopeKey}
             canManagePresencial={activeRole === 'admin' || activeRole === 'gerente'}
             fetchError={fetchError}
             onOptimisticUpdateItemStatus={handleOptimisticUpdateItemStatus}
@@ -2153,7 +2178,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
               catalogReady={isProductsLoaded}
               onRefreshCategorias={fetchLiveCatalog}
               restauranteConfig={restauranteConfig}
-              onRefreshRestaurantConfig={() => fetchConfig(true)}
+              onRefreshRestaurantConfig={refreshPresencialConfig}
+              onConfirmPresencialTypes={confirmPresencialTypes}
+              presencialScopeKey={operationalScopeKey}
               canManagePresencial={activeRole === 'admin' || activeRole === 'gerente'}
               fetchError={fetchError}
               onOptimisticUpdateItemStatus={handleOptimisticUpdateItemStatus}

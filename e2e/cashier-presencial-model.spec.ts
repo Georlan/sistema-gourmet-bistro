@@ -108,3 +108,70 @@ test('app Garçom mantém acesso ao consumo legado, sem novos lançamentos de sa
   await expect(page.getByRole('tab',{name:'Consumo',exact:true})).toBeVisible();
   await expect(page.getByRole('tab',{name:'Pedido (Cardápio)',exact:true})).toHaveCount(0);
 });
+
+test('PUT confirmado sobrevive a GET falho e leitura antiga; falha ambígua exige confirmar antes de outra ação',async ({page},info)=>{
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  let types=['delivery','retirada'];
+  let holdNext=false, failReads=false, failWrite=false;
+  let releaseStale: (()=>void)|undefined;
+  let staleDelivered=false;
+  const writes:unknown[]=[];
+  await page.route('**/caixa/configuracoes',async route=>{
+    if(holdNext){
+      holdNext=false;
+      const captured=[...types];
+      await new Promise<void>(resolve=>{releaseStale=resolve;});
+      await route.fulfill({json:{...cashierConfig,tipos_pedido_ativos:captured}});
+      staleDelivered=true;
+      return;
+    }
+    return route.fulfill(failReads?{status:503,json:{detail:'Leitura indisponível'}}:{json:{...cashierConfig,tipos_pedido_ativos:types}});
+  });
+  await page.route('**/caixa/configuracoes/atendimento-presencial',async route=>{
+    const data=route.request().postDataJSON();
+    expect(data.expected_order_types).toEqual(types);
+    writes.push(data);
+    types=data.enabled?['delivery','retirada','consumo_local']:['delivery','retirada'];
+    return route.fulfill(failWrite?{status:503,json:{detail:'Falha depois de gravar'}}:{json:{tipos_pedido_ativos:types}});
+  });
+  await page.route('**/comandas/detalhes/todos*',route=>route.fulfill({json:[]}));
+  await page.routeWebSocket(/\/ws\//,socket=>socket.onMessage(()=>{}));
+  await page.addInitScript(()=>{
+    sessionStorage.setItem('koma_caixa_token','qa-presencial-authority');
+    sessionStorage.setItem('token','qa-presencial-authority');
+    sessionStorage.setItem('koma_active_operational_portal','caixa');
+    sessionStorage.setItem('koma_caixa_id','admin-e2e');
+    sessionStorage.setItem('koma_caixa_name','Admin QA');
+    sessionStorage.setItem('koma_caixa_role','admin');
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  });
+  await page.goto('/?view=caixa');
+  const row=page.locator('[data-channel="presencial"]');
+  await expect(row.getByText('Desativado',{exact:true})).toBeVisible();
+  holdNext=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect.poll(()=>Boolean(releaseStale)).toBe(true);
+  failReads=true;
+  await row.getByRole('button',{name:'Ativar atendimento presencial'}).click();
+  await expect(row.getByText('Ativo',{exact:true})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:'Modalidades confirmadas'})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Desativar atendimento presencial'})).toBeEnabled();
+  releaseStale?.();
+  await expect.poll(()=>staleDelivered).toBe(true);
+  await expect(row.getByText('Ativo',{exact:true})).toBeVisible();
+  // Next CAS must use the authoritative PUT types, not the stale GET.
+  failWrite=true;
+  await row.getByRole('button',{name:'Desativar atendimento presencial'}).click();
+  await expect(row.getByText('A confirmar',{exact:true})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Desativar atendimento presencial'})).toBeDisabled();
+  const retry=page.getByRole('alert').filter({hasText:'Não foi possível alterar o atendimento presencial'}).getByRole('button',{name:'Tentar novamente'});
+  await expect(retry).toBeEnabled();
+  failReads=false;
+  failWrite=false;
+  await retry.click();
+  await expect(row.getByText('Desativado',{exact:true})).toBeVisible();
+  await expect(row.getByRole('button',{name:'Ativar atendimento presencial'})).toBeEnabled();
+  expect(writes).toEqual([{enabled:true,expected_order_types:['delivery','retirada']},{enabled:false,expected_order_types:['delivery','retirada','consumo_local']}]);
+});
