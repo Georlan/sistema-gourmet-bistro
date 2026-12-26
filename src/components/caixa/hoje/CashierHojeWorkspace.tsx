@@ -334,6 +334,7 @@ export function CashierHojeWorkspace({
           nowTimestamp={agora.nowTimestamp}
           store={store}
           alerts={summary.data?.alertas}
+          pixReview={summary.state === 'loaded' ? summary.data?.pix_review : undefined}
           onNavigate={onNavigate}
           canNavigate={canNavigate}
         />

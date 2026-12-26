@@ -24,7 +24,7 @@ const deferred = [
   'settings/CashierSettings', 'online-menu/CashierOnlineMenu', 'team/CashierTeam',
   'reports/CashierReports', 'pdv/CashierPdvView',
   'hoje/CashierInicioInsights', 'hoje/CashierHojeAnalytics', 'orders/CashierShiftOrderHistory',
-  'online-menu/CashierQaMenuActions', 'navigation/PanelPendingRoadmapView',
+  'online-menu/CashierQaMenuActions', 'payments/PixReceipts',
 ].map(file => 'src/components/caixa/' + file + '.tsx').concat(overviewEntries);
 // With deferred overlays, shared exports can make Rollup use a generated
 // _CardapioPage-<hash>.js key. Verify the actual entry, including the

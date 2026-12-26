@@ -703,3 +703,58 @@ def test_activity_history_bounded_reads_and_no_projection_before_seven_days(monk
     assert len(summary["meta_historico"]) == 56
     assert summary["meta_projecao"] is None
     assert summary["meta_realizada"] == 40
+
+
+def test_hoje_exposes_only_actionable_pix_work_without_recounting_receipts(monkeypatch):
+    from app.models import OnlinePaymentIntent
+    from app.security import PERMISSION_ROLES
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    oldest = now - datetime.timedelta(hours=2)
+    with TestingSessionLocal() as db:
+        # Operational exceptions are not an advanced sales report.
+        db.query(Restaurante).filter_by(id=TENANT).update({"plano": "pocket"})
+        db.query(Usuario).filter_by(id=ADMIN).update({"role": "caixa", "cargo": "caixa"})
+        add_turn(db, 1, now - datetime.timedelta(hours=9))
+        add_turn(db, 2, now - datetime.timedelta(minutes=30), status="aberto")
+        for number, provider, shift, created in (
+            (41, "direct_pix", 1, oldest),
+            (42, "direct_pix", 2, now),
+            (43, "pagbank", 2, now),
+        ):
+            order = f"order-{number}"
+            db.add(Comanda(id=order, restaurante_id=TENANT, garcom_id=ADMIN, tipo="Delivery",
+                           numero_pedido=number, valor_pago=0, fechada=False))
+            db.flush()
+            db.add(OnlinePaymentIntent(
+                restaurante_id=TENANT, comanda_id=order, turno_id=shift, provider=provider,
+                created_at=created, status="pending", method="pix", amount=12.34,
+                idempotency_key=order, external_payment_id=f"external-{number}",
+                expires_at=now + datetime.timedelta(minutes=10),
+            ))
+        db.commit()
+
+    client = TestClient(app)
+    headers = auth_headers(client)
+    data = client.get("/relatorios/hoje", headers=headers).json()
+    assert data["financeiro_disponivel"] is False
+    assert "hoje" not in data and "mes" not in data
+    review = data["pix_review"]
+    assert review == {"count": 2, "current_count": 1, "previous_count": 1, "oldest_at": oldest.isoformat()}
+    queue = client.get("/payments/pending-review?actionable_only=true&include_resolved=false", headers=headers)
+    assert queue.status_code == 200
+    assert review["count"] == len(queue.json()["items"])
+    with monkeypatch.context() as scope:
+        scope.setattr("app.security.PERMISSION_ROLES", {**PERMISSION_ROLES, "caixa:operar": frozenset({"admin", "gerente"})})
+        restricted = client.get("/relatorios/hoje", headers=headers)
+        assert restricted.status_code == 200
+        assert "pix_review" not in restricted.json()
+
+    with TestingSessionLocal() as db:
+        db.query(OnlinePaymentIntent).filter_by(restaurante_id=TENANT, provider="direct_pix").update(
+            {"status": "cancelled"}
+        )
+        db.commit()
+    quiet = client.get("/relatorios/hoje", headers=headers)
+    assert quiet.status_code == 200
+    assert "pix_review" not in quiet.json()

@@ -93,7 +93,7 @@ import './shared/komaThemeTransition.css';
 import './shared/tableOperationalVisual.css';
 const CashierQaMenuActions = React.lazy(() => import('./caixa/online-menu/CashierQaMenuActions').then(module => ({default:module.CashierQaMenuActions})));
 const CashierHojeWorkspace = React.lazy(() => import('./caixa/hoje/CashierHojeWorkspace').then(module => ({ default: module.CashierHojeWorkspace })));
-const PanelPendingRoadmapView = React.lazy(() => import('./caixa/navigation/PanelPendingRoadmapView').then(module => ({default:module.PanelPendingRoadmapView})));
+const PixReceipts = React.lazy(() => import('./caixa/payments/PixReceipts').then(module => ({ default: module.PixReceipts })));
 const PendingFeaturePlaceholder = React.lazy(() => import('./shared/PendingFeaturePlaceholder').then(module => ({default:module.PendingFeaturePlaceholder})));
 const CashierShiftOrderHistory = React.lazy(() => import('./caixa/orders/CashierShiftOrderHistory').then(module => ({ default: module.CashierShiftOrderHistory })));
 const loadCashierInventory = () => import('./caixa/inventory/CashierInventory');
@@ -1188,9 +1188,21 @@ export function CaixaPanel({
               </FeatureErrorBoundary>
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (
-              <FeatureErrorBoundary label="Pix online">
+              <FeatureErrorBoundary label="Recebimentos Pix">
                 <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
-                  <PanelPendingRoadmapView section="pix_online" entitlements={planEntitlements} />
+                  <PixReceipts
+                    key={billingIdentity}
+                    apiBaseUrl={apiBaseUrl}
+                    authHeaders={authHeaders}
+                    canOpenOrder={id => deliveryOrdersLoadState === 'loaded' && deliveryOrders.some(order => String(order.id) === id)}
+                    onOpenOrder={id => {
+                      const order = deliveryOrders.find(row => String(row.id) === id);
+                      if (order) openDeliveryOrderDetails(order);
+                    }}
+                    onManage={!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements, showSalon, presencialEnabled)
+                      .some(group => group.items.some(item => item.children?.some(child => child.id === 'config_integracoes')))
+                      ? () => handleSidebarNavigation('config_integracoes') : undefined}
+                  />
                 </React.Suspense>
               </FeatureErrorBoundary>
             )}

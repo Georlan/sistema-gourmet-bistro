@@ -1,5 +1,6 @@
 import { API_BASE_URL } from './api';
 import { SystemUser } from '../types';
+import { authFetchJson } from '../utils/authRequest';
 import { getOperatorAccessToken } from '../utils/authSession';
 
 const getAuthHeaders = (): Record<string, string> => {
@@ -87,15 +88,15 @@ export const obterPagamentoEstornavel = async (pagamentoId: string, force = fals
   const cached = refundablePaymentCache.get(key);
   if (!force && cached && cached.expiresAt > Date.now()) return cached.payment;
 
-  const res = await fetch(`${API_BASE_URL}/caixa/pagamentos/${encodeURIComponent(key)}/estornavel`, {
+  const { response, data } = await authFetchJson(`${API_BASE_URL}/caixa/pagamentos/${encodeURIComponent(key)}/estornavel`, {
     headers: getAuthHeaders(),
+    cache: 'no-store',
   });
-  if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.detail || 'Falha ao carregar o pagamento.');
+  if (!response.ok || !data) {
+    throw new Error((data as {detail?: string} | null)?.detail || 'Falha ao carregar o pagamento.');
   }
-  const payment: RefundablePayment = await res.json();
-  refundablePaymentCache.set(key, { expiresAt: Date.now() + 15_000, payment });
+  const payment = data as RefundablePayment;
+  if (!force) refundablePaymentCache.set(key, { expiresAt: Date.now() + 15_000, payment });
   return payment;
 };
 

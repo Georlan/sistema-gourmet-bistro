@@ -239,6 +239,7 @@ export async function fetchPendingReview(
   authHeaders: Record<string, string>,
   options?: {
     includeResolved?: boolean;
+    actionableOnly?: boolean;
     provider?: string;
     shiftScope?: string;
     signal?: AbortSignal;
@@ -246,6 +247,7 @@ export async function fetchPendingReview(
 ): Promise<FinancialPendingReviewResponse> {
   const params = new URLSearchParams();
   if (options?.includeResolved === false) params.set('include_resolved', 'false');
+  if (options?.actionableOnly) params.set('actionable_only', 'true');
   if (options?.provider) params.set('provider', options.provider);
   if (options?.shiftScope && options.shiftScope !== 'all') params.set('shift_scope', options.shiftScope);
   const qs = params.toString();
@@ -256,6 +258,9 @@ export async function fetchPendingReview(
   const body = await readJsonSafe(response);
   if (!response.ok) {
     throw new Error(extractErrorMessage(body.detail, 'Não foi possível carregar a central de pendências financeiras.'));
+  }
+  if (!Array.isArray(body.items) || !Array.isArray(body.history_items) || !body.summary) {
+    throw new Error('Resposta de pendências incompleta. Tente atualizar.');
   }
   return body as unknown as FinancialPendingReviewResponse;
 }

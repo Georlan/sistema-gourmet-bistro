@@ -116,7 +116,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'caixa_turno_atual', label: 'Turno atual', target: { tab: 'financeiro', subTab: 'turno_atual' } },
           { id: 'caixa_movimentacoes', label: 'Movimentações', target: { tab: 'financeiro', subTab: 'movimentacoes' } },
           { id: 'caixa_fechamento', label: 'Fechamento', target: { tab: 'financeiro', subTab: 'fechamento' } },
-          { id: 'caixa_pix_online', label: 'Pix Online', target: { tab: 'financeiro', subTab: 'pix_online' }, pendingFeatureId: 'pix_online' },
+          { id: 'caixa_pix_online', label: 'Recebimentos Pix', searchAliases: ['Pix Online'], target: { tab: 'financeiro', subTab: 'pix_online' } },
         ],
       },
     ],

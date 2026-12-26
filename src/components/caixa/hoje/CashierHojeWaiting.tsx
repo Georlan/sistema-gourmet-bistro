@@ -9,6 +9,7 @@ import {
   ReceiptText,
 } from 'lucide-react';
 import { formatShiftDuration } from '../shift/formatShiftDuration';
+import type { TodayOperation } from './CashierHojeFinanceiro';
 import type { StoreInfo } from './CashierHojeAgora';
 import type { OperationAlert } from './CashierHojeAlertas';
 
@@ -69,6 +70,7 @@ interface Props {
   nowTimestamp?: number;
   store?: StoreInfo;
   alerts?: readonly OperationAlert[];
+  pixReview?: TodayOperation['pix_review'];
   onNavigate: (navigationId: string) => void;
   canNavigate: (navigationId: string) => boolean;
 }
@@ -84,6 +86,7 @@ export function CashierHojeWaiting({
   nowTimestamp,
   store,
   alerts = [],
+  pixReview,
   onNavigate,
   canNavigate,
 }: Props) {
@@ -98,6 +101,25 @@ export function CashierHojeWaiting({
       detail: age ? `Mais antigo há ${age}` : undefined,
       tone: (queueOldestMinutes ?? 0) >= 5 ? 'wine' : 'warning',
       destination: 'hoje_fila',
+    });
+  }
+
+  if (pixReview && pixReview.count > 0 && canNavigate('caixa_pix_online')) {
+    const { current_count: current, previous_count: previous, oldest_at: oldest } = pixReview;
+    const age = oldest && nowTimestamp != null
+      ? formatShiftDuration((nowTimestamp - Date.parse(oldest)) / 60000)
+      : undefined;
+    items.push({
+      id: 'pix-review',
+      icon: ReceiptText,
+      label: `Recebimentos Pix · ${pixReview.count} para conferir`,
+      detail: [
+        current > 0 && `${current} no turno atual`,
+        previous > 0 && `${previous} ${previous === 1 ? 'anterior' : 'anteriores'}`,
+        age && `Mais antiga há ${age}`,
+      ].filter(Boolean).join(' · '),
+      tone: 'neutral',
+      destination: 'caixa_pix_online',
     });
   }
 

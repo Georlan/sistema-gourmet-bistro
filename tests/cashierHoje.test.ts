@@ -577,3 +577,22 @@ test('Panorama distingue zero confirmado e ticket indefinido, não fabrica compa
   assert.match(withGoal, /50,0%<\/strong> da meta de\s*R\$\s*1\.000/);
   assert.match(withGoal, /koma-hoje__svg-goal-line/);
 });
+
+test('Início só mostra exceções Pix autorizadas, com idade e escopo sem duplicar valor', () => {
+  const now = Date.parse('2026-12-26T15:30:00Z');
+  const render = (canOpen: boolean, current: number, previous: number, oldest: string | null) =>
+    renderToStaticMarkup(React.createElement(CashierHojeWaiting, {
+      pendingAcceptanceCount: 0,
+      canNavigate: id => canOpen && id === 'caixa_pix_online',
+      onNavigate: () => {},
+      nowTimestamp: now,
+      pixReview: { count: current + previous, current_count: current, previous_count: previous, oldest_at: oldest },
+    }));
+  assert.equal(render(false, 2, 1, null), '');
+  assert.equal(render(true, 0, 0, null), '');
+  const active = render(true, 2, 1, '2026-12-26T11:10:00-03:00');
+  assert.match(active, /Recebimentos Pix · 3 para conferir/);
+  assert.match(active, /2 no turno atual · 1 anterior · Mais antiga há 1h 20min/);
+  assert.doesNotMatch(active, /R\$/);
+  assert.doesNotMatch(render(true, 1, 0, null), /anterior|Mais antiga/);
+});

@@ -87,7 +87,12 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string, cache
       if (guardRef.current.isCurrent(token) && scopeRef.current === scopeKey) {
         activationPending.current = Boolean(value.ativacao);
         const stamp = Date.now();
-        if (cache) { cache.data = value; cache.readAt = stamp; cache.scopeKey = scopeKey; }
+        if (cache) {
+          // Ao voltar da fila, só a nova leitura pode afirmar que a pendência persiste.
+          cache.data = value.pix_review ? { ...value, pix_review: undefined } : value;
+          cache.readAt = stamp;
+          cache.scopeKey = scopeKey;
+        }
         setReadAt(stamp);
         setData(value);
         setState('loaded');
