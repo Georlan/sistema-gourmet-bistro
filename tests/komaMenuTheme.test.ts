@@ -207,3 +207,38 @@ test('komaMenuTheme falls back safely on invalid/short/empty hex inputs', () => 
   assert.equal(buildMenuThemeTokens('not-a-color', 'light').brandHex, KOMA_DEFAULT_BRAND_HEX);
   assert.equal(buildMenuThemeTokens('f0a', 'dark').brandHex, '#ff00aa');
 });
+
+test('estado público mantém aberto verde e fechado vinho em qualquer marca, com contraste real', () => {
+  for (const { hex } of [...BRAND_COLOR_PRESETS, ...ADDITIONAL_EDGE_COLORS, { hex: '#c80019' }]) {
+    for (const mode of ['dark', 'light'] as const) {
+      const { vars } = buildMenuThemeTokens(hex, mode);
+      for (const state of ['open', 'closed'] as const) {
+        const prefix = `--km-store-${state}`;
+        const background = vars[`${prefix}-soft`];
+        const text = vars[`${prefix}-text`];
+        const dot = vars[`${prefix}-dot`];
+        const border = vars[`${prefix}-border`];
+        assert.ok(background && text && dot && border, `${hex} ${mode} ${state} sem tokens`);
+        assert.ok(getContrastRatio(text, background) >= 4.5, `${hex} ${mode} ${state}: rótulo`);
+        assert.ok(getContrastRatio(dot, background) >= 3, `${hex} ${mode} ${state}: indicador`);
+        assert.ok(getContrastRatio(border, background) >= 3, `${hex} ${mode} ${state}: borda`);
+        const [r,g,b] = [dot.slice(1,3),dot.slice(3,5),dot.slice(5,7)].map(c => parseInt(c,16));
+        assert.ok(state === 'open' ? g > r && g > b : r > g && r > b, `${hex} ${mode} ${state}: matiz semântico`);
+      }
+      assert.notEqual(vars['--km-store-open-dot'], vars['--km-store-closed-dot']);
+    }
+  }
+});
+
+test('modifier heading separates the group from the dialog with readable type in both themes', () => {
+  for (const {hex} of [...BRAND_COLOR_PRESETS, ...ADDITIONAL_EDGE_COLORS, {hex:'#c80019'}]) {
+    for (const mode of ['dark', 'light'] as const) {
+      const {vars} = buildMenuThemeTokens(hex, mode);
+      const bg = vars['--km-modifier-header-bg'];
+      assert.ok(bg, hex + ' ' + mode);
+      assert.ok(getContrastRatio(bg, vars['--km-dialog']) >= 1.6);
+      assert.ok(getContrastRatio(bg, vars['--km-ink']) >= 7);
+      assert.ok(getContrastRatio(bg, vars['--km-modifier-header-muted']) >= 4.5);
+    }
+  }
+});

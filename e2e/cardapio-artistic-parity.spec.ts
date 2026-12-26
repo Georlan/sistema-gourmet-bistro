@@ -309,13 +309,16 @@ test('recomendação manual da sacola usa SKU escolhido em vez do motor automát
   await cart.getByRole('button',{name:'Aumentar Vinho Tinto Sangiovese (Taça)',exact:true}).first().evaluate(button=>{for(let i=0;i<10;i++)(button as HTMLButtonElement).click();});
   await expect(cart.locator('#cart-items')).toContainText('20× Vinho');
   await expect(cart.locator('#btn-confirm-order')).toHaveAccessibleName('Continuar para contato');
-  if ((page.viewportSize()?.width || 0) < 768) {
-    await expect(page.locator('#koma-art-dock')).toBeVisible();
-  } else {
-    await expect(page.locator('#koma-art-dock')).toBeHidden();
-  }
+  await expect(page.locator('#koma-art-dock')).toBeHidden();
   await page.goBack();
   await expect(cart).not.toBeVisible();
+  if ((page.viewportSize()?.width || 0) < 768) {
+    await expect(page.locator('#koma-art-dock')).toBeVisible();
+    await page.locator('#mobile-nav-cart').click();
+    await expect(cart.locator('#cart-items')).toContainText('20× Vinho');
+    await page.goBack();
+    await expect(cart).not.toBeVisible();
+  }
   expect(await page.evaluate(()=>document.body.style.overflow)).not.toBe('hidden');
  });
 
@@ -532,7 +535,7 @@ test('Desfazer fica dentro da sacola, preserva a quantidade e libera o avanço i
   });
   await page.locator('#btn-hero-fast-add-201').click();
   await page.locator('#btn-fast-add-202').click();
-  await page.locator('.km-bag-fab').click();
+  await page.locator('.km-bag-fab:visible, #mobile-nav-cart:visible').click();
   const cart = page.locator('#cart-drawer-container');
   const remove = cart.getByRole('button', { name: 'Remover Suco natural', exact: true });
   await cart.getByRole('button', { name: 'Aumentar Suco natural', exact: true }).click();
@@ -551,7 +554,7 @@ test('Desfazer fica dentro da sacola, preserva a quantidade e libera o avanço i
 test('Desfazer soma a quantidade removida ao mesmo item readicionado pelas sugestões', async ({ page }) => {
   await menu(page, p => { p.restaurante.recomendacoes_sacola_ids = ['301']; });
   await page.locator('#btn-fast-add-301').click();
-  await page.locator('.km-bag-fab').click();
+  await page.locator('.km-bag-fab:visible, #mobile-nav-cart:visible').click();
   const cart = page.locator('#cart-drawer-container');
   await cart.getByRole('button', { name: 'Aumentar Pizza de batata', exact: true }).click();
   await cart.getByRole('button', { name: 'Remover Pizza de batata', exact: true }).click();

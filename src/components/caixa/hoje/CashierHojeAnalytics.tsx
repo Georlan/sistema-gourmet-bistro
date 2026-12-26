@@ -27,7 +27,7 @@ import { useInicioAnalyticsState, type AnalyticsSharedState } from './useInicioA
 export { useInicioAnalyticsState } from './useInicioAnalyticsState';
 export type { AnalyticsSharedState } from './useInicioAnalyticsState';
 import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
-import { PanoramaPeriodChart, type PanoramaChartMetric } from './CashierHojeChart';
+import { PanoramaPeriodChart, type PanoramaChartMetric } from './CashierInicioPeriodChart';
 
 const wholeBrl = new Intl.NumberFormat('pt-BR', {
   style: 'currency',

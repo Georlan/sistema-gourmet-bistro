@@ -1,5 +1,43 @@
 # Cardápio: direção de produto para adicionais
 
+## Montagem pública — cabeçalho sem colisão (26/12/2026)
+
+No Android físico (Samsung SM-A176B), o cabeçalho fixo do grupo cobria as
+opções durante a rolagem; a pílula de navegação também estreitava o grupo em
+30 px (deslocamento de 15 px de cada lado) enquanto o destaque existia. A única
+navegação fixa dentro do modal é a barra de etapas, separada do conteúdo. O
+título, contador e estado de cada grupo rolam junto com as opções; a pílula
+alinha a seção à borda do scroller, sem mover a página. O título e os estados
+ocupam a primeira linha, e a instrução ocupa a largura completa abaixo.
+Destaques de navegação e de erro não alteram a geometria dos controles.
+O preço de um adicional não desloca quando selecionado; o contador e a
+superfície já sinalizam a opção. Um grupo opcional com escolhas não é
+marcado como etapa concluída: sua contagem permanece legível. Obrigatoriedade,
+limites de tipos/porções, repetição, preço, disponibilidade e regras do checkout
+continuam pertencendo aos contratos existentes. O teste real usa fixture
+sintética e bloqueia envios de pedidos.
+
+
+## Refinamento de apresentação — 26/12/2026
+
+A montagem precisa manter nome e preço unitário no topo, com hierarquia
+tipográfica e botões de compartilhar/fechar acessíveis. A foto real (inclusive
+galeria e seus controles) pertence ao conteúdo rolável; se não existe foto,
+não exibir hero vazio na montagem. A capa da loja quando configurada como
+cor permanece fiel à marca, em uma faixa compacta; uma capa com foto mantém
+sua altura. Em mobile, sacola e total pertencem ao dock, sem segundo botão
+flutuante; em desktop, o atalho flutuante continua disponível. Abrir a sacola
+oculta o dock conforme #1996 e fechá-la devolve os destinos; o comprovante
+mantém tinta neutra de alto contraste conforme #1998. Nenhuma regra de
+pedido ou cobrança é alterada por essas decisões.
+
+O par semântico do status público é calculado pelo motor OKLCH: aberto verde
+e fechado vinho contrastante. Mantém os tokens `--km-accent*` da marca para
+ações e `--km-alert*` para avisos. Os estados usam `--km-store-open-*` e
+`--km-store-closed-*` nos dois temas; texto >= 4,5:1 e indicador/borda
+>= 3:1 sobre o fundo do próprio selo. O estado não depende da borda
+decorativa sobre fundos personalizados.
+
 ## Entrada por grupos — 20/12/2026
 
 **Complementos** abre diretamente na lista de grupos para todos os perfis, sem abas internas. Busque por grupo ou opção
@@ -181,3 +219,5 @@ As escritas canônicas de grupo e de disponibilidade sincronizam na mesma transa
 serializada por restaurante. Ciclos, origem de outro restaurante e exclusão de
 opções vinculadas são bloqueados; pausa preserva as referências históricas.
 Guarnições continuam compartilhadas pelas quentinhas sem criar extras pagos.
+
+O cabeçalho de cada grupo tem superfície tonal própria do motor (`--km-modifier-header-bg`): contraste visual mínimo 1,6:1 sobre o diálogo, texto principal ≥7:1 e instrução ≥4,5:1; sem voltar ao sticky, sem deslocar opções e sem transformar o título em alerta.

@@ -80,7 +80,7 @@ function MenuBottomDock({
                 key={tab.id}
                 type="button"
                 id={tab.domId}
-                className={`km-dock__btn ${isActive ? "is-active" : ""}`}
+                className={`km-dock__btn ${isActive ? "is-active" : ""}${tab.id === "bag" && cartCount > 0 ? " is-cart-filled" : ""}`}
                 aria-current={isActive ? "page" : undefined}
                 aria-label={accessibleLabel}
                 onClick={() => onNavigate(tab.id)}

@@ -145,17 +145,30 @@ def courier_confirmation(order, references):
 
 def courier_payment(order):
     total = payable_total(order)
-    due = Decimal('0.00') if order.online_payment_status == 'approved' else open_balance(order)
+    paid = money(getattr(order, 'valor_pago', 0))
+    balance = open_balance(order)
+    online_status = str(getattr(order, 'online_payment_status', '') or '').strip().casefold()
+    is_approved_online = online_status == 'approved'
+    # Online approval without local valor_pago covers marketplace prepaid orders;
+    # whenever a partial payment is recorded (0 < valor_pago < total - 0.01),
+    # the remaining balance must be collected instead of marking the order paid.
+    is_partial_online = is_approved_online and paid > Decimal('0.00') and balance > Decimal('0.01')
+    if (is_approved_online and not is_partial_online) or balance <= Decimal('0.01'):
+        due = Decimal('0.00')
+    else:
+        due = balance
     raw_method = str(order.delivery_forma_pagamento or '').strip().casefold()
     method = {'dinheiro': 'cash', 'cash': 'cash', 'credit': 'card', 'debit': 'card',
               'credito': 'card', 'crédito': 'card', 'debito': 'card', 'débito': 'card',
               'cartao': 'card', 'cartão': 'card', 'cartao_credito': 'card', 'cartao_debito': 'card',
               'pix': 'pix', 'online_pix': 'pix'}.get(raw_method, 'unknown')
-    online_unconfirmed = order.online_payment_status not in {None, '', 'approved'}
+    online_unconfirmed = online_status not in {'', 'approved'}
     status = 'check' if online_unconfirmed else 'paid' if due == 0 and total > 0 else 'not_due' if due == 0 else 'collect'
     change_for = money(order.delivery_troco_para) if method == 'cash' and due > 0 and order.delivery_troco_para is not None else None
     change = max(Decimal('0.00'), change_for - due) if change_for is not None and change_for >= due else None
+    is_partial = paid > Decimal('0.00') and due > Decimal('0.00')
     return {'status': status, 'method': method, 'amount_due': float(due),
+            'amount_paid': float(paid), 'is_partial': is_partial,
             'change_for': float(change_for) if change_for is not None else None,
             'change_amount': float(change) if change is not None else None,
             'change_needs_check': change_for is not None and change_for < due}

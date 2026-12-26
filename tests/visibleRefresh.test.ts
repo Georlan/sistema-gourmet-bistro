@@ -80,3 +80,25 @@ test('SmartPOS retains fast disconnected recovery and reduces healthy idle polli
   assert.equal(smartPosFallbackInterval(true), 300_000);
   assert.equal(3_600_000 / smartPosFallbackInterval(true), 12);
 });
+
+test('a return within the focus dedup window still reconciles after a hidden event', async () => {
+  let visible = true;
+  let calls = 0;
+  let time = 1000;
+  const refresh = createVisibleRefresh(async () => { calls++; }, () => visible, () => time);
+  refresh.resume();
+  await flush();
+  assert.equal(calls, 1);
+  visible = false;
+  time += 100;
+  refresh.resume();
+  refresh.invalidate();
+  await flush();
+  assert.equal(calls, 1);
+  visible = true;
+  time += 100;
+  refresh.resume();
+  refresh.resume();
+  await flush();
+  assert.equal(calls, 2);
+});

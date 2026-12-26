@@ -564,7 +564,7 @@ export default function CardapioOrdersDrawer({
           "fixed right-4 z-40 sm:right-6 transition-[opacity,transform] duration-300 pointer-events-auto",
           showMobileShortcut ? "block" : "hidden md:block",
           hasFloatingCart
-            ? "bottom-[calc(134px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(6.75rem+env(safe-area-inset-bottom,0px))]"
+            ? "bottom-[calc(82px+env(safe-area-inset-bottom,0px))] md:bottom-[calc(6.75rem+env(safe-area-inset-bottom,0px))]"
             : "bottom-[calc(82px+env(safe-area-inset-bottom,0px))] md:bottom-6 md:pb-[env(safe-area-inset-bottom,0px)]"
         )}
         id="floating-order-chat-container"

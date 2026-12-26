@@ -73,13 +73,13 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   // sem z-10 em .koma-art-stepper-pill, z-20/z-0 explícitos e zero z-index 9999
   assert.match(
     modalSource,
-    /allModifiers\.length > 0 \? "h-28 sm:h-40" : "h-52 sm:h-64"/,
-    'Hero do modal deve ficar compacto (h-28 sm:h-40) quando houver grupos de modificadores',
+    /data-testid="product-modal-header"[\s\S]*id="modal-product-name"[\s\S]*data-testid="product-modal-scroll"[\s\S]*galleryImages\.length > 0[\s\S]*data-testid="product-photo-gallery"/,
+    'Identidade do produto fica fixa e foto real rola dentro da montagem',
   );
   assert.doesNotMatch(
     modalSource,
-    /sticky\s+-top-/,
-    'Cabeçalho de grupo de modificadores não deve usar sticky -top- que colide com steppers durante a rolagem',
+    /sticky\s+(?:-top-|top-0)/,
+    'Cabeçalho do grupo deve rolar com as opções; somente a barra de etapas é fixa',
   );
   assert.doesNotMatch(
     modalSource,
@@ -125,8 +125,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   );
   assert.match(
     modalSource,
-    /isNavFocused[\s\S]*border-\[var\(--km-accent-border\)\] bg-\[var\(--km-accent-soft\)\]/,
-    'Navegação por aba deve destacar grupo com --km-accent-border e --km-accent-soft sem pintura de erro',
+    /isNavFocused\s*\? "border-\[var\(--km-accent-border\)\]"/,
+    'Navegação por aba deve destacar a divisória com --km-accent-border sem pintura de erro',
   );
   assert.doesNotMatch(
     modalSource,
@@ -135,8 +135,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   );
   assert.match(
     modalSource,
-    /isErrorFocused[\s\S]*rounded-2xl border p-3\.5 overflow-hidden[\s\S]*var\(--km-alert-soft\)[\s\S]*var\(--km-alert-border\)[\s\S]*var\(--km-alert-dot\)/,
-    'Grupo com erro real deve formar container único coeso com tokens --km-alert-*',
+    /isErrorFocused[\s\S]*scroll-mt-3 rounded-xl[\s\S]*var\(--km-alert-soft\)[\s\S]*boxShadow: "0 0 0 2px var\(--km-alert-dot\)"/,
+    'Erro real deve usar superfície e contorno sem deslocar a geometria do grupo',
   );
 
   // 8. Scroll-spy passivo com requestAnimationFrame e cleanup completo + pill scrollIntoView horizontal-only

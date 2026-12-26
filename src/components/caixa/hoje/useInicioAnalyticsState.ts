@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reportToday } from '../../../domain/reportPeriod';
 import { resolvePresetPeriod, type GranularityMode, type InicioPanoramaPayload, type PanoramaPeriodQuery } from './inicioAnalyticsModel';
-import type { PanoramaChartMetric } from './CashierHojeChart';
+import type { PanoramaChartMetric } from './CashierInicioPeriodChart';
 
 export interface AnalyticsSharedState {
   todayIso: string;

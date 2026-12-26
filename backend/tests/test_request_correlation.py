@@ -40,3 +40,59 @@ def test_unexpected_error_correlates_response_exception_and_tenant_without_leak(
         request_logger.removeHandler(caplog.handler)
         app.router.routes[:] = [item for item in app.router.routes if getattr(item, "path", None) != "/_fixture/correlation"]
     assert time.perf_counter() - started < 10
+
+
+def test_dbapi_error_diagnostics_capture_safe_sqlstate_and_connection_flag(caplog):
+    from sqlalchemy.exc import OperationalError
+
+    class DriverFailure(Exception):
+        pgcode = "08006"
+
+    def controlled_failure():
+        raise OperationalError(
+            "SELECT private_sql_must_not_appear",
+            {"password": "private_param_must_not_appear"},
+            DriverFailure("private_dsn_must_not_appear"),
+            connection_invalidated=True,
+        )
+
+    path = "/_fixture/dbapi-correlation"
+    app.add_api_route(path, controlled_failure, methods=["GET"])
+    request_logger.addHandler(caplog.handler)
+    try:
+        response = TestClient(app, raise_server_exceptions=False).get(path)
+        assert response.status_code == 500
+        assert response.json() == {"detail": "Erro interno do servidor."}
+        events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "koma.http"]
+        error = next(e for e in events if e["event"] == "http_exception"
+                     and e["request_id"] == response.headers["X-Request-ID"])
+        assert error["exception_type"] == "OperationalError"
+        assert error["db_sqlstate"] == "08006"
+        assert error["db_connection_invalidated"] is True
+        payload = json.dumps(error)
+        assert not any(secret in payload for secret in (
+            "private_sql_must_not_appear", "private_param_must_not_appear",
+            "private_dsn_must_not_appear",
+        ))
+    finally:
+        request_logger.removeHandler(caplog.handler)
+        app.router.routes[:] = [r for r in app.router.routes if getattr(r, "path", None) != path]
+
+
+def test_dbapi_error_diagnostics_accept_only_standard_sqlstate():
+    from app.main import _dbapi_diagnostic
+    from sqlalchemy.exc import OperationalError
+
+    class DriverFailure(Exception):
+        pass
+
+    for field, code in (("pgcode", "secret-token-invalid"), ("sqlstate", "40P01"),
+                        ("pgcode", None)):
+        orig = DriverFailure("private message")
+        setattr(orig, field, code)
+        exc = OperationalError("secret query", {}, orig, connection_invalidated=False)
+        expected = {"db_connection_invalidated": False}
+        if code == "40P01":
+            expected["db_sqlstate"] = code
+        assert _dbapi_diagnostic(exc) == expected
+    assert _dbapi_diagnostic(RuntimeError("private")) == {}
