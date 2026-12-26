@@ -667,7 +667,7 @@ export default function MenuV2Experience({
     >
       {/* Full-Bleed Integrated Organic Wave Hero */}
       <header className="km-hero-header" id="km-top">
-        <div className="km-hero-wave-wrap" id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
+        <div className={`km-hero-wave-wrap${showBanner ? "" : " km-hero-wave-wrap--color"}`} id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
           {showBanner && (
             <>
               <img
@@ -983,7 +983,7 @@ export default function MenuV2Experience({
         {/* Store Availability Notice (real closed / schedule / cash status) */}
         {!isOpen && (
           <div id="menu-availability" className="km-availability-banner" role="status">
-            <Clock3 size={16} className="mt-0.5 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+            <Clock3 size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <strong>
                 {activeBrand.availabilitySource === "provisional_preparation"

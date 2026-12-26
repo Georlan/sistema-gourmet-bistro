@@ -329,8 +329,15 @@ export default function CardapioProductModal({
       const group = groupRefs.current.get(groupId);
       const reducedMotion = typeof window.matchMedia === "function"
         && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      group?.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
-      group?.focus({ preventScroll: true });
+      const container = scrollContainerRef.current;
+      if (!group || !container) return;
+      // A barra de etapas já está fora do scroller. Alinhar o grupo à borda
+      // interna evita a faixa com parte da opção anterior e não move a página.
+      container.scrollTo({
+        top: container.scrollTop + group.getBoundingClientRect().top - container.getBoundingClientRect().top,
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      group.focus({ preventScroll: true });
     });
   };
 
@@ -362,9 +369,9 @@ export default function CardapioProductModal({
         ? effectiveProduct.imagesGallery
         : [effectiveProduct.image];
     const deduped = Array.from(
-      new Set(rawList.map((item) => (item || "").trim()).filter(Boolean)),
+      new Set(rawList.map((item) => (item || "").trim()).filter(item => Boolean(item) && getProductImageUrl(item) !== LOCAL_PRODUCT_PLACEHOLDER)),
     ).slice(0, 4);
-    return deduped.length > 0 ? deduped : [effectiveProduct.image];
+    return deduped;
   }, [effectiveProduct]);
 
   const allModifiers = useMemo<QuantityModifier[]>(() => {
@@ -765,7 +772,7 @@ export default function CardapioProductModal({
         }}
       >
         <div
-          className="absolute top-0 left-1/2 -translate-x-1/2 z-20 grid h-11 w-28 touch-none cursor-grab active:cursor-grabbing place-items-center sm:hidden"
+          className="absolute top-0 left-1/2 -translate-x-1/2 z-20 grid h-5 w-28 touch-none cursor-grab active:cursor-grabbing place-items-center sm:hidden"
           aria-hidden="true"
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0 || !dialogRef.current) return;
@@ -789,32 +796,34 @@ export default function CardapioProductModal({
             }
           }}
         >
-          <span className="h-1.5 w-12 rounded-full bg-white shadow-[0_0_0_1px_#0006]" />
+          <span className="h-1 w-10 rounded-full bg-[var(--km-line-strong)]" />
         </div>
 
-        <div className={`koma-art-modal-hero relative z-10 w-full shrink-0 overflow-hidden bg-[var(--km-panel)] ${allModifiers.length > 0 ? "h-28 sm:h-40" : "h-52 sm:h-64"}`}>
-          <img
-            src={getProductImageUrl(galleryImages[currentImgIndex] || effectiveProduct.image)}
-            alt={effectiveProduct.name}
-            className="h-full w-full object-cover transition duration-300"
-            decoding="async"
-            crossOrigin="anonymous"
-            referrerPolicy="no-referrer"
-            onError={(event) => {
-              event.currentTarget.onerror = null;
-              event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
-            }}
-          />
-          <div
-            className="koma-art-modal-hero-melt pointer-events-none absolute inset-0"
-            style={{ background: "linear-gradient(to bottom, transparent 48%, var(--km-dialog) 100%)" }}
-          />
-
-          <div className="absolute right-3.5 top-3.5 z-10 flex gap-2">
+        <header data-testid="product-modal-header" className="km-product-modal-header relative z-10 grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pb-3 pt-6 sm:px-6 sm:pt-4">
+          <div className="min-w-0">
+            <h2 className="break-words text-lg font-bold leading-tight tracking-tight text-[var(--km-ink)] sm:text-xl" id="modal-product-name">{product.name}</h2>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums" data-testid="product-unit-price">
+              {!compositionStep && !needsVariantSelection && effectivePriceInfo.hasDiscount && effectivePriceInfo.originalPrice != null && (
+                <span className="text-[11px] text-[var(--km-muted)] line-through">
+                  De {formatPrice(effectivePriceInfo.originalPrice + extrasPerUnit)}
+                </span>
+              )}
+              <strong className="text-sm font-extrabold text-[var(--km-accent-text)] sm:text-base">
+                {compositionStep
+                  ? "Incluso na promoção"
+                  : needsVariantSelection
+                    ? `A partir de ${formatPrice(unitPrice)}`
+                    : effectivePriceInfo.hasDiscount
+                      ? `Por ${formatPrice(unitPrice)}`
+                      : formatPrice(unitPrice)}
+              </strong>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={handleShare}
-              className="koma-art-glass-btn"
+              className="km-modal-icon-button"
               title="Compartilhar produto"
               aria-label="Compartilhar produto"
               id="btn-share-product"
@@ -824,7 +833,7 @@ export default function CardapioProductModal({
             <button
               type="button"
               onClick={onClose}
-              className="koma-art-glass-btn"
+              className="km-modal-icon-button"
               aria-label="Fechar detalhes do produto"
               id="btn-close-modal"
             >
@@ -832,38 +841,7 @@ export default function CardapioProductModal({
             </button>
           </div>
 
-          {galleryImages.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() => setCurrentImgIndex((current) => current > 0 ? current - 1 : galleryImages.length - 1)}
-                className="koma-art-glass-btn absolute left-3 top-1/2 -translate-y-1/2 z-10 !w-9 !h-9"
-                aria-label="Foto anterior"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentImgIndex((current) => current < galleryImages.length - 1 ? current + 1 : 0)}
-                className="koma-art-glass-btn absolute right-3 top-1/2 -translate-y-1/2 z-10 !w-9 !h-9"
-                aria-label="Próxima foto"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-              <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-dialog)] px-2.5 py-1.5 shadow-md">
-                {galleryImages.map((_, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    onClick={() => setCurrentImgIndex(index)}
-                    className={`h-1.5 rounded-full transition-all ${index === currentImgIndex ? "w-4 bg-[var(--km-accent)]" : "w-1.5 bg-[var(--km-line-strong)]"}`}
-                    aria-label={`Ver foto ${index + 1}`}
-                  />
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+        </header>
 
         {showToast && (
           <div className="absolute left-1/2 top-4 z-50 -translate-x-1/2 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-dialog)] px-4 py-2 text-xs font-bold text-[var(--km-accent-text)] shadow-xl">
@@ -884,7 +862,8 @@ export default function CardapioProductModal({
               const selectedTotal = selectionCount(rules, selectedIds);
               const satisfied = selectionWithinRules(rules, selectedIds);
               const missingCount = Math.max(0, (rules.minSelection || 0) - selectedTotal);
-              const isComplete = modifier.required ? satisfied : selections.length > 0;
+              const isComplete = modifier.required && satisfied;
+              const hasOptionalSelections = !modifier.required && selections.length > 0;
               const isPendingRequired = modifier.required && !satisfied;
               const isActiveStep = effectiveActiveModifierId === modifier.id;
               const tabCounter = modifier.maxSelection && modifier.maxSelection > 0
@@ -902,7 +881,7 @@ export default function CardapioProductModal({
                     borderColor: "var(--km-accent)",
                     color: "var(--km-on-accent)",
                   }
-                : isComplete
+                : isComplete || hasOptionalSelections
                   ? {
                       backgroundColor: "var(--km-accent-soft)",
                       borderColor: "var(--km-accent-border)",
@@ -934,10 +913,10 @@ export default function CardapioProductModal({
                   aria-label={stepAriaLabel}
                   aria-current={isActiveStep ? "step" : undefined}
                   data-step-active={isActiveStep ? "true" : "false"}
-                  data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : "optional"}
+                  data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : hasOptionalSelections ? "selected" : "optional"}
                   style={statusStyle}
                   className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
-                    !isActiveStep && !isComplete && !isPendingRequired
+                    !isActiveStep && !isComplete && !isPendingRequired && !hasOptionalSelections
                       ? "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
                       : "hover:opacity-95"
                   }`}
@@ -975,6 +954,53 @@ export default function CardapioProductModal({
           className="relative z-0 min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-3 px-4 pt-4 pb-10 sm:px-6 sm:pt-5 sm:pb-10 no-scrollbar"
           data-testid="product-modal-scroll"
         >
+          {galleryImages.length > 0 && (
+          <div className="relative mb-4 aspect-[16/9] max-h-64 w-full overflow-hidden rounded-xl border border-[var(--km-line)] bg-[var(--km-panel)]" data-testid="product-photo-gallery">
+          <img
+            src={getProductImageUrl(galleryImages[Math.min(currentImgIndex, galleryImages.length - 1)])}
+            alt={effectiveProduct.name}
+            className="h-full w-full object-cover transition duration-300"
+            decoding="async"
+            crossOrigin="anonymous"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+              event.currentTarget.onerror = null;
+              event.currentTarget.src = LOCAL_PRODUCT_PLACEHOLDER;
+            }}
+          />
+          {galleryImages.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCurrentImgIndex((current) => current > 0 ? current - 1 : galleryImages.length - 1)}
+                className="koma-art-glass-btn absolute left-3 top-1/2 -translate-y-1/2 z-10 !w-11 !h-11"
+                aria-label="Foto anterior"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentImgIndex((current) => current < galleryImages.length - 1 ? current + 1 : 0)}
+                className="koma-art-glass-btn absolute right-3 top-1/2 -translate-y-1/2 z-10 !w-11 !h-11"
+                aria-label="Próxima foto"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-dialog)] px-2.5 py-1.5 shadow-md">
+                {galleryImages.map((_, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => setCurrentImgIndex(index)}
+                    className={`h-1.5 rounded-full transition-all ${index === currentImgIndex ? "w-4 bg-[var(--km-accent)]" : "w-1.5 bg-[var(--km-line-strong)]"}`}
+                    aria-label={`Ver foto ${index + 1}`}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+          )}
           {compositionStep && (
             <div className="mb-3" aria-label={`Etapa ${compositionStep.current} de ${compositionStep.total}`}>
               <p className="text-xs font-bold text-[var(--km-accent-text)]">
@@ -1020,7 +1046,6 @@ export default function CardapioProductModal({
                   )}
                 </div>
               )}
-              <h2 className="font-serif text-2xl font-black tracking-tight text-[var(--km-ink)] sm:text-3xl" id="modal-product-name">{product.name}</h2>
               {(effectiveProduct.oferta_fim_em || product.oferta_fim_em) && effectivePriceInfo.hasDiscount && (() => {
                 const rawEnd = effectiveProduct.oferta_fim_em || product.oferta_fim_em;
                 const parsed = rawEnd ? Date.parse(rawEnd) : NaN;
@@ -1036,22 +1061,7 @@ export default function CardapioProductModal({
                 <p className="mt-2 text-sm leading-relaxed text-[var(--km-muted)]">{activeVariant?.description || effectiveProduct.description || product.description}</p>
               )}
             </div>
-            <div className="shrink-0 text-right tabular-nums">
-              {!compositionStep && !needsVariantSelection && effectivePriceInfo.hasDiscount && effectivePriceInfo.originalPrice != null && (
-                <span className="block text-xs text-[var(--km-muted)] line-through">
-                  De {formatPrice(effectivePriceInfo.originalPrice + extrasPerUnit)}
-                </span>
-              )}
-              <strong className="block text-lg font-bold text-[var(--km-ink)] sm:text-xl">
-                {compositionStep
-                  ? "Incluso na promoção"
-                  : needsVariantSelection
-                    ? `A partir de ${formatPrice(unitPrice)}`
-                    : effectivePriceInfo.hasDiscount
-                      ? `Por ${formatPrice(unitPrice)}`
-                      : formatPrice(unitPrice)}
-              </strong>
-            </div>
+
           </div>
 
           {!orderingEnabled && !compositionStep && (
@@ -1254,18 +1264,14 @@ export default function CardapioProductModal({
                     aria-label={modifier.title}
                     data-focus-state={isErrorFocused ? "error" : isNavFocused ? "navigate" : "idle"}
                     ref={node => { if (node) groupRefs.current.set(modifier.id, node); else groupRefs.current.delete(modifier.id); }}
-                    className={`scroll-mt-3 focus:outline-none transition-all ${
+                    className={`scroll-mt-3 rounded-xl focus:outline-none transition-colors motion-reduce:transition-none ${
                       isErrorFocused
-                        ? "rounded-2xl border p-3.5 overflow-hidden"
-                        : isNavFocused
-                          ? "rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5 overflow-hidden"
-                          : ""
+                        ? "bg-[var(--km-alert-soft)]"
+                        : ""
                     }`}
                     style={
                       isErrorFocused
                         ? {
-                            backgroundColor: "var(--km-alert-soft)",
-                            borderColor: "var(--km-alert-border)",
                             boxShadow: "0 0 0 2px var(--km-alert-dot)",
                           }
                         : undefined
@@ -1280,40 +1286,33 @@ export default function CardapioProductModal({
                             onClick: () => setExpandedExtras((current) => ({ ...current, [modifier.id]: !expanded })),
                           }
                         : {})}
-                      className={`flex w-full items-center justify-between gap-3 text-left ${
-                        collapsible && !expanded
-                          ? "rounded-2xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3.5 transition hover:border-[var(--km-accent-border)] cursor-pointer"
-                          : isErrorFocused
-                            ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
-                            : isNavFocused
-                              ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
-                              : "sticky top-0 z-10 bg-[var(--km-dialog)] py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
-                      }`}
-                      style={
-                        !(collapsible && !expanded) && isErrorFocused
-                          ? { borderColor: "color-mix(in srgb, var(--km-alert-border) 38%, transparent)" }
-                          : undefined
-                      }
+                      className={`km-modifier-heading grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 rounded-lg border p-3 text-left transition-colors motion-reduce:transition-none ${
+                        isErrorFocused
+                          ? "border-[var(--km-alert-border)]"
+                          : isNavFocused
+                            ? "border-[var(--km-accent-border)]"
+                            : "border-[var(--km-line)]"
+                      }${collapsible ? " cursor-pointer hover:border-[var(--km-accent-border)]" : ""}`}
                     >
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-black text-[var(--km-ink)]">
-                          {modifierIndex + 1}. {modifier.title}
+                      <div className="contents">
+                        <h3 className="km-modifier-title col-start-1 row-start-1 min-w-0 self-center break-words text-base font-bold leading-snug tracking-tight text-[var(--km-ink)]">
+                          <span className="mr-1.5 text-[var(--km-modifier-header-muted)] tabular-nums text-xs font-semibold">{String(modifierIndex + 1).padStart(2, "0")}</span>{modifier.title}
                         </h3>
+                        <p className="col-span-2 row-start-2 min-w-0 text-xs font-medium leading-relaxed text-[var(--km-modifier-header-muted)]">
+                          {instruction}
+                          {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
+                          {counterPresentation.hintSuffix}
+                        </p>
                         {collapsible && !expanded && (
-                          <p className="mt-0.5 text-xs font-bold text-[var(--km-accent-text)]">
+                          <p className="col-span-2 row-start-3 text-xs font-bold text-[var(--km-ink)]">
                             {selections.length === 0
                               ? "Nenhum selecionado"
                               : `${selections.length} selecionado${selections.length === 1 ? "" : "s"}${surcharge > 0 ? ` · + ${formatPrice(surcharge)}` : ""}`}
                           </p>
                         )}
-                        <p className="mt-0.5 text-xs font-medium text-[var(--km-muted)]">
-                          {instruction}
-                          {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
-                          {counterPresentation.hintSuffix}
-                        </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {collapsible && <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--km-muted)] transition-transform ${expanded ? "rotate-180" : ""}`} />}
+                      <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5">
+                        {collapsible && <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--km-modifier-header-muted)] transition-transform ${expanded ? "rotate-180" : ""}`} />}
                         {showCounter && (
                           <span
                             aria-label={counterPresentation.ariaLabel}
@@ -1328,7 +1327,7 @@ export default function CardapioProductModal({
                           </span>
                         )}
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                             complete
                               ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"
                               : modifier.required
@@ -1485,7 +1484,6 @@ export default function CardapioProductModal({
                                   + {formatPrice(option.extraPrice)}{modifier.selectionMode === "porcoes" && max > 1 ? " cada" : ""}
                                 </span>
                               )}
-                            {selected && !simpleSelection && <Check aria-hidden="true" size={16} className="pointer-events-none shrink-0" />}
                             {simpleSelection ? (
                               <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
                                 <input
