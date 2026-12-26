@@ -34,8 +34,9 @@ pedido ou cobrança é alterada por essas decisões.
 O par semântico do status público é calculado pelo motor OKLCH: aberto verde
 e fechado vinho contrastante. Mantém os tokens `--km-accent*` da marca para
 ações e `--km-alert*` para avisos. Os estados usam `--km-store-open-*` e
-`--km-store-closed-*` nos dois temas; texto >= 4,5:1, indicador e borda
->= 3:1 sobre a superfície real, sem depender apenas de cor.
+`--km-store-closed-*` nos dois temas; texto >= 4,5:1 e indicador/borda
+>= 3:1 sobre o fundo do próprio selo. O estado não depende da borda
+decorativa sobre fundos personalizados.
 
 ## Entrada por grupos — 20/12/2026
 
