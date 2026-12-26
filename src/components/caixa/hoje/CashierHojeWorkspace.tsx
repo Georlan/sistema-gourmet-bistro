@@ -297,7 +297,7 @@ export function CashierHojeWorkspace({
               apiBaseUrl={apiBaseUrl}
               authorization={authorization}
               hasAdvancedReports={hasAdvancedReports}
-              fallbackFinance={finance}
+              summaryCutoff={finance?.corte_local}
               onOpenReports={openReports}
               canOpenReports={canNavigate('relatorios_visao_geral')}
               slot="all"

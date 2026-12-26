@@ -61,25 +61,11 @@ const GRANULARITY_OPTIONS: ReadonlyArray<{ id: GranularityMode; label: string }>
   { id: 'mensal', label: 'Mensal' },
 ];
 
-export interface FallbackMonthData {
-  corte_local?: string;
-  fuso?: string;
-  mes?: {
-    recebido: number;
-    pedidos: number;
-    ticket_medio: number;
-    inicio?: string;
-    variacao_recebido_pct?: number | null;
-    meta?: { valor: number; percentual?: number } | null;
-    dias?: ReadonlyArray<{ data: string; total: number; quantidade_pedidos: number; bruto?: number; estornos?: number }>;
-  } | null;
-}
-
 interface Props {
   apiBaseUrl: string;
   authorization: string;
   hasAdvancedReports: boolean;
-  fallbackFinance?: FallbackMonthData | null;
+  summaryCutoff?: string;
   onOpenReports?: () => void;
   canOpenReports?: boolean;
   /** Renderiza a seção abaixo da dobra (Composição + Origens) separada quando desejado. */
@@ -105,101 +91,18 @@ export interface AnalyticsSharedState {
   refresh: () => void;
 }
 
-function buildFallbackPayload(
-  query: PanoramaPeriodQuery,
-  todayIso: string,
-  fb: FallbackMonthData | null | undefined,
-): InicioPanoramaPayload | null {
-  if (!fb?.mes) return null;
-  const expectedStart = fb.mes.inicio ?? `${todayIso.slice(0, 7)}-01`;
-  const matchesCurrentMonth =
-    (query.preset === 'este_mes' || (query.inicio === expectedStart && query.fim === todayIso)) &&
-    query.horaInicio === '00:00' &&
-    query.horaFim === '23:59';
-  if (!matchesCurrentMonth) return null;
-  const dias = (fb.mes.dias ?? []).map((d) => ({
-    data: d.data,
-    bruto: d.bruto ?? d.total,
-    estornos: d.estornos ?? 0,
-    liquido: d.total,
-    pedidos: d.quantidade_pedidos,
-    parcial: d.data === todayIso,
-  }));
-  const net = fb.mes.recebido ?? 0;
-  const orders = fb.mes.pedidos ?? 0;
-  const ticket = orders > 0 ? net / orders : 0;
-  return {
-    periodo: {
-      inicio: query.inicio,
-      fim: query.fim,
-      hora_inicio: query.horaInicio,
-      hora_fim: query.horaFim,
-      inclui_hoje: query.fim === todayIso,
-      parcial_ate: query.fim === todayIso && fb.corte_local ? fb.corte_local.slice(11, 16) : null,
-      corte_local: fb.corte_local ?? `${todayIso}T12:00:00-03:00`,
-      fuso: fb.fuso ?? 'America/Fortaleza',
-    },
-    comparacao: {
-      inicio: query.inicio,
-      fim: query.fim,
-      rotulo: 'período anterior',
-      tem_base: fb.mes.variacao_recebido_pct != null,
-    },
-    kpis: {
-      valor_total: {
-        atual: net,
-        anterior: 0,
-        variacao_pct: fb.mes.variacao_recebido_pct ?? null,
-        pedidos_atual: orders,
-        pedidos_anterior: 0,
-      },
-      ticket_medio: {
-        atual: ticket,
-        anterior: 0,
-        variacao_pct: null,
-        pedidos_atual: orders,
-        pedidos_anterior: 0,
-      },
-    },
-    series: {
-      diario: dias,
-      diario_anterior: [],
-      horario: Array.from({ length: 24 }, (_, h) => ({
-        hora: `${String(h).padStart(2, '0')}h`,
-        bruto: 0,
-        estornos: 0,
-        liquido: 0,
-        pedidos: 0,
-      })),
-    },
-    meta: fb.mes.meta?.valor
-      ? {
-          valor: fb.mes.meta.valor,
-          realizada: net,
-          percentual: Math.round((net / fb.mes.meta.valor) * 1000) / 10,
-        }
-      : null,
-    composicao: [
-      { id: 'vendas_brutas', label: 'Vendas brutas', kind: 'income', atual: net, anterior: 0, variacao_pct: null },
-      { id: 'estornos', label: 'Estornos', kind: 'cost', atual: 0, anterior: 0, variacao_pct: null },
-      { id: 'receita_liquida', label: 'Receita líquida', kind: 'income', atual: net, anterior: 0, variacao_pct: null },
-    ],
-    origens: [],
-  };
-}
-
 const panoramaMemoryCache = new Map<string, InicioPanoramaPayload>();
 
 export function useInicioAnalyticsState(
   apiBaseUrl: string,
   authorization: string,
   hasAdvancedReports: boolean,
-  fallbackFinance?: FallbackMonthData | null,
+  summaryCutoff?: string,
 ): AnalyticsSharedState {
   const todayIso = useMemo(() => {
-    const cut = fallbackFinance?.corte_local;
+    const cut = summaryCutoff;
     return cut && /^\d{4}-\d{2}-\d{2}/.test(cut) ? cut.slice(0, 10) : reportToday();
-  }, [fallbackFinance?.corte_local]);
+  }, [summaryCutoff]);
 
   const [query, setQuery] = useState<PanoramaPeriodQuery>(() => resolvePresetPeriod('este_mes', todayIso));
   useEffect(() => {
@@ -213,10 +116,15 @@ export function useInicioAnalyticsState(
   const [granularity, setGranularity] = useState<GranularityMode>('auto');
   const [privacyHidden, setPrivacyHidden] = useState(false);
   const cacheKey = `${authorization}|${apiBaseUrl}|${query.inicio}|${query.fim}|${query.horaInicio}|${query.horaFim}`;
-  const [data, setData] = useState<InicioPanoramaPayload | null>(() => {
+  const [snapshot, setSnapshot] = useState<{ key: string; payload: InicioPanoramaPayload } | null>(() => {
     if (!hasAdvancedReports || !apiBaseUrl || !authorization) return null;
-    return panoramaMemoryCache.get(cacheKey) ?? buildFallbackPayload(query, todayIso, fallbackFinance);
+    const cached = panoramaMemoryCache.get(cacheKey);
+    return cached ? { key: cacheKey, payload: cached } : null;
   });
+  // A render can occur before the effect for a new period/session. Never
+  // label a previous snapshot with a different period or tenant context.
+  const data = hasAdvancedReports && apiBaseUrl && authorization && snapshot?.key === cacheKey
+    ? snapshot.payload : null;
   const [loading, setLoading] = useState(false);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -230,10 +138,10 @@ export function useInicioAnalyticsState(
     if (lastAuthRef.current !== authorization) {
       lastAuthRef.current = authorization;
       panoramaMemoryCache.clear();
-      setData(null);
+      setSnapshot(null);
     }
     if (!hasAdvancedReports || !apiBaseUrl || !authorization) {
-      setData(null);
+      setSnapshot(null);
       setLoading(false);
       setShowSkeleton(false);
       return;
@@ -241,7 +149,7 @@ export function useInicioAnalyticsState(
 
     const cached = panoramaMemoryCache.get(cacheKey);
     if (cached) {
-      setData(cached);
+      setSnapshot({ key: cacheKey, payload: cached });
     }
 
     abortRef.current?.abort();
@@ -269,7 +177,9 @@ export function useInicioAnalyticsState(
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as Partial<InicioPanoramaPayload>;
-        if (!json?.kpis?.valor_total || !json?.series?.diario || !json?.periodo) {
+        if (!json?.kpis?.valor_total || !json?.series?.diario || !json?.periodo
+          || json.periodo.inicio !== query.inicio || json.periodo.fim !== query.fim
+          || json.periodo.hora_inicio !== query.horaInicio || json.periodo.hora_fim !== query.horaFim) {
           throw new Error('Invalid panorama payload');
         }
         return json as InicioPanoramaPayload;
@@ -277,19 +187,15 @@ export function useInicioAnalyticsState(
       .then((payload) => {
         if (controller.signal.aborted) return;
         panoramaMemoryCache.set(cacheKey, payload);
-        setData(payload);
+        setSnapshot({ key: cacheKey, payload });
         setError(null);
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        const fb = buildFallbackPayload(query, todayIso, fallbackFinance);
-        if (fb) {
-          setData(fb);
-          setError(null);
-        } else {
-          setData(null);
-          setError('Não foi possível carregar os gráficos deste período.');
-        }
+        // The legacy Today summary has no complete comparison or hourly
+        // series. It must never be upgraded to an apparently real panorama.
+        setSnapshot(null);
+        setError('Não foi possível carregar os gráficos deste período.');
       })
       .finally(() => {
         window.clearTimeout(skeletonTimer);
@@ -303,7 +209,7 @@ export function useInicioAnalyticsState(
       window.clearTimeout(skeletonTimer);
       controller.abort();
     };
-  }, [apiBaseUrl, authorization, hasAdvancedReports, query, todayIso, fallbackFinance, nonce]);
+  }, [apiBaseUrl, authorization, hasAdvancedReports, query, nonce]);
 
   return {
     todayIso,
@@ -390,7 +296,7 @@ export function CashierHojeAnalytics({
   apiBaseUrl,
   authorization,
   hasAdvancedReports,
-  fallbackFinance,
+  summaryCutoff,
   onOpenReports,
   canOpenReports,
   slot = 'all',
@@ -400,7 +306,7 @@ export function CashierHojeAnalytics({
     sharedState ? '' : apiBaseUrl,
     sharedState ? '' : authorization,
     sharedState ? false : hasAdvancedReports,
-    fallbackFinance,
+    summaryCutoff,
   );
   const state = sharedState ?? internalState;
 
@@ -448,31 +354,41 @@ export function CashierHojeAnalytics({
     }
   };
 
-  if (showSkeleton && !data && renderTop) {
+  if (!data || !seriesResult) {
+    if (!renderTop) return null;
     return (
-      <section aria-label="Carregando painel de vendas" aria-busy="true" className="koma-hoje__analytics-skel">
-        <div className="koma-hoje__skeleton-bar" style={{ width: '48%', height: 34 }} />
-        <div className="koma-hoje__kpi-grid">
-          <div className="koma-hoje__surface koma-hoje__kpi-skel" />
-          <div className="koma-hoje__surface koma-hoje__kpi-skel" />
+      <section className="koma-hoje__analytics-top">
+        <div className="koma-hoje__analytics-bar">
+          <button type="button" className="koma-hoje__period-btn"
+            aria-label="Selecionar período da Início" onClick={() => setPeriodModalOpen(true)}>
+            <CalendarIcon size={15} aria-hidden="true" />
+            <span className="koma-hoje__period-preset">{presetLabelFor(query)}</span>
+            <span className="koma-hoje__period-range">
+              {query.inicio === query.fim ? formatFullDate(query.inicio) : `${formatShortDate(query.inicio)} — ${formatShortDate(query.fim)}`}
+            </span>
+          </button>
         </div>
-        <div className="koma-hoje__surface koma-hoje__chart-skel" />
+        {error ? (
+          <section role="alert" className="koma-hoje__surface koma-hoje__month-line">
+            <span className="koma-hoje__month-line-text">{error}</span>
+            <button type="button" className="koma-hoje__channel-btn" onClick={refresh}>Tentar novamente</button>
+          </section>
+        ) : (
+          <section aria-label="Carregando painel de vendas" aria-busy="true"
+            className="koma-hoje__analytics-skel">
+            <div className="koma-hoje__kpi-grid">
+              <div className={showSkeleton ? "koma-hoje__surface koma-hoje__kpi-skel" : "koma-hoje__surface"} style={{ minHeight: 80 }} />
+              <div className={showSkeleton ? "koma-hoje__surface koma-hoje__kpi-skel" : "koma-hoje__surface"} style={{ minHeight: 80 }} />
+            </div>
+            <div className={showSkeleton ? "koma-hoje__surface koma-hoje__chart-skel" : "koma-hoje__surface"} style={{ minHeight: 220 }} />
+          </section>
+        )}
+        <CashierHojePeriodModal open={periodModalOpen} todayIso={todayIso} current={query}
+          onCancel={() => setPeriodModalOpen(false)}
+          onApply={(next) => { setQuery(next); setPeriodModalOpen(false); }} />
       </section>
     );
   }
-
-  if (error && !data && renderTop) {
-    return (
-      <section role="alert" className="koma-hoje__surface koma-hoje__month-line">
-        <span className="koma-hoje__month-line-text">{error}</span>
-        <button type="button" className="koma-hoje__channel-btn" onClick={refresh}>
-          Tentar novamente
-        </button>
-      </section>
-    );
-  }
-
-  if (!data || !seriesResult) return null;
 
   const { buckets, resolved, aggregatedHourly, available } = seriesResult;
   const activeVal = (b: (typeof buckets)[number]) => (metric === 'valor_total' ? b.valor : b.ticket);
