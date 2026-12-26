@@ -395,17 +395,15 @@ body {
 
 /* Premium Card Borders & Backgrounds */
 .glass-panel {
-  background: rgba(15, 23, 42, 0.75);
-  backdrop-filter: blur(16px);
-  border: 1px solid rgba(16, 185, 129, 0.08);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  background: var(--koma-surface-panel);
+  border: 1px solid var(--koma-border-default);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.16);
 }
 
 .glass-modal {
-  background: rgba(11, 15, 25, 0.95);
-  backdrop-filter: blur(24px);
-  border: 1px solid rgba(16, 185, 129, 0.15);
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+  background: var(--koma-surface-dialog);
+  border: 1px solid var(--koma-border-strong);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.28);
 }
 
 /* Emerald details & textures */
@@ -482,16 +480,16 @@ body {
 
 /* Button Hierarchy */
 .koma-btn-primary {
-  background-color: var(--koma-accent);
+  background-color: var(--koma-action-bg);
   border: 1px solid transparent;
-  color: #ffffff !important;
+  color: var(--koma-action-text) !important;
   font-weight: 800;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  transition: all 140ms ease;
+  transition: background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 .koma-btn-primary:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 4px 12px rgba(0, 135, 95, 0.25);
+  background-color: var(--koma-action-hover);
+  box-shadow: 0 4px 12px rgba(0, 116, 95, 0.22);
 }
 .koma-btn-primary:active {
   transform: scale(0.98);

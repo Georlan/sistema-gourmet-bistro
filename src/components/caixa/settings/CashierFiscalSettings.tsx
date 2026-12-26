@@ -209,8 +209,8 @@ function dateLabel(value?: string | null): string {
 
 function statusClass(ok: boolean) {
   return ok
-    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
-    : 'border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200';
+    ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
+    : 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text';
 }
 
 export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
@@ -540,7 +540,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
         ] as const).map(([step, number, label, complete, description]) => (
           <button key={step} type="button" aria-current={activeStep === step ? 'step' : undefined}
             aria-controls={`fiscal-step-${step}`} onClick={() => setActiveStep(step)}
-            className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${activeStep === step ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-koma-border bg-koma-panel hover:bg-koma-raised'}`}>
+            className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${activeStep === step ? 'border-koma-success-border bg-koma-success-bg' : 'border-koma-border bg-koma-panel hover:bg-koma-raised'}`}>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-koma-border text-sm font-bold text-koma-foreground">{complete ? <CheckCircle2 size={16} /> : number}</span>
             <span><span className="block text-sm font-bold text-koma-foreground">{label}</span><span className="mt-0.5 block text-xs text-koma-muted">{complete ? 'Etapa configurada' : description}</span></span>
           </button>
@@ -550,10 +550,10 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
       {notice && (
         <div role={notice.type === 'error' ? 'alert' : 'status'} className={`rounded-xl border px-4 py-3 text-sm leading-relaxed ${
           notice.type === 'success'
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100'
+            ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
             : notice.type === 'error'
-              ? 'border-rose-500/30 bg-rose-500/10 text-rose-900 dark:text-rose-100'
-              : 'border-sky-500/30 bg-sky-500/10 text-sky-900 dark:text-sky-100'
+              ? 'border-koma-danger-border bg-koma-danger-bg text-koma-danger-text'
+              : 'border-koma-info-border bg-koma-info-bg text-koma-info-text'
         }`}>
           {notice.text}
         </div>
@@ -571,7 +571,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
         </div>
 
         {!profile?.id && (
-          <div className="mb-4 rounded-xl border border-amber-500/25 bg-amber-500/8 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-100">
+          <div className="mb-4 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-xs leading-relaxed text-koma-warning-text">
             O regime tributário (CRT) e o município não são inferidos nem pré-selecionados pelo KÔMA. Confirme essas informações com o responsável fiscal.
           </div>
         )}
@@ -757,7 +757,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
             {(preflight.issues.length > 0 || preflight.warnings.length > 0) && (
               <div className="mb-4 grid gap-2 lg:grid-cols-2">
                 {preflight.issues.map((issue, index) => (
-                  <div key={`issue-${issue.code}-${index}`} className="rounded-xl border border-rose-500/25 bg-rose-500/8 p-3 text-rose-900 dark:text-rose-100">
+                  <div key={`issue-${issue.code}-${index}`} className="rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-koma-danger-text">
                     <div className="flex items-start gap-2">
                       <XCircle size={14} className="mt-0.5 shrink-0" />
                       <div>
@@ -770,7 +770,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
                   </div>
                 ))}
                 {preflight.warnings.map((issue, index) => (
-                  <div key={`warning-${issue.code}-${index}`} className="rounded-xl border border-amber-500/25 bg-amber-500/8 p-3 text-amber-900 dark:text-amber-100">
+                  <div key={`warning-${issue.code}-${index}`} className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-koma-warning-text">
                     <div className="flex items-start gap-2">
                       <AlertTriangle size={14} className="mt-0.5 shrink-0" />
                       <div>
@@ -801,7 +801,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
                       disabled={runningPreflight}
                       className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
                         preflightMode === mode
-                          ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                          ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
                           : 'border-koma-border bg-koma-page text-koma-muted hover:text-koma-foreground'
                       }`}
                     >
@@ -811,7 +811,7 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
                 </div>
 
             {activationBlockedByRtc && (
-              <div className="mb-4 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-sky-950 dark:text-sky-100">
+              <div className="mb-4 rounded-xl border border-koma-info-border bg-koma-info-bg p-3 text-koma-info-text">
                 <p className="text-xs font-black">Dependência oficial pendente: Calculadora RTC</p>
                 <p className="mt-1 text-xs leading-relaxed opacity-85">
                   Esta verificação depende de uma configuração técnica do KÔMA. Peça à equipe responsável para revisar a disponibilidade e a regra aplicável ao restaurante.

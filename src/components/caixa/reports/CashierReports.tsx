@@ -253,7 +253,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-koma-success-text font-bold bg-koma-success-bg border border-koma-success-border px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -273,7 +273,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-koma-success-text font-bold bg-koma-success-bg border border-koma-success-border px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -297,7 +297,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-koma-success-text font-bold bg-koma-success-bg border border-koma-success-border px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -333,8 +333,8 @@ export default function CashierReports({
                   />
                   <defs>
                     <linearGradient id="gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#10b981" />
-                      <stop offset="100%" stopColor="#10b981" />
+                      <stop offset="0%" stopColor="var(--koma-action-bg)" />
+                      <stop offset="100%" stopColor="var(--koma-action-bg)" />
                     </linearGradient>
                   </defs>
                 </svg>
@@ -373,7 +373,7 @@ export default function CashierReports({
                     name: 'Consumo no Local (Mesa)',
                     count: generalStats?.pedidos_modalidade?.local ?? 0,
                     max: Math.max(1, generalStats?.total_pedidos ?? 1),
-                    barColor: 'bg-[#10b981]',
+                    barColor: 'bg-[var(--koma-action-bg)]',
                   },
                   {
                     name: 'Retirada (Balcão)',
@@ -415,7 +415,7 @@ export default function CashierReports({
                           idx === 0
                             ? 'bg-emerald-600 text-white'
                             : idx === 1
-                              ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                              ? 'bg-koma-success-bg text-koma-success-text border border-koma-success-border'
                               : 'bg-koma-panel text-koma-subtle'
                         }`}
                       >

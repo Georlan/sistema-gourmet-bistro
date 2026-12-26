@@ -6,9 +6,9 @@
   --hoje-ease-enter: cubic-bezier(0, 0, 0, 1);
   --hoje-ease-exit: cubic-bezier(0.3, 0, 1, 1);
   --hoje-ease-state: cubic-bezier(0.2, 0, 0, 1);
-  --hoje-wine-bg: var(--kc-footer-pause-bg, #503a41);
-  --hoje-wine-ink: var(--kc-footer-pause-ink, #ffe9ed);
-  --hoje-wine-line: var(--kc-footer-pause-line, #9a717c);
+  --hoje-wine-bg: #4b222b;
+  --hoje-wine-ink: #edf9f3;
+  --hoje-wine-line: #aa687b;
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);

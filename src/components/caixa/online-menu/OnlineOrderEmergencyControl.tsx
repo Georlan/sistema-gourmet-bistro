@@ -287,7 +287,6 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
         data-availability-unavailable={!statusLoading}
         aria-label={statusLoading ? 'Sincronizando cardápio online' : 'Estado do cardápio online indisponível. Tentar novamente'}
         id="online-orders-emergency-trigger"
-        data-koma-theme="dark"
       >
         <div className="cashier-online-status__row flex items-center gap-2.5">
           <span className="cashier-store-dot cashier-online-status__unknown-dot size-2 shrink-0 rounded-full" aria-hidden="true"/>
@@ -323,7 +322,6 @@ export function OnlineOrderEmergencyControl({mobile = false, onNavigateToSetting
       data-cashier-tip={`Loja · ${availability.label}`} title={`${availability.label} — gerenciar em Horários e pedidos`}
       aria-label={`Cardápio online: ${availability.label}. Ir para Horários e pedidos`}
       id="online-orders-emergency-trigger"
-      data-koma-theme="dark"
       data-readonly="true"
       data-availability-status={availability.status}
       data-paused={statusData.paused}

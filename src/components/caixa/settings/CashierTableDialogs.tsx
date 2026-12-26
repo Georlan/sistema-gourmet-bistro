@@ -76,7 +76,7 @@ export function CashierTableDialogs({
             >
               <div className={"flex items-center gap-3"}>
                 <span
-                  className={"flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"}
+                  className={"flex h-10 w-10 items-center justify-center rounded-xl border border-koma-success-border bg-koma-success-bg text-koma-success-text"}
                 >
                   <Plus size={18} />
                 </span>
@@ -201,7 +201,7 @@ export function CashierTableDialogs({
               {tableFormError && (
                 <div
                   role="alert"
-                  className={"flex gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[11px] leading-relaxed text-rose-700 dark:text-rose-300"}
+                  className={"flex gap-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-[11px] leading-relaxed text-koma-danger-text"}
                 >
                   <AlertTriangle className={"mt-0.5 shrink-0"} size={14} />
                   {tableFormError}
@@ -254,7 +254,7 @@ export function CashierTableDialogs({
             >
               <div className={"flex items-center gap-3"}>
                 <span
-                  className={"flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/15 font-mono text-base font-extrabold text-emerald-800 dark:text-emerald-300"}
+                  className={"flex h-10 w-10 items-center justify-center rounded-xl border border-koma-success-border bg-koma-success-bg font-mono text-base font-extrabold text-koma-success-text"}
                 >
                   {editingTable.id}
                 </span>
@@ -289,10 +289,10 @@ export function CashierTableDialogs({
             <div className={"space-y-4 px-5 py-5 sm:px-6"}>
               {isConfirmingDelete ? (
                 <div
-                  className={"space-y-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-center"}
+                  className={"space-y-4 rounded-2xl border border-koma-danger-border bg-koma-danger-bg p-4 text-center"}
                 >
                   <span
-                    className={"mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400"}
+                    className={"mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-koma-danger-border bg-koma-panel text-koma-danger-text"}
                   >
                     <Trash2 size={17} />
                   </span>
@@ -379,7 +379,7 @@ export function CashierTableDialogs({
                   {tableFormError && (
                     <div
                       role="alert"
-                      className={"flex gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[11px] leading-relaxed text-rose-700 dark:text-rose-300"}
+                      className={"flex gap-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-[11px] leading-relaxed text-koma-danger-text"}
                     >
                       <AlertTriangle className={"mt-0.5 shrink-0"} size={14} />
                       {tableFormError}
@@ -414,7 +414,7 @@ export function CashierTableDialogs({
                       type="button"
                       onClick={() => setIsConfirmingDelete(true)}
                       disabled={Boolean(editingTableRuntime?.isOccupied) || tableMutation !== null}
-                      className={"flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[10px] font-bold text-rose-700 dark:text-rose-300 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:border-koma-border disabled:bg-transparent disabled:text-koma-muted"}
+                      className={"flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3 text-[10px] font-bold text-koma-danger-text transition-colors hover:bg-koma-raised disabled:cursor-not-allowed disabled:border-koma-border disabled:bg-transparent disabled:text-koma-muted"}
                     >
                       <Trash2 size={12} />
                       {editingTableRuntime?.isOccupied
