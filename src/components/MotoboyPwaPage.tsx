@@ -18,7 +18,7 @@ import {
 } from '../utils/tabSessionOwnership';
 import { API_BASE_URL } from '../config/api';
 import { KomaLogo } from './KomaLogo';
-import { nextKomaTheme, applyKomaTheme, type KomaTheme } from '../config/theme';
+import { nextKomaTheme, applyKomaTheme, persistScopedKomaTheme, readScopedKomaTheme, resolveThemeStorageKey, type KomaTheme, type KomaThemeScope } from '../config/theme';
 import './courier/courierPresentation.css';
 import './shared/komaThemeTransition.css';
 import { useCourierTrip } from './courier/useCourierTrip';
@@ -117,35 +117,22 @@ function clearDeliveryTokenFromUrl() {
 
 const RESUME_REFRESH_MIN_MS = 15_000;
 
-function courierThemeStorageKey(tenantId: number | null): string | null {
+function courierThemeScope(tenantId: number | null): KomaThemeScope | null {
   return tenantId && Number.isInteger(tenantId) && tenantId > 0
-    ? `@koma:theme:v2:entregador:${tenantId}`
+    ? { app: 'entregador', tenantId }
     : null;
 }
 
+function courierThemeStorageKey(tenantId: number | null): string | null {
+  return resolveThemeStorageKey(courierThemeScope(tenantId));
+}
+
 function readScopedCourierTheme(tenantId: number | null): KomaTheme {
-  const key = courierThemeStorageKey(tenantId);
-  if (!key || typeof window === 'undefined') return 'dark';
-  try {
-    const saved = window.localStorage.getItem(key);
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {
-    // Fallback neutro em memória quando storage está bloqueado.
-  }
-  return 'dark';
+  return readScopedKomaTheme(courierThemeScope(tenantId));
 }
 
 function persistScopedCourierTheme(tenantId: number | null, nextTheme: KomaTheme): KomaTheme {
-  applyKomaTheme(nextTheme);
-  const key = courierThemeStorageKey(tenantId);
-  if (key && typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(key, nextTheme);
-    } catch {
-      // Ignora falha de storage em navegação privada/restrita.
-    }
-  }
-  return nextTheme;
+  return persistScopedKomaTheme(courierThemeScope(tenantId), nextTheme);
 }
 
 export function MotoboyPwaPage() {

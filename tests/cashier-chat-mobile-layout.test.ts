@@ -36,7 +36,7 @@ test('mobile chat polish keeps filters visible and touch targets intentional', (
   assert.match(drawer, /aria-label="Voltar para conversas"[\s\S]*?<ArrowLeft size=\{18\}/);
   assert.match(drawer, /className="sm:hidden flex size-11/);
   assert.match(drawer, /className="hidden sm:inline">Enter envia/);
-  assert.match(drawer, /bg-gradient-to-l from-zinc-900 via-zinc-900\/80 to-transparent sm:hidden/);
+  assert.match(drawer, /bg-gradient-to-l from-\[var\(--koma-surface-panel\)\] via-\[var\(--koma-surface-panel\)\]\/80 to-transparent sm:hidden/);
 });
 
 test('conversation statuses are presented with operational labels instead of raw backend states', () => {

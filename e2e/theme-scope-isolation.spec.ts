@@ -222,3 +222,42 @@ test.describe('Isolamento de tema por tenant e portal (Onda 3)', () => {
     await context.close();
   });
 });
+
+// Use the actual configured viewport (including all nine sizes in the global-theme matrix).
+test('lateral e indicador de canal acompanham o tema do Caixa autenticado', async ({ page }) => {
+  await setupOperationalMocks(page, 99001, 'Restaurante QA');
+  await seedPortalSession(page, { portal: 'caixa', tenantId: 99001, userName: 'Caixa QA' });
+  await page.route('**/api/online-orders/control', route => route.fulfill({ json: {
+    paused: false, counts: { active: 0 }, level: 'normal',
+    tipos_pedido_ativos: ['delivery', 'retirada', 'consumo_local'],
+  } }));
+  await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible();
+  const menu = page.getByRole('button', { name: 'Abrir menu principal' });
+  const isMobile = await menu.isVisible();
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  if (isMobile) await menu.click();
+  await expect(sidebar).toBeVisible();
+  const dark = await sidebar.evaluate(el => getComputedStyle(el).backgroundColor);
+  if (isMobile) await sidebar.getByRole('button', { name: 'Fechar menu' }).click();
+  await page.locator('#btn-caixa-theme').click();
+  await expect(page.locator('html')).toHaveAttribute('data-koma-theme', 'light');
+  if (isMobile) await menu.click();
+  await expect(sidebar).toBeVisible();
+  const light = await sidebar.evaluate(el => getComputedStyle(el).backgroundColor);
+  const rgb = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  const luminance = (values: number[]) => values.map(x => x / 255)
+    .map(x => x <= 0.04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+    .reduce((s, x, i) => s + x * [.2126, .7152, .0722][i], 0);
+  expect(luminance(rgb(dark))).toBeLessThan(.25);
+  expect(luminance(rgb(light))).toBeGreaterThan(.65);
+  expect(light).not.toBe(dark);
+  await expect(sidebar).not.toHaveAttribute('data-koma-theme', 'dark');
+  const online = sidebar.getByRole('button', { name: 'Cardápio online', exact: true });
+  await expect(online).toHaveAttribute('aria-describedby', /online-status/);
+  const dot = online.locator('.cashier-nav-status-dot');
+  await expect(dot).toBeAttached();
+  const color = await dot.evaluate(el => getComputedStyle(el).backgroundColor);
+  const l1 = luminance(rgb(color)), l2 = luminance(rgb(light));
+  expect((Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05)).toBeGreaterThanOrEqual(3);
+});

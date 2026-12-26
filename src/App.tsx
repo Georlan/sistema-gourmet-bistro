@@ -42,20 +42,8 @@ import { SupportSessionBanner } from './components/app/SupportSessionBanner';
 import { OperationalLogin } from './components/auth/OperationalLogin';
 import { WaiterServiceArtwork } from './components/mesas/WaiterServiceArtwork';
 import { API_BASE_URL, WS_BASE_URL } from './config/api';
-import {
-  DEFAULT_KOMA_THEME,
-  KOMA_THEME_CHANGED_EVENT,
-  applyKomaTheme,
-  isMatchingThemeChangedEvent,
-  isMatchingThemeStorageEvent,
-  nextKomaTheme,
-  persistScopedKomaTheme,
-  readScopedKomaTheme,
-  resetKomaThemeToNeutral,
-  resolveThemeStorageKey,
-  type KomaTheme,
-  type KomaThemeScope,
-} from './config/theme';
+import { resetKomaThemeToNeutral, type KomaThemeScope } from './config/theme';
+import { useOperationalTheme } from './components/app/useOperationalTheme';
 import {
   KOMA_TEXT_SCALES,
   KOMA_TEXT_SIZE_EVENT,
@@ -649,57 +637,20 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return null;
   }, [activeRestaurantId, activeWaiterId, isAuthenticated, portal]);
 
-  const activeThemeStorageKey = useMemo(
-    () => resolveThemeStorageKey(activeThemeScope),
-    [activeThemeScope],
-  );
-
-  const [theme, setTheme] = useState<KomaTheme>(() => readScopedKomaTheme(activeThemeScope));
-
-  const toggleTheme = () => {
-    setTheme(persistScopedKomaTheme(activeThemeScope, nextKomaTheme(theme)));
-  };
-
-  useEffect(() => {
-    const scopedTheme = activeThemeScope
-      ? readScopedKomaTheme(activeThemeScope)
-      : DEFAULT_KOMA_THEME;
-    applyKomaTheme(scopedTheme);
-    setTheme(scopedTheme);
-  }, [activeThemeScope, activeThemeStorageKey, operationalScopeKey]);
+  const { theme, toggleTheme } = useOperationalTheme(activeThemeScope, operationalScopeKey);
 
   useEffect(() => {
     const root = document.documentElement;
-    const effectiveSize = fontSize;
-    root.style.setProperty('--koma-text-scale', String(KOMA_TEXT_SCALES[effectiveSize]));
-    root.setAttribute('data-koma-text-size', effectiveSize);
+    root.setAttribute('data-koma-text-size', fontSize);
     root.setAttribute('data-koma-text-context', portal);
-
-    const handleStorageChange = (event: StorageEvent) => {
-      setFontSize(readKomaTextSize());
-      if (isMatchingThemeStorageEvent(event, activeThemeStorageKey)) {
-        const next = readScopedKomaTheme(activeThemeScope);
-        applyKomaTheme(next);
-        setTheme(next);
-      }
-    };
-    const handleTextSizeChange = () => {
-      setFontSize(readKomaTextSize());
-    };
-    const handleThemeChange = (event: Event) => {
-      if (isMatchingThemeChangedEvent(event, activeThemeStorageKey)) {
-        setTheme(readScopedKomaTheme(activeThemeScope));
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
+    const handleTextSizeChange = () => setFontSize(readKomaTextSize());
+    window.addEventListener('storage', handleTextSizeChange);
     window.addEventListener(KOMA_TEXT_SIZE_EVENT, handleTextSizeChange);
-    window.addEventListener(KOMA_THEME_CHANGED_EVENT, handleThemeChange);
     return () => {
-      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('storage', handleTextSizeChange);
       window.removeEventListener(KOMA_TEXT_SIZE_EVENT, handleTextSizeChange);
-      window.removeEventListener(KOMA_THEME_CHANGED_EVENT, handleThemeChange);
     };
-  }, [activeThemeScope, activeThemeStorageKey, fontSize, portal]);
+  }, [fontSize, portal]);
 
   // 1.5. Dynamic Salon Tables State and Fetcher
   const [fetchError, setFetchError] = useState<string | null>(null);

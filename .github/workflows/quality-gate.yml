@@ -180,6 +180,10 @@ jobs:
         if: steps.backend_paths.outputs.frontend == 'true'
         run: npm run test:unit
 
+      - name: Foundation light mode contrast audit
+        if: steps.backend_paths.outputs.frontend == 'true'
+        run: npm run audit:light
+
       - name: Performance budget audit
         if: steps.backend_paths.outputs.frontend == 'true'
         run: npm run audit:perf

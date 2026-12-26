@@ -116,7 +116,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
 }, info) => {
   test.skip(info.project.name !== 'desktop-1366');
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
 
   let serverTypes: ChannelId[] = ['delivery', 'retirada', 'consumo_local'];
@@ -196,7 +196,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   );
 
   await page.addInitScript(() => {
-    localStorage.setItem('@koma:theme', 'dark');
+    localStorage.setItem('@koma:theme:v2:caixa:99001', 'dark');
     sessionStorage.setItem('koma_active_tab', 'inicio');
     sessionStorage.setItem('koma_active_subtab', 'resumo');
   });
@@ -287,7 +287,7 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
   test(`Início com gráficos: estados visuais (${scenario})`, async ({ page }, info) => {
     test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
 
     const isPaused = scenario === 'pausada_sem_pendencias';
@@ -378,7 +378,7 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
     );
 
     await page.addInitScript(() => {
-      localStorage.setItem('@koma:theme', 'dark');
+      localStorage.setItem('@koma:theme:v2:caixa:99001', 'dark');
       sessionStorage.setItem('koma_active_tab', 'inicio');
       sessionStorage.setItem('koma_active_subtab', 'resumo');
     });
@@ -406,3 +406,108 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
     }
   });
 }
+
+// A consulta legada é um resumo parcial e não pode fabricar o novo panorama.
+test('Início não apresenta zeros falsos se o panorama financeiro falhar', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page, { scopedTheme: true });
+  await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
+  await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
+    financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+    hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+    mes: { recebido: 3913, pedidos: 88, ticket_medio: 44.47, inicio: '2026-12-01',
+      variacao_recebido_pct: 13.4, meta: null, dias: [{ data: '2026-12-25', total: 530, quantidade_pedidos: 11 }] },
+  } }));
+  let recover = false;
+  await page.route('**/relatorios/inicio-panorama*', (r) => {
+    if (!recover) return r.fulfill({ status: 503, body: 'QA indisponível' });
+    const u = new URL(r.request().url());
+    return r.fulfill({ json: buildPanoramaMock(u.searchParams.get('data_inicio')!, u.searchParams.get('data_fim')!) });
+  });
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'inicio'); sessionStorage.setItem('koma_active_subtab', 'resumo'); });
+  const failed = page.waitForResponse(r => r.url().includes('/relatorios/inicio-panorama') && r.status() === 503);
+  await page.goto('/?view=caixa');
+  await failed;
+  const workspace = page.locator('.koma-hoje');
+  await expect(workspace.getByText('Não foi possível carregar os gráficos deste período.')).toBeVisible({timeout: 6000});
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
+  const retry = workspace.getByRole('button', { name: 'Tentar novamente' });
+  await expect(retry).toBeVisible();
+  recover = true;
+  await retry.click();
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+  await expect(workspace.getByText('Não foi possível carregar os gráficos deste período.')).toHaveCount(0);
+});
+
+test('Início não rotula dados do mês como Hoje enquanto busca o novo período', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page, { scopedTheme: true });
+  await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
+  await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
+    financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+    hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+    mes: { recebido: 3913, pedidos: 88, ticket_medio: 44.47, inicio: '2026-12-01', meta: null, dias: [{ data: '2026-12-25', total: 530, quantidade_pedidos: 11 }] },
+  } }));
+  let releaseToday!: () => void;
+  const holdToday = new Promise<void>(resolve => { releaseToday = resolve; });
+  await page.route('**/relatorios/inicio-panorama*', async (r) => {
+    const u = new URL(r.request().url());
+    const a = u.searchParams.get('data_inicio')!, b = u.searchParams.get('data_fim')!;
+    if (a === '2026-12-26' && b === a) await holdToday;
+    return r.fulfill({ json: buildPanoramaMock(a, b) });
+  });
+  await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'inicio'); sessionStorage.setItem('koma_active_subtab', 'resumo'); });
+  await page.goto('/?view=caixa');
+  const workspace = page.locator('.koma-hoje');
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+  await workspace.getByRole('button', { name: 'Selecionar período da Início' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Período da Início' });
+  await dialog.getByRole('button', { name: 'Hoje', exact: true }).click();
+  const started = page.waitForRequest(r => r.url().includes('/relatorios/inicio-panorama') && r.url().includes('data_inicio=2026-12-26'));
+  await dialog.getByRole('button', { name: 'Aplicar período' }).click();
+  await started;
+  try {
+    // É permitido reservar espaço ou manter a leitura velha claramente rotulada,
+    // mas não mostrar o valor do mês como se fosse o de hoje.
+    const visibleText = await workspace.innerText();
+    const currentPeriod = workspace.getByRole('button', { name: 'Selecionar período da Início' });
+    const periodText = await currentPeriod.count() ? await currentPeriod.innerText() : '';
+    expect(!(periodText.includes('Hoje') && visibleText.includes('3.913'))).toBe(true);
+  } finally {
+    releaseToday();
+  }
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('440');
+});
+
+test('Início reconcilia panorama financeiro após atualização de pagamento no mesmo dia', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page, { scopedTheme: true });
+  await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
+  let received = 3913;
+  await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
+    financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+    hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+    mes: { recebido: received, pedidos: 88, ticket_medio: received / 88, inicio: '2026-12-01',
+      variacao_recebido_pct: null, meta: null, dias: [{ data: '2026-12-26', total: received, quantidade_pedidos: 88 }] },
+  } }));
+  await page.route('**/relatorios/inicio-panorama*', (r) => {
+    const u = new URL(r.request().url());
+    const panorama = buildPanoramaMock(u.searchParams.get('data_inicio')!, u.searchParams.get('data_fim')!);
+    panorama.kpis.valor_total.atual = received;
+    return r.fulfill({ json: panorama });
+  });
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'inicio');
+    sessionStorage.setItem('koma_active_subtab', 'resumo');
+  });
+  await page.goto('/?view=caixa');
+  const workspace = page.locator('.koma-hoje');
+  await expect(workspace.locator('.koma-hoje__data')).toHaveText('26/12/2026');
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+  // Mesmo corte local: uma nova leitura autoritativa pode descobrir valores novos.
+  received = 4000;
+  const summary = page.waitForResponse(r => r.url().endsWith('/relatorios/hoje') && r.ok());
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_cash_updated')));
+  await summary;
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('4.000', { timeout: 5000 });
+});
