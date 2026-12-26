@@ -3,16 +3,8 @@ import { getCashierOrderSlaData } from '../../../domain/cashierOrderProjection';
 import { formatBackendTime } from '../../../utils/dateTime';
 import type { DeliveryOrderView } from './cashierWorkspaceTypes';
 
-// Keep known legacy aliases aligned with backend domain/orders/types.py.
-// Unknown and rejected/cancelled values fail closed instead of becoming pending.
-const ACTIVE_DIGITAL_STATUSES = new Map<string, DeliveryOrderView['status']>([
-  ['pendente', 'pendente'], ['analise', 'analise'], ['recebido', 'pendente'], ['pending', 'pendente'],
-  ['aceito', 'aceito'], ['accepted', 'aceito'],
-  ['producao', 'producao'], ['preparando', 'producao'], ['em_preparo', 'producao'], ['preparing', 'producao'],
-  ['pronto', 'pronto'], ['ready', 'pronto'],
-  ['transito', 'transito'], ['saiu_entrega', 'transito'], ['dispatched', 'transito'],
-  ['finalizado', 'finalizado'], ['concluido', 'finalizado'], ['concluído', 'finalizado'],
-  ['entregue', 'finalizado'], ['completed', 'finalizado'],
+const ACTIVE_DIGITAL_STATUSES = new Set<DeliveryOrderView['status']>([
+  'pendente', 'analise', 'aceito', 'producao', 'pronto', 'transito', 'finalizado',
 ]);
 
 // Mirrors the backend pending_only filter in _listar_delivery_operacional.
@@ -27,8 +19,21 @@ const DELIVERY_TYPES = new Set(['delivery', 'entrega']);
 const PICKUP_TYPES = new Set(['retirada', 'pickup', 'viagem', 'balcao', 'balcão']);
 const DINE_IN_TYPES = new Set(['consumo no local', 'consumo_local', 'dine_in', 'mesa', 'local', 'salao', 'salão']);
 
+// Match the remaining active aliases in backend domain/orders/types.py.
+// Unknown or terminal rejected/cancelled values never become pending.
+const LEGACY_ACTIVE_ALIASES = {
+  accepted: 'aceito', preparando: 'producao', em_preparo: 'producao', preparing: 'producao',
+  ready: 'pronto', saiu_entrega: 'transito', dispatched: 'transito',
+  concluido: 'finalizado', 'concluído': 'finalizado', entregue: 'finalizado', completed: 'finalizado',
+} as const;
+
 export function readActiveDigitalOrderStatus(raw: unknown): DeliveryOrderView['status'] | null {
-  return ACTIVE_DIGITAL_STATUSES.get(String(raw || '').trim().toLowerCase()) ?? null;
+  const status = String(raw || '').trim().toLowerCase() as DeliveryOrderView['status'];
+  if (ACTIVE_DIGITAL_STATUSES.has(status)) return status;
+  if (PENDING_DELIVERY_STATUSES.has(status)) return 'pendente';
+  return Object.hasOwn(LEGACY_ACTIVE_ALIASES, status)
+    ? LEGACY_ACTIVE_ALIASES[status as keyof typeof LEGACY_ACTIVE_ALIASES]
+    : null;
 }
 
 /** Alias legado enquanto os consumidores migram do vocabulário "delivery". */

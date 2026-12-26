@@ -48,7 +48,7 @@ test('aliases de ciclo conhecidos pelo dom√≠nio preservam estado nas duas proje√
     } as any]);
     assert.equal(shared?.status, normalized, raw);
   }
-  for (const raw of ['cancelado', 'cancelled', 'recusado', 'rejected', 'unexpected', '']) {
+  for (const raw of ['cancelado', 'cancelled', 'recusado', 'rejected', 'unexpected', '__proto__', 'constructor', '']) {
     assert.equal(projectApiComandaToDeliveryView(rawOrder(raw, 'terminal')), null, raw);
   }
 });
