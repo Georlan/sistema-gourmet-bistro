@@ -377,12 +377,27 @@ def test_movimentacoes_date_only_filter_includes_full_operational_day():
 
 def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifier_idempotently():
     from app.b8_supply_models import FichaTecnicaComponente
-    from app.models import Comanda, GrupoModificador, Item, ItemModificador, OpcaoModificador, Produto, ProdutoInsumo
-    from app.services.inventory import SALE_ORIGIN, SALE_REVERSAL_ORIGIN, baixar_estoque_dos_itens, estornar_estoque_dos_itens
+    from app.models import (
+        Categoria,
+        Comanda,
+        GrupoModificador,
+        Item,
+        ItemModificador,
+        Lancamento,
+        OpcaoModificador,
+        Produto,
+        ProdutoInsumo,
+    )
+    from app.services.inventory import SALE_ORIGIN, SALE_REVERSAL_ORIGIN, consumir_estoque_dos_itens, estornar_estoque_dos_itens
 
     db = SessionLocal()
     try:
         with tenant_session_scope(db, 1):
+            categoria = Categoria(
+                id="cat-lanches",
+                restaurante_id=1,
+                nome="Lanches",
+            )
             insumo = Insumo(
                 id="ins-bacon-shared",
                 restaurante_id=1,
@@ -396,7 +411,7 @@ def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifie
                 restaurante_id=1,
                 nome="X-Bacon",
                 preco=30.0,
-                categoria="Lanches",
+                categoria_id="cat-lanches",
             )
             grupo = GrupoModificador(
                 id="grp-adicionais",
@@ -413,25 +428,35 @@ def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifie
             comanda = Comanda(
                 id="cmd-bacon-1",
                 restaurante_id=1,
+                garcom_id="u-admin-1",
+                numero_pedido=1,
                 tipo="delivery",
                 delivery_status="producao",
-                total=36.0,
+            )
+            lancamento = Lancamento(
+                id="lanc-bacon-1",
+                restaurante_id=1,
+                comanda_id="cmd-bacon-1",
+                garcom_id="u-admin-1",
+                origem="caixa",
+                status="producao",
             )
             item = Item(
                 id="item-bacon-1",
                 restaurante_id=1,
                 comanda_id="cmd-bacon-1",
+                lancamento_id="lanc-bacon-1",
                 produto_id="prod-xbacon",
-                preco_unitario=36.0,
-                status="ativo",
+                preco_unit=36.0,
+                status="preparando",
             )
+            db.add_all([categoria, insumo, grupo, comanda])
+            db.flush()
+            db.add_all([produto, opcao, lancamento])
+            db.flush()
+            db.add(item)
+            db.flush()
             db.add_all([
-                insumo,
-                produto,
-                grupo,
-                opcao,
-                comanda,
-                item,
                 ProdutoInsumo(
                     restaurante_id=1,
                     produto_id="prod-xbacon",
@@ -448,21 +473,20 @@ def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifie
                 ItemModificador(
                     restaurante_id=1,
                     item_id="item-bacon-1",
-                    opcao_id="opt-extra-bacon",
-                    nome_opcao="Extra Bacon",
-                    preco_adicional=6.0,
+                    opcao_modificador_id="opt-extra-bacon",
+                    preco_aplicado=6.0,
                 ),
             ])
             db.flush()
 
             # Primeira baixa: deve consolidar 50g (produto) + 30g (modificador) = 80g em 1 movimento
-            baixar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            consumir_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
             db.flush()
             db.refresh(insumo)
             assert insumo.estoque_atual == pytest.approx(120.0)
 
             # Segunda baixa no mesmo item: 100% idempotente (não baixa novamente)
-            baixar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            consumir_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
             db.flush()
             db.refresh(insumo)
             assert insumo.estoque_atual == pytest.approx(120.0)
