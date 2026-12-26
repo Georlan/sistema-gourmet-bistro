@@ -430,7 +430,7 @@ def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifie
                 restaurante_id=1,
                 garcom_id="u-admin-1",
                 numero_pedido=1,
-                tipo="delivery",
+                tipo="Delivery",
                 delivery_status="producao",
             )
             lancamento = Lancamento(
