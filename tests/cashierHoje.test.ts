@@ -501,6 +501,15 @@ test('Início com gráficos: escala assinada, acumulado sem drift de centavos e 
   assert.equal(res.buckets[0].ticket, 50.05);
   assert.equal(res.buckets[1].ticket, null);
 
+  // Arredondamento ROUND_HALF_UP consistente com money() do backend (half-cent positivo e negativo)
+  const dailyHalfCent = [
+    { data: '2026-12-01', bruto: 2.01, estornos: 0, liquido: 2.01, pedidos: 2 },
+    { data: '2026-12-02', bruto: 0, estornos: 2.05, liquido: -2.05, pedidos: 2 },
+  ];
+  const resHalfCent = resolveGranularityBuckets('diario', dailyHalfCent, hourlyEmpty);
+  assert.equal(resHalfCent.buckets[0].ticket, 1.01);
+  assert.equal(resHalfCent.buckets[1].ticket, -1.03);
+
   // Acumulado soma em centavos exatos sem drift IEEE-754 e preserva negativo
   const cum = buildCumulativeSeries(
     [

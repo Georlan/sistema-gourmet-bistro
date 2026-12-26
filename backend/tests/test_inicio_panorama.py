@@ -132,8 +132,8 @@ def _make_snapshot(
 ) -> FinancialSnapshot:
     tz = datetime.timezone(datetime.timedelta(hours=-3))
     dt = datetime.datetime(day.year, day.month, day.day, 12, 0, tzinfo=tz)
-    payments = [SimpleNamespace(valor=gross, criado_em=dt)] if gross > 0 else []
-    refund_rows = [SimpleNamespace(valor=refunds, criado_em=dt)] if refunds > 0 else []
+    payments = [SimpleNamespace(valor=gross, criado_em=dt, metodo="pix")] if gross > 0 else []
+    refund_rows = [SimpleNamespace(valor=refunds, criado_em=dt, metodo="pix")] if refunds > 0 else []
     sales = {
         f"sale-{i}": SaleProjection(key=f"sale-{i}", gross=money(gross / orders), operational_days={day})
         for i in range(orders)

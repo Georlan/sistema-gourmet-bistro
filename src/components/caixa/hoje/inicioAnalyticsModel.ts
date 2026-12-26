@@ -313,7 +313,8 @@ export function sparklineDirection(values: readonly number[]): 'up' | 'down' | '
 }
 
 function roundCents(value: number): number {
-  return Math.round(value * 100) / 100;
+  const rounded = (Math.sign(value) * Math.floor(Math.abs(value) * 100 + 0.5 + 1e-9)) / 100;
+  return rounded === 0 ? 0 : rounded;
 }
 
 function groupWeekly(daily: readonly DailySeriesRow[]): ChartBucket[] {
