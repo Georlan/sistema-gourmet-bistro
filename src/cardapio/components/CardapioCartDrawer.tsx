@@ -6,7 +6,7 @@ import type { CheckoutBenefitReview } from '../checkoutReview';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { fulfillmentUnavailableMessage, getFulfillmentAvailability, resolveFulfillmentSelection, type CardapioFulfillment } from "../fulfillment";
+import { fulfillmentUnavailableMessage, getFulfillmentAvailability, resolveActiveCheckoutFulfillment, type CardapioFulfillment } from "../fulfillment";
 import {
   getCardapioCartItemLineTotal,
   getCardapioCartItemUnitPrice,
@@ -213,8 +213,14 @@ export default function CardapioCartDrawer({
     }
   }, [initialFulfillment, selectedFulfillment]);
   const availableFulfillments = getFulfillmentAvailability(brandConfig);
-  const unavailableSelection = Boolean(brandConfig && selectedFulfillment && !availableFulfillments[selectedFulfillment]);
-  const deliveryMethod = unavailableSelection ? null : resolveFulfillmentSelection(brandConfig, selectedFulfillment);
+  const activeFulfillment = resolveActiveCheckoutFulfillment(brandConfig, selectedFulfillment);
+  useEffect(() => {
+    if (selectedFulfillment === null && activeFulfillment.latchedSelection) {
+      setSelectedFulfillment(activeFulfillment.latchedSelection);
+    }
+  }, [activeFulfillment.latchedSelection, selectedFulfillment]);
+  const unavailableSelection = activeFulfillment.unavailableSelection;
+  const deliveryMethod = activeFulfillment.method;
   const { pickup: pickupEnabled, dine_in: dineInEnabled, delivery: deliveryEnabled } = availableFulfillments;
   const setDeliveryMethod = (method: CardapioFulfillment) => {
     setSelectedFulfillment(method);

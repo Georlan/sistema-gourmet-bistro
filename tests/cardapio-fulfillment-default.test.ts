@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BrandConfig } from '../src/cardapio/CardapioTypes';
-import { getFulfillmentAvailability, isPublicFulfillmentAvailable, resolveFulfillmentSelection } from '../src/cardapio/fulfillment';
+import {
+  getFulfillmentAvailability,
+  isPrePersistenceOrderConflict,
+  isPublicFulfillmentAvailable,
+  isPublicModeDisabledConflict,
+  isPublicStoreAcceptingImmediateOrders,
+  resolveActiveCheckoutFulfillment,
+  resolveFulfillmentSelection,
+} from '../src/cardapio/fulfillment';
 
 const brand = (patch: Partial<BrandConfig> = {}) => ({
   id: '2', activeOrderTypes: ['delivery', 'retirada', 'consumo_local'], deliveryEnabled: true, ...patch,
@@ -41,4 +49,80 @@ test('fresh public snapshot blocks only revoked online modalities', () => {
   assert.equal(isPublicFulfillmentAvailable({ tipos_pedido_ativos: [], delivery_ativo: true }, 'delivery'), false);
   assert.equal(isPublicFulfillmentAvailable({ delivery_ativo: false }, 'delivery'), false);
   assert.equal(isPublicFulfillmentAvailable({ delivery_ativo: false }, 'dine_in'), true);
+});
+
+test('checkout aberto não troca modalidade silenciosamente quando Entrega é desligada após escolha inicial', () => {
+  const initialBrand = brand({ activeOrderTypes: ['delivery', 'retirada'], deliveryEnabled: true });
+  const initialState = resolveActiveCheckoutFulfillment(initialBrand, null);
+  assert.equal(initialState.method, 'delivery');
+  assert.equal(initialState.latchedSelection, 'delivery');
+  assert.equal(initialState.unavailableSelection, false);
+
+  // Loja desliga Entrega enquanto o cliente está com o checkout aberto.
+  const updatedBrand = brand({ activeOrderTypes: ['retirada'], deliveryEnabled: false });
+  const afterToggle = resolveActiveCheckoutFulfillment(updatedBrand, initialState.latchedSelection);
+  assert.equal(afterToggle.method, null);
+  assert.equal(afterToggle.unavailableSelection, true);
+  assert.equal(afterToggle.latchedSelection, 'delivery');
+});
+
+test('preflight e conflito 409 detectam loja pausada e delivery desativado sem falso positivo', () => {
+  assert.equal(isPublicStoreAcceptingImmediateOrders({ aceitando_pedidos: false }), false);
+  assert.equal(isPublicStoreAcceptingImmediateOrders({ aceitando_pedidos: true }), true);
+  assert.equal(isPublicStoreAcceptingImmediateOrders(undefined), true);
+
+  assert.equal(isPublicModeDisabledConflict(409, 'Esta modalidade de pedido está desativada para o restaurante.'), true);
+  assert.equal(isPublicModeDisabledConflict(409, 'O delivery está desativado para este restaurante.'), true);
+  assert.equal(isPublicModeDisabledConflict(409, 'Pedidos temporariamente pausados.'), false);
+  assert.equal(isPublicModeDisabledConflict(400, 'O delivery está desativado para este restaurante.'), false);
+});
+
+test('409 limpa chave pendente apenas em conflitos pré-persistência e preserva em conflitos de pagamento pós-commit', () => {
+  // Pré-persistência: loja pausada, modalidade/delivery/retirada desativados, horário fechado
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'Pedidos temporariamente pausados. Tente novamente em alguns minutos.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'O delivery está desativado para este restaurante.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'Esta modalidade de pedido está desativada para o restaurante.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'A retirada está desativada para este restaurante.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'O restaurante está fechado para novos pedidos online no momento.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'O estabelecimento está fechado até a abertura do caixa.'),
+    true,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'Escolha um horário dentro do funcionamento do restaurante para agendar.'),
+    true,
+  );
+
+  // Pós-commit: conflitos de configuração de pagamento online / Mercado Pago / OAuth preservam a chave para recovery idempotente
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'A autorização do Mercado Pago expirou. Reconecte a conta para gerar Pix.'),
+    false,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'Falha na configuração de pagamento online (OAuth).'),
+    false,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(409, 'O pedido entrou em conflito com outra operação. Tente novamente.'),
+    false,
+  );
+  assert.equal(
+    isPrePersistenceOrderConflict(500, 'Pedidos temporariamente pausados. Tente novamente em alguns minutos.'),
+    false,
+  );
 });

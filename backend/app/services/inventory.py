@@ -251,6 +251,21 @@ def consumir_estoque_dos_itens(
         if not consumo_lines:
             continue
 
+        # Agrega consumo por insumo_id dentro do mesmo item para que produto +
+        # modificadores/sub-receitas que compartilham o mesmo insumo sejam
+        # baixados integralmente em um único movimento idempotente (1:1 com estorno).
+        aggregated_consumo: dict[str, tuple[float, list[str]]] = {}
+        for insumo_id_target, quantidade, origem_comp in consumo_lines:
+            if quantidade <= 0:
+                continue
+            prev_qty, prev_origins = aggregated_consumo.get(insumo_id_target, (0.0, []))
+            if origem_comp not in prev_origins:
+                prev_origins.append(origem_comp)
+            aggregated_consumo[insumo_id_target] = (prev_qty + quantidade, prev_origins)
+
+        if not aggregated_consumo:
+            continue
+
         produto = produtos_by_key.get((restaurante_id, str(item.produto_id)))
         produto_nome = produto.nome if produto else item.produto_id
 
@@ -259,7 +274,8 @@ def consumir_estoque_dos_itens(
         motivos_incompletos: list[str] = ["Modificador sem ficha técnica"] if mod_missing_recipe else []
         detalhes_snapshot: list[dict] = []
 
-        for insumo_id_target, quantidade, origem_comp in consumo_lines:
+        for insumo_id_target, (quantidade, origens) in aggregated_consumo.items():
+            origem_comp = "+".join(origens)
             insumo = (
                 db.query(Insumo)
                 .filter(
@@ -333,6 +349,9 @@ def consumir_estoque_dos_itens(
                     usuario_id=usuario_id,
                 )
             )
+            flush_fn = getattr(db, "flush", None)
+            if callable(flush_fn):
+                flush_fn()
 
         if detalhes_snapshot:
             existing_snap = (
@@ -500,3 +519,6 @@ def estornar_estoque_dos_itens(
                     usuario_id=usuario_id,
                 )
             )
+            flush_fn = getattr(db, "flush", None)
+            if callable(flush_fn):
+                flush_fn()
