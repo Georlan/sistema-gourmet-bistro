@@ -151,16 +151,20 @@ for (const viewport of [
       const shortcut = (await trigger.boundingBox())!;
       expect(shortcut.y + shortcut.height).toBeLessThanOrEqual(dock.y);
       await page.locator('#btn-fast-add-101').click();
-      const bag = page.getByRole('button', { name: 'Ver sacola com 1 item' });
-      await expect(bag).toBeVisible();
+      const cartShortcut = page.locator('#mobile-nav-cart');
+      await expect(page.locator('.km-bag-fab')).toBeHidden();
+      await expect(cartShortcut).toBeVisible();
+      await expect(cartShortcut).toHaveAccessibleName(/Sacola.*1 item/);
       await expect.poll(async () => {
         const chatBox = (await trigger.boundingBox())!;
-        const bagBox = (await bag.boundingBox())!;
-        return chatBox.y + chatBox.height <= bagBox.y;
+        const dockBox = (await page.locator('#koma-art-dock').boundingBox())!;
+        return chatBox.y + chatBox.height <= dockBox.y;
       }).toBe(true);
-      await page.locator('#mobile-nav-cart').click();
+      await cartShortcut.click();
       await expect(trigger).toBeHidden();
-      await page.locator('#mobile-nav-home').click();
+      await expect(page.locator('#koma-art-dock')).toBeHidden();
+      await page.locator('#btn-close-cart').click();
+      await expect(page.locator('#koma-art-dock')).toBeVisible();
       await expect(trigger).toBeVisible();
     } else {
       await expect(trigger).toContainText('Pedido #4321');

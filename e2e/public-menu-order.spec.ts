@@ -332,7 +332,7 @@ test('dock mantém uma superfície ativa e preserva a sacola ao alternar por toq
       await expect(button).toHaveAttribute('aria-current', 'page');
     }
   };
-  await page.getByRole('button', { name: 'Ver sacola com 1 item' }).tap();
+  await page.locator('#mobile-nav-cart').tap();
   await expect(cart).toBeVisible();
   await expect(dock).toBeHidden();
   await expect(orders).toBeHidden();
@@ -482,7 +482,7 @@ test('retomada por notificação não disputa o controle do dock com a sacola', 
   await page.locator('#mobile-nav-home').tap();
   await expect(page.locator('#orders-drawer-panel')).toBeHidden();
   await page.locator('#btn-fast-add-101').tap();
-  await page.getByRole('button', { name: 'Ver sacola com 1 item' }).tap();
+  await page.locator('#mobile-nav-cart').tap();
   await expect(page.locator('#cart-drawer-container')).toBeVisible();
   await expect(page.locator('#koma-art-dock')).toBeHidden();
   await expect(page.locator('#orders-drawer-panel')).toBeHidden();
