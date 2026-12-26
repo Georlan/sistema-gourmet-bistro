@@ -84,4 +84,3 @@ export function buildPanoramaMock(dataInicio: string, dataFim: string) {
     ],
   };
 }
-

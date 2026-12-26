@@ -257,4 +257,3 @@ test('Produtos começam em paralelo, falha secundária permite operação e tent
   release();
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
 });
-
