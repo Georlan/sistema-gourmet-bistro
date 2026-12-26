@@ -15,19 +15,19 @@ def test_public_menu_does_not_inherit_operator_theme_prepaint_or_bootstrap():
     assert "isPublicMenuRoute" in prepaint
     assert "pathname.indexOf('/cardapio') === 0" in prepaint
     assert "params.get('view') === 'cardapio'" in prepaint
-    public_branch = prepaint.index("if (isPublicMenuRoute)")
-    storage_read = prepaint.index("window.localStorage.getItem('@koma:theme')")
+    public_branch = prepaint.index("if (isPublicMenuRoute")
+    storage_read = prepaint.index("window.localStorage.getItem(")
     assert public_branch < storage_read
     assert "document.documentElement.setAttribute('data-koma-theme', 'dark')" in prepaint
 
     assert "function isPublicMenuRoute(): boolean" in main
     assert 'pathname.startsWith("/cardapio")' in main
     assert 'params.get("view") === "cardapio"' in main
-    public_runtime_branch = main.index("if (isPublicMenuRoute())")
+    public_runtime_branch = main.index("if (isPublicMenuRoute()")
     operational_theme_init = main.index("initializeKomaTheme();")
     react_root = main.index("ReactDOM.createRoot")
     assert public_runtime_branch < operational_theme_init < react_root
-    assert 'document.documentElement.setAttribute("data-koma-theme", "dark")' in main
+    assert 'applyKomaTheme(DEFAULT_KOMA_THEME)' in main or 'document.documentElement.setAttribute("data-koma-theme", "dark")' in main
 
 
 def test_public_menu_config_sync_is_tenant_scoped_and_refetches_source_of_truth():

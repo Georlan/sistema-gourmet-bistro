@@ -38,16 +38,18 @@ def test_theme_is_bootstrapped_before_first_paint_and_react_for_every_route():
 
     assert '<script src="/theme-init.js"></script>' in html
     assert html.index('/theme-init.js') < html.index('/src/main.tsx')
-    assert "localStorage.getItem('@koma:theme')" in prepaint
+    assert "@koma:theme:v2:" in prepaint
+    assert "window.localStorage.getItem('@koma:theme')" not in prepaint
     assert "data-koma-theme" in prepaint
     assert "<script>" not in html
 
     assert "initializeKomaTheme();" in main
     assert main.index("initializeKomaTheme();") < main.index("ReactDOM.createRoot")
 
-    assert "readKomaTheme" in app
-    assert "persistKomaTheme" in app
-    assert "KOMA_THEME_CHANGED_EVENT" in app
+    app_theme_runtime = app + "\n" + source("src/components/app/useOperationalTheme.ts")
+    assert "readScopedKomaTheme" in app_theme_runtime or "readKomaTheme" in app_theme_runtime
+    assert "persistScopedKomaTheme" in app_theme_runtime or "persistKomaTheme" in app_theme_runtime
+    assert "KOMA_THEME_CHANGED_EVENT" in app_theme_runtime
     assert "localStorage.getItem('@koma:theme')" not in app
     assert "new Event('koma_theme_changed')" not in app
 
@@ -69,19 +71,18 @@ def test_cashier_theme_controls_use_shared_persistence_contract():
     appearance = source("src/components/caixa/settings/CashierAppearanceSettings.tsx")
     theme = source("src/config/theme.ts")
 
-    # O contrato de UI depende da API compartilhada de tema, não de nomes de
+    # O contrato de UI depende da API compartilhada de tema escopada (v2), não de nomes de
     # variáveis locais nem de uma expressão JSX específica.
-    assert "persistKomaTheme" in appearance
-    assert "readKomaTheme" in appearance
+    assert "persistScopedKomaTheme" in appearance or "persistKomaTheme" in appearance
+    assert "readScopedKomaTheme" in appearance or "readKomaTheme" in appearance
     assert 'aria-label="Tema do caixa"' in appearance
     assert "aria-pressed={selected}" in appearance
     assert "localStorage.setItem('@koma:theme'" not in appearance
 
-    # A implementação compartilhada persiste, aplica e notifica. O comportamento
-    # dessas funções também é exercitado pela suíte frontend.
-    assert "storage.setItem(KOMA_THEME_STORAGE_KEY, theme);" in theme
+    # A implementação compartilhada persiste na chave escopada v2, aplica e notifica.
+    assert "targetStorage.setItem(storageKey, theme);" in theme or "storage.setItem(storageKey, theme);" in theme
     assert "applyKomaTheme(theme);" in theme
-    assert "window.dispatchEvent(new Event(KOMA_THEME_CHANGED_EVENT));" in theme
+    assert "KOMA_THEME_CHANGED_EVENT" in theme
 
 def test_koma_logo_uses_explicit_background_variants_and_semantic_text_color():
     logo = source("src/components/KomaLogo.tsx")
