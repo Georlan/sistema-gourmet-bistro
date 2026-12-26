@@ -474,7 +474,7 @@ export function KanbanOrderDetails({
               const due = Math.max(0, selectedKanbanOrder.amountDue ?? (selectedOrderTotal - paid));
               const onlineApproved = ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
               // Online approval is not proof of a settled balance when the values are missing or disagree.
-              const fullyPaid = selectedOrderTotal > 0 && paid >= selectedOrderTotal && due < 0.01;
+              const fullyPaid = selectedOrderTotal > 0 && paid + 0.01 >= selectedOrderTotal && due <= 0.01;
               const needsVerification = onlineApproved && !fullyPaid && paid <= 0;
               if (fullyPaid) {
                 return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
@@ -491,7 +491,8 @@ export function KanbanOrderDetails({
                 <div className="kd-payment__copy">
                   <span>{selectedIsDelivery ? 'Cobrar na entrega' : 'Pagamento no atendimento'}</span>
                   {selectedIsDelivery && selectedOrderTotal > 0 && <strong>{formatCurrency(due)}</strong>}
-                  {onlineApproved && paid > 0 && <span>Pagamento online registrado parcialmente</span>}
+                  {!selectedIsDelivery && selectedOrderTotal > 0 && paid > 0 && due > 0.01 && <strong>Restante: {formatCurrency(due)}</strong>}
+                  {paid > 0 && due > 0.01 && <span>{onlineApproved ? `Pagamento parcial (${formatCurrency(paid)} pago online)` : `Pagamento parcial (${formatCurrency(paid)} já pago)`}</span>}
                   {selectedKanbanOrder.paymentMethod && <span className={selectedIsDelivery && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) ? 'sr-only' : undefined}>{paymentLabel}</span>}
                   {String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'dinheiro' && Number(selectedKanbanOrder.changeFor || 0) > 0 && <p>Troco para {formatCurrency(Number(selectedKanbanOrder.changeFor))}</p>}
                 </div>

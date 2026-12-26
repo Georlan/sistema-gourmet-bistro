@@ -55,13 +55,19 @@ export function readDigitalOrderFulfillment(
 
 
 function digitalPaymentBalance(total: number, recorded: unknown, onlineStatus: unknown, finalized: boolean, itemsPaid: boolean) {
-  const onlinePaid = onlineStatus === 'approved';
+  const normalizedOnline = String(onlineStatus || '').trim().toLowerCase();
   const recordedAmount = Math.max(0, Number(recorded) || 0);
+  const remainingFromRecorded = Math.max(0, Math.round((total - recordedAmount) * 100) / 100);
+  // Online approval covers full total only when no partial recorded amount disagrees
+  // (e.g. marketplace prepaid without local valor_pago, or valor_pago covering total within 1 cent).
+  const isPartialOnline = normalizedOnline === 'approved' && recordedAmount > 0 && remainingFromRecorded > 0.01;
+  const onlineFullyPaid = normalizedOnline === 'approved' && !isPartialOnline;
   // Legacy item-by-item settlements can leave valor_pago at zero.
   const settledByItems = !finalized && recordedAmount === 0 && itemsPaid;
-  const amountPaid = onlinePaid || settledByItems ? Math.max(total, recordedAmount) : recordedAmount;
-  const amountDue = Math.max(0, Math.round((total - amountPaid) * 100) / 100);
-  const pago = onlinePaid || settledByItems || (amountDue === 0 && (finalized || recordedAmount > 0));
+  const amountPaid = onlineFullyPaid || settledByItems ? Math.max(total, recordedAmount) : recordedAmount;
+  const rawDue = Math.max(0, Math.round((total - amountPaid) * 100) / 100);
+  const amountDue = rawDue <= 0.01 ? 0 : rawDue;
+  const pago = onlineFullyPaid || settledByItems || (amountDue === 0 && (finalized || recordedAmount > 0));
   return { amountPaid, amountDue, pago };
 }
 
@@ -119,7 +125,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
   const rawAddress = String(c?.delivery_endereco || '').trim();
   const modalidade = readDigitalOrderFulfillment(c?.tipo, rawAddress);
   if (!modalidade) return null;
-  if (status === 'finalizado' && (modalidade !== 'delivery' || c?.fechada || amountDue <= 0 || c?.online_payment_status === 'approved')) return null;
+  if (status === 'finalizado' && (modalidade !== 'delivery' || c?.fechada || amountDue <= 0)) return null;
 
   const isQuickSale =
     modalidade === 'retirada' &&

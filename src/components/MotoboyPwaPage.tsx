@@ -613,7 +613,7 @@ export function MotoboyPwaPage() {
               const isKomaSource = Boolean(entrega.source && nativeKomaChannels.has(entrega.source.channel));
               const paymentStatus = entrega.payment?.status || (entrega.valor_a_cobrar > 0 ? 'collect' : 'not_due');
               const isCollect = paymentStatus === 'collect';
-              const isPaid = paymentStatus === 'paid' || (!entrega.payment && entrega.valor_a_cobrar <= 0 && entrega.valor_pago > 0);
+              const isPaid = paymentStatus === 'paid' || (!entrega.payment && entrega.valor_a_cobrar <= 0.01 && entrega.valor_pago > 0 && entrega.valor_pago + 0.01 >= entrega.total);
               const dueAmount = entrega.payment?.amount_due ?? entrega.valor_a_cobrar;
               const isMultiQueue = ordered.length > 1;
               const isQueueFocus = !isMultiQueue || index === 0;

@@ -4,6 +4,8 @@ export interface CourierPaymentData {
   status: 'collect' | 'paid' | 'not_due' | 'check';
   method: 'cash' | 'card' | 'pix' | 'unknown';
   amount_due: number;
+  amount_paid?: number;
+  is_partial?: boolean;
   change_for: number | null;
   change_amount: number | null;
   change_needs_check: boolean;
@@ -35,6 +37,9 @@ export function CourierPayment({
           <span className="k-courier__payment-eyebrow">Receber na entrega</span>
           <span className="k-courier__payment-method">{payment ? methodLabels[payment.method] : 'Cobrar na entrega'}</span>
           <strong>{currency.format(due)}</strong>
+          {payment?.is_partial && (payment.amount_paid ?? 0) > 0 && (
+            <span className="k-courier__payment-partial">Pagamento parcial ({currency.format(payment.amount_paid!)} já pago)</span>
+          )}
         </div>
       ) : (
         <div className="k-courier__payment-settled">

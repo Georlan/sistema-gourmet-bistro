@@ -27,6 +27,25 @@ from .operational_modes import online_order_types, explicit_order_types
 # ``transito`` já saiu da cozinha; finalizado/recusado também não contam.
 ACTIVE_OPERATIONAL_STATUSES = ("analise", "pendente", "aceito", "producao", "pronto")
 
+# Aliases válidos do domínio (backend/app/domain/orders/types.py) que representam
+# pedidos ainda ocupando capacidade operacional, mapeados para os buckets canônicos.
+ACTIVE_OPERATIONAL_STATUS_BUCKETS: dict[str, str] = {
+    "analise": "analise",
+    "pendente": "pendente",
+    "recebido": "pendente",
+    "pending": "pendente",
+    "aceito": "aceito",
+    "accepted": "aceito",
+    "producao": "producao",
+    "preparando": "producao",
+    "em_preparo": "producao",
+    "preparing": "producao",
+    "pronto": "pronto",
+    "ready": "pronto",
+}
+ACTIVE_OPERATIONAL_STATUS_ALIASES = tuple(ACTIVE_OPERATIONAL_STATUS_BUCKETS.keys())
+PENDING_AUTO_ACCEPT_STATUSES = ("pendente", "analise", "recebido", "pending")
+
 logger = logging.getLogger("koma.online_order_control")
 
 
@@ -100,25 +119,29 @@ def operational_counts(db: Session, restaurante_id: int) -> dict[str, int]:
         ScheduledOrder.comanda_id == Comanda.id,
         ScheduledOrder.released_at.is_(None),
     ).exists()
+    normalized_status = func.lower(func.trim(Comanda.delivery_status))
     rows = (
-        db.query(Comanda.delivery_status, func.count(Comanda.id))
+        db.query(normalized_status, func.count(Comanda.id))
         .filter(
             Comanda.restaurante_id == restaurante_id,
             Comanda.fechada.is_(False),
-            Comanda.delivery_status.in_(ACTIVE_OPERATIONAL_STATUSES),
+            normalized_status.in_(ACTIVE_OPERATIONAL_STATUS_ALIASES),
             or_(
                 Comanda.online_payment_status.is_(None),
                 Comanda.online_payment_status.in_(("approved", "pending_released")),
             ),
             ~unreleased_schedule,
         )
-        .group_by(Comanda.delivery_status)
+        .group_by(normalized_status)
         .all()
     )
     counts = {status: 0 for status in ACTIVE_OPERATIONAL_STATUSES}
     for status_value, quantity in rows:
-        if status_value in counts:
-            counts[status_value] = int(quantity or 0)
+        bucket = ACTIVE_OPERATIONAL_STATUS_BUCKETS.get(
+            str(status_value or "").strip().lower()
+        )
+        if bucket in counts:
+            counts[bucket] += int(quantity or 0)
     counts["active"] = sum(counts.values())
     return counts
 
@@ -421,10 +444,7 @@ def auto_accept_online_order_if_enabled(
             ).first()
     if resolved_control is None or not bool(resolved_control.auto_accept):
         return False
-    if comanda.fechada or str(comanda.delivery_status or "").strip().lower() not in {
-        "pendente",
-        "analise",
-    }:
+    if comanda.fechada or str(comanda.delivery_status or "").strip().lower() not in PENDING_AUTO_ACCEPT_STATUSES:
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
@@ -512,7 +532,7 @@ def auto_accept_pending_online_orders(
         .filter(
             Comanda.restaurante_id == restaurante_id,
             Comanda.fechada.is_(False),
-            Comanda.delivery_status.in_(("pendente", "analise")),
+            func.lower(func.trim(Comanda.delivery_status)).in_(PENDING_AUTO_ACCEPT_STATUSES),
             Lancamento.origem == "cardapio",
         )
         .distinct()
