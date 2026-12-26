@@ -404,7 +404,7 @@ def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifie
                 nome="Bacon Fatiado",
                 unidade_medida="g",
                 estoque_atual=200.0,
-                custo_unitario=0.10,
+                preco_medio_custo=0.10,
             )
             produto = Produto(
                 id="prod-xbacon",
