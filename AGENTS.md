@@ -26,6 +26,7 @@
 ## Interfaces
 
 Antes de projetar ou alterar interfaces, consulte `docs/design-system/DESIGN_SYSTEM.md` e os documentos especializados referenciados; preserve contratos, exceções de contexto e distinção entre direção e padrão validado.
+- **Tema, isolamento e contraste (regras permanentes):** toda tela deve suportar claro e escuro com isolamento estrito `tenant + app` (`@koma:theme:v2:<app>:<tenantId>`, `@koma:theme:v2:super-admin`, `@koma:menu-theme:v2:<restaurantId>`), semântica operacional sem amarelo de baixo contraste, WCAG 2.2 AA medido sobre a composição real, tokens canônicos (`--koma-*`/`--kc-*`/`--km-*`, sem hardcodes dark-first), zero flash com `prefers-reduced-motion`, e gate obrigatório de matriz visual + isolamento. Detalhes canônicos em `docs/design-system/DESIGN_SYSTEM.md#regras-permanentes-de-tema-isolamento-e-contraste-wcag-22-aa`.
 
 
 ### Carregamento de telas — critério de aceite obrigatório

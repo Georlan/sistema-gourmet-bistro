@@ -305,7 +305,7 @@ export function SuperAdminOverviewTab({
           <button
             type="button"
             onClick={() => onNavigateToTab("tenants")}
-            className="sa-focus-ring inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-semibold text-koma-accent hover:underline"
+            className="sa-focus-ring inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-semibold text-koma-accent-text hover:underline"
           >
             Ver todos em Restaurantes <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

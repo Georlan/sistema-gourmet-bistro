@@ -45,9 +45,10 @@
   --sa-ticket-badge-bg: #12281f;
 }
 
-.sa-shell[data-koma-theme="light"] {
+.sa-shell[data-koma-theme="light"],
+[data-koma-theme="light"] .sa-shell {
   color-scheme: light;
-  /* Paleta exata do Caixa (.cashier-shell light) */
+  /* Paleta exata do Caixa (.cashier-shell light) com contraste WCAG 2.2 AA (>= 4.5:1) */
   --koma-surface-page: #dce2dc;
   --koma-surface-canvas: #d5dcd5;
   --koma-surface-shell: #eef2ed;
@@ -58,15 +59,16 @@
   --koma-surface-dialog: #ffffff;
   --koma-text-primary: #1b3024;
   --koma-text-secondary: #354c40;
-  --koma-text-muted: #526a5d;
-  --koma-text-subtle: #6b8275;
+  --koma-text-muted: #3f5549;
+  --koma-text-subtle: #4b5f54;
   --koma-border-subtle: rgba(27, 48, 36, 0.10);
   --koma-border-default: #a1b5a5;
-  --koma-border-strong: #849e8e;
+  --koma-border-strong: #6d8978;
   --koma-action-bg: #00745f;
   --koma-action-hover: #005f4e;
   --koma-action-text: #ffffff;
-  --koma-accent-text: #006c57;
+  --koma-accent: #006450;
+  --koma-accent-text: #006450;
   --koma-accent-soft: #d5efe5;
   --koma-accent-border: #7ab39f;
   --koma-focus-ring: #00745f;

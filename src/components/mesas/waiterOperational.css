@@ -14,9 +14,11 @@
 }
 .waiter-shell > main {padding-top:.5rem;padding-bottom:calc(68px + env(safe-area-inset-bottom))}
 .waiter-shell .kw-header {background:#06392c;color:#f4faf6;height:72px;overflow:hidden;isolation:isolate}
+[data-koma-theme="light"] .waiter-shell .kw-header {background:var(--kw-surface);color:var(--kw-ink);border-bottom:1px solid var(--kw-line)}
 .waiter-shell .kw-header > div {padding-block:12px}
 .kw-header-art {position:absolute;right:12px;top:0;width:168px;height:72px;pointer-events:none}
 .kw-service-art {--art-field:#145b46;--art-paper:#d1f5e4;--art-dome:#79dcba;--art-line:#073b2c}
+[data-koma-theme="light"] .kw-service-art {--art-field:#d8efe3;--art-paper:#ffffff;--art-dome:#00745f;--art-line:#06392c}
 .kw-service-art__field {fill:var(--art-field)}.kw-service-art__leaf {fill:#248267}
 .kw-service-art__dome {fill:var(--art-dome)}.kw-service-art__hand {fill:var(--art-paper)}
 .kw-service-art__knob,.kw-service-art__spark {fill:var(--art-dome)}
@@ -68,7 +70,8 @@
 .kw-drawer-backdrop {position:fixed;inset:0;background:rgb(0 0 0 / .65)}
 .kw-drawer {position:relative;width:min(92vw,390px);height:100dvh;display:flex;flex-direction:column;background:var(--kw-surface);color:var(--kw-ink);border-radius:0 24px 24px 0;overflow:hidden}
 .kw-drawer__header {background:#06392c;color:#f4faf6;display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--kw-line)}
-.kw-icon-button {min-width:44px;min-height:44px;display:grid;place-items:center;background:var(--kw-raised);border-radius:50%}
+[data-koma-theme="light"] .kw-drawer__header {background:var(--kw-surface);color:var(--kw-ink)}
+.kw-icon-button {min-width:44px;min-height:44px;display:grid;place-items:center;background:var(--kw-raised);color:var(--kw-ink);border-radius:50%}
 .kw-drawer__body {flex:1;min-height:0;overflow:auto;padding:20px}
 .kw-operator {display:flex;align-items:center;gap:12px;margin:0 -6px 16px;padding:18px 14px;background:#d8f3e5;color:#123b2a;border-radius:24px 24px 40px 8px}
 .kw-avatar {display:grid;place-items:center;width:48px;height:48px;flex-shrink:0;border-radius:50%;background:#06392c;color:#d8f3e5;font-size:1.25rem;font-weight:800}

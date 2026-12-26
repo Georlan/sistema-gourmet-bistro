@@ -90,6 +90,30 @@ type QuickSale = {
 
 const QUICK_SALE_STORAGE_KEY = 'koma.smartpos.pendingQuickSale.v1';
 
+function smartPosThemeStorageKey(restauranteId?: number | null): string | null {
+  return restauranteId && Number.isInteger(restauranteId) && restauranteId > 0
+    ? `@koma:theme:v2:smartpos:${restauranteId}`
+    : null;
+}
+
+function applySmartPosTheme(theme: 'dark' | 'light') {
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-koma-theme', theme);
+  }
+}
+
+function readScopedSmartPosTheme(restauranteId?: number | null): 'dark' | 'light' {
+  const key = smartPosThemeStorageKey(restauranteId);
+  if (!key || typeof window === 'undefined') return 'dark';
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Fallback neutro em memória quando storage está bloqueado.
+  }
+  return 'dark';
+}
+
 function makeQuickSalePaymentKey(saleId: string) {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `smartpos-quick-pay-${saleId}-${crypto.randomUUID()}`;
@@ -175,6 +199,22 @@ export default function SmartPosPage() {
   const [quickSale, setQuickSale] = useState<QuickSale | null>(() => (
     loadPendingQuickSale(session?.user.restaurante_id)
   ));
+
+  const activeTenantId = session?.user.restaurante_id ?? null;
+
+  useEffect(() => {
+    const key = smartPosThemeStorageKey(activeTenantId);
+    applySmartPosTheme(readScopedSmartPosTheme(activeTenantId));
+    if (!key || typeof window === 'undefined') return undefined;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== key) return;
+      if (event.newValue === 'light' || event.newValue === 'dark') {
+        applySmartPosTheme(event.newValue);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [activeTenantId]);
 
   useEffect(() => {
     if (!session || quickSale) return;
@@ -473,6 +513,7 @@ export default function SmartPosPage() {
 
   const handleLogout = () => {
     clearSmartPosSession();
+    applySmartPosTheme('dark');
     setSession(null);
     setContext(null);
     setScreen('home');
@@ -550,8 +591,8 @@ export default function SmartPosPage() {
                 <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required className="min-h-12 rounded-xl border border-koma-border bg-koma-surface px-4 text-sm outline-none focus:border-koma-accent" />
               </label>
               <PasswordRecoveryHelp />
-              {loginError && <p role="alert" className="rounded-xl border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-300">{loginError}</p>}
-              <button type="submit" disabled={isLoggingIn} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-koma-accent px-4 text-sm font-black text-black disabled:cursor-wait disabled:opacity-60">
+              {loginError && <p role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3 py-2 text-xs text-koma-danger-text">{loginError}</p>}
+              <button type="submit" disabled={isLoggingIn} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-black text-[var(--koma-action-text)] disabled:cursor-wait disabled:opacity-60">
                 {isLoggingIn && <Loader2 size={17} className="animate-spin" aria-hidden="true" />}
                 {isLoggingIn ? 'Entrando…' : 'Entrar'}
               </button>
@@ -716,7 +757,7 @@ export default function SmartPosPage() {
               <span className="rounded-full border border-koma-border px-2.5 py-1 text-[10px] font-bold uppercase text-koma-accent">Atendimento</span>
             </div>
 
-            <button type="button" onClick={() => setScreen('pedido')} disabled={!context?.pedidos_disponiveis} className="mt-5 flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-koma-accent px-4 text-sm font-black text-black disabled:cursor-not-allowed disabled:opacity-50"><Plus size={18} /> Adicionar itens</button>
+            <button type="button" onClick={() => setScreen('pedido')} disabled={!context?.pedidos_disponiveis} className="mt-5 flex min-h-14 w-full items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-black text-[var(--koma-action-text)] disabled:cursor-not-allowed disabled:opacity-50"><Plus size={18} /> Adicionar itens</button>
 
             <div className="mt-5 grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-koma-border bg-koma-surface p-3"><p className="text-[10px] uppercase text-koma-muted">Consumo</p><p className="mt-1 text-sm font-black">{money(selectedTotal)}</p></div>
@@ -760,7 +801,7 @@ export default function SmartPosPage() {
                 const ready = mesaComandas.some((comanda) => activeItems(comanda).some((item) => item.status === 'pronto'));
                 return (
                   <button key={mesa.id} type="button" onClick={() => openMesa(mesa.id)} className="min-h-28 rounded-2xl border border-koma-border bg-koma-surface p-4 text-left">
-                    <div className="flex items-start justify-between gap-2"><Table2 size={19} className={ready ? 'text-yellow-400' : occupied ? 'text-red-400' : 'text-koma-accent'} /><ChevronRight size={16} className="text-koma-muted" /></div>
+                    <div className="flex items-start justify-between gap-2"><Table2 size={19} className={ready ? 'text-koma-warning-text' : occupied ? 'text-koma-danger-text' : 'text-koma-accent-text'} /><ChevronRight size={16} className="text-koma-muted" /></div>
                     <p className="mt-3 text-base font-black">{mesa.nome || `Mesa ${mesa.id}`}</p>
                     <p className="mt-1 text-[11px] font-bold uppercase tracking-wide text-koma-muted">{ready ? 'Pedido pronto' : occupied ? money(balance) : 'Livre'}</p>
                   </button>
@@ -797,17 +838,17 @@ export default function SmartPosPage() {
             <div className="flex items-center gap-3">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-page text-koma-accent">{validationError ? <RefreshCw size={16} /> : <ShieldCheck size={16} />}</span>
               <div className="min-w-0 flex-1"><p className="truncate text-sm font-black">{session.user.nome}</p><p className="mt-0.5 truncate text-[11px] text-koma-muted">{roleLabel(session.user.role)} · {context?.restaurante?.nome || 'Restaurante'}</p></div>
-              <span className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[9px] font-bold uppercase ${context?.turno_aberto && !validationError ? 'border-koma-accent/40 text-koma-accent' : 'border-yellow-700/50 text-yellow-300'}`}>{context?.turno_aberto && !validationError && <CheckCircle2 size={11} />}{validationError ? 'Sem conexão' : context?.turno_aberto ? 'Caixa aberto' : 'Caixa fechado'}</span>
+              <span className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[9px] font-bold uppercase ${context?.turno_aberto && !validationError ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text' : 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text'}`}>{context?.turno_aberto && !validationError && <CheckCircle2 size={11} />}{validationError ? 'Sem conexão' : context?.turno_aberto ? 'Caixa aberto' : 'Caixa fechado'}</span>
             </div>
           </div>
 
           <div className="mb-5"><p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-koma-accent">Novo atendimento</p><h1 className="text-3xl font-black tracking-[-0.04em]">Onde será o pedido?</h1></div>
 
-          {validationError && <p role="alert" className="mb-3 rounded-xl border border-yellow-800/50 bg-yellow-950/20 px-3 py-2 text-xs text-yellow-200">{validationError}</p>}
-          {mesasError && <p role="alert" className="mb-3 rounded-xl border border-red-900/50 bg-red-950/30 px-3 py-2 text-xs text-red-300">{mesasError}</p>}
+          {validationError && <p role="alert" className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 py-2 text-xs text-koma-warning-text">{validationError}</p>}
+          {mesasError && <p role="alert" className="mb-3 rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3 py-2 text-xs text-koma-danger-text">{mesasError}</p>}
 
           <div className="grid gap-3">
-            <button type="button" onClick={() => void loadMesas('mesas')} disabled={!context?.mesas_disponiveis || isLoadingMesas} className="flex min-h-20 items-center gap-4 rounded-2xl border border-koma-accent bg-koma-accent px-4 py-3 text-left text-black shadow-lg shadow-koma-accent/10 disabled:cursor-not-allowed disabled:border-koma-border disabled:bg-koma-surface disabled:text-koma-muted disabled:shadow-none"><span className="flex size-11 items-center justify-center rounded-xl bg-black/10">{isLoadingMesas ? <Loader2 size={22} className="animate-spin" /> : context?.mesas_disponiveis ? <Table2 size={22} /> : <LockKeyhole size={21} />}</span><span className="min-w-0 flex-1"><span className="block text-base font-black">Mesas</span><span className="mt-0.5 block text-xs text-black/70">{context?.mesas_disponiveis ? 'Abrir ou continuar atendimento' : 'Caixa fechado'}</span></span>{context?.mesas_disponiveis && <ChevronRight size={18} />}</button>
+            <button type="button" onClick={() => void loadMesas('mesas')} disabled={!context?.mesas_disponiveis || isLoadingMesas} className="flex min-h-20 items-center gap-4 rounded-2xl border border-[var(--koma-action-bg)] bg-[var(--koma-action-bg)] px-4 py-3 text-left text-[var(--koma-action-text)] shadow-lg shadow-koma-accent/10 disabled:cursor-not-allowed disabled:border-koma-border disabled:bg-koma-surface disabled:text-koma-muted disabled:shadow-none"><span className="flex size-11 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--koma-action-text)_12%,transparent)]">{isLoadingMesas ? <Loader2 size={22} className="animate-spin" /> : context?.mesas_disponiveis ? <Table2 size={22} /> : <LockKeyhole size={21} />}</span><span className="min-w-0 flex-1"><span className="block text-base font-black">Mesas</span><span className="mt-0.5 block text-xs opacity-85">{context?.mesas_disponiveis ? 'Abrir ou continuar atendimento' : 'Caixa fechado'}</span></span>{context?.mesas_disponiveis && <ChevronRight size={18} />}</button>
 
             <button type="button" onClick={() => setScreen('venda-rapida')} disabled={!context?.venda_rapida_disponivel} className="flex min-h-18 items-center gap-4 rounded-2xl border border-koma-border bg-koma-surface px-4 py-3 text-left disabled:cursor-not-allowed disabled:opacity-50"><span className="flex size-11 items-center justify-center rounded-xl border border-koma-border bg-koma-page text-koma-accent"><ShoppingBag size={21} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-extrabold">{quickSale ? `Receber pedido #${quickSale.numeroPedido}` : 'Venda rápida'}</span><span className="mt-0.5 block text-xs text-koma-muted">{quickSale ? `${money(quickSale.total)} pendente neste celular` : 'Pedido sem mesa'}</span></span><ChevronRight size={18} className="text-koma-muted" /></button>
 
