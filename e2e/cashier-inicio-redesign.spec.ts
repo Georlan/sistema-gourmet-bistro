@@ -168,6 +168,28 @@ test('Relatório completo recebe as datas do panorama', async ({ page }, info) =
   await report;
 });
 
+test('Personalizar preserva rascunho e foco quando a leitura inicial termina', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop-1366');
+  await prepare(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/relatorios/inicio-panorama*', async (route) => {
+    await pending;
+    const params = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: buildPanoramaMock(params.get('data_inicio')!, params.get('data_fim')!) });
+  });
+  await page.goto('/?view=caixa');
+  const workspace = page.locator('.koma-hoje--panorama');
+  await workspace.getByRole('button', { name: 'Personalizar', exact: true }).click();
+  const start = page.getByRole('dialog', { name: 'Período da Início' }).getByLabel('Data início', { exact: true });
+  await start.fill('2026-12-02');
+  await start.focus();
+  release();
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+  await expect(start).toHaveValue('2026-12-02');
+  await expect(start).toBeFocused();
+});
+
 test('Movimento reduzido mantém seleção e navegação do gráfico por controles de toque', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop-1366');
   await page.emulateMedia({ reducedMotion: 'reduce' });

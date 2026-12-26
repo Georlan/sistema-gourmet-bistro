@@ -22,6 +22,8 @@ interface Props {
 export function CashierHojePeriodModal({ open, todayIso, historyStart, current, onCancel, onApply }: Props) {
   const [draft, setDraft] = useState<PanoramaPeriodQuery>(current);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
 
   useEffect(() => {
     if (open) setDraft(current);
@@ -32,7 +34,7 @@ export function CashierHojePeriodModal({ open, todayIso, historyStart, current, 
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
+      if (e.key === 'Escape') cancelRef.current();
       if (e.key === 'Tab') {
         const targets = dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]');
         const first = targets?.[0], last = targets?.[targets.length - 1];
@@ -42,7 +44,7 @@ export function CashierHojePeriodModal({ open, todayIso, historyStart, current, 
     };
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('keydown', onKey); trigger?.focus(); };
-  }, [open, onCancel]);
+  }, [open]);
 
   if (!open) return null;
 

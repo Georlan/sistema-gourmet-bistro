@@ -294,7 +294,7 @@ export function CashierHojeAnalytics({
           <button type="button" className="koma-hoje__channel-btn" onClick={refresh}>Tentar novamente</button>
         </section> : <PanoramaSkeleton show={showSkeleton} />}
       </section>
-        <CashierHojePeriodModal open={periodModalOpen} todayIso={todayIso} current={query} historyStart={data?.periodo.inicio_historico}
+        <CashierHojePeriodModal key="inicio-period-modal" open={periodModalOpen} todayIso={todayIso} current={query} historyStart={data?.periodo.inicio_historico}
           onCancel={() => setPeriodModalOpen(false)}
           onApply={(next) => { setQuery(next); setPeriodModalOpen(false); }} />
       </>
@@ -623,6 +623,7 @@ export function CashierHojeAnalytics({
 
       {/* Modal de período */}
       <CashierHojePeriodModal
+        key="inicio-period-modal"
         open={periodModalOpen}
         todayIso={todayIso}
         historyStart={data?.periodo.inicio_historico}
