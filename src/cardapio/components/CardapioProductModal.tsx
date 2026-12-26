@@ -1304,7 +1304,7 @@ export default function CardapioProductModal({
                           {counterPresentation.hintSuffix}
                         </p>
                         {collapsible && !expanded && (
-                          <p className="col-span-2 row-start-3 text-xs font-bold text-[var(--km-accent-text)]">
+                          <p className="col-span-2 row-start-3 text-xs font-bold text-[var(--km-ink)]">
                             {selections.length === 0
                               ? "Nenhum selecionado"
                               : `${selections.length} selecionado${selections.length === 1 ? "" : "s"}${surcharge > 0 ? ` · + ${formatPrice(surcharge)}` : ""}`}
