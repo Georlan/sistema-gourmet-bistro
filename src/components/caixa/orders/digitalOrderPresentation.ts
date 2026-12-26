@@ -99,20 +99,39 @@ export function getDigitalOrderCustomerLabel(
 const digitalMoney = (value: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value || 0);
 
+export function isCashPayment(method: string | null | undefined): boolean {
+  return /^(dinheiro|cash)$/i.test(method?.trim() || '');
+}
+
 export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined): string | null {
   const value = String(raw || '').trim().toLocaleLowerCase('pt-BR');
   if (!value) return null;
   if (value === 'pix') return 'Pix';
-  if (value === 'dinheiro') return 'Dinheiro';
+  if (isCashPayment(value)) return 'Dinheiro';
   if (value === 'cartao' || value === 'cartão') return 'Cartão';
-  if (value === 'cartao_debito' || value === 'cartão de débito') return 'Cartão de débito';
+  if (value === 'debit' || value === 'cartao_debito' || value === 'cartão de débito') return 'Cartão de débito';
   if (value === 'credit' || value === 'cartao_credito' || value === 'cartão de crédito') return 'Cartão de crédito';
   return value.replaceAll('_', ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('pt-BR'));
 }
 
+type PlatformPayment = Pick<DeliveryOrderView, 'partner' | 'onlinePaymentStatus' | 'amountDue'>
+  & { total?: number; amountPaid?: number | null };
+
+// A revisão do de-para e a conciliação do repasse são independentes do pagamento do cliente.
+export function ifoodOnlinePayment(order: PlatformPayment): 'prepaid' | 'check' | null {
+  if (order.partner !== 'ifood' || !order.onlinePaymentStatus) return null;
+  const totalCents = Math.round(Number(order.total) * 100);
+  if (order.onlinePaymentStatus === 'approved' && order.amountDue === 0
+    && Number.isSafeInteger(totalCents) && totalCents > 0
+    && Math.round(Number(order.amountPaid) * 100) === totalCents) return 'prepaid';
+  return 'check';
+}
+
 export function getDigitalOrderPaymentSummary(
-  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'> & { amountPaid?: number | null },
+  order: PlatformPayment & Pick<DeliveryOrderView, 'pago' | 'paymentMethod' | 'changeFor' | 'confirmedPaymentMethod'>,
 ): string {
+  const online = ifoodOnlinePayment(order);
+  if (online) return online === 'prepaid' && order.pago ? 'PAGO ONLINE / NÃO COBRAR' : 'Conferir saldo';
   const method = getDigitalOrderPaymentMethodLabel(order.paymentMethod);
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);

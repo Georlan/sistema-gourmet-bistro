@@ -420,6 +420,7 @@ with SessionLocal() as db:
     await expect(drawer).toContainText('Ana Retirada iFood');
     await expect(drawer).toContainText('Bruno Entrega Keeta');
     await expect(drawer).toContainText('Carla Loja B iFood');
+    await expect(drawer.getByText('PAGO ONLINE / NÃO COBRAR', { exact: true })).toHaveCount(2);
 
     // Accept all 3 orders in the UI and wait for each backend transition to finish
     for (let i = 0; i < 3; i += 1) {
@@ -472,6 +473,7 @@ with SessionLocal() as db:
     // 3. Exercise Ready -> Dispatch/Finalize in the UI
     // 3a. Pickup (iFood prepaid): Pronto para retirada -> Confirmar retirada
     const pickupCard = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' });
+    await expect(pickupCard).toContainText('PAGO ONLINE / NÃO COBRAR');
     const recordSync = (command: string, status: string) => runPython(`
 import sys
 from app.database import SessionLocal
@@ -497,6 +499,8 @@ with SessionLocal(restaurante_id=1) as db:
     recordSync('start_preparation', 'pending_external_confirm');
     await refreshDigitalOrders();
     await pickupCard.click();
+    await expect(page.getByLabel('Pagamento do pedido')).toContainText('Não cobrar');
+    await expect(page.getByLabel('Pagamento do pedido')).toContainText('Pago online no iFood');
     const divergence = page.locator('[data-sync="divergence"]');
     const pending = page.locator('[data-sync="pending"]');
     await expect(divergence).toHaveText('Divergência externa');
@@ -549,7 +553,9 @@ with SessionLocal(restaurante_id=1) as db:
 
     // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Marcar entregue
     const ifoodBCard = deliveryLane.locator('.orders-card', { hasText: 'Carla Loja B iFood' });
+    await expect(ifoodBCard).toContainText('PAGO ONLINE / NÃO COBRAR');
     await ifoodBCard.click();
+    await expect(page.getByLabel('Pagamento do pedido')).toContainText('Pago online no iFood');
     const breakdown = page.getByRole('region', { name: 'Composição do total' });
     await expect(breakdown).toContainText(/Taxa de serviço iFood \(pré-paga\).*1,00/);
     await expect(breakdown).toContainText(/Taxa de entrega.*6,00/);
@@ -561,6 +567,7 @@ with SessionLocal(restaurante_id=1) as db:
     await expect(ifoodBClosing).toBeVisible();
     await ifoodBClosing.getByRole('button', { name: 'Entregar ao parceiro', exact: true }).click();
     await expect(ifoodBClosing).toContainText('Em rota');
+    await expect(ifoodBClosing).toContainText('PAGO ONLINE / NÃO COBRAR');
     const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: 'Marcar entregue', exact: true });
     const ifoodBClosePromise = page.waitForResponse(
       res => res.url().includes(`/comandas/${seed.ifood_b_check_id}/`),
