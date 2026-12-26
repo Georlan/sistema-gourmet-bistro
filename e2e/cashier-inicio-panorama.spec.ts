@@ -512,3 +512,71 @@ test('Início reconcilia panorama financeiro após atualização de pagamento no
   await summary;
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('4.000', { timeout: 5000 });
 });
+
+test('Início inicia módulo do panorama junto do resumo, conserva operação disponível e não fabrica KPIs', async ({ page }, info) => {
+  test.skip(!['mobile-390','desktop-1366'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await seedCashierSession(page, { scopedTheme: true });
+  await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
+
+  let releaseSummary!: () => void;
+  let releaseModule!: () => void;
+  let releasePanorama!: () => void;
+  const summaryGate = new Promise<void>(resolve => { releaseSummary = resolve; });
+  const moduleGate = new Promise<void>(resolve => { releaseModule = resolve; });
+  const panoramaGate = new Promise<void>(resolve => { releasePanorama = resolve; });
+  let summaryStarted = false;
+  let moduleStarted = false;
+  let panoramaStarted = false;
+
+  await page.route('**/relatorios/hoje', async route => {
+    summaryStarted = true;
+    await summaryGate;
+    await route.fulfill({ json: {
+      financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+      hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+      mes: { recebido: 3913, pedidos: 88, ticket_medio: 44.47, inicio: '2026-12-01', meta: null, dias: [] },
+    } });
+  });
+  await page.route(/\/(?:src\/components\/caixa\/hoje\/CashierHojeAnalytics\.tsx|assets\/CashierHojeAnalytics-[^/]+\.js)(?:\?.*)?$/, async route => {
+    moduleStarted = true;
+    await moduleGate;
+    await route.continue();
+  });
+  await page.route('**/relatorios/inicio-panorama*', async route => {
+    panoramaStarted = true;
+    await panoramaGate;
+    const params = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: buildPanoramaMock(params.get('data_inicio')!, params.get('data_fim')!) });
+  });
+
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab','inicio');
+    sessionStorage.setItem('koma_active_subtab','resumo');
+  });
+  try {
+    await page.goto('/?view=caixa', { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => summaryStarted && moduleStarted).toBeTruthy();
+    const workspace = page.locator('.koma-hoje');
+    // Operação é independente da leitura de relatórios. Os KPIs pertencem ao
+    // panorama atual (#2046), não ao resumo legado: jamais devem simular zero.
+    await expect(workspace.getByRole('region', { name: 'Estado da operação', exact: true })).toBeVisible();
+    await expect(workspace.locator('.koma-hoje__col--main [aria-busy="true"]')).toBeVisible();
+    await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
+    releaseSummary();
+    await expect(workspace.locator('.koma-hoje__data')).toContainText('26/12/2026');
+    await expect(workspace.getByRole('region', { name: 'Estado da operação', exact: true })).toBeVisible();
+    releaseModule();
+    await expect.poll(() => panoramaStarted).toBeTruthy();
+    await expect(workspace.getByRole('region', { name: 'Carregando painel de vendas' })).toBeVisible();
+    await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
+    releasePanorama();
+    await expect(workspace.getByRole('region', { name: 'Panorama de vendas' })).toBeVisible();
+    await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+    await expect(workspace.getByRole('region', { name: 'Carregando painel de vendas' })).toHaveCount(0);
+  } finally {
+    releaseSummary();
+    releaseModule();
+    releasePanorama();
+  }
+});
