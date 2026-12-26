@@ -290,6 +290,47 @@ test('Selo NOVO expira após 30 dias ou ao marcar como lida', () => {
   assert.equal(isUpdateBadgeFresh('2026-11-01', false, now), false);
 });
 
+import { CashierHojeWaiting, formatMonthOneLiner } from '../src/components/caixa/hoje/CashierHojeWaiting';
+
+test('Mês em uma linha formata com e sem meta sem inventar dados', () => {
+  assert.equal(
+    formatMonthOneLiner({ recebido: 3913, inicio: '2026-12-01', meta: { valor: 10000, percentual: 39 } }),
+    'Dezembro: R$\u00a03.913 de R$\u00a010.000 · 39%',
+  );
+  assert.equal(
+    formatMonthOneLiner({ recebido: 530, inicio: '2026-12-01', meta: null }),
+    'Dezembro: R$\u00a0530',
+  );
+});
+
+test('Esperando por você lista pendências acionáveis com idade ou mostra Nada esperando agora', () => {
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeWaiting, {
+      pendingAcceptanceCount: 0,
+      unreadCount: 0,
+      onNavigate: () => {},
+      canNavigate: () => true,
+    }),
+  );
+  assert.match(emptyHtml, /Nada esperando agora/);
+  assert.doesNotMatch(emptyHtml, /0 pedidos|0 conversas/i);
+
+  const activeHtml = renderToStaticMarkup(
+    React.createElement(CashierHojeWaiting, {
+      pendingAcceptanceCount: 2,
+      queueOldestMinutes: 14,
+      unreadCount: 5,
+      alerts: [{ id: 'estoque_minimo', quantidade: 3 }],
+      onNavigate: () => {},
+      canNavigate: () => true,
+    }),
+  );
+  assert.match(activeHtml, /2 pedidos aguardando aceite/);
+  assert.match(activeHtml, /14 min/);
+  assert.match(activeHtml, /5 mensagens não lidas/);
+  assert.match(activeHtml, /3 ingredientes em estoque crítico/);
+});
+
 test('Início apresenta pendências antigas confirmadas uma vez e mantém operador do turno', () => {
   const now = Date.parse('2026-12-25T18:00:00Z');
   const html = renderAgora({

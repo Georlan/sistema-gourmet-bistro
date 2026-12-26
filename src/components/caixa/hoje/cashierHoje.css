@@ -366,6 +366,62 @@
   color: var(--koma-text-muted);
 }
 
+.koma-hoje__changelog-body {
+  max-height: 256px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 960px) {
+  .koma-hoje__changelog-body {
+    height: 248px;
+    max-height: 248px;
+  }
+}
+
+.koma-hoje__waiting-empty {
+  padding: 12px 14px;
+  font-size: 0.8125rem;
+  color: var(--koma-text-muted);
+}
+
+/* Mês em uma linha */
+.koma-hoje__month-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 50px;
+  padding: 10px 14px;
+}
+
+.koma-hoje__month-line-text {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--koma-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__month-line-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--koma-success-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.koma-hoje__month-line-link:hover {
+  text-decoration: underline;
+}
+
 .koma-hoje__col {
   display: flex;
   flex-direction: column;
