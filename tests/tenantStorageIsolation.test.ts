@@ -13,7 +13,7 @@ import {
   loadReadProductUpdates,
   productUpdatesReadStorageKey,
   saveReadProductUpdates,
-} from '../src/components/caixa/hoje/CashierHojeGrowth';
+} from '../src/components/caixa/hoje/hojeStorage';
 import {
   advisorySnoozeStorageKey,
   isAdvisorySnoozed,

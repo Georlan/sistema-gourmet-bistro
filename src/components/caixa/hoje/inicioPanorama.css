@@ -1,0 +1,233 @@
+/* Início: uma superfície de análise contínua, restrita a esta tela. */
+.cashier-shell .cashier-content--aligned:has(.koma-hoje--panorama) {
+  width: 100%; max-width: none; margin-inline: 0;
+}
+.koma-hoje.koma-hoje--panorama {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  width: 100%; min-width: 0; max-width: none;
+  margin: 0; padding: 2px 0 24px;
+}
+.koma-hoje--panorama .koma-hoje__col--main { min-width: 0; order: 3; }
+.koma-hoje--panorama .koma-hoje__col--ops { min-width: 0; gap: 18px; order: 2; }
+.koma-hoje--panorama .koma-hoje__surface {
+  overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.koma-hoje--panorama .koma-hoje__analytics-top,
+.koma-hoje--panorama .koma-hoje__analytics-bottom,
+.koma-hoje--panorama .koma-hoje__analytics-skel { gap: 20px; }
+
+/* Toolbar: controles pequenos; período e corte são texto, sem badges. */
+.koma-hoje--panorama .koma-inicio__toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--koma-border-subtle);
+}
+.koma-hoje--panorama .koma-inicio__period-meta {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px;
+  color: var(--koma-text-muted); font-size: .75rem; font-variant-numeric: tabular-nums;
+}
+.koma-hoje--panorama .koma-inicio__comparison strong,
+.koma-hoje--panorama .koma-inicio__cutoff strong { color: var(--koma-text-secondary); font-weight: 500; }
+.koma-hoje--panorama .koma-hoje__period-btn,
+.koma-hoje--panorama .koma-hoje__privacy-btn,
+.koma-hoje--panorama .koma-hoje__channel-btn,
+.koma-hoje--panorama .koma-hoje__store-btn {
+  min-height: 40px; border: 1px solid var(--koma-border-subtle); border-radius: 4px;
+  background: transparent; color: var(--koma-text-secondary); font-size: .75rem; box-shadow: none;
+}
+.koma-hoje--panorama .koma-hoje__period-btn { gap: 8px; padding: 7px 10px; }
+.koma-hoje--panorama .koma-hoje__privacy-btn { justify-content: center; width: 40px; padding: 8px; }
+.koma-hoje--panorama .koma-hoje__privacy-btn > span { display: none; }
+.koma-hoje--panorama .koma-hoje__quick-periods { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
+.koma-hoje--panorama .koma-hoje__quick-period-btn {
+  position: relative; isolation: isolate; min-height: 40px; padding: 8px 12px;
+  border: 0; border-radius: 0; background: transparent; color: var(--koma-text-muted);
+  font-size: .75rem; font-weight: 500; cursor: pointer;
+}
+.koma-hoje--panorama .koma-hoje__quick-period-btn:first-child { padding-left: 0; }
+.koma-hoje--panorama .koma-hoje__quick-period-btn[aria-pressed="true"] { color: var(--koma-text-primary); font-weight: 600; }
+.koma-hoje--panorama .koma-hoje__quick-period-btn:disabled,
+.koma-hoje--panorama .koma-hoje__privacy-btn:disabled { opacity: .45; cursor: default; }
+.koma-hoje--panorama .koma-hoje__quick-period-active {
+  position: absolute; inset: auto 8px 0; height: 2px; border-radius: 0;
+  background: var(--koma-text-primary); pointer-events: none;
+}
+.koma-hoje--panorama .koma-hoje__quick-period-btn:first-child .koma-hoje__quick-period-active { left: 0; }
+
+/* Indicadores tipográficos com divisórias e linha ativa, sem cards. */
+.koma-hoje--panorama .koma-hoje__kpi-grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0;
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+.koma-hoje--panorama .koma-hoje__kpi-card {
+  position: relative; isolation: isolate; justify-content: space-between;
+  min-width: 0; min-height: 116px; gap: 10px; padding: 2px 20px 18px;
+  border: 0; border-radius: 0; background: transparent; overflow: visible;
+}
+.koma-hoje--panorama .koma-hoje__kpi-card:first-child { padding-left: 0; }
+.koma-hoje--panorama .koma-hoje__kpi-card + .koma-hoje__kpi-card { border-left: 1px solid var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-hoje__kpi-card.is-selected,
+.koma-hoje--panorama .koma-hoje__kpi-card:hover { border-color: var(--koma-border-subtle); background: transparent; }
+.koma-hoje--panorama .koma-hoje__kpi-selection {
+  position: absolute; inset: auto 0 -1px; z-index: 0; height: 2px;
+  border-radius: 0; background: var(--koma-accent-text); pointer-events: none;
+}
+.koma-hoje--panorama .koma-hoje__kpi-card > :not(.koma-hoje__kpi-selection) { position: relative; }
+.koma-hoje--panorama .koma-hoje__kpi-head { align-items: flex-start; }
+.koma-hoje--panorama .koma-hoje__kpi-title { color: var(--koma-text-secondary); font-size: .75rem; font-weight: 500; line-height: 1.4; }
+.koma-hoje--panorama .koma-hoje__kpi-hint { display: none; }
+.koma-hoje--panorama .koma-hoje__kpi-value { font-size: clamp(1.5rem, 2.4vw, 2.125rem); line-height: 1.08; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.koma-hoje--panorama .koma-hoje__kpi-foot { align-items: center; gap: 5px 8px; }
+.koma-hoje--panorama .koma-hoje__kpi-sub { font-size: .6875rem; line-height: 1.4; }
+.koma-hoje--panorama .koma-hoje__delta { padding: 0; border-radius: 0; background: transparent; font-size: .75rem; }
+
+/* Gráfico aberto: apenas a grade, os eixos e a leitura interativa. */
+.koma-hoje--panorama .koma-hoje__chart-panel,
+.koma-hoje--panorama .koma-hoje__cum-panel { padding: 3px 0 0; gap: 12px; }
+.koma-hoje--panorama .koma-hoje__chart-title { font-family: var(--koma-font-display); font-size: 1rem; font-weight: 600; letter-spacing: -.02em; }
+.koma-hoje--panorama .koma-hoje__chart-sub { margin-top: 4px; font-size: .75rem; }
+.koma-hoje--panorama .koma-hoje__chart-legend { gap: 6px 16px; font-size: .75rem; }
+.koma-hoje--panorama .koma-hoje__granularity { gap: 0; padding: 0; border: 0; border-bottom: 1px solid var(--koma-border-subtle); border-radius: 0; background: transparent; }
+.koma-hoje--panorama .koma-hoje__gran-btn { min-height: 36px; padding: 6px 9px; border-bottom: 2px solid transparent; border-radius: 0; font-size: .75rem; }
+.koma-hoje--panorama .koma-hoje__gran-btn.is-active { border-bottom-color: var(--koma-text-primary); background: transparent; color: var(--koma-text-primary); }
+.koma-hoje--panorama .koma-hoje__svg-chart { height: 246px; }
+.koma-hoje--panorama .koma-hoje__svg-bar { fill: var(--koma-accent-text); opacity: 1; }
+.koma-hoje--panorama .koma-hoje__svg-bar.is-today,
+.koma-hoje--panorama .koma-hoje__svg-bar.is-hover { fill: var(--koma-action-bg); opacity: 1; }
+.koma-hoje--panorama .koma-hoje__svg-bar.is-negative { fill: var(--koma-danger-text); opacity: 1; }
+.koma-hoje--panorama .koma-hoje__svg-order-line { stroke: var(--koma-text-secondary); }
+.koma-hoje--panorama .koma-hoje__svg-order-dot { fill: var(--koma-text-secondary); }
+.koma-hoje--panorama .koma-hoje__chart-point { cursor: pointer; outline: none; }
+.koma-hoje--panorama .koma-hoje__chart-point:focus-visible .koma-hoje__svg-bar { stroke: var(--koma-focus-ring); stroke-width: 2; }
+.koma-hoje--panorama .koma-hoje__chart-readout {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px;
+  flex: 1; min-width: 0; padding: 0; border: 0;
+  color: var(--koma-text-secondary); font-size: .75rem; font-variant-numeric: tabular-nums;
+}
+.koma-hoje--panorama .koma-hoje__chart-reading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding-top: 8px; border-top: 1px solid var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-hoje__chart-navigation { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
+.koma-hoje--panorama .koma-hoje__chart-step { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; border: 0; border-radius: 4px; background: transparent; color: var(--koma-text-secondary); cursor: pointer; }
+.koma-hoje--panorama .koma-hoje__chart-step:hover:not(:disabled) { background: var(--koma-surface-raised); }
+.koma-hoje--panorama .koma-hoje__chart-step:disabled { opacity: .4; cursor: default; }
+.koma-hoje--panorama .koma-hoje__chart-readout strong { color: var(--koma-text-primary); font-weight: 600; }
+.koma-hoje--panorama .koma-hoje__period-details { min-width: 0; }
+.koma-hoje--panorama .koma-hoje__period-details-summary,
+.koma-hoje--panorama .koma-inicio__channels-summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 44px; padding: 10px 0; border: 0; border-top: 1px solid var(--koma-border-subtle);
+  border-radius: 0; background: transparent; color: var(--koma-text-secondary);
+  font-size: .75rem; font-weight: 500; list-style: none; cursor: pointer;
+}
+.koma-hoje--panorama summary::-webkit-details-marker { display: none; }
+.koma-hoje--panorama details[open] > summary > svg:last-child { transform: rotate(180deg); }
+.koma-hoje--panorama .koma-hoje__period-details-body { display: grid; min-width: 0; gap: 24px; padding-top: 14px; }
+.koma-hoje--panorama .koma-hoje__table-card { overflow-x: auto; }
+.koma-hoje--panorama .koma-hoje__section-head { padding: 10px 0; }
+
+/* Rail: proximidade e divisórias, com uma ação principal. */
+.koma-hoje--panorama .koma-hoje__row { min-height: 52px; padding: 10px 0; gap: 10px; }
+.koma-hoje--panorama .koma-hoje__row-label { font-size: .875rem; font-weight: 500; }
+.koma-hoje--panorama .koma-hoje__row-head { gap: 6px 10px; }
+.koma-hoje--panorama .koma-hoje__row-meta { font-size: .75rem; line-height: 1.45; }
+.koma-hoje--panorama .koma-hoje__status-text { font-size: .875rem; }
+.koma-hoje--panorama .koma-hoje__primary { min-height: 44px; border-radius: 4px; font-size: .875rem; }
+.koma-hoje.koma-hoje--panorama .koma-hoje__shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+.koma-hoje--panorama .koma-hoje__shortcut-btn { flex: none; flex-direction: column; gap: 5px; min-height: 54px; padding: 5px 3px; border: 0; border-radius: 0; background: transparent; font-size: .75rem; line-height: 1.3; }
+.koma-hoje--panorama .koma-hoje__shortcut-btn + .koma-hoje__shortcut-btn { border-left: 1px solid var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-hoje__exception { padding: 10px 12px; border: 0; border-left: 3px solid var(--koma-warning-text); border-radius: 0; }
+.koma-hoje--panorama .koma-hoje__exception-copy { font-size: .75rem; }
+.koma-hoje--panorama .koma-hoje__exception-action { border-radius: 4px; }
+.koma-hoje--panorama .koma-hoje__advisory { padding: 10px 0; border: 0; border-top: 1px solid var(--koma-border-subtle); border-radius: 0; background: transparent; }
+.koma-hoje--panorama .koma-hoje__undo { padding-inline: 0; }
+.koma-hoje--panorama .koma-hoje__undo-btn,
+.koma-hoje--panorama .koma-hoje__modal { border-radius: 4px; }
+
+/* Ranking e próximos passos são seções do rail, sem caixas independentes. */
+.koma-hoje--panorama .koma-inicio__insights { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; min-width: 0; }
+.koma-hoje--panorama .koma-inicio__insight { min-width: 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--koma-border-subtle); border-radius: 0; background: transparent; }
+.koma-hoje--panorama .koma-inicio__insight-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.koma-hoje--panorama .koma-inicio__insight-title { margin: 0; color: var(--koma-text-primary); font-family: var(--koma-font-display); font-size: 1rem; font-weight: 600; letter-spacing: -.02em; }
+.koma-hoje--panorama .koma-inicio__insight-note { margin: 4px 0 0; color: var(--koma-text-muted); font-size: .75rem; line-height: 1.45; }
+.koma-hoje--panorama .koma-inicio__insight-head .koma-hoje__channel-btn { min-width: 40px; border: 0; padding-inline: 6px; }
+.koma-hoje--panorama .koma-inicio__products { display: grid; gap: 3px; padding: 0; margin: 0; list-style: none; }
+.koma-hoje--panorama .koma-inicio__product { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 0; border: 0; border-radius: 0; background: transparent; color: var(--koma-text-primary); text-align: left; cursor: pointer; }
+.koma-hoje--panorama .koma-inicio__product-copy { min-width: 0; }
+.koma-hoje--panorama .koma-inicio__product-name { display: block; overflow: hidden; color: var(--koma-text-secondary); font-size: .875rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.koma-hoje--panorama .koma-inicio__product-track { display: block; height: 2px; margin-top: 8px; overflow: hidden; border-radius: 0; background: var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-inicio__product-fill { display: block; height: 100%; background: var(--koma-accent-text); transform-origin: left center; }
+.koma-hoje--panorama .koma-inicio__product-value { color: var(--koma-text-primary); font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.koma-hoje--panorama .koma-inicio__product-value small { margin-left: 4px; color: var(--koma-text-muted); font-size: .6875rem; font-weight: 400; }
+.koma-hoje--panorama .koma-inicio__product[aria-pressed="true"] .koma-inicio__product-name { color: var(--koma-accent-text); }
+.koma-hoje--panorama .koma-inicio__product[aria-pressed="false"] .koma-inicio__product-fill { background: var(--koma-text-muted); }
+.koma-hoje--panorama .koma-inicio__product-skeleton { height: 34px; background: var(--koma-surface-raised); }
+.koma-hoje--panorama .koma-inicio__empty { display: flex; align-items: center; gap: 10px; min-height: 90px; color: var(--koma-text-muted); }
+.koma-hoje--panorama .koma-inicio__empty p { margin: 0; font-size: .8125rem; }
+.koma-hoje--panorama .koma-inicio__setup-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.koma-hoje--panorama .koma-inicio__setup-item { display: flex; align-items: center; gap: 10px; min-height: 48px; width: 100%; padding: 10px 0; border: 0; background: transparent; color: var(--koma-text-secondary); text-align: left; cursor: pointer; }
+.koma-hoje--panorama .koma-inicio__setup-list > li + li { border-top: 1px solid var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-inicio__setup-copy { flex: 1; min-width: 0; }
+.koma-hoje--panorama .koma-inicio__setup-title { display: block; color: var(--koma-text-secondary); font-size: .875rem; font-weight: 500; }
+.koma-hoje--panorama .koma-inicio__opportunity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; }
+.koma-hoje--panorama .koma-inicio__setup-list + .koma-inicio__opportunity { margin-top: 8px; border-top: 1px solid var(--koma-border-subtle); }
+.koma-hoje--panorama .koma-inicio__opportunity-title { flex: 1 1 160px; margin: 0; color: var(--koma-text-secondary); font-size: .875rem; line-height: 1.4; }
+.koma-hoje--panorama .koma-inicio__opportunity-title > span { display: block; color: var(--koma-text-muted); font-size: .75rem; }
+.koma-hoje--panorama .koma-inicio__opportunity-title strong { font-weight: 500; }
+.koma-hoje--panorama .koma-inicio__stale { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; color: var(--koma-text-muted); font-size: .75rem; }
+.koma-hoje--panorama .koma-inicio__stale-text { display: inline; color: var(--koma-text-muted); font-size: .75rem; }
+.koma-hoje--panorama :is(button, summary, a):focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 3px; }
+
+/* Skeleton mantém as mesmas faixas de conteúdo, sem cards adicionais. */
+.koma-hoje--panorama .koma-inicio__analytics-skeleton { display: grid; gap: 20px; }
+.koma-hoje--panorama .koma-inicio__chart-skeleton { min-height: 350px; }
+.koma-hoje--panorama .koma-inicio__overview-loading { min-height: 630px; }
+.koma-hoje--panorama .koma-inicio__products-loading { min-height: 240px; }
+.koma-hoje--panorama .koma-inicio__analytics-skeleton .koma-hoje__kpi-title,
+.koma-hoje--panorama .koma-inicio__analytics-skeleton .koma-hoje__kpi-value { min-height: 16px; background: var(--koma-surface-raised); }
+
+@media (min-width: 1024px) {
+  .koma-hoje.koma-hoje--panorama { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 28px; }
+  .koma-hoje--panorama .koma-hoje__col--main { grid-column: 1 / span 8; order: 2; }
+  .koma-hoje--panorama .koma-hoje__col--ops { grid-column: 9 / span 4; order: 3; align-self: stretch; padding-left: 24px; border-left: 1px solid var(--koma-border-subtle); }
+}
+
+@media (max-width: 767px) {
+  .koma-hoje.koma-hoje--panorama { gap: 20px; padding-top: 0; }
+  .koma-hoje--panorama .koma-hoje__col--main { order: 0; }
+  .koma-hoje--panorama .koma-hoje__col--ops { display: contents; }
+  .koma-hoje--panorama .koma-hoje__col--ops > * { order: 2; }
+  .koma-hoje--panorama .koma-hoje__col--ops > .koma-hoje__col { gap: 10px; order: 1; }
+  .koma-hoje--panorama .koma-hoje__col--ops > .koma-hoje__shortcuts { order: 3; }
+  .koma-hoje--panorama .koma-hoje__col--ops > .koma-inicio__channels { order: 4; }
+  .koma-hoje--panorama .koma-hoje__col--ops section[aria-label="Estado da operação"] { display: block; }
+  .koma-hoje--panorama .koma-hoje__row { min-height: 44px; padding: 9px 0; }
+  .koma-hoje--panorama .koma-hoje__primary { min-height: 44px; }
+  .koma-hoje--panorama .koma-hoje__analytics-top { gap: 18px; }
+  .koma-hoje--panorama .koma-inicio__toolbar { gap: 8px; }
+  .koma-hoje--panorama .koma-hoje__quick-periods { flex: 1 1 100%; }
+  .koma-hoje--panorama .koma-hoje__quick-period-btn { min-height: 44px; padding-inline: 10px; }
+  .koma-hoje--panorama .koma-hoje__period-btn { flex: 1; justify-content: flex-start; }
+  .koma-hoje--panorama .koma-hoje__kpi-grid--three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .koma-hoje--panorama .koma-hoje__kpi-card { min-height: 110px; gap: 10px; padding: 15px 12px; }
+  .koma-hoje--panorama .koma-hoje__kpi-grid--three > [data-kpi="valor_total"] { grid-column: 1 / -1; min-height: 106px; padding: 0 0 16px; border-bottom: 1px solid var(--koma-border-subtle); }
+  .koma-hoje--panorama .koma-hoje__kpi-card:nth-child(2) { padding-left: 0; border-left: 0; }
+  .koma-hoje--panorama .koma-hoje__kpi-title { font-size: .75rem; }
+  .koma-hoje--panorama .koma-hoje__kpi-value { font-size: 1.625rem; }
+  .koma-hoje--panorama .koma-hoje__kpi-grid--three > [data-kpi="valor_total"] .koma-hoje__kpi-value { font-size: 2rem; }
+  .koma-hoje--panorama .koma-hoje__kpi-sub { font-size: .6875rem; }
+  .koma-hoje--panorama .koma-hoje__kpi-foot { gap: 4px 8px; }
+  .koma-hoje--panorama .koma-hoje__granularity { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; }
+  .koma-hoje--panorama .koma-hoje__gran-btn { min-height: 40px; padding-inline: 4px; }
+  .koma-hoje--panorama .koma-hoje__svg-chart { height: 220px; }
+  .koma-hoje--panorama .koma-hoje__chart-legend { gap: 5px 12px; }
+  .koma-hoje--panorama .koma-hoje__chart-readout { min-height: 52px; gap: 4px 12px; }
+  .koma-hoje--panorama .koma-inicio__chart-skeleton { min-height: 390px; }
+  .koma-hoje--panorama .koma-inicio__overview-loading { min-height: 860px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .koma-hoje--panorama *,
+  .koma-hoje--panorama *::before,
+  .koma-hoje--panorama *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

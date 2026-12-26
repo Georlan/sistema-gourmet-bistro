@@ -37,7 +37,7 @@ for(const theme of ['dark','light'] as const){
   const workspace=page.locator('.koma-hoje');
   await expect(page.locator('.cashier-topbar h2')).toHaveText('Início');
   await expect(page.locator('html')).toHaveAttribute('data-koma-theme',theme);
-  await expect(workspace.locator('.koma-hoje__data')).toHaveText('25/12/2026');
+  await expect(workspace.getByRole('button',{name:'Selecionar período da Início'})).toContainText('25/12');
   const operation=workspace.getByRole('region',{name:'Estado da operação'});
   await expect(operation).toContainText('Operador QA');
   await expect(operation).toContainText(/Dinheiro esperado: R\$\s*100,00/);
@@ -58,9 +58,7 @@ for(const theme of ['dark','light'] as const){
   await expect(panorama).toBeVisible();
   await expect(panorama).toContainText(/R\$\s*530/);
   await expect(workspace.getByRole('button',{name:/Ver relatórios/})).toBeVisible();
-  const updates=workspace.getByRole('region',{name:'Novidades e sugestões'});
-  await expect(updates).toBeVisible();
-  await expect(updates).not.toContainText(/#15/);
+  await expect(workspace.getByRole('region',{name:'Avisos e novidades'})).toHaveCount(0);
   if(!desktop){
     const dock=page.getByRole('navigation',{name:'Navegação móvel principal'});
     await expect(dock.getByRole('button',{name:'Início',exact:true})).toHaveAttribute('aria-current','page');
@@ -68,7 +66,7 @@ for(const theme of ['dark','light'] as const){
     for(const button of await dock.locator('button').all())expect(await button.evaluate(el=>el.getBoundingClientRect().width>=44&&el.getBoundingClientRect().height>=44)).toBe(true);
   }
   const path=process.env.KOMA_INICIO_SCREENSHOTS;
-  if(path){await mkdir(path,{recursive:true});await workspace.locator('.koma-hoje__data').scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-top.png`,animations:'disabled'});
+  if(path){await mkdir(path,{recursive:true});await workspace.locator('.koma-hoje__period-btn').scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-top.png`,animations:'disabled'});
     await panorama.scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-finance.png`,animations:'disabled'});}
   const openSearch=async()=>{
     if(!desktop)await page.getByRole('button',{name:'Abrir menu principal'}).click();

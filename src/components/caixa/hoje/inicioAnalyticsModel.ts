@@ -7,6 +7,7 @@ export type PeriodPresetId =
   | 'mes_passado'
   | 'ultimos_7'
   | 'ultimos_30'
+  | 'todo_periodo'
   | 'personalizado';
 
 export type GranularityMode = 'auto' | 'hora' | 'diario' | 'semanal' | 'mensal';
@@ -74,6 +75,7 @@ export interface OriginRow {
 
 export interface InicioPanoramaPayload {
   periodo: {
+    inicio_historico?: string;
     inicio: string;
     fim: string;
     hora_inicio: string;
@@ -172,6 +174,7 @@ export const PERIOD_PRESETS: ReadonlyArray<{ id: Exclude<PeriodPresetId, 'person
   { id: 'mes_passado', label: 'Mês passado' },
   { id: 'ultimos_7', label: 'Últimos 7 dias' },
   { id: 'ultimos_30', label: 'Últimos 30 dias' },
+  { id: 'todo_periodo', label: 'Todo o período' },
 ];
 
 const DAY_MS = 86_400_000;
@@ -200,7 +203,7 @@ export function formatFullDate(iso: string): string {
   return d && m && y ? `${d}/${m}/${y}` : iso;
 }
 
-export function resolvePresetPeriod(preset: Exclude<PeriodPresetId, 'personalizado'>, todayIso: string): PanoramaPeriodQuery {
+export function resolvePresetPeriod(preset: Exclude<PeriodPresetId, 'personalizado'>, todayIso: string, historyStart?: string): PanoramaPeriodQuery {
   const today = parseIsoUtc(todayIso);
   const year = today.getUTCFullYear();
   const month = today.getUTCMonth(); // 0-indexed
@@ -210,6 +213,13 @@ export function resolvePresetPeriod(preset: Exclude<PeriodPresetId, 'personaliza
   let fim = todayIso;
 
   switch (preset) {
+    case 'todo_periodo':
+      if (!historyStart || !/^\d{4}-\d{2}-\d{2}$/.test(historyStart) || historyStart > todayIso) {
+        throw new Error('O início do histórico ainda não está disponível.');
+      }
+      inicio = historyStart;
+      fim = todayIso;
+      break;
     case 'hoje':
       inicio = todayIso;
       fim = todayIso;

@@ -16,13 +16,16 @@ function visit(key) {
   for (const dependency of manifest[key].imports || []) visit(dependency);
 }
 visit(entry);
+const overviewEntries = Object.keys(manifest).filter(key => manifest[key].isDynamicEntry
+  && (manifest[key].src === 'src/components/caixa/hoje/CashierHojeWorkspace.tsx' || manifest[key].name === 'CashierHojeWorkspace'));
+assert.equal(overviewEntries.length, 1, 'Expected one Início dynamic entry');
 const deferred = [
   'inventory/CashierInventory', 'catalog/CashierCatalog', 'customers/CashierCustomers',
   'settings/CashierSettings', 'online-menu/CashierOnlineMenu', 'team/CashierTeam',
   'reports/CashierReports', 'pdv/CashierPdvView',
-  'hoje/CashierHojeGrowth', 'orders/CashierShiftOrderHistory',
+  'hoje/CashierInicioInsights', 'hoje/CashierHojeAnalytics', 'orders/CashierShiftOrderHistory',
   'online-menu/CashierQaMenuActions', 'navigation/PanelPendingRoadmapView',
-].map(file => 'src/components/caixa/' + file + '.tsx');
+].map(file => 'src/components/caixa/' + file + '.tsx').concat(overviewEntries);
 // With deferred overlays, shared exports can make Rollup use a generated
 // _CardapioPage-<hash>.js key. Verify the actual entry, including the
 // no-eager-import invariant below, exactly as in audit-cardapio-loading.

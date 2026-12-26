@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
+import { buildPanoramaMock } from './fixtures/inicio-panorama';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 if (process.env.KOMA_INICIO_VIDEO === '1') {
@@ -23,92 +24,6 @@ function buildEffectiveChannels(activeTypes: ChannelId[], paused: boolean) {
       ];
     }),
   );
-}
-
-function buildPanoramaMock(dataInicio: string, dataFim: string) {
-  const isToday = dataInicio === '2026-12-26' && dataFim === '2026-12-26';
-  const diario = isToday
-    ? [{ data: '2026-12-26', bruto: 460, estornos: 20, liquido: 440, pedidos: 10, parcial: true }]
-    : Array.from({ length: 26 }, (_, i) => {
-        const day = String(i + 1).padStart(2, '0');
-        const liquido = i === 4 ? 0 : 120 + (i % 5) * 45;
-        return {
-          data: `2026-12-${day}`,
-          bruto: liquido + 10,
-          estornos: i === 2 ? 15 : 0,
-          liquido,
-          pedidos: liquido === 0 ? 0 : 4 + (i % 4),
-          parcial: i === 25,
-        };
-      });
-  const diarioAnterior = isToday
-    ? [{ data: '2026-12-25', liquido: 400, pedidos: 9 }]
-    : Array.from({ length: 26 }, (_, i) => ({
-        data: `2026-11-${String(i + 1).padStart(2, '0')}`,
-        liquido: 130 + (i % 4) * 35,
-        pedidos: 4 + (i % 3),
-      }));
-  const horario = Array.from({ length: 24 }, (_, h) => ({
-    hora: `${String(h).padStart(2, '0')}h`,
-    bruto: h >= 11 && h <= 21 ? 80 + (h % 4) * 40 : 0,
-    estornos: 0,
-    liquido: h >= 11 && h <= 21 ? 80 + (h % 4) * 40 : 0,
-    pedidos: h >= 11 && h <= 21 ? 2 + (h % 3) : 0,
-  }));
-
-  const totalAtual = isToday ? 440 : 3913;
-  const totalAnterior = isToday ? 400 : 3450;
-  const pedidosAtual = isToday ? 10 : 88;
-  const pedidosAnterior = isToday ? 9 : 80;
-
-  return {
-    periodo: {
-      inicio: dataInicio,
-      fim: dataFim,
-      hora_inicio: '00:00',
-      hora_fim: '23:59',
-      inclui_hoje: dataFim === '2026-12-26',
-      parcial_ate: dataFim === '2026-12-26' ? '14:30' : null,
-      corte_local: '2026-12-26T14:30:00-03:00',
-      fuso: 'America/Fortaleza',
-    },
-    comparacao: {
-      inicio: isToday ? '2026-12-25' : '2026-11-01',
-      fim: isToday ? '2026-12-25' : '2026-11-26',
-      rotulo: isToday ? '25/12/2026' : '01/11 — 26/11',
-      tem_base: true,
-    },
-    kpis: {
-      valor_total: {
-        atual: totalAtual,
-        anterior: totalAnterior,
-        variacao_pct: isToday ? 10.0 : 13.4,
-        pedidos_atual: pedidosAtual,
-        pedidos_anterior: pedidosAnterior,
-      },
-      ticket_medio: {
-        atual: isToday ? 44.0 : 44.47,
-        anterior: isToday ? 44.44 : 43.13,
-        variacao_pct: isToday ? -1.0 : 3.1,
-        pedidos_atual: pedidosAtual,
-        pedidos_anterior: pedidosAnterior,
-      },
-    },
-    series: { diario, diario_anterior: diarioAnterior, horario },
-    meta: isToday ? null : { valor: 10000, realizada: totalAtual, percentual: 39.1 },
-    composicao: [
-      { id: 'vendas_brutas', label: 'Vendas brutas', kind: 'income', atual: totalAtual + 180, anterior: totalAnterior + 240, variacao_pct: 10.9 },
-      { id: 'taxas_entrega', label: 'Taxas de entrega', kind: 'income', atual: 260, anterior: 210, variacao_pct: 23.8 },
-      { id: 'descontos', label: 'Descontos', kind: 'cost', atual: 120, anterior: 180, variacao_pct: -33.3 },
-      { id: 'estornos', label: 'Estornos', kind: 'cost', atual: 60, anterior: 0, variacao_pct: null },
-      { id: 'receita_liquida', label: 'Receita líquida', kind: 'income', atual: totalAtual, anterior: totalAnterior, variacao_pct: isToday ? 10.0 : 13.4 },
-    ],
-    origens: [
-      { id: 'delivery', label: 'Delivery', atual: 2450, anterior: 2100, pedidos: 54, variacao_pct: 16.7, sparkline: [120, 140, 160, 190, 210, 240] },
-      { id: 'balcao', label: 'Balcão / PDV', atual: 980, anterior: 1050, pedidos: 24, variacao_pct: -6.7, sparkline: [200, 190, 160, 140, 120, 110] },
-      { id: 'retirada', label: 'Retirada', atual: 483, anterior: 0, pedidos: 10, variacao_pct: null, sparkline: [40, 50, 55, 60, 65, 70] },
-    ],
-  };
 }
 
 test('Início com gráficos: período, métrica KPI, granularidade, privacidade e toggle sem piscada', async ({
@@ -202,6 +117,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   });
 
   await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
   const workspace = page.locator('.koma-hoje');
   await expect(workspace.getByRole('region', { name: 'Panorama de vendas' })).toBeVisible();
 
@@ -209,10 +125,14 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   await expect(workspace.getByRole('region', { name: 'Esperando por você' })).toHaveCount(0);
 
   // Período padrão "Este mês" + comparação única + Hoje parcial
-  await expect(workspace).toContainText('Este mês');
+  await expect(workspace.getByRole('button', {name: 'Mês', exact: true})).toHaveAttribute('aria-pressed', 'true');
   await expect(workspace).toContainText('01/11 — 26/11');
   await expect(workspace).toContainText('Hoje parcial até 14:30');
   await expect(workspace).toContainText('39,1% da meta de');
+
+  const details = workspace.locator('.koma-hoje__period-details');
+  await expect(details).not.toHaveAttribute('open', '');
+  await details.locator('summary').click();
 
   // Composição: Descontos caindo (-33,3%) fica verde (positive), Estornos sobre base zero mostra "Sem base"
   const discountsRow = workspace.locator('tr', { hasText: 'Descontos' });
@@ -228,11 +148,11 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
 
   // Trocar granularidade: Hora mostra "Agregado por hora do período", Mensal desabilitado em 1 mês
   await workspace.getByRole('button', { name: 'Hora', exact: true }).click();
-  await expect(workspace).toContainText('Agregado por hora do período');
-  await expect(workspace).toContainText('Exibindo 24 pontos');
+  await expect(workspace).toContainText('Por hora · período inteiro');
+  await expect(workspace.getByRole('group', {name: /por período, 24 pontos/})).toBeVisible();
   await expect(workspace.getByRole('button', { name: 'Mensal', exact: true })).toBeDisabled();
   await workspace.getByRole('button', { name: 'Semanal', exact: true }).click();
-  await expect(workspace).toContainText('Exibindo 4 pontos');
+  await expect(workspace.getByRole('group', {name: /por período, 4 pontos/})).toBeVisible();
   await workspace.getByRole('button', { name: 'Auto', exact: true }).click();
 
   // Modal de período: Cancelar não aplica nada; aplicar "Hoje" muda para 24 pontos por hora
@@ -240,13 +160,13 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   const dialog = page.getByRole('dialog', { name: 'Período da Início' });
   await dialog.getByRole('button', { name: 'Ontem', exact: true }).click();
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
-  await expect(workspace).toContainText('Este mês');
+  await expect(workspace.getByRole('button', {name: 'Mês', exact: true})).toHaveAttribute('aria-pressed', 'true');
 
   await workspace.getByRole('button', { name: 'Selecionar período da Início' }).click();
   await dialog.getByRole('button', { name: 'Hoje', exact: true }).click();
   await dialog.getByRole('button', { name: 'Aplicar período' }).click();
   await expect(workspace).toContainText('25/12/2026');
-  await expect(workspace).toContainText('Exibindo 24 pontos');
+  await expect(workspace.getByRole('group', {name: /por período, 24 pontos/})).toBeVisible();
   await expect(workspace).not.toContainText('da meta de');
 
   // Voltar para Este mês
@@ -272,6 +192,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
 
   // 3 cliques rápidos em Entrega sem piscada + estado final igual ao servidor + Desfazer
+  await workspace.getByText('Gerenciar canais', {exact: true}).click();
   const deliveryBtn = workspace.locator('[data-channel="delivery"] button');
   await deliveryBtn.click();
   await expect(deliveryBtn).toHaveAttribute('aria-pressed', 'false');
@@ -385,9 +306,11 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
     });
 
     await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
     const workspace = page.locator('.koma-hoje');
     await expect(workspace.getByRole('region', { name: 'Panorama de vendas' })).toBeVisible();
 
+    await workspace.getByText('Gerenciar canais', {exact: true}).click();
     if (isPaused) {
       await expect(workspace.getByRole('region', { name: 'Esperando por você' })).toHaveCount(0);
       await expect(workspace.locator('[data-channel="delivery"]')).toContainText('Pausado com a loja');
@@ -426,9 +349,8 @@ test('Início não apresenta zeros falsos se o panorama financeiro falhar', asyn
     return r.fulfill({ json: buildPanoramaMock(u.searchParams.get('data_inicio')!, u.searchParams.get('data_fim')!) });
   });
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'inicio'); sessionStorage.setItem('koma_active_subtab', 'resumo'); });
-  const failed = page.waitForResponse(r => r.url().includes('/relatorios/inicio-panorama') && r.status() === 503);
   await page.goto('/?view=caixa');
-  await failed;
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
   const workspace = page.locator('.koma-hoje');
   await expect(workspace.getByText('Não foi possível carregar os gráficos deste período.')).toBeVisible({timeout: 6000});
   await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
@@ -459,6 +381,7 @@ test('Início não rotula dados do mês como Hoje enquanto busca o novo período
   });
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'inicio'); sessionStorage.setItem('koma_active_subtab', 'resumo'); });
   await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
   const workspace = page.locator('.koma-hoje');
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
   await workspace.getByRole('button', { name: 'Selecionar período da Início' }).click();
@@ -502,8 +425,9 @@ test('Início reconcilia panorama financeiro após atualização de pagamento no
     sessionStorage.setItem('koma_active_subtab', 'resumo');
   });
   await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
   const workspace = page.locator('.koma-hoje');
-  await expect(workspace.locator('.koma-hoje__data')).toHaveText('26/12/2026');
+  await expect(workspace.getByRole('button', {name: 'Selecionar período da Início'})).toContainText('26/12');
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
   // Mesmo corte local: uma nova leitura autoritativa pode descobrir valores novos.
   received = 4000;

@@ -71,6 +71,14 @@ Em dashboards operacionais, prefira uma faixa de indicadores dividida por linhas
 
 Consultar [Ciência aplicada à operação e à gestão](../architecture/analitica-tatica-e-gerencial.md). Início usa comparações de períodos equivalentes e não gera alerta baseado em variação bruta. A composição #2046 adotou filtro único e panorama de vendas; validar definição, corte, privacidade, ausência de base e equivalência com Relatórios, sem reinterpretar receita/recebimento como saldo. Relatórios detalha causas e economia do negócio com notação consistente de realizado, meta e previsão (somente com fonte). Microtransições explicam seleção e mudança; nenhuma decoração cria indicadores, causalidade ou certeza.
 
+### Início como panorama geral — direção do fundador (26/12/2026)
+
+A tela é a entrada do operador e não precisa funcionar como monitor contínuo do dia. O mês é o recorte inicial; Dia, Mês, Todo o período e intervalo personalizado permitem explorar o negócio. Todo o período usa a primeira movimentação financeira elegível do próprio tenant, informada pelo backend, sem datas iniciais inventadas. Loja, caixa e pendências continuam como apoio operacional compacto.
+
+Usar toda a largura útil. Filtros próximos dos resultados, indicadores em uma faixa tipográfica, gráfico com espaço e produtos/ajustes em seções separadas por proximidade e divisórias. Evitar uma coleção de retângulos arredondados, slogans, título promocional repetindo o cabeçalho e faixas com novidades genéricas. Avisos precisam de ocorrência e próxima ação reais. Não preencher espaço com um anúncio sobre a própria interface. Os detalhes financeiros permanecem sob demanda; uma animação curta comunica seleção ou alteração dos dados e respeita movimento reduzido.
+
+O ranking reaproveita o relatório de produtos: unidades consumidas em comandas com pagamento aprovado no intervalo. Não equivale a receita nem representa todo consumo pendente. Uma sugestão de destaque abre a gestão de promoções e não aplica desconto, estima lucro ou modifica produtos automaticamente. Sem permissão de relatório, os ajustes de configuração confirmados continuam disponíveis.
+
 ### Shell operacional e navegação — decisões do fundador (24/12/2026, reauditoria 18h35)
 
 Preservar o que foi aprovado em #2033 e corrigir regressões de uso, sem criar outro sistema visual:
