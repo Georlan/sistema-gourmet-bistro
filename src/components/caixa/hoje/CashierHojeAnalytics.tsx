@@ -66,6 +66,7 @@ interface Props {
   authorization: string;
   hasAdvancedReports: boolean;
   summaryCutoff?: string;
+  summaryRevision?: number;
   onOpenReports?: () => void;
   canOpenReports?: boolean;
   /** Renderiza a seção abaixo da dobra (Composição + Origens) separada quando desejado. */
@@ -98,6 +99,7 @@ export function useInicioAnalyticsState(
   authorization: string,
   hasAdvancedReports: boolean,
   summaryCutoff?: string,
+  summaryRevision?: number,
 ): AnalyticsSharedState {
   const todayIso = useMemo(() => {
     const cut = summaryCutoff;
@@ -134,6 +136,8 @@ export function useInicioAnalyticsState(
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
+  // Every accepted summary read reconciles the panorama, including
+  // same-day updates that preserve the displayed cutoff.
   useEffect(() => {
     if (lastAuthRef.current !== authorization) {
       lastAuthRef.current = authorization;
@@ -209,7 +213,7 @@ export function useInicioAnalyticsState(
       window.clearTimeout(skeletonTimer);
       controller.abort();
     };
-  }, [apiBaseUrl, authorization, hasAdvancedReports, query, nonce]);
+  }, [apiBaseUrl, authorization, hasAdvancedReports, query, nonce, summaryRevision]);
 
   return {
     todayIso,
@@ -297,6 +301,7 @@ export function CashierHojeAnalytics({
   authorization,
   hasAdvancedReports,
   summaryCutoff,
+  summaryRevision,
   onOpenReports,
   canOpenReports,
   slot = 'all',
@@ -307,6 +312,7 @@ export function CashierHojeAnalytics({
     sharedState ? '' : authorization,
     sharedState ? false : hasAdvancedReports,
     summaryCutoff,
+    summaryRevision,
   );
   const state = sharedState ?? internalState;
 

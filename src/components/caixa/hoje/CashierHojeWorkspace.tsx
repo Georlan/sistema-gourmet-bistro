@@ -298,6 +298,7 @@ export function CashierHojeWorkspace({
               authorization={authorization}
               hasAdvancedReports={hasAdvancedReports}
               summaryCutoff={finance?.corte_local}
+              summaryRevision={finance ? summary.readAt : undefined}
               onOpenReports={openReports}
               canOpenReports={canNavigate('relatorios_visao_geral')}
               slot="all"

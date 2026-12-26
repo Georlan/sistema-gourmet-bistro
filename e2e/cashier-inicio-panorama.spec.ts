@@ -478,3 +478,36 @@ test('Início não rotula dados do mês como Hoje enquanto busca o novo período
   }
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('440');
 });
+
+test('Início reconcilia panorama financeiro após atualização de pagamento no mesmo dia', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
+  let received = 3913;
+  await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
+    financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+    hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+    mes: { recebido: received, pedidos: 88, ticket_medio: received / 88, inicio: '2026-12-01',
+      variacao_recebido_pct: null, meta: null, dias: [{ data: '2026-12-26', total: received, quantidade_pedidos: 88 }] },
+  } }));
+  await page.route('**/relatorios/inicio-panorama*', (r) => {
+    const u = new URL(r.request().url());
+    const panorama = buildPanoramaMock(u.searchParams.get('data_inicio')!, u.searchParams.get('data_fim')!);
+    panorama.kpis.valor_total.atual = received;
+    return r.fulfill({ json: panorama });
+  });
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'inicio');
+    sessionStorage.setItem('koma_active_subtab', 'resumo');
+  });
+  await page.goto('/?view=caixa');
+  const workspace = page.locator('.koma-hoje');
+  await expect(workspace.locator('.koma-hoje__data')).toHaveText('26/12/2026');
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
+  // Mesmo corte local: uma nova leitura autoritativa pode descobrir valores novos.
+  received = 4000;
+  const summary = page.waitForResponse(r => r.url().endsWith('/relatorios/hoje') && r.ok());
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_cash_updated')));
+  await summary;
+  await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('4.000', { timeout: 5000 });
+});
