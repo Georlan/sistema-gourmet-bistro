@@ -112,7 +112,7 @@ export function SharedTableCard({
           {mergedSources.length > 0 && <span className="block text-[9px] text-koma-muted">+ mesas {mergedSources.join(', ')}</span>}
         </div>
         {primaryCheckNumber != null && !emphasizeOrder && (
-          <span className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-mono font-bold text-zinc-500 dark:text-zinc-400 bg-black/5 dark:bg-white/5 border border-current/15 leading-none" title={`${identityLabel} ${numbersText}`}>
+          <span className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-mono font-bold text-koma-muted bg-koma-raised border border-koma-border leading-none" title={`${identityLabel} ${numbersText}`}>
             {identityLabel === 'Pedido' ? 'Ped.' : identityLabel} {primaryCheckNumber}
           </span>
         )}
@@ -130,7 +130,7 @@ export function SharedTableCard({
             </span>
           )}
           {draftCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-950/30 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300" title={`${draftCount} no rascunho`}>
+            <span className="inline-flex items-center gap-1 rounded-md border border-koma-info-border bg-koma-info-bg px-1.5 py-0.5 text-[9px] font-bold text-koma-info-text" title={`${draftCount} no rascunho`}>
               <FileText size={10} />{draftCount} rascunho
             </span>
           )}
@@ -165,7 +165,7 @@ export function SharedTableCard({
               {presentation.label}
             </span>
             {draftCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-950/30 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300" title={`${draftCount} no rascunho`}>
+              <span className="inline-flex items-center gap-1 rounded-md border border-koma-info-border bg-koma-info-bg px-1.5 py-0.5 text-[9px] font-bold text-koma-info-text" title={`${draftCount} no rascunho`}>
                 <FileText size={10} />{draftCount}
               </span>
             )}

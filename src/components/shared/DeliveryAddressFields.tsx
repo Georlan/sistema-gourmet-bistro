@@ -82,8 +82,8 @@ export default function DeliveryAddressFields({
     <div className={compact ? 'space-y-2' : 'space-y-3'} data-delivery-address-source="universal">
       {legacyHint && (
         <div className={compact
-          ? 'rounded-lg border border-amber-500/20 bg-amber-500/10 px-2 py-1.5 text-xs leading-relaxed text-amber-300'
-          : 'rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-[10px] leading-relaxed text-amber-200'}>
+          ? 'rounded-lg border border-koma-warning-border bg-koma-warning-bg px-2 py-1.5 text-xs leading-relaxed text-koma-warning-text'
+          : 'rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 py-2.5 text-[10px] leading-relaxed text-koma-warning-text'}>
           Endereço salvo anteriormente: {legacyHint}. Confirme os campos abaixo para este pedido.
         </div>
       )}
@@ -130,8 +130,8 @@ export default function DeliveryAddressFields({
                     onClick={() => onChange(updateDeliveryAddressGeographicField(value, 'bairro', option.value))}
                     className={`inline-flex min-h-9 items-center rounded-xl border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                       isSelected
-                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400 font-bold'
-                        : 'border-koma-border bg-koma-panel text-koma-muted hover:border-emerald-500/30 hover:text-koma-foreground'
+                        ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text font-bold'
+                        : 'border-koma-border bg-koma-panel text-koma-muted hover:border-koma-border-strong hover:text-koma-foreground'
                     }`}
                   >
                     {option.label || option.value}

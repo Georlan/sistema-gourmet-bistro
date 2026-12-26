@@ -192,7 +192,7 @@ export function CustomerProfileDrawer({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 m-0 hidden h-full max-h-none w-full max-w-none justify-end border-0 bg-black/75 p-0 text-koma-foreground backdrop-blur-xs open:flex backdrop:bg-transparent animate-fade-in overscroll-contain"
+      className="fixed inset-0 z-50 m-0 hidden h-full max-h-none w-full max-w-none justify-end border-0 bg-koma-overlay p-0 text-koma-foreground open:flex backdrop:bg-transparent animate-fade-in overscroll-contain"
     >
       <div className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto border-l border-koma-border bg-koma-panel p-5 text-left shadow-2xl overscroll-contain space-y-5">
         {/* Cabeçalho da Ficha Individual */}
@@ -239,17 +239,17 @@ export function CustomerProfileDrawer({
         </dl>
 
         {/* Barra de Próximo Passo Comercial */}
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-2xl border border-koma-success-border bg-koma-success-bg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
-            <span className="text-sm font-semibold text-emerald-400">
+            <span className="text-sm font-semibold text-koma-success-text">
               Próximo passo comercial recomendado
             </span>
             {optOut ? (
-              <p className="text-xs font-semibold text-rose-300">
+              <p className="text-xs font-semibold text-koma-danger-text">
                 Cliente optou por não receber comunicações de campanhas ({motivoOptOut || 'Opt-out ativo'}).
               </p>
             ) : controle?.contato_recente || customer.contato_recente ? (
-              <p className="text-xs text-amber-300">
+              <p className="text-xs text-koma-warning-text">
                 Abordado recentemente (há {controle?.dias_desde_ultimo_contato ?? customer.dias_desde_ultimo_contato ?? 0}{' '}
                 dias). Evite insistência antes de completar {controle?.janela_cooldown_dias ?? 7} dias.
               </p>
@@ -285,7 +285,7 @@ export function CustomerProfileDrawer({
         )}
 
         {error && (
-          <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
+          <div role="alert" className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-4 text-xs text-koma-warning-text">
             {error} Exibindo os dados resumidos já carregados na base.
           </div>
         )}
@@ -462,8 +462,8 @@ export function CustomerProfileDrawer({
             )}
 
             {observado?.pedidos_cancelados_ou_estornados > 0 && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-sm text-amber-200 flex items-center gap-2">
-                <AlertTriangle size={14} className="shrink-0 text-amber-400" />
+              <div className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-2.5 text-sm text-koma-warning-text flex items-center gap-2">
+                <AlertTriangle size={14} className="shrink-0 text-koma-warning-text" />
                 <span>
                   <strong>{observado.pedidos_cancelados_ou_estornados}</strong> pedido(s) cancelado(s) ou 100% estornado(s) foram excluídos das métricas deste cliente.
                 </span>
@@ -505,12 +505,12 @@ export function CustomerProfileDrawer({
               </h4>
             </div>
             <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+              className={`rounded-full px-2.5 py-0.5 text-xs font-bold border ${
                 (beneficio?.elegivel_resgate ?? customer.elegivel_resgate)
-                  ? 'bg-emerald-500/15 text-emerald-300'
+                  ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
                   : (beneficio?.status_beneficio ?? customer.status_beneficio) === 'SALDO_EM_FORMACAO'
-                  ? 'bg-amber-500/15 text-amber-300'
-                  : 'bg-koma-raised text-koma-muted'
+                  ? 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text'
+                  : 'border-koma-border bg-koma-raised text-koma-muted'
               }`}
             >
               {(beneficio?.elegivel_resgate ?? customer.elegivel_resgate)
@@ -590,14 +590,14 @@ export function CustomerProfileDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-koma-foreground">
                       {OPPORTUNITY_LABELS[c.objetivo] || c.objetivo} ·{' '}
-                      <span className="font-mono text-xs text-amber-300">
+                      <span className="font-mono text-xs text-koma-warning-text">
                         {c.acao_executada === 'CONTATO_MANUAL_CONFIRMADO' ? 'Registro manual' : c.acao_executada === 'WHATSAPP_ABERTO' ? 'WhatsApp aberto — envio não comprovado' : c.acao_executada === 'MENSAGEM_COPIADA' ? 'Mensagem copiada — envio não comprovado' : c.acao_executada}
                       </span>
                     </span>
                     <span className="font-mono text-xs text-koma-muted">{formatDate(c.criado_em)}</span>
                   </div>
                   {c.beneficio_oferecido && (
-                    <p className="text-sm text-emerald-300">
+                    <p className="text-sm text-koma-success-text">
                       Benefício na abordagem: {c.beneficio_oferecido}
                       {c.cupom_codigo ? ` (Cupom: ${c.cupom_codigo})` : ''}
                     </p>
@@ -643,7 +643,7 @@ export function CustomerProfileDrawer({
                   className={`rounded-xl border p-3 text-xs ${
                     ped.contabilizado_no_crm
                       ? 'border-koma-border bg-koma-raised'
-                      : 'border-rose-500/30 bg-rose-500/[0.05] opacity-80'
+                      : 'border-koma-danger-border bg-koma-danger-bg'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -657,10 +657,10 @@ export function CustomerProfileDrawer({
                     </div>
                     <div className="flex items-center gap-2">
                       <span
-                        className={`rounded-md px-2 py-0.5 text-xs font-bold ${
+                        className={`rounded-md border px-2 py-0.5 text-xs font-bold ${
                           ped.contabilizado_no_crm
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-rose-500/20 text-rose-300'
+                            ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
+                            : 'border-koma-danger-border bg-koma-danger-bg text-koma-danger-text'
                         }`}
                       >
                         {ped.contabilizado_no_crm ? 'Contabilizado no CRM' : `${ped.motivo_exclusao || 'Não elegível'} · Excluído do resultado`}

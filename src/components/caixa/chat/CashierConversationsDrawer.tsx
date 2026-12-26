@@ -738,19 +738,19 @@ export function CashierConversationsDrawer({
       >
         <div className="ko-chat__header flex items-center justify-between border-b border-koma-border px-4 sm:px-5 py-3.5 bg-koma-panel">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl border border-koma-success-border bg-koma-success-bg text-koma-success-text flex items-center justify-center shrink-0">
               <img src="/brand/cashier/chat-pair-v1.svg" width="48" height="48" alt="" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-koma-foreground">Central de Conversas</h2>
                 {totalUnread > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-400 text-emerald-950 text-[10px] font-black" aria-live="polite">
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] text-[10px] font-black" aria-live="polite">
                     {totalUnread} {totalUnread === 1 ? 'mensagem não lida' : 'mensagens não lidas'} {realtimeHealth === 'degraded' && '· desatualizado'}
                   </span>
                 )}
                 {waitingForStaffCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full border border-amber-400/30 bg-amber-400/10 text-amber-300 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded-full border border-koma-warning-border bg-koma-warning-bg text-koma-warning-text text-[10px] font-bold">
                     {waitingForStaffCount} {waitingForStaffCount === 1 ? 'pedido ativo' : 'pedidos ativos'} aguardando resposta
                   </span>
                 )}
@@ -836,9 +836,9 @@ export function CashierConversationsDrawer({
                         className={clsx(
                           'ko-chat__conversation relative w-full text-left p-3.5 transition flex flex-col gap-1.5 border-l-4',
                           isSelected
-                            ? 'bg-emerald-500/10 border-emerald-400'
+                            ? 'bg-koma-success-bg border-koma-success-border'
                             : conversation.unread_count > 0
-                              ? 'bg-emerald-500/[0.06] border-emerald-500/50 hover:bg-emerald-500/10'
+                              ? 'bg-koma-success-bg border-koma-success-border hover:bg-koma-raised'
                               : 'border-transparent hover:bg-koma-raised/50',
                         )}
                       >
@@ -861,7 +861,7 @@ export function CashierConversationsDrawer({
                           <span className="text-[10px] text-koma-muted shrink-0">{conversationStatusLabel(conversation)}</span>
                         </div>
                         {awaitingReply && (
-                          <span className="w-fit rounded-full bg-amber-400/10 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300">
+                          <span className="w-fit rounded-full border border-koma-warning-border bg-koma-warning-bg px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-koma-warning-text">
                             Cliente aguardando resposta
                           </span>
                         )}
@@ -905,7 +905,7 @@ export function CashierConversationsDrawer({
                         <h3 className="text-sm font-bold text-koma-foreground">Pedido #{selectedConv.numero_pedido || '—'}</h3>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-koma-raised text-koma-secondary">{conversationStatusLabel(selectedConv)}</span>
                         {selectedArchived && <span className="text-[10px] font-bold text-koma-muted">arquivada</span>}
-                        {isWaitingForStaff(selectedConv) && <span className="text-[10px] font-bold text-amber-300">aguardando sua resposta</span>}
+                        {isWaitingForStaff(selectedConv) && <span className="text-[10px] font-bold text-koma-warning-text">aguardando sua resposta</span>}
                       </div>
                       <span className="block truncate text-xs text-koma-muted">
                         {selectedConv.cliente_nome} · {fulfillmentLabel(selectedConv.tipo_pedido)} · R$ {selectedConv.total_pedido.toFixed(2)}
@@ -916,7 +916,7 @@ export function CashierConversationsDrawer({
                     <button
                       type="button"
                       onClick={() => { onInspectOrder(selectedConv.pedido_id); onClose(); }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-koma-border bg-koma-raised hover:bg-zinc-700 text-xs font-semibold text-koma-foreground transition shrink-0"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-koma-border bg-koma-raised hover:bg-koma-card text-xs font-semibold text-koma-foreground transition shrink-0"
                     >
                       <span className="hidden sm:inline">Ver pedido</span>
                       <ExternalLink size={13} />
@@ -967,7 +967,7 @@ export function CashierConversationsDrawer({
                         <span className="text-[10px] text-koma-muted mb-0.5 px-1">{isStaff ? 'Equipe Caixa' : selectedConv.cliente_nome}</span>
                         <div className={clsx(
                           'ko-chat__bubble rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed break-words whitespace-pre-wrap shadow-sm',
-                          isStaff ? 'bg-emerald-600 text-koma-foreground rounded-tr-sm' : 'bg-koma-raised border border-koma-border text-koma-foreground rounded-tl-sm',
+                          isStaff ? 'bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] rounded-tr-sm' : 'bg-koma-raised border border-koma-border text-koma-foreground rounded-tl-sm',
                         )}>{message.body}</div>
                         {message.created_at && (
                           <span className="text-[9px] text-koma-muted mt-0.5 px-1 font-mono">
@@ -994,7 +994,7 @@ export function CashierConversationsDrawer({
                               type="button"
                               onClick={() => { editReply(reply); replyInputRef.current?.focus(); }}
                               disabled={sending}
-                              className="shrink-0 rounded-full border border-koma-border bg-koma-panel px-3 py-1.5 text-[10px] font-semibold text-koma-secondary transition hover:border-emerald-500/60 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
+                              className="shrink-0 rounded-full border border-koma-border bg-koma-panel px-3 py-1.5 text-[10px] font-semibold text-koma-secondary transition hover:border-koma-success-border hover:bg-koma-success-bg hover:text-koma-success-text disabled:opacity-50"
                               title={`Usar resposta: ${reply}`}
                             >
                               {QUICK_REPLY_LABELS[index]}
@@ -1003,7 +1003,7 @@ export function CashierConversationsDrawer({
                         </div>
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-zinc-900 via-zinc-900/80 to-transparent sm:hidden"
+                          className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--koma-surface-panel)] via-[var(--koma-surface-panel)]/80 to-transparent sm:hidden"
                         />
                       </div>
                       {errorText && (

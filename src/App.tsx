@@ -42,7 +42,8 @@ import { SupportSessionBanner } from './components/app/SupportSessionBanner';
 import { OperationalLogin } from './components/auth/OperationalLogin';
 import { WaiterServiceArtwork } from './components/mesas/WaiterServiceArtwork';
 import { API_BASE_URL, WS_BASE_URL } from './config/api';
-import { KOMA_THEME_CHANGED_EVENT, nextKomaTheme, persistKomaTheme, readKomaTheme, type KomaTheme } from './config/theme';
+import { resetKomaThemeToNeutral, type KomaThemeScope } from './config/theme';
+import { useOperationalTheme } from './components/app/useOperationalTheme';
 import {
   KOMA_TEXT_SCALES,
   KOMA_TEXT_SIZE_EVENT,
@@ -597,6 +598,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const handleLogout = useCallback(() => {
     entryDeepLink.current = null;
     clearOperatorSession(portal);
+    resetKomaThemeToNeutral();
     resetAnalytics();
 
     setIsAuthenticated(false);
@@ -624,30 +626,29 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     setFontSize(persistKomaTextSize(size));
   };
 
-  const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
+  const activeThemeScope = useMemo<KomaThemeScope | null>(() => {
+    if (!isAuthenticated) return null;
+    if (hasInternalSupportSessionContext() || String(activeWaiterId).startsWith('support:')) {
+      return { app: 'super-admin' };
+    }
+    if (activeRestaurantId > 0) {
+      return { app: portal, tenantId: activeRestaurantId };
+    }
+    return null;
+  }, [activeRestaurantId, activeWaiterId, isAuthenticated, portal]);
 
-  const toggleTheme = () => {
-    setTheme(persistKomaTheme(nextKomaTheme(theme)));
-  };
+  const { theme, toggleTheme } = useOperationalTheme(activeThemeScope, operationalScopeKey);
 
   useEffect(() => {
     const root = document.documentElement;
-    const effectiveSize = fontSize;
-    root.style.setProperty('--koma-text-scale', String(KOMA_TEXT_SCALES[effectiveSize]));
-    root.setAttribute('data-koma-text-size', effectiveSize);
+    root.setAttribute('data-koma-text-size', fontSize);
     root.setAttribute('data-koma-text-context', portal);
-
-    const handleStorageChange = () => {
-      setFontSize(readKomaTextSize());
-      setTheme(readKomaTheme());
-    };
-    window.addEventListener('storage', handleStorageChange);
-    window.addEventListener(KOMA_TEXT_SIZE_EVENT, handleStorageChange);
-    window.addEventListener(KOMA_THEME_CHANGED_EVENT, handleStorageChange);
+    const handleTextSizeChange = () => setFontSize(readKomaTextSize());
+    window.addEventListener('storage', handleTextSizeChange);
+    window.addEventListener(KOMA_TEXT_SIZE_EVENT, handleTextSizeChange);
     return () => {
-      window.removeEventListener('storage', handleStorageChange);
-      window.removeEventListener(KOMA_TEXT_SIZE_EVENT, handleStorageChange);
-      window.removeEventListener(KOMA_THEME_CHANGED_EVENT, handleStorageChange);
+      window.removeEventListener('storage', handleTextSizeChange);
+      window.removeEventListener(KOMA_TEXT_SIZE_EVENT, handleTextSizeChange);
     };
   }, [fontSize, portal]);
 
@@ -2083,7 +2084,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
               <div className="flex items-center gap-2.5">
                 {portal === 'garcom' ? (
-                  <KomaLogo withText variant="dark" size="md" className="h-7" />
+                  <KomaLogo withText variant="auto" size="md" className="h-7" />
                 ) : (
                   <>
                     <KomaLogo size="lg" />

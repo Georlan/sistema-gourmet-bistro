@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../config/api';
 import {
+  DEFAULT_KOMA_THEME,
   applyKomaTheme,
-  KOMA_THEME_CHANGED_EVENT,
   nextKomaTheme,
-  persistKomaTheme,
-  readKomaTheme,
   type KomaTheme,
 } from '../../config/theme';
 import { parseStaffLogin } from '../../utils/staffDestination';
@@ -90,7 +88,7 @@ export default function UnifiedOperationalEntry() {
 
   const loginRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { loginRequest.current?.abort(); loginRequest.current = null; }, []);
-  const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
+  const [theme, setTheme] = useState<KomaTheme>(DEFAULT_KOMA_THEME);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -99,13 +97,21 @@ export default function UnifiedOperationalEntry() {
   const [restaurantOptions, setRestaurantOptions] = useState<LoginRestaurantOption[]>([]);
   const [restaurantId, setRestaurantId] = useState('');
 
-  // The local/public entry can initialize a different theme before this owner mounts.
-  useEffect(() => { applyKomaTheme(theme); }, [theme]);
+  // Pré-login usa tema neutro/efêmero na aba sem ler nem gravar localStorage.
+  // Quando uma sessão operacional entra em vigor, o escopo autenticado assume.
+  useEffect(() => {
+    if (activePortal) return;
+    applyKomaTheme(theme);
+  }, [activePortal, theme]);
 
   useEffect(() => {
-    const syncTheme = () => setTheme(readKomaTheme());
-    window.addEventListener('storage', syncTheme);
-    window.addEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
+    if (!activePortal) {
+      setTheme(DEFAULT_KOMA_THEME);
+      applyKomaTheme(DEFAULT_KOMA_THEME);
+    }
+  }, [activePortal]);
+
+  useEffect(() => {
     // Warm the operational shell while the login screen is open so a deploy
     // before submitting credentials does not fail on the post-login transition.
     const warmTimer = window.setTimeout(() => {
@@ -113,8 +119,6 @@ export default function UnifiedOperationalEntry() {
     }, 300);
     return () => {
       window.clearTimeout(warmTimer);
-      window.removeEventListener('storage', syncTheme);
-      window.removeEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
     };
   }, []);
 
@@ -269,7 +273,7 @@ export default function UnifiedOperationalEntry() {
       restaurantOptions={restaurantOptions}
       restaurantId={restaurantId}
       onRestaurantChange={setRestaurantId}
-      onToggleTheme={() => setTheme(persistKomaTheme(nextKomaTheme(theme)))}
+      onToggleTheme={() => setTheme((current) => applyKomaTheme(nextKomaTheme(current)))}
       onUsernameChange={(value) => {
         setError('');
         setUsername(value);

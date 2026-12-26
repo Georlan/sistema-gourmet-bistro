@@ -2,19 +2,25 @@ import { useEffect, useState } from "react";
 
 export type SuperAdminTheme = "dark" | "light";
 
-const STORAGE_KEY = "koma_superadmin_theme";
+const STORAGE_KEY = "@koma:theme:v2:super-admin";
+const LEGACY_STORAGE_KEY = "koma_superadmin_theme";
 
 function readInitialTheme(): SuperAdminTheme {
   if (typeof window === "undefined") return "dark";
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "light" || saved === "dark") return saved;
+    const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy === "light" || legacy === "dark") {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, legacy);
+      } catch {
+        // Ignora erro de escrita ao migrar chave legada
+      }
+      return legacy;
+    }
   } catch {
     // Segue com padrão escuro se storage estiver bloqueado
-  }
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-koma-theme");
-    return attr === "light" ? "light" : "dark";
   }
   return "dark";
 }
@@ -34,6 +40,18 @@ export function useSuperAdminTheme() {
       }
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      if (event.newValue === "light" || event.newValue === "dark") {
+        setTheme(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   const toggleTheme = () => {
     setTheme(current => (current === "dark" ? "light" : "dark"));

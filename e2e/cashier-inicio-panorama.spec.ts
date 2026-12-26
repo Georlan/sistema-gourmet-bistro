@@ -116,7 +116,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
 }, info) => {
   test.skip(info.project.name !== 'desktop-1366');
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
 
   let serverTypes: ChannelId[] = ['delivery', 'retirada', 'consumo_local'];
@@ -196,7 +196,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   );
 
   await page.addInitScript(() => {
-    localStorage.setItem('@koma:theme', 'dark');
+    localStorage.setItem('@koma:theme:v2:caixa:99001', 'dark');
     sessionStorage.setItem('koma_active_tab', 'inicio');
     sessionStorage.setItem('koma_active_subtab', 'resumo');
   });
@@ -287,7 +287,7 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
   test(`Início com gráficos: estados visuais (${scenario})`, async ({ page }, info) => {
     test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
 
     const isPaused = scenario === 'pausada_sem_pendencias';
@@ -378,7 +378,7 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
     );
 
     await page.addInitScript(() => {
-      localStorage.setItem('@koma:theme', 'dark');
+      localStorage.setItem('@koma:theme:v2:caixa:99001', 'dark');
       sessionStorage.setItem('koma_active_tab', 'inicio');
       sessionStorage.setItem('koma_active_subtab', 'resumo');
     });
@@ -410,7 +410,7 @@ for (const scenario of ['aberta_pendencias', 'pausada_sem_pendencias'] as const)
 // A consulta legada é um resumo parcial e não pode fabricar o novo panorama.
 test('Início não apresenta zeros falsos se o panorama financeiro falhar', async ({ page }) => {
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
   await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
     financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
@@ -441,7 +441,7 @@ test('Início não apresenta zeros falsos se o panorama financeiro falhar', asyn
 
 test('Início não rotula dados do mês como Hoje enquanto busca o novo período', async ({ page }) => {
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
   await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {
     financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
@@ -481,7 +481,7 @@ test('Início não rotula dados do mês como Hoje enquanto busca o novo período
 
 test('Início reconcilia panorama financeiro após atualização de pagamento no mesmo dia', async ({ page }) => {
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (ws) => ws.onMessage(() => {}));
   let received = 3913;
   await page.route('**/relatorios/hoje', (r) => r.fulfill({ json: {

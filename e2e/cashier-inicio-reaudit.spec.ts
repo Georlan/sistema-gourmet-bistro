@@ -7,7 +7,7 @@ for(const theme of ['dark','light'] as const){
  test(`Início operacional primeiro, avisos honestos, busca/dock e gráfico — ${theme}`,async({page},info)=>{
   test.skip(!['desktop-1366','mobile-360','mobile-390'].includes(info.project.name));
   const desktop=info.project.name==='desktop-1366';
-  await mockCashierBackend(page);await seedCashierSession(page);
+  await mockCashierBackend(page);await seedCashierSession(page, { scopedTheme: true });
   await page.routeWebSocket(/\/ws\//,s=>s.onMessage(()=>{}));
   await page.route('**/relatorios/hoje',r=>r.fulfill({json:finance}));
   // This flow tests the actual panorama contract rather than the legacy
@@ -32,10 +32,11 @@ for(const theme of ['dark','light'] as const){
   await page.route('**/caixa/turno-atual/resumo',r=>r.fulfill({json:{status:'aberto',operador_nome:'Operador QA',saldo_esperado_dinheiro:100,tempo_aberto_minutos:3000,turno_esquecido:true,atividades_recentes:[]}}));
   let restricted=false;
   await page.route('**/payments/direct-pix/billing-status',r=>r.fulfill({json:{status:restricted?'restricted':'overdue',new_sales_allowed:!restricted,can_manage_billing:true,open_total:79.9,expected_amount:79.9,contract_acceptance_pending:false,payment_state:'pending'}}));
-  await page.addInitScript(t=>{localStorage.setItem('@koma:theme',t);sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');},theme);
+  await page.addInitScript(t=>{localStorage.setItem('@koma:theme:v2:caixa:99001',t);sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');},theme);
   await page.goto('/?view=caixa');
   const workspace=page.locator('.koma-hoje');
   await expect(page.locator('.cashier-topbar h2')).toHaveText('Início');
+  await expect(page.locator('html')).toHaveAttribute('data-koma-theme',theme);
   await expect(workspace.locator('.koma-hoje__data')).toHaveText('25/12/2026');
   const operation=workspace.getByRole('region',{name:'Estado da operação'});
   await expect(operation).toContainText('Operador QA');

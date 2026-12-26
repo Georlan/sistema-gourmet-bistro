@@ -26,6 +26,7 @@
 ## Interfaces
 
 Antes de projetar ou alterar interfaces, consulte `docs/design-system/DESIGN_SYSTEM.md` e os documentos especializados referenciados; preserve contratos, exceções de contexto e distinção entre direção e padrão validado.
+- **Tema, isolamento e contraste (regras permanentes):** toda tela deve suportar claro e escuro com isolamento estrito `tenant + app` (`@koma:theme:v2:<app>:<tenantId>`, `@koma:theme:v2:super-admin`, `@koma:menu-theme:v2:<restaurantId>`), semântica operacional sem amarelo de baixo contraste, WCAG 2.2 AA medido sobre a composição real, tokens canônicos (`--koma-*`/`--kc-*`/`--km-*`, sem hardcodes dark-first), zero flash com `prefers-reduced-motion`, e gate obrigatório de matriz visual + isolamento. Detalhes canônicos em `docs/design-system/DESIGN_SYSTEM.md#regras-permanentes-de-tema-isolamento-e-contraste-wcag-22-aa`.
 
 - Tema claro/escuro é uma preferência visual isolada por tenant autorizado e aplicativo; abrange shell, lateral, conteúdo, portais e estados. Não reutilizar a preferência de outro contexto nem confundi-la com a aparência pública da loja. Consulte [contrato de aparência e seus testes de aceite](docs/design-system/THEME_CONTRACT.md).
 - Antes de alterar interface, registre o componente dono e o fluxo operacional real; teste claro/escuro, sem bypass, com dados sintéticos. Mudanças de tema, tokens ou CSS compartilhado exigem evidência de contraste composto, regressões de isolamento e navegação e a matriz de viewports do contrato. Resultado estático, screenshot isolado ou build verde não bastam.

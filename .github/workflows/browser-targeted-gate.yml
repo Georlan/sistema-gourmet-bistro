@@ -159,12 +159,23 @@ jobs:
                   "src/components/shared/komaThemeTransition.css",
                   "src/components/shared/operationalWorkspace.css",
                   "src/components/caixa/navigation/cashierChrome.css",
+                  "src/components/app/useOperationalTheme.ts",
               }:
                   required_specs.update([
                       "e2e/cashier-inicio-reaudit.spec.ts",
                       "e2e/cashier-inicio-panorama.spec.ts",
                       "e2e/cashier-inicio-svg-contrast.spec.ts",
                   ])
+
+              # Scope changes require authenticated tenant/app isolation,
+              # not just an isolated stylesheet audit.
+              if f in {
+                  "src/config/theme.ts", "public/theme-init.js", "src/main.tsx", "src/App.tsx",
+                  "src/components/app/useOperationalTheme.ts", "src/utils/authSession.ts",
+                  "src/utils/storeSwitch.ts", "src/components/MotoboyPwaPage.tsx",
+                  "src/components/caixa/navigation/useCashierPreferences.ts",
+              }:
+                  required_specs.add("e2e/theme-scope-isolation.spec.ts")
 
               if f.startswith(("src/cardapio/", "src/components/cardapio/")):
                   add_group([

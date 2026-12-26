@@ -22,17 +22,29 @@ export interface CourierAccessState {
   expiresAt: number | null;
 }
 
-export function readCourierTokenExpiryMs(token: string): number | null {
+function decodeCourierTokenPayload(token: string): Record<string, unknown> | null {
   try {
     const payloadPart = token.split('.')[1];
     if (!payloadPart || typeof atob !== 'function') return null;
     const normalized = payloadPart.replace(/-/g, '+').replace(/_/g, '/');
     const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
-    const expSeconds = Number(JSON.parse(atob(padded))?.exp);
-    return Number.isFinite(expSeconds) && expSeconds > 0 ? expSeconds * 1000 : null;
+    const parsed = JSON.parse(atob(padded));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+export function readCourierTokenExpiryMs(token: string): number | null {
+  const payload = decodeCourierTokenPayload(token);
+  const expSeconds = Number(payload?.exp);
+  return Number.isFinite(expSeconds) && expSeconds > 0 ? expSeconds * 1000 : null;
+}
+
+export function readCourierTokenRestaurantId(token: string): number | null {
+  const payload = decodeCourierTokenPayload(token);
+  const raw = Number(payload?.restaurante_id);
+  return Number.isInteger(raw) && raw > 0 ? raw : null;
 }
 
 export function isCourierTokenExpired(token: string, now = Date.now()): boolean {

@@ -68,11 +68,11 @@ for (const theme of ['light', 'dark'] as const) {
     test.skip(!['mobile-360', 'mobile-390', 'desktop-1366'].includes(info.project.name));
     await page.clock.setFixedTime(new Date('2026-12-26T17:30:00Z'));
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
     await page.route('**/relatorios/inicio-panorama*', route => route.fulfill({ json: panorama }));
     await page.addInitScript((selected) => {
-      localStorage.setItem('@koma:theme', selected);
+      localStorage.setItem('@koma:theme:v2:caixa:99001', selected);
       sessionStorage.setItem('koma_active_tab', 'inicio');
       sessionStorage.setItem('koma_active_subtab', 'resumo');
     }, theme);

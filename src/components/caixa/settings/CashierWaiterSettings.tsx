@@ -106,7 +106,7 @@ export function CashierWaiterSettings({
                 className={clsx(
                   'min-h-[72px] rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50',
                   selected
-                    ? 'border-emerald-600 bg-emerald-500/10 text-emerald-800 dark:border-emerald-500/50 dark:text-emerald-200'
+                    ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
                     : 'border-koma-border bg-koma-card text-koma-secondary hover:border-koma-border-strong hover:bg-koma-raised hover:text-koma-foreground',
                 )}
               >
@@ -177,7 +177,7 @@ export function CashierWaiterSettings({
 
           {planUnavailablePermissions.length > 0 && (
             <section
-              className="rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4"
+              className="rounded-2xl border border-koma-warning-border bg-koma-warning-bg p-4"
               aria-labelledby="waiter-plan-permissions-heading"
             >
               <div className="mb-3">
@@ -193,7 +193,7 @@ export function CashierWaiterSettings({
                   <div key={item.key} className="rounded-xl border border-koma-border bg-koma-panel px-3 py-3 opacity-80">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="text-[10px] font-bold text-koma-secondary">{item.title}</strong>
-                      <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                      <span className="rounded-full border border-koma-warning-border bg-koma-warning-bg px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-koma-warning-text">
                         Requer impressão
                       </span>
                     </div>
@@ -223,7 +223,7 @@ export function CashierWaiterSettings({
                   <div key={item.key} className="rounded-xl border border-koma-border bg-koma-panel px-3 py-3 opacity-75">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="text-[10px] font-bold text-koma-secondary">{item.title}</strong>
-                      <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                      <span className="rounded-full border border-koma-warning-border bg-koma-warning-bg px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-koma-warning-text">
                         Em preparação
                       </span>
                     </div>

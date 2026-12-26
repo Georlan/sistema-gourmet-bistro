@@ -29,7 +29,7 @@ export function WaiterDrawer(props: OperationalDrawerProps) {
     <button id="sidebar-backdrop" className="kw-drawer-backdrop" aria-label="Fechar central" onClick={onClose} tabIndex={-1} />
     <aside className="kw-drawer" role="dialog" aria-modal="true" aria-label="Central do Garçom"
       onKeyDown={event => { if (event.key === 'Escape') onClose(); containFocus(event); }}>
-      <header className="kw-drawer__header"><KomaLogo withText variant="dark" size="md" />
+      <header className="kw-drawer__header"><KomaLogo withText variant="auto" size="md" />
         <button id="close-sidebar-btn" aria-label="Fechar menu lateral" className="kw-icon-button" onClick={onClose}
           ref={node => { if (node && !node.closest('aside')?.contains(document.activeElement)) node.focus(); }}><X size={20} /></button>
       </header>

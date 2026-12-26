@@ -370,21 +370,27 @@ async function mockCashierBackend(page: Page) {
   });
 }
 
-async function seedCashierSession(page: Page, options: { preserveNavigationOnReload?: boolean } = {}) {
-  await page.addInitScript((preserveNavigationOnReload: boolean) => {
+async function seedCashierSession(page: Page, options: { preserveNavigationOnReload?: boolean; scopedTheme?: boolean } = {}) {
+  await page.addInitScript(({preserveNavigationOnReload, scopedTheme}) => {
     sessionStorage.setItem('koma_caixa_token', 'playwright-e2e-token');
     sessionStorage.setItem('koma_active_operational_portal', 'caixa');
     sessionStorage.setItem('koma_caixa_id', 'caixa-e2e');
     sessionStorage.setItem('koma_caixa_name', 'Caixa E2E');
     sessionStorage.setItem('koma_caixa_role', 'caixa');
     sessionStorage.setItem('token', 'playwright-e2e-token');
+    if (scopedTheme) {
+      sessionStorage.setItem('koma_operator_session_caixa', JSON.stringify({
+        token: 'playwright-e2e-token', expiresAt: Date.now() + 86_400_000,
+        user: { id: 'caixa-e2e', nome: 'Caixa E2E', role: 'caixa', restaurante_id: 99001 },
+      }));
+    }
     // Default navigation only for a fresh fixture session. The opt-in
     // relationship regression verifies real in-session reload persistence.
     if (!preserveNavigationOnReload || !sessionStorage.getItem('koma_active_tab')) {
       sessionStorage.setItem('koma_active_tab', 'operacao');
       sessionStorage.setItem('koma_active_subtab', 'pedidos');
     }
-  }, options.preserveNavigationOnReload === true);
+  }, {preserveNavigationOnReload: options.preserveNavigationOnReload === true, scopedTheme: options.scopedTheme === true});
 }
 
 export { mockCashierBackend, seedCashierSession, commands, DESKTOP_BREAKPOINT, cashierConfig };

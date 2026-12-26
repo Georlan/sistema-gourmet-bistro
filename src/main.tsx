@@ -13,7 +13,7 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 import "./components/cardapio/catalogProductCards.css";
 import { KomaLoading } from "./components/app/KomaLoading";
-import { initializeKomaTheme } from "./config/theme";
+import { DEFAULT_KOMA_THEME, applyKomaTheme, initializeKomaTheme } from "./config/theme";
 import { AppRecoveryBoundary } from "./components/auth/AppRecoveryBoundary";
 import { installChunkRecovery, tryAutoRecoverChunkSkew } from "./utils/chunkRecovery";
 
@@ -180,19 +180,11 @@ function bypassTenantSuspensionBoundary(): boolean {
 const isLegacyOperationalRedirect = redirectLegacyOperationalStaffHost();
 installSupportCodeObserver();
 
-// O cardápio público preserva seu contrato explícito de isolamento do tema
-// operacional. Apenas o cadastro acompanha a preferência do dono da loja.
-// O tema precisa estar na raiz para que as cores semânticas sejam herdadas.
-if (isPublicMenuRoute()) {
-  document.documentElement.setAttribute("data-koma-theme", "dark");
-} else if (window.location.pathname.startsWith("/comecar")) {
-  try {
-    initializeKomaTheme();
-  } catch {
-    document.documentElement.setAttribute("data-koma-theme", "dark");
-  }
-} else if (isPublicCommercialRoute()) {
-  document.documentElement.setAttribute("data-koma-theme", "dark");
+// O cardápio público e rotas comerciais/neutras iniciam sempre no tema neutro
+// (dark) sem ler preferências de tenants. Rotas operacionais resolvem o escopo
+// v2 exclusivamente da sessão autorizada da aba.
+if (isPublicMenuRoute() || isPublicCommercialRoute()) {
+  applyKomaTheme(DEFAULT_KOMA_THEME);
 } else {
   initializeKomaTheme();
 }
@@ -352,6 +344,7 @@ async function mountApplication() {
       try {
         saveOperatorSession(restored.token, restored.user);
         if (!getPersistedOperationalPortal()) await forgetInstalledOperatorSession();
+        else initializeKomaTheme();
       } catch {
         await forgetInstalledOperatorSession();
       }

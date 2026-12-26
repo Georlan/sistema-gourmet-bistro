@@ -8,6 +8,7 @@ import {
   isCourierTokenExpired,
   persistCourierAccess,
   readCourierTokenExpiryMs,
+  readCourierTokenRestaurantId,
   type CourierAccessRecoveryReason,
   type CourierAccessState,
 } from '../utils/courierAccessSession';
@@ -17,7 +18,7 @@ import {
 } from '../utils/tabSessionOwnership';
 import { API_BASE_URL } from '../config/api';
 import { KomaLogo } from './KomaLogo';
-import { nextKomaTheme, persistKomaTheme, readKomaTheme, applyKomaTheme } from '../config/theme';
+import { nextKomaTheme, applyKomaTheme, persistScopedKomaTheme, readScopedKomaTheme, resolveThemeStorageKey, type KomaTheme, type KomaThemeScope } from '../config/theme';
 import './courier/courierPresentation.css';
 import './shared/komaThemeTransition.css';
 import { useCourierTrip } from './courier/useCourierTrip';
@@ -116,19 +117,47 @@ function clearDeliveryTokenFromUrl() {
 
 const RESUME_REFRESH_MIN_MS = 15_000;
 
+function courierThemeScope(tenantId: number | null): KomaThemeScope | null {
+  return tenantId && Number.isInteger(tenantId) && tenantId > 0
+    ? { app: 'entregador', tenantId }
+    : null;
+}
+
+function courierThemeStorageKey(tenantId: number | null): string | null {
+  return resolveThemeStorageKey(courierThemeScope(tenantId));
+}
+
+function readScopedCourierTheme(tenantId: number | null): KomaTheme {
+  return readScopedKomaTheme(courierThemeScope(tenantId));
+}
+
+function persistScopedCourierTheme(tenantId: number | null, nextTheme: KomaTheme): KomaTheme {
+  return persistScopedKomaTheme(courierThemeScope(tenantId), nextTheme);
+}
+
 export function MotoboyPwaPage() {
   const initialAccess = useMemo(bootstrapDeliveryAccess, []);
   const [token, setToken] = useState(initialAccess.token);
   const [recoveryReason, setRecoveryReason] = useState<CourierAccessRecoveryReason | null>(initialAccess.reason);
   // After initialization: StrictMode may read the link twice when tab storage is unavailable.
   useEffect(clearDeliveryTokenFromUrl, []);
-  const [theme, setTheme] = useState(readKomaTheme);
+  const [accessInvalid, setAccessInvalid] = useState(false);
+  const activeTenantId = useMemo(
+    () => (token && !accessInvalid ? readCourierTokenRestaurantId(token) : null),
+    [token, accessInvalid],
+  );
+  const activeThemeStorageKey = useMemo(
+    () => courierThemeStorageKey(activeTenantId),
+    [activeTenantId],
+  );
+  const [theme, setTheme] = useState<KomaTheme>(() => readScopedCourierTheme(
+    initialAccess.token ? readCourierTokenRestaurantId(initialAccess.token) : null,
+  ));
   const cache = useMemo(() => createCourierSnapshotCache(token), [token]);
   const activeCacheRef = useRef(cache); activeCacheRef.current = cache;
   const [cacheHydrating, setCacheHydrating] = useState(Boolean(token));
   const [cacheOnly, setCacheOnly] = useState(false);
   const [cacheIssue, setCacheIssue] = useState(false);
-  const [accessInvalid, setAccessInvalid] = useState(false);
   const [realtimePending, setRealtimePending] = useState(false);
   const shellIssue = useCourierOfflineShell();
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
@@ -171,7 +200,25 @@ export function MotoboyPwaPage() {
     previousReviewRef.current = reviewId;
   }, [reviewId]);
 
-  useEffect(() => { applyKomaTheme(theme); }, [theme]);
+  useEffect(() => {
+    setTheme(readScopedCourierTheme(activeTenantId));
+  }, [activeTenantId]);
+
+  useEffect(() => {
+    applyKomaTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (!activeThemeStorageKey || typeof window === 'undefined') return undefined;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== activeThemeStorageKey) return;
+      if (event.newValue === 'light' || event.newValue === 'dark') {
+        setTheme(event.newValue);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [activeThemeStorageKey]);
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ message, type });
@@ -201,6 +248,8 @@ export function MotoboyPwaPage() {
     setConfirmingId(null); setIsRefreshing(false); setAccessInvalid(true); setReviewId(null); setDetailsId(null);
     setRecoveryReason(reason);
     clearCourierAccess();
+    applyKomaTheme('dark');
+    setTheme('dark');
     setErrorMsg(customMessage || describeCourierRecoveryReason(reason).message);
     void cache.clear();
   }, [cache]);
@@ -503,14 +552,14 @@ export function MotoboyPwaPage() {
     <header className="k-courier__header">
       <KomaLogo withText contextualWordmark={false} size="md" />
       <div className="k-courier__tools">
-        <button type="button" className="k-courier__icon" aria-label={theme === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'} disabled={themeTransition.animating} onClick={event => themeTransition.change(event.currentTarget, () => setTheme(persistKomaTheme(nextKomaTheme(readKomaTheme()))))}>
+        <button type="button" className="k-courier__icon" aria-label={theme === 'dark' ? 'Usar tema claro' : 'Usar tema escuro'} disabled={themeTransition.animating} onClick={event => themeTransition.change(event.currentTarget, () => setTheme(current => persistScopedCourierTheme(activeTenantId, nextKomaTheme(current))))}>
           {theme === 'dark' ? <Sun aria-hidden="true" size={20} /> : <Moon aria-hidden="true" size={20} />}
         </button>
         {token && !accessInvalid && <button type="button" className="k-courier__icon" aria-label="Atualizar Pedidos" disabled={!isOnline || Boolean(confirmingId) || isRefreshing || loading} onClick={() => void carregarDadosPainel(token)}>
           <RefreshCw aria-hidden="true" size={20} className={isRefreshing ? 'k-courier__spin' : ''} />
         </button>}
         {token && !accessInvalid && <button type="button" className="k-courier__icon" aria-label="Sair das entregas" disabled={Boolean(confirmingId) || Boolean(uncertainId)} onClick={() => {
-          clearCourierAccess(); revokeAccess(); releaseTabSessionOwnershipForNavigation(); window.location.replace(COURIER_LOGIN_PATH);
+          clearCourierAccess(); applyKomaTheme('dark'); setTheme('dark'); revokeAccess(); releaseTabSessionOwnershipForNavigation(); window.location.replace(COURIER_LOGIN_PATH);
         }}><LogOut aria-hidden="true" size={20} /></button>}
       </div>
     </header>
