@@ -3,7 +3,6 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CashierHojeAgora } from '../src/components/caixa/hoje/CashierHojeAgora';
-import { CashierHojeChart, computeCleanAxisMax } from '../src/components/caixa/hoje/CashierHojeChart';
 
 const common = {
   onlineMenu: true,
@@ -83,148 +82,6 @@ test('Exceção é 0 ou 1 item e nunca duplica destino com o botão primário', 
   assert.match(pausedHtml, /Reabrir loja/);
   assert.doesNotMatch(pausedHtml, /Pausar loja/);
   assert.equal((pausedHtml.match(/class="koma-hoje__primary"/g) ?? []).length, 1);
-});
-
-test('Eixo Y arredonda para inteiros limpos sem decimais inúteis', () => {
-  assert.equal(computeCleanAxisMax(436.1, 'recebido'), 500);
-  assert.equal(computeCleanAxisMax(218.1, 'recebido'), 300);
-  assert.equal(computeCleanAxisMax(0, 'recebido'), 100);
-  assert.equal(computeCleanAxisMax(7, 'pedidos'), 8);
-  assert.equal(computeCleanAxisMax(14, 'pedidos'), 16);
-  assert.equal(computeCleanAxisMax(18, 'pedidos'), 20);
-  assert.equal(computeCleanAxisMax(0, 'pedidos'), 2);
-});
-
-test('Gráfico compacto desenha zero real, destaca hoje e usa eixo limpo sem interação', () => {
-  const html = renderToStaticMarkup(
-    React.createElement(CashierHojeChart, {
-      cutoff: '2026-12-25T15:28:00-03:00',
-      month: {
-        recebido: 538.3,
-        pedidos: 18,
-        ticket_medio: 29.91,
-        inicio: '2026-12-01',
-        variacao_recebido_pct: -35.9,
-        meta: null,
-        dias: [
-          { data: '2026-12-01', total: 0, quantidade_pedidos: 0 },
-          { data: '2026-12-15', total: 436.1, quantidade_pedidos: 14 },
-          { data: '2026-12-16', total: 102.2, quantidade_pedidos: 4 },
-          { data: '2026-12-25', total: 0, quantidade_pedidos: 0 },
-        ],
-      },
-    }),
-  );
-
-  // Eixo limpo 0 / 250 / 500 (sem 218,1 ou 436,1)
-  assert.match(html, /R\$[^<]*500</);
-  assert.match(html, /R\$[^<]*250</);
-  assert.match(html, /R\$[^<]*0</);
-  assert.doesNotMatch(html, /218,1|436,1|-35,9%/);
-
-  // Zero real (ponto) + dia atual destacado
-  assert.match(html, /koma-hoje__zero-dot/);
-  assert.match(html, /koma-hoje__zero-dot is-today/);
-  assert.match(html, /Hoje/);
-
-  // Controle segmentado deslizante entre Recebido e Contas
-  assert.match(html, /koma-hoje__segmented-thumb/);
-  assert.match(html, />Recebido</);
-  assert.match(html, />Contas</);
-});
-
-test('Gráfico preserva recebimento líquido negativo com escala assinada', () => {
-  const html = renderToStaticMarkup(
-    React.createElement(CashierHojeChart, {
-      cutoff: '2026-12-25T15:28:00-03:00',
-      month: {
-        recebido: 120,
-        pedidos: 4,
-        ticket_medio: 30,
-        inicio: '2026-12-01',
-        variacao_recebido_pct: null,
-        meta: null,
-        dias: [
-          { data: '2026-12-15', total: 200, quantidade_pedidos: 4 },
-          { data: '2026-12-16', total: -80, quantidade_pedidos: 0 },
-          { data: '2026-12-25', total: 0, quantidade_pedidos: 0 },
-        ],
-      },
-    }),
-  );
-
-  assert.match(html, /koma-hoje__bar is-negative/);
-  assert.match(html, />-R\$[^<]*100</);
-  assert.match(html, /R\$[^<]*0</);
-  assert.match(html, /R\$[^<]*200</);
-  assert.equal((html.match(/koma-hoje__zero-dot/g) ?? []).length, 1);
-});
-
-import { CashierHojeNumbers } from '../src/components/caixa/hoje/CashierHojeNumbers';
-import { CashierHojeGoal } from '../src/components/caixa/hoje/CashierHojeGoal';
-
-test('Hoje em números exibe zero real sem frase motivacional e comparação só com base', () => {
-  const zeroHtml = renderToStaticMarkup(
-    React.createElement(CashierHojeNumbers, {
-      data: {
-        hoje: { recebido: 0, pedidos: 0, ticket_medio: 0 },
-        corte_local: '2026-12-25T15:28:00-03:00',
-        fuso: 'America/Fortaleza',
-        ritmo: { amostras: 2, mediana: null, p25: null, p75: null, metodo: 'mesmo_dia' },
-      },
-    }),
-  );
-  assert.match(zeroHtml, /Recebido hoje/);
-  assert.match(zeroHtml, />R\$\s*0</);
-  assert.doesNotMatch(zeroHtml, /vs\. típico|Aprendendo seu ritmo/i);
-
-  const compHtml = renderToStaticMarkup(
-    React.createElement(CashierHojeNumbers, {
-      data: {
-        hoje: { recebido: 150, pedidos: 5, ticket_medio: 30 },
-        corte_local: '2026-12-25T15:28:00-03:00',
-        fuso: 'America/Fortaleza',
-        ritmo: { amostras: 6, mediana: 100, p25: 80, p75: 120, metodo: 'mesmo_dia' },
-      },
-    }),
-  );
-  assert.match(compHtml, /\+50% vs\. típico \(R\$\s*100\)/);
-  assert.match(compHtml, /Contas pagas/);
-});
-
-test('Meta do mês não renderiza sem meta configurada', () => {
-  const emptyHtml = renderToStaticMarkup(
-    React.createElement(CashierHojeGoal, {
-      cutoff: '2026-12-25T15:28:00-03:00',
-      month: {
-        recebido: 538.3,
-        pedidos: 18,
-        ticket_medio: 29.91,
-        inicio: '2026-12-01',
-        variacao_recebido_pct: null,
-        meta: null,
-        dias: [],
-      },
-    }),
-  );
-  assert.equal(emptyHtml, '');
-
-  const withGoalHtml = renderToStaticMarkup(
-    React.createElement(CashierHojeGoal, {
-      cutoff: '2026-12-25T15:28:00-03:00',
-      month: {
-        recebido: 500,
-        pedidos: 18,
-        ticket_medio: 29.91,
-        inicio: '2026-12-01',
-        variacao_recebido_pct: null,
-        meta: { valor: 1000, percentual: 50 },
-        dias: [],
-      },
-    }),
-  );
-  assert.match(withGoalHtml, /Meta do mês/);
-  assert.match(withGoalHtml, /50%/);
 });
 
 import { CashierHojeChannels } from '../src/components/caixa/hoje/CashierHojeChannels';
@@ -333,6 +190,7 @@ test('Esperando por você lista pendências acionáveis com idade e some complet
 
 import {
   buildCumulativeSeries,
+  cleanAxisMax,
   computeClientComparisonRange,
   computeSignedAxis,
   resolveGranularityBuckets,
@@ -598,4 +456,125 @@ test('Início com gráficos: escala assinada, acumulado sem drift de centavos e 
 
   // Meta mensal não aparece fora de mês-calendário
   assert.doesNotMatch(html, /da meta de/);
+});
+
+// As garantias abaixo substituem os testes de Mes/Chart/Numbers/Goal,
+// que já não são donos de nenhuma superfície do Início desde #2046.
+function renderCurrentPanorama(payload: InicioPanoramaPayload, metric: AnalyticsSharedState['metric'] = 'valor_total') {
+  const sharedState: AnalyticsSharedState = {
+    todayIso: '2026-12-26',
+    query: { preset: 'este_mes', inicio: payload.periodo.inicio, fim: payload.periodo.fim, horaInicio: '00:00', horaFim: '23:59' },
+    setQuery: () => {},
+    metric,
+    setMetric: () => {},
+    granularity: 'diario',
+    setGranularity: () => {},
+    privacyHidden: false,
+    setPrivacyHidden: () => {},
+    data: payload,
+    loading: false,
+    showSkeleton: false,
+    error: null,
+    refresh: () => {},
+  };
+  return renderToStaticMarkup(React.createElement(CashierHojeAnalytics, {
+    apiBaseUrl: 'http://localhost:8000', authorization: 'Bearer test', hasAdvancedReports: true, sharedState,
+  }));
+}
+
+function panoramaForRetiredGuarantees(): InicioPanoramaPayload {
+  return {
+    periodo: {
+      inicio: '2026-12-01', fim: '2026-12-26', hora_inicio: '00:00', hora_fim: '23:59',
+      inclui_hoje: true, parcial_ate: '15:28', corte_local: '2026-12-26T15:28:00-03:00', fuso: 'America/Fortaleza',
+    },
+    comparacao: { inicio: '2026-11-01', fim: '2026-11-26', rotulo: '01/11 — 26/11', tem_base: false },
+    kpis: {
+      valor_total: { atual: 538.3, anterior: 0, variacao_pct: null, pedidos_atual: 18, pedidos_anterior: 0 },
+      ticket_medio: { atual: 29.91, anterior: null, variacao_pct: null, pedidos_atual: 18, pedidos_anterior: 0 },
+    },
+    series: {
+      diario: [
+        { data: '2026-12-01', bruto: 0, estornos: 0, liquido: 0, pedidos: 0 },
+        { data: '2026-12-15', bruto: 436.1, estornos: 0, liquido: 436.1, pedidos: 14 },
+        { data: '2026-12-16', bruto: 102.2, estornos: 0, liquido: 102.2, pedidos: 4 },
+        { data: '2026-12-26', bruto: 0, estornos: 0, liquido: 0, pedidos: 0, parcial: true },
+      ],
+      diario_anterior: [
+        { data: '2026-11-01', liquido: 0, pedidos: 0 },
+        { data: '2026-11-15', liquido: 0, pedidos: 0 },
+        { data: '2026-11-16', liquido: 0, pedidos: 0 },
+        { data: '2026-11-26', liquido: 0, pedidos: 0 },
+      ],
+      horario: [],
+    },
+    meta: null,
+    composicao: [],
+    origens: [],
+  };
+}
+
+test('Panorama usa eixo monetário legível e inteiro no eixo independente de pedidos, sem barras de valor fictícias em dias zerados', () => {
+  assert.deepEqual(computeSignedAxis([0, 436.1, 102.2, 0]).ticks, [500, 250, 0]);
+  assert.equal(cleanAxisMax(0), 100);
+  // A escala 1/2/5 vigente em #2046 não é o antigo arredondamento em degraus.
+  const axis = computeSignedAxis([218.1]);
+  assert.ok(axis.max >= 218.1);
+  assert.ok(axis.ticks.every(Number.isInteger));
+
+  const html = renderCurrentPanorama(panoramaForRetiredGuarantees());
+  const chart = html.match(/<svg class="koma-hoje__svg-chart"[^>]*>[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(chart);
+  assert.match(chart, /R\$\s*500<\/text>/);
+  assert.match(chart, /R\$\s*250<\/text>/);
+  assert.match(chart, /R\$\s*0<\/text>/);
+  assert.doesNotMatch(chart, /218,1|436,1/);
+  // Zero = nenhuma barra monetária, mas os quatro dias têm valor de pedidos.
+  assert.equal((chart.match(/class="koma-hoje__svg-bar/g) ?? []).length, 2);
+  assert.equal((chart.match(/class="koma-hoje__svg-order-dot/g) ?? []).length, 4);
+  assert.match(chart, /koma-hoje__svg-axis is-today">26\/12<\/text>/);
+  assert.match(html, /Hoje parcial até 15:28/);
+  const quantityTicks = [...chart.matchAll(/text-anchor="start" class="koma-hoje__svg-axis">(\d+)<\/text>/g)].map(m => Number(m[1]));
+  assert.equal(quantityTicks.length, 3);
+  assert.ok(quantityTicks[0] >= 14);
+  assert.equal(quantityTicks[2], 0);
+  assert.ok(quantityTicks.every(Number.isInteger));
+
+  // Contas/pedidos são uma série independente; o seletor real é Valor total/Ticket.
+  assert.match(html, /aria-pressed="true" data-kpi="valor_total"/);
+  const ticketHtml = renderCurrentPanorama(panoramaForRetiredGuarantees(), 'ticket_medio');
+  assert.match(ticketHtml, /aria-pressed="true" data-kpi="ticket_medio"/);
+  assert.match(ticketHtml, /Ticket médio por período/);
+});
+
+test('Panorama distingue zero confirmado e ticket indefinido, não fabrica comparação e mostra só meta configurada', () => {
+  const base = panoramaForRetiredGuarantees();
+  const zeroKpi = { atual: 0, anterior: 0, variacao_pct: null, pedidos_atual: 0, pedidos_anterior: 0 };
+  const zero = renderCurrentPanorama({
+    ...base,
+    kpis: { valor_total: zeroKpi, ticket_medio: { ...zeroKpi, atual: null } },
+    series: { ...base.series, diario: base.series.diario.map(d => ({ ...d, bruto: 0, liquido: 0, pedidos: 0 })) },
+  });
+  const value = zero.match(/data-kpi="valor_total"[\s\S]*?<\/button>/)?.[0];
+  const ticket = zero.match(/data-kpi="ticket_medio"[\s\S]*?<\/button>/)?.[0];
+  assert.ok(value && ticket);
+  assert.match(value, /R\$\s*0,00<\/div>/);
+  assert.match(value, /Sem base/);
+  assert.match(ticket, />—<\/div>/);
+  assert.doesNotMatch(value, /[+-]?\d+%/);
+  assert.doesNotMatch(zero, /Aprendendo seu ritmo|vs\. típico|da meta de|koma-hoje__svg-goal-line/i);
+
+  const withGoal = renderCurrentPanorama({
+    ...base,
+    comparacao: { ...base.comparacao, tem_base: true },
+    kpis: {
+      ...base.kpis,
+      valor_total: { atual: 150, anterior: 100, variacao_pct: 50, pedidos_atual: 5, pedidos_anterior: 4 },
+    },
+    meta: { valor: 1000, realizada: 500, percentual: 50 },
+  });
+  assert.match(withGoal, /\+50(?:,0)?%/);
+  assert.match(withGoal, /vs\. 01\/11 — 26\/11/);
+  assert.match(withGoal, /50,0%<\/strong> da meta de\s*R\$\s*1\.000/);
+  assert.match(withGoal, /koma-hoje__svg-goal-line/);
 });

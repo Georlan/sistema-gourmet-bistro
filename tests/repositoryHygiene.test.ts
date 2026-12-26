@@ -44,3 +44,11 @@ test('a landing usa apenas o celular de tela substituível, sem estilos da varia
   assert.doesNotMatch(styles, /\.koma-phone-3d(?:[-\s:{]|$)/);
   assert.match(tour, /import\s+\{\s*EditablePhoneFrame\b/);
 });
+
+test('o Início mantém um só dono para o panorama financeiro, sem componentes aposentados', () => {
+  for (const name of ['CashierHojeMes', 'CashierHojeChart', 'CashierHojeGoal', 'CashierHojeNumbers']) {
+    assert.equal(existsSync(new URL(`../src/components/caixa/hoje/${name}.tsx`, import.meta.url)), false);
+  }
+  const workspace = readFileSync(new URL('../src/components/caixa/hoje/CashierHojeWorkspace.tsx', import.meta.url), 'utf8');
+  assert.match(workspace, /import\('\.\/CashierHojeAnalytics'\)/);
+});
