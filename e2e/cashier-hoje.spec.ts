@@ -110,9 +110,8 @@ test('Início abre o estado real sem subabas e navega para Caixa e Pedidos', asy
   await expect(page.getByText('Mapa de construção')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
 
-  // Navega para Pedidos pelo atalho de turno
-  const shortcuts = page.getByRole('region', { name: 'Atalhos de turno', exact: true });
-  await shortcuts.getByRole('button', { name: 'Pedidos', exact: true }).click();
+  // A ação operacional do Início abre Pedidos; não há um segundo atalho redundante.
+  await page.locator('.koma-hoje').getByRole('button', { name: 'Ver pedidos', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Pedidos', exact: true, level: 2 })).toBeVisible();
 
   // Volta para Início e navega para Caixa clicando na linha Caixa

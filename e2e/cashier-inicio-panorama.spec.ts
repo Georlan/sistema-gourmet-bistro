@@ -457,7 +457,7 @@ test('Início inicia módulo do panorama junto do resumo, conserva operação di
     summaryStarted = true;
     await summaryGate;
     await route.fulfill({ json: {
-      financeiro_disponivel: true, alertas: [], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
+      financeiro_disponivel: true, alertas: [{ id: 'estoque_minimo', quantidade: 3 }], corte_local: '2026-12-26T14:30:00-03:00', fuso: 'America/Fortaleza',
       hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
       mes: { recebido: 3913, pedidos: 88, ticket_medio: 44.47, inicio: '2026-12-01', meta: null, dias: [] },
     } });
@@ -480,7 +480,7 @@ test('Início inicia módulo do panorama junto do resumo, conserva operação di
   });
   try {
     await page.goto('/?view=caixa', { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => summaryStarted && moduleStarted).toBeTruthy();
+    await expect.poll(() => summaryStarted && moduleStarted && panoramaStarted).toBeTruthy();
     const workspace = page.locator('.koma-hoje');
     // Operação é independente da leitura de relatórios. Os KPIs pertencem ao
     // panorama atual (#2046), não ao resumo legado: jamais devem simular zero.
@@ -488,7 +488,9 @@ test('Início inicia módulo do panorama junto do resumo, conserva operação di
     await expect(workspace.locator('.koma-hoje__col--main [aria-busy="true"]')).toBeVisible();
     await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
     releaseSummary();
-    await expect(workspace.locator('.koma-hoje__data')).toContainText('26/12/2026');
+    // A leitura operacional liberada aparece mesmo enquanto o módulo e o panorama estão pendentes.
+    await expect(workspace.getByRole('region', { name: 'Esperando por você' })).toContainText('3 ingredientes em estoque crítico');
+    await expect(workspace.locator('[data-kpi="valor_total"]')).toHaveCount(0);
     await expect(workspace.getByRole('region', { name: 'Estado da operação', exact: true })).toBeVisible();
     releaseModule();
     await expect.poll(() => panoramaStarted).toBeTruthy();
