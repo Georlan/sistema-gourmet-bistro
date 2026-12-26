@@ -349,6 +349,9 @@ def consumir_estoque_dos_itens(
                     usuario_id=usuario_id,
                 )
             )
+            flush_fn = getattr(db, "flush", None)
+            if callable(flush_fn):
+                flush_fn()
 
         if detalhes_snapshot:
             existing_snap = (
@@ -516,3 +519,6 @@ def estornar_estoque_dos_itens(
                     usuario_id=usuario_id,
                 )
             )
+            flush_fn = getattr(db, "flush", None)
+            if callable(flush_fn):
+                flush_fn()
