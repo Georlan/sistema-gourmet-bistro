@@ -2,6 +2,11 @@ import { normalizeStaffRole, resolveOperationalPortal, type OperationalPortal } 
 import { forgetInstalledOperatorSession, rememberInstalledOperatorSession } from './installedOperatorSession';
 import { PENDING_DEEP_LINK_KEY, stripGoParamFromUrl } from './deepLinkStorage';
 import { RECENT_API_ERRORS_KEY, clearRecentApiErrors } from './supportCode';
+import {
+  resetKomaThemeToNeutral,
+  resolveActiveOperationalThemeScope,
+  syncScopedKomaTheme,
+} from '../config/theme';
 export type { OperationalPortal } from './staffDestination';
 
 /**
@@ -191,6 +196,7 @@ export function saveOperatorSession(token: string, user: any, requestedPortal?: 
   // Só o PWA instalado grava uma cópia cifrada para novas aberturas.
   // As abas comuns continuam exclusivamente em sessionStorage.
   void rememberInstalledOperatorSession(session);
+  syncScopedKomaTheme(resolveActiveOperationalThemeScope({ portalOverride: portal }));
   notifySessionChanged();
 }
 
@@ -233,6 +239,7 @@ export function clearOperatorSession(portal?: OperationalPortal, notify = true):
     // Logout/bloqueio explícito também invalida a retomada do atalho instalado.
     // Limpeza silenciosa de sessão copiada por outra aba não toca o dispositivo.
     void forgetInstalledOperatorSession();
+    resetKomaThemeToNeutral();
     notifySessionChanged();
   }
 }
