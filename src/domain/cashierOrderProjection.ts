@@ -2,7 +2,7 @@ import type { Order, OrderItem, Table } from '../types';
 import { normalizeOperationalTimestamp } from './operationalTime';
 import {
   deriveFinancialState, deriveOperationalElapsedTime, deriveProductionState,
-  getOrderItems, type OperationalTimestampSource,
+  getOrderItems, isActiveOperationalOrder, type OperationalTimestampSource,
 } from './operationalState';
 import { getOrderDisplayNumber } from './orderIdentity';
 /** Cashier delivery column membership, not a payment or item-status inference. */
@@ -330,7 +330,9 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
     });
 
     const hasContaPedida = entries.some(e => e.contaPedida);
-    const relatedTableOrders = (orders || []).filter(o => Number(o.mesaId) === mesaId && !(o as any).fechada);
+    const relatedTableOrders = (orders || []).filter(
+      o => Number(o.mesaId) === mesaId && !(o as any).fechada && isCashierTableOrder(o) && isActiveOperationalOrder(o),
+    );
     const itensEmPreparoCount = relatedTableOrders.reduce((count, relatedOrder) => {
       const preparingItems = deriveProductionState(getOrderItems(relatedOrder)).preparingItems;
       return count + preparingItems.filter(item => !item.pago).length;

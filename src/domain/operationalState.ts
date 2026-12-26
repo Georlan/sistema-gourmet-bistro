@@ -56,7 +56,7 @@ const normalized = (value: unknown): string => String(value || '').trim().toLowe
 
 /** Existing salon visibility rule; terminal visibility is not financial PAID. */
 export function isActiveOperationalOrder(order: Pick<Order, 'status'>): boolean {
-  return !['fechada', 'fechado', 'cancelada', 'cancelado', 'finalizada', 'finalizado'].includes(normalized(order.status));
+  return !['fechada', 'fechado', 'cancelada', 'cancelado', 'cancelled', 'recusada', 'recusado', 'rejected', 'finalizada', 'finalizado'].includes(normalized(order.status));
 }
 
 /** Accept the existing items alias at the read boundary without mutating it. */

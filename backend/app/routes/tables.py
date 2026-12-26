@@ -31,6 +31,7 @@ from ..services.inventory import estornar_estoque_dos_itens
 from ..waiter_permissions import require_order_reader
 from ..websocket_manager import manager
 from ..services.table_bootstrap import bootstrap_standard_tables
+from ..services.operational_modes import presential_enabled_for_tenant
 
 router = APIRouter(
     prefix="/mesas",
@@ -52,6 +53,11 @@ def create_mesas_lote(
 ):
     """Cria somente os números faltantes do intervalo, sem mudar a configuração."""
     tenant_id = require_tenant_id()
+    if not presential_enabled_for_tenant(db, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Atendimento presencial está desativado para este restaurante.",
+        )
     try:
         result = bootstrap_standard_tables(
             db, tenant_id=tenant_id, count=payload.last_number,
@@ -145,6 +151,11 @@ def create_mesa(
 ):
     """Cria uma nova mesa dinamicamente no salão."""
     rest_id = require_tenant_id()
+    if not presential_enabled_for_tenant(db, rest_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Atendimento presencial está desativado para este restaurante.",
+        )
     existing = db.query(Mesa).filter(Mesa.restaurante_id == rest_id, Mesa.id == mesa_in.id).first()
     if existing:
         raise HTTPException(
