@@ -19,7 +19,7 @@ import {
 
 test('registry contains every required P1, P2 and grouped P3 entry with honest statuses', () => {
   // P1
-  for (const id of ['pix_online', 'treinamento']) {
+  for (const id of ['treinamento']) {
     assert.equal(isFeaturePending(id), true, `${id} must be pending`);
     assert.equal(getPendingFeatureMeta(id)?.tier, 'P1');
   }
@@ -42,9 +42,9 @@ test('registry contains every required P1, P2 and grouped P3 entry with honest s
     'onboarding_pct',
   ]);
 
-  // Pix Online planned blocks
-  const pixBlocks = getPendingFeatureMeta('pix_online')?.plannedBlocks?.map((b) => b.id) ?? [];
-  assert.deepEqual(pixBlocks, ['saldo', 'extrato', 'chaves', 'qr', 'limites', 'saque']);
+  assert.equal(isFeaturePending('pix_online'), false);
+  assert.equal(getPanelFeatureMeta('pix_online')?.plannedBlocks, undefined);
+  assert.deepEqual(getPanelFeatureMeta('pix_online')?.activeDestination, getCashierNavigationTarget('caixa_pix_online'));
 
   // Treinamento planned blocks
   const trainingBlocks = getPendingFeatureMeta('treinamento')?.plannedBlocks?.map((b) => b.id) ?? [];
@@ -124,7 +124,7 @@ test('registry copy contains zero promised dates and zero fake currency/percenta
 });
 
 test('PendingFeaturePlaceholder renders honest pending badge, empty blocks, and zero active buttons', () => {
-  const inicio = getPendingFeatureMeta('pix_online');
+  const inicio = getPendingFeatureMeta('treinamento');
   assert.ok(inicio);
 
   const html = renderToStaticMarkup(
@@ -141,15 +141,15 @@ test('PendingFeaturePlaceholder renders honest pending badge, empty blocks, and 
 
 test('promoting a feature from pending to active happens from the single registry', () => {
   const mutableRegistry = PANEL_FEATURE_REGISTRY as Record<string, { status: 'active' | 'pending' }>;
-  const previous = mutableRegistry.pix_online.status;
+  const previous = mutableRegistry.treinamento.status;
   try {
-    assert.equal(isFeaturePending('pix_online'), true);
-    assert.ok(getPendingFeatureMeta('pix_online'));
-    mutableRegistry.pix_online.status = 'active';
-    assert.equal(isFeaturePending('pix_online'), false);
-    assert.equal(getPendingFeatureMeta('pix_online'), undefined);
+    assert.equal(isFeaturePending('treinamento'), true);
+    assert.ok(getPendingFeatureMeta('treinamento'));
+    mutableRegistry.treinamento.status = 'active';
+    assert.equal(isFeaturePending('treinamento'), false);
+    assert.equal(getPendingFeatureMeta('treinamento'), undefined);
   } finally {
-    mutableRegistry.pix_online.status = previous;
+    mutableRegistry.treinamento.status = previous;
   }
 });
 
@@ -164,7 +164,7 @@ test('capability helper respects plan entitlements lock state', () => {
   );
 });
 
-test('owner navigation exposes Hoje and Pix Online without duplicating active integrations or adding new top-level tabs', () => {
+test('owner navigation exposes Hoje and Recebimentos Pix without duplicating active integrations or adding new top-level tabs', () => {
   const allParentIds = CASHIER_SIDEBAR_GROUPS.flatMap((g) => g.items.map((item) => item.id));
   assert.equal(allParentIds.length, 11, 'wave 2 must add ZERO new top-level menu items');
   const operacaoGroup = CASHIER_SIDEBAR_GROUPS.find((g) => g.category === 'Operação');

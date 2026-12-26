@@ -8,12 +8,14 @@ import {
   obterPagamentoEstornavel,
 } from '../../config/caixaService';
 import { formatBackendDateTime } from '../../utils/dateTime';
+import { containModalFocus } from '../../utils/modalFocus';
 import { createSecureIdempotencyKey } from '../../utils/secureIdempotency';
 
 interface EstornoModalProps {
   onClose: () => void;
   onSuccess: () => Promise<void> | void;
   initialPaymentId?: string | null;
+  pixOnly?: boolean;
 }
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -33,7 +35,8 @@ const normalizeCardMethod = (method: string) => (
   ['cartao', 'cartao_credito', 'cartao_debito'].includes(method) ? 'cartao' : method
 );
 
-export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, initialPaymentId = null }) => {
+export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, initialPaymentId = null, pixOnly = false }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [payments, setPayments] = useState<RefundablePayment[]>([]);
   const [selectedId, setSelectedId] = useState<string>(initialPaymentId || '');
   const [search, setSearch] = useState('');
@@ -54,6 +57,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
   };
 
   useEffect(() => {
+    if (pixOnly && dialogRef.current) return containModalFocus(dialogRef.current, requestClose);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !submittingRef.current) {
         event.preventDefault();
@@ -62,7 +66,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, pixOnly]);
 
   const selectPayment = (payment: RefundablePayment | null) => {
     if (submittingRef.current) return;
@@ -119,21 +123,33 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      if (!initialPaymentId) {
+      await Promise.resolve();
+      if (cancelled) return;
+      if (!initialPaymentId && !pixOnly) {
         await load();
         return;
       }
       setLoading(true);
       setError(null);
       try {
-        const payment = await obterPagamentoEstornavel(initialPaymentId);
+        if (!initialPaymentId) throw new Error('Pagamento não identificado.');
+        const payment = await obterPagamentoEstornavel(initialPaymentId, pixOnly);
+        if (pixOnly && (payment.id !== initialPaymentId || payment.metodo_original !== 'pix'
+          || payment.bloqueado || !(payment.saldo_estornavel > 0))) {
+          throw new Error('Pagamento indisponível.');
+        }
         if (cancelled) return;
         setPayments([payment]);
         selectPayment(payment);
         setLoading(false);
-        void load(true);
+        if (!pixOnly) void load(true);
       } catch (err) {
         if (cancelled) return;
+        if (pixOnly) {
+          setError('Não foi possível validar este recebimento Pix. Feche e atualize o histórico antes de tentar de novo.');
+          setLoading(false);
+          return;
+        }
         await load();
       }
     };
@@ -217,7 +233,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível registrar a devolução.');
-      await load({ background: true, preserveError: true });
+      if (!pixOnly) await load({ background: true, preserveError: true });
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -226,7 +242,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-koma-overlay p-3" onMouseDown={event => event.target === event.currentTarget && requestClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Devolver um pagamento" className="cash-register flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-koma-border bg-koma-panel shadow-2xl">
+      <div ref={dialogRef} tabIndex={pixOnly ? -1 : undefined} role="dialog" aria-modal="true" aria-label="Devolver um pagamento" className="cash-register flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-koma-border bg-koma-panel shadow-2xl">
         <header className="flex items-center justify-between gap-3 border-b border-koma-border px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-300 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300">
@@ -234,7 +250,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
             </span>
             <div>
               <h2 className="text-sm font-bold text-koma-foreground">Devolver um pagamento</h2>
-              <p className="mt-0.5 text-xs text-koma-muted">Escolha o pagamento, informe o valor e registre o motivo da devolução.</p>
+              <p className="mt-0.5 text-xs text-koma-muted">{pixOnly ? 'Confira o Pix, o valor e o motivo antes de confirmar.' : 'Escolha o pagamento, informe o valor e registre o motivo da devolução.'}</p>
             </div>
           </div>
           <button type="button" onClick={requestClose} disabled={submitting} className="rounded-xl p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-50" aria-label="Fechar">
@@ -242,8 +258,8 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
           </button>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(280px,.85fr)_minmax(0,1.15fr)] lg:overflow-hidden">
-          <section className="min-h-0 border-b border-koma-border p-4 lg:border-b-0 lg:border-r">
+        <div className={pixOnly ? 'min-h-0 overflow-y-auto' : 'grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(280px,.85fr)_minmax(0,1.15fr)] lg:overflow-hidden'}>
+          {!pixOnly && <section className="min-h-0 border-b border-koma-border p-4 lg:border-b-0 lg:border-r">
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
@@ -284,10 +300,12 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
                 );
               })}
             </div>
-          </section>
+          </section>}
 
           <section className="p-5 lg:min-h-0 lg:overflow-y-auto">
-            {!selected ? (
+            {pixOnly && !selected ? (
+              <p role={error ? 'alert' : 'status'} className="text-sm text-koma-foreground">{error || 'Conferindo o recebimento Pix…'}</p>
+            ) : !selected ? (
               <div className="flex min-h-72 flex-col items-center justify-center text-center">
                 <RotateCcw size={24} className="text-koma-muted" />
                 <strong className="mt-3 text-sm text-koma-foreground">Selecione um pagamento</strong>
@@ -320,7 +338,7 @@ export const EstornoModal: React.FC<EstornoModalProps> = ({ onClose, onSuccess, 
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-koma-muted" htmlFor="refund-method">Forma da devolução</label>
-                  <select id="refund-method" value={payoutMethod} onChange={event => setPayoutMethod(event.target.value)} className="w-full rounded-xl border border-koma-border bg-koma-input px-3 py-3 text-sm text-koma-foreground outline-none focus:border-rose-500/50">
+                  <select id="refund-method" disabled={pixOnly} value={payoutMethod} onChange={event => setPayoutMethod(event.target.value)} className="w-full rounded-xl border border-koma-border bg-koma-input px-3 py-3 text-sm text-koma-foreground outline-none focus:border-rose-500/50">
                     <option value="dinheiro">Dinheiro</option>
                     <option value="pix">Pix</option>
                     <option value="cartao">Cartão</option>

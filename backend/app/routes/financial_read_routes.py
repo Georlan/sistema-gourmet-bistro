@@ -20,7 +20,7 @@ from ..models import (
     Usuario,
 )
 from ..operational_models import AtendimentoMesa
-from ..security import require_entitled_permission, require_permission
+from ..security import ensure_permission, require_entitled_permission, require_permission
 from ..services.financeiro import money
 from ..services.financial_read import (
     current_operational_day,
@@ -34,6 +34,7 @@ from ..services.financial_read import (
 )
 
 from ..services.menu_intelligence import order_entry_hour_rows
+from ..services.online_payments.pending_review import pix_review_summary
 from ..services.today_operation import load_today_operation
 from ..services.today_breakdown import monthly_receipt_breakdown
 
@@ -134,6 +135,17 @@ def get_hoje_financeiro(
 ):
     rest_id = require_tenant_id()
     operation, reports = load_today_operation(db, rest_id, current_operational_day(db, rest_id))
+    # Only unresolved tasks, never receipt amounts or payment totals. A future
+    # reports-only role must still receive its dashboard without cashier data.
+    try:
+        ensure_permission(current_user, "caixa:operar")
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+    else:
+        review = pix_review_summary(db, rest_id)
+        if review["count"]:
+            operation["pix_review"] = review
     # Pocket and other non-entitled tenants receive only operational state.
     # No amounts or counts of financial activity are returned without the
     # exact capability used by all existing advanced report endpoints.

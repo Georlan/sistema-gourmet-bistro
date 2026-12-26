@@ -355,3 +355,45 @@ def test_pagbank_late_receipt_without_error_stays_in_both_review_queues(late_env
     assert not pagbank_by_id[controls["pending"]]["requires_review"]
     assert pagbank_by_id[controls["error"]]["requires_review"]
     assert len(selects) <= 9
+
+
+def test_pg_reconciliation_and_webhook_share_one_applied_receipt(late_env):
+    """Two independent snapshots race at the common transactional boundary."""
+    from app.services.online_payments.pending_review import pix_review_summary
+    from app.services.online_payments.receipts import ReceiptFilter, read_receipts
+
+    db, rid, _, shift, order, intent, engine = late_env
+    if engine.dialect.name != "postgresql":
+        pytest.skip("requires disposable PostgreSQL for independent transactions")
+    intent.provider = "pagbank"
+    intent.external_payment_id = f"qa-{intent.id}"
+    db.commit()
+    intent_id = intent.id
+    barrier = Barrier(2)
+
+    def apply_snapshot():
+        ctx = current_restaurante_id.set(rid)
+        try:
+            with SessionLocal(bind=engine) as session:
+                snapshot_intent = session.get(OnlinePaymentIntent, intent_id)
+                payment = _snapshot(snapshot_intent)
+                barrier.wait(timeout=15)
+                _, changed = OnlinePaymentService.apply_provider_snapshot_in_session(
+                    session, account=SimpleNamespace(restaurante_id=rid, provider="pagbank"),
+                    intent=snapshot_intent, payment=payment,
+                )
+                session.commit()
+                return changed
+        finally:
+            current_restaurante_id.reset(ctx)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        webhook, reconciliation = pool.submit(apply_snapshot), pool.submit(apply_snapshot)
+        assert sorted([webhook.result(), reconciliation.result()]) == [False, True]
+    db.expire_all()
+    payment = db.query(Pagamento).filter_by(restaurante_id=rid).one()
+    assert payment.id == intent.pagamento_id and payment.turno_id == shift.id
+    assert Decimal(str(order.valor_pago)) == Decimal("10.05")
+    assert pix_review_summary(db, rid)["count"] == 0
+    receipts = read_receipts(db, rid, ReceiptFilter(period="shift"), offset=0, limit=10)
+    assert receipts["summary"]["confirmed"] == {"count": 1, "amount": "10.05"}

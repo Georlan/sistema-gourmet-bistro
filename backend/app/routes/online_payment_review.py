@@ -53,6 +53,7 @@ def list_pending_review(
     provider: str | None = Query(default=None),
     shift_scope: str | None = Query(default=None),
     include_resolved: bool = Query(default=True),
+    actionable_only: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("caixa:operar")),
 ):
@@ -62,6 +63,7 @@ def list_pending_review(
         db,
         restaurant_id=rid,
         include_resolved=include_resolved,
+        actionable_only=actionable_only,
         provider=provider,
         shift_scope=shift_scope,
     )

@@ -1218,3 +1218,36 @@ def test_public_pix_replay_only_reads_original_intent(isolated_env, monkeypatch,
             assert db.query(Pagamento).filter_by(restaurante_id=RID_A).count() == int(outcome == "approved_before_timeout")
     finally:
         current_restaurante_id.reset(token)
+
+
+def test_actionable_pix_matches_home_and_preserves_normal_close_blockers(isolated_env):
+    from app.services.online_payments.pending_review import pix_review_summary
+
+    engine, client = isolated_env
+    old = _seed_shift(engine, status="fechado")
+    current = _seed_shift(engine, status="aberto")
+    for number, shift, provider, status, external in [
+        (801, current, "pagbank", "pending", "ordinary-qr"),
+        (802, old, "direct_pix", "pending", None),
+        (803, current, "mercado_pago", "approved", "unapplied"),
+        (804, current, "pagbank", "error", None),
+    ]:
+        _seed_pix_intent(engine, turno_id=shift.id, suffix=str(number), order_number=number,
+                         provider=provider, status=status, external_payment_id=external)
+    response = client.get("/payments/pending-review?actionable_only=true", headers=_auth_headers(RID_A))
+    assert response.status_code == 200
+    queue = response.json()
+    assert [row["order_number"] for row in queue["items"]] == [803, 804, 802]
+    assert queue["items"][0]["allowed_actions"] == ["escalate_manual_review"]
+    assert queue["items"][-1]["can_direct_pix_confirm"]
+    assert not queue["items"][-1]["can_reconcile"]
+    assert queue["summary"]["blocking_total_amount"] == "13.50"
+    assert not queue["history_items"]
+    with SessionLocal(bind=engine) as session:
+        assert pix_review_summary(session, RID_A) == {
+            "count": 3, "current_count": 2, "previous_count": 1,
+            "oldest_at": min(row["created_at"] for row in queue["items"]),
+        }
+        assert pix_review_summary(session, RID_B)["count"] == 0
+    original = client.get("/payments/pending-review", headers=_auth_headers(RID_A)).json()
+    assert 801 in [row["order_number"] for row in original["items"]]

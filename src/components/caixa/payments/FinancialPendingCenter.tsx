@@ -22,6 +22,7 @@ import {
   fetchPendingReview,
   reconcilePendingIntent,
   type FinancialPendingItem,
+  type FinancialPendingSummary,
   type FinancialPendingProvider,
   type FinancialPendingReviewResponse,
   type FinancialPendingSituation,
@@ -45,6 +46,19 @@ interface FinancialPendingCenterProps {
   initialShiftFilter?: 'all' | 'current_shift' | 'previous_shift';
   initialProviderFilter?: 'all' | FinancialPendingProvider;
   onResolved?: () => void;
+  pixOnly?: boolean;
+  onReviewChange?: (summary: FinancialPendingSummary | null) => void;
+  onOpenOrder?: (comandaId: string) => void;
+  canOpenOrder?: (comandaId: string) => boolean;
+}
+
+function ageLabel(iso: string | null) {
+  if (!iso) return '';
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 0) return '';
+  if (minutes < 1) return 'Agora · ';
+  if (minutes < 60) return `Há ${minutes} min · `;
+  return minutes < 1440 ? `Há ${Math.floor(minutes / 60)} h · ` : `Há ${Math.floor(minutes / 1440)} d · `;
 }
 
 function formatLocalDateTime(isoValue: string | null): string {
@@ -102,7 +116,7 @@ export function FinancialPendingCenter({
   mode = 'dialog',
   initialShiftFilter = 'all',
   initialProviderFilter = 'all',
-  onResolved,
+  onResolved, pixOnly = false, onReviewChange, onOpenOrder, canOpenOrder,
 }: FinancialPendingCenterProps) {
   const [data, setData] = useState<FinancialPendingReviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -123,6 +137,7 @@ export function FinancialPendingCenter({
 
   const [directConfirmId, setDirectConfirmId] = useState<string | null>(null);
   const [directBankRef, setDirectBankRef] = useState('');
+  const [cancelId, setCancelId] = useState<string | null>(null);
   const [directChecked, setDirectChecked] = useState(false);
 
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
@@ -136,7 +151,8 @@ export function FinancialPendingCenter({
       setError('');
       try {
         const result = await fetchPendingReview(apiBaseUrl, authHeaders, {
-          includeResolved: true,
+          includeResolved: !pixOnly,
+          actionableOnly: pixOnly,
           signal,
         });
         if (!signal?.aborted) setData(result);
@@ -153,7 +169,7 @@ export function FinancialPendingCenter({
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [apiBaseUrl, authorization, mode, open],
+    [apiBaseUrl, authorization, mode, open, pixOnly],
   );
 
   useEffect(() => {
@@ -167,7 +183,7 @@ export function FinancialPendingCenter({
   useEffect(() => {
     if (mode === 'dialog' && !open) return;
     const controller = new AbortController();
-    void loadQueue(controller.signal);
+    queueMicrotask(() => { if (!controller.signal.aborted) void loadQueue(controller.signal); });
     return () => controller.abort();
   }, [loadQueue, mode, open]);
 
@@ -179,6 +195,10 @@ export function FinancialPendingCenter({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mode, onClose, open]);
+
+  useEffect(() => {
+    onReviewChange?.(error ? null : data?.summary ?? null);
+  }, [onReviewChange, data, error]);
 
   if (mode === 'dialog' && !open) return null;
 
@@ -213,7 +233,7 @@ export function FinancialPendingCenter({
     try {
       const res = await reconcilePendingIntent(apiBaseUrl, authHeaders, item.id);
       if (res.approved) {
-        setFeedback(`Pedido #${item.order_number ?? item.comanda_id.slice(0, 8)} confirmado pelo banco e liberado para a operação.`);
+        setFeedback(`Pedido #${item.order_number ?? item.comanda_id.slice(0, 8)} confirmado pelo banco.`);
       } else if (res.queried) {
         setFeedback(`Consulta atualizada para o pedido #${item.order_number ?? item.comanda_id.slice(0, 8)}: situação ${res.item?.situation_label ?? res.status}.`);
       } else {
@@ -222,8 +242,8 @@ export function FinancialPendingCenter({
       await loadQueue();
       onResolved?.();
     } catch (err) {
-      setError(authRequestErrorMessage(err, 'Não foi possível consultar a cobrança no banco.'));
       await loadQueue();
+      setError(authRequestErrorMessage(err, 'Não foi possível consultar a cobrança no banco.'));
     } finally {
       setBusyId(null);
     }
@@ -281,12 +301,13 @@ export function FinancialPendingCenter({
   }
 
   async function handleCancelDirectPix(item: FinancialPendingItem) {
-    if (busyId) return;
+    if (busyId || cancelId !== item.id) return;
     setBusyId(item.id);
     setError('');
     setFeedback('');
     try {
       await cancelDirectPixIntent(apiBaseUrl, authHeaders, item.id);
+      setCancelId(null);
       setFeedback(`Tentativa Pix do pedido #${item.order_number ?? item.comanda_id.slice(0, 8)} cancelada após revisão.`);
       await loadQueue();
       onResolved?.();
@@ -297,28 +318,35 @@ export function FinancialPendingCenter({
     }
   }
 
+  const blocked = loading || Boolean(busyId);
+  if (pixOnly && data && !data.items.length && !error && !feedback) {
+    return <div role="status" className="flex items-center justify-between gap-2 border-y border-koma-border text-sm text-koma-secondary">
+      Nenhuma pendência para conferir.
+      <button type="button" className="min-h-11 px-2 font-semibold" disabled={blocked} onClick={() => void loadQueue()}>Atualizar</button>
+    </div>;
+  }
   const content = (
-    <div className="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-koma-border bg-koma-dialog text-koma-foreground shadow-2xl">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-4 sm:px-6">
+    <div className={pixOnly ? 'min-w-0 text-koma-foreground' : 'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-koma-border bg-koma-dialog text-koma-foreground shadow-2xl'}>
+      <header className={pixOnly ? 'flex flex-wrap items-center justify-between gap-2 py-1' : 'flex flex-wrap items-start justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-4 sm:px-6'}>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Wallet className="h-5 w-5 shrink-0 text-koma-accent" aria-hidden="true" />
+            {!pixOnly && <Wallet className="h-5 w-5 shrink-0 text-koma-accent" aria-hidden="true" />}
             <h2
               id="financial-pending-center-title"
               className="text-lg font-bold text-koma-foreground"
             >
-              Central de pendências financeiras
+              {pixOnly ? 'Para conferir' : 'Central de pendências financeiras'}
             </h2>
           </div>
-          <p className="mt-1 text-sm text-koma-muted">
+          {!pixOnly && <p className="mt-1 text-sm text-koma-muted">
             Pedidos com cobrança Pix pendente ou que falharam antes de entrar na cozinha. Valores em revisão não entram como dinheiro recebido.
-          </p>
+          </p>}
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void loadQueue()}
-            disabled={loading}
+            disabled={blocked}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -337,8 +365,8 @@ export function FinancialPendingCenter({
         </div>
       </header>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
-        {summary && (
+      <div className={pixOnly ? `space-y-2 [overflow-wrap:anywhere] ${displayedItems.length > 1 ? 'max-h-[55vh] overflow-y-auto' : ''}` : 'flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6'}>
+        {!pixOnly && summary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
               <p className="text-xs font-semibold uppercase tracking-wide text-koma-muted">
@@ -394,7 +422,7 @@ export function FinancialPendingCenter({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        {!pixOnly && <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Visão da central financeira">
             <button
               type="button"
@@ -448,7 +476,7 @@ export function FinancialPendingCenter({
               ))}
             </div>
           )}
-        </div>
+        </div>}
 
         {error && (
           <div
@@ -473,7 +501,7 @@ export function FinancialPendingCenter({
           </p>
         )}
 
-        {!loading && displayedItems.length === 0 && (
+        {!pixOnly && !error && !loading && displayedItems.length === 0 && (
           <div className="rounded-xl border border-koma-border bg-koma-card p-6 text-center">
             <p className="text-sm font-semibold text-koma-foreground">
               {activeTab === 'active'
@@ -488,7 +516,7 @@ export function FinancialPendingCenter({
           </div>
         )}
 
-        <div className="space-y-3">
+        <div className={pixOnly ? 'divide-y divide-koma-border' : 'space-y-3'} inert={loading || Boolean(error)}>
           {displayedItems.map(item => {
             const tone = situationTone(item.situation);
             const StatusIcon = tone.icon;
@@ -502,7 +530,7 @@ export function FinancialPendingCenter({
               <article
                 key={item.id}
                 data-testid={`pending-review-item-${item.order_number ?? item.id}`}
-                className="rounded-xl border border-koma-border bg-koma-card p-4"
+                className={pixOnly ? 'bg-koma-panel px-3 py-2' : 'rounded-xl border border-koma-border bg-koma-card p-4'}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
@@ -523,8 +551,8 @@ export function FinancialPendingCenter({
                       </span>
                     </div>
                     <p className="text-xs text-koma-muted">
-                      {formatLocalDateTime(item.created_at_local || item.created_at)}
-                      {item.comanda_open ? ' · Comanda aberta fora da cozinha' : ' · Comanda encerrada'}
+                      {ageLabel(item.created_at)}{formatLocalDateTime(item.created_at_local || item.created_at)}
+                      {item.comanda_open ? ' · Comanda aberta' : ' · Comanda encerrada'}
                     </p>
                   </div>
 
@@ -536,10 +564,10 @@ export function FinancialPendingCenter({
                   </span>
                 </div>
 
-                <div className="mt-3 space-y-1">
+                <div className={pixOnly ? 'mt-1' : 'mt-3 space-y-1'}>
                   <p className="text-sm font-semibold text-koma-foreground">{item.reason_title}</p>
                   <p className="text-sm text-koma-secondary">{item.reason_detail}</p>
-                  {(item.provider_code || item.provider_request_id || item.external_payment_id_ref) && (
+                  {!pixOnly && (item.provider_code || item.provider_request_id || item.external_payment_id_ref) && (
                     <p className="pt-1 font-mono text-xs text-koma-muted">
                       {item.http_status ? `HTTP ${item.http_status}` : null}
                       {item.provider_code ? ` · Código ${item.provider_code}` : null}
@@ -556,11 +584,14 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {onOpenOrder && canOpenOrder?.(item.comanda_id) && (
+                    <button type="button" className="min-h-11 px-2 text-sm font-semibold" disabled={blocked} onClick={() => onOpenOrder(item.comanda_id)}>Ver pedido</button>
+                  )}
                   {item.can_reconcile && (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
+                      disabled={blocked}
                       onClick={() => void handleReconcile(item)}
                       className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong disabled:opacity-50"
                     >
@@ -572,7 +603,7 @@ export function FinancialPendingCenter({
                   {item.can_close_creation_failure && !isClosing && (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
+                      disabled={blocked}
                       onClick={() => beginCloseFailure(item)}
                       className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3.5 text-sm font-semibold text-koma-warning-text disabled:opacity-50"
                     >
@@ -580,10 +611,10 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.can_direct_pix_confirm && !isDirectConfirm && (
+                  {item.can_direct_pix_confirm && !isDirectConfirm && cancelId !== item.id && (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
+                      disabled={blocked}
                       onClick={() => {
                         setDirectConfirmId(item.id);
                         setClosingIntentId(null);
@@ -596,11 +627,11 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.can_direct_pix_cancel && !isDirectConfirm && (
+                  {item.can_direct_pix_cancel && !isDirectConfirm && cancelId !== item.id && (
                     <button
                       type="button"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleCancelDirectPix(item)}
+                      disabled={blocked}
+                      onClick={() => setCancelId(item.id)}
                       className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-3.5 text-sm font-semibold text-koma-foreground disabled:opacity-50"
                     >
                       Cancelar tentativa sem recebimento
@@ -626,7 +657,7 @@ export function FinancialPendingCenter({
                   )}
                 </div>
 
-                {isClosing && (
+                {isClosing && item.can_close_creation_failure && (
                   <div className="mt-3 space-y-3 rounded-xl border border-koma-warning-border bg-koma-panel p-3.5">
                     <p className="text-xs font-semibold text-koma-foreground">
                       Evidência verificada: {item.evidence_summary}
@@ -638,7 +669,7 @@ export function FinancialPendingCenter({
                         maxLength={500}
                         value={closeReason}
                         onChange={e => setCloseReason(e.target.value)}
-                        className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground"
+                        className="mt-1 min-h-11 w-full rounded-xl border border-koma-border placeholder:text-koma-secondary placeholder:opacity-100 bg-koma-input px-3 text-sm text-koma-foreground"
                       />
                     </label>
                     <label className="flex min-h-11 items-start gap-2.5 text-sm text-koma-foreground">
@@ -663,7 +694,7 @@ export function FinancialPendingCenter({
                       </button>
                       <button
                         type="button"
-                        disabled={busyId === item.id}
+                        disabled={blocked}
                         onClick={() => {
                           setClosingIntentId(null);
                           setCloseConfirmed(false);
@@ -676,17 +707,29 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                {isDirectConfirm && (
+                {cancelId === item.id && item.can_direct_pix_cancel && (
+                  <div className="mt-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-sm text-koma-danger-text">
+                    <p>Confira o extrato bancário antes de cancelar a tentativa de {formatCurrency(Number(item.amount))}.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={blocked} className="min-h-11 font-bold" onClick={() => void handleCancelDirectPix(item)}>
+                        Conferi o extrato e não recebi. Cancelar tentativa
+                      </button>
+                      <button type="button" disabled={blocked} className="min-h-11 px-3" onClick={() => setCancelId(null)}>Voltar</button>
+                    </div>
+                  </div>
+                )}
+
+                {isDirectConfirm && item.can_direct_pix_confirm && (
                   <div className="mt-3 space-y-3 rounded-xl border border-koma-success-border bg-koma-panel p-3.5">
                     <label className="block text-xs font-semibold text-koma-foreground">
                       Identificador no extrato bancário (opcional)
                       <input
                         type="text"
-                        maxLength={80}
+                        maxLength={32}
                         value={directBankRef}
                         onChange={e => setDirectBankRef(e.target.value)}
-                        placeholder="Ex: E2E123456"
-                        className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground"
+                        placeholder="6 a 32 caracteres"
+                        className="mt-1 min-h-11 w-full rounded-xl border border-koma-border placeholder:text-koma-secondary placeholder:opacity-100 bg-koma-input px-3 text-sm text-koma-foreground"
                       />
                     </label>
                     <label className="flex min-h-11 items-start gap-2.5 text-sm text-koma-foreground">
@@ -701,7 +744,7 @@ export function FinancialPendingCenter({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={busyId === item.id || !directChecked}
+                        disabled={blocked || !directChecked || (directBankRef.trim().length > 0 && directBankRef.trim().length < 6)}
                         onClick={() => void handleConfirmDirectPix(item)}
                         className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white disabled:opacity-50"
                       >
@@ -709,7 +752,7 @@ export function FinancialPendingCenter({
                       </button>
                       <button
                         type="button"
-                        disabled={busyId === item.id}
+                        disabled={blocked}
                         onClick={() => setDirectConfirmId(null)}
                         className="min-h-11 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground"
                       >

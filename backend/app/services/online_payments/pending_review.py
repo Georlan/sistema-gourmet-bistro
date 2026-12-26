@@ -413,6 +413,13 @@ def _build_reason_copy(
             f"Confira o recebimento no {provider_label} e regularize a conciliação ou devolução bancária. Não refaça o pedido nem confirme outro pagamento para compensar.",
         )
 
+    if evidence_code == "unapplied_payment":
+        return (
+            "Pagamento aprovado sem baixa vinculada",
+            "A intenção foi aprovada, mas falta o vínculo com o pagamento do pedido.",
+            "Confira o pedido e encaminhe a divergência para revisão. Não cobre novamente.",
+        )
+
     if situation == "approved":
         return (
             "Pagamento confirmado",
@@ -490,6 +497,7 @@ def classify_intent(
     active_payment_count: int,
     review_history: list[dict[str, Any]],
     late_receipt: bool,
+    unapplied: bool = False,
 ) -> dict[str, Any]:
     parsed = parse_intent_error(intent.last_error)
     evidence_code = "none"
@@ -506,6 +514,10 @@ def classify_intent(
         requires_manual_escalation = True
         evidence_code = "late_receipt_confirmed"
         evidence_summary = "Recebimento bancário confirmado após encerramento da janela operacional; liquidação ou devolução ainda exige revisão."
+    elif unapplied:
+        situation = "uncertain"
+        requires_manual_escalation = True
+        evidence_code = "unapplied_payment"
     elif intent.status == "approved":
         situation = "approved"
     elif intent.status in CLOSED_TERMINAL_STATUSES:
@@ -655,6 +667,7 @@ def _classify_intents_batch(
     intents: list[OnlinePaymentIntent],
     current_shift_id: int | None,
     late_receipt_ids: set[str] | None = None,
+    review_approvals: bool = False,
 ) -> list[dict[str, Any]]:
     if not intents:
         return []
@@ -746,6 +759,7 @@ def _classify_intents_batch(
             active_payment_count=active_payment_counts.get(intent.comanda_id, 0),
             review_history=history_by_intent.get(intent.id, []),
             late_receipt=intent.id in late_receipt_ids,
+            unapplied=review_approvals and intent.status == "approved",
         )
         for intent in intents
     ]
@@ -815,6 +829,28 @@ def shift_financial_pending_metrics(
     }
 
 
+def pix_review_summary(db: Session, restaurant_id: int) -> dict[str, Any]:
+    """Same queue as Caixa, without historical entries or customer details."""
+    items = build_pending_review_payload(
+        db, restaurant_id=restaurant_id, include_resolved=False, actionable_only=True,
+    )["items"]
+    current = sum(item["shift_scope"] == "current_shift" for item in items)
+    return {
+        "count": len(items),
+        "current_count": current,
+        "previous_count": len(items) - current,
+        "oldest_at": min((item["created_at"] for item in items if item["created_at"]), default=None),
+    }
+
+
+def _review_priority(item: dict[str, Any]):
+    if item["evidence_code"] in {"late_receipt_confirmed", "unapplied_payment"}:
+        rank = 0
+    else:
+        rank = {"uncertain": 1, "provider_query_failed": 2, "creation_failed": 3}.get(item["situation"], 4)
+    return rank, item["created_at"] or "", item["id"]
+
+
 def build_pending_review_payload(
     db: Session,
     *,
@@ -822,6 +858,7 @@ def build_pending_review_payload(
     include_resolved: bool = True,
     provider: str | None = None,
     shift_scope: str | None = None,
+    actionable_only: bool = False,
 ) -> dict[str, Any]:
     """Build complete Financial Pending Center response for one tenant."""
     open_shift = (
@@ -835,19 +872,25 @@ def build_pending_review_payload(
     )
     current_shift_id = open_shift.id if open_shift is not None else None
 
-    unresolved_rows = (
-        db.query(OnlinePaymentIntent, late_receipt_exists().label("late_receipt"))
-        .filter(
-            OnlinePaymentIntent.restaurante_id == restaurant_id,
-            _needs_review(),
-        )
-        .order_by(OnlinePaymentIntent.created_at.desc(), OnlinePaymentIntent.id.asc())
-        .limit(200)
-        .all()
+    query = db.query(OnlinePaymentIntent, late_receipt_exists().label("late_receipt")).filter(
+        OnlinePaymentIntent.restaurante_id == restaurant_id,
     )
+    if actionable_only:
+        from .receipts import applied_pix_predicate
+
+        # Do not lose older exceptions behind the latest 200 ordinary QR codes.
+        query = query.outerjoin(Pagamento, applied_pix_predicate()).filter(
+            OnlinePaymentIntent.method == "pix",
+            or_(_needs_review(), (OnlinePaymentIntent.status == "approved") & Pagamento.id.is_(None)),
+        )
+    else:
+        query = query.filter(_needs_review()).order_by(
+            OnlinePaymentIntent.created_at.desc(), OnlinePaymentIntent.id.asc()
+        ).limit(200)
+    unresolved_rows = query.all()
 
     resolved_intents: list[OnlinePaymentIntent] = []
-    if include_resolved:
+    if include_resolved and not actionable_only:
         resolved_intents = (
             db.query(OnlinePaymentIntent)
             .filter(
@@ -866,10 +909,22 @@ def build_pending_review_payload(
         intents=[*unresolved_intents, *resolved_intents],
         current_shift_id=current_shift_id,
         late_receipt_ids={intent.id for intent, late in unresolved_rows if late},
+        review_approvals=actionable_only,
     )
     unresolved_count = len(unresolved_intents)
     all_unresolved_items = all_classified[:unresolved_count]
     history_items = all_classified[unresolved_count:]
+    if actionable_only:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        expired = {
+            intent.id for intent in unresolved_intents
+            if intent.expires_at and to_utc(intent.expires_at) <= now
+        }
+        all_unresolved_items = sorted((
+            item for item in all_unresolved_items
+            if item["situation"] != "awaiting_payment" or item["can_direct_pix_confirm"]
+            or item["id"] in expired or item["shift_scope"] != "current_shift"
+        ), key=_review_priority)
 
     total_amount = sum((_money(item["amount"]) for item in all_unresolved_items), Decimal("0.00"))
     current_items = [item for item in all_unresolved_items if item["shift_scope"] == "current_shift"]
@@ -917,10 +972,10 @@ def build_pending_review_payload(
             "previous_shift_blocking_total_amount": str(previous_total.quantize(MONEY)),
             "by_situation": by_situation,
             "by_provider": by_provider,
-            "can_disconnect_pagbank": by_provider["pagbank"] == 0,
-            "can_disconnect_mercado_pago": by_provider["mercado_pago"] == 0,
-            "can_switch_receiver": len(all_unresolved_items) == 0,
-            "active_receiver": _active_receiver_slug(db, restaurant_id),
+            "can_disconnect_pagbank": not actionable_only and by_provider["pagbank"] == 0,
+            "can_disconnect_mercado_pago": not actionable_only and by_provider["mercado_pago"] == 0,
+            "can_switch_receiver": not actionable_only and len(all_unresolved_items) == 0,
+            "active_receiver": None if actionable_only else _active_receiver_slug(db, restaurant_id),
         },
         "items": filtered_items,
         "history_items": history_items,

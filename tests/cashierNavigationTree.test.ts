@@ -89,7 +89,7 @@ test('vendas and caixa expose existing operational views as children', () => {
     'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Acerto', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
-    'Turno atual', 'Movimentações', 'Fechamento', 'Pix Online',
+    'Turno atual', 'Movimentações', 'Fechamento', 'Recebimentos Pix',
   ]);
 
   assert.deepEqual(getCashierNavigationTarget('vendas_cozinha'), { tab: 'operacao', subTab: 'kds' });

@@ -10,6 +10,12 @@ export type TodayOperation = {
   financeiro_disponivel?: boolean;
   ativacao?: Activation | null;
   alertas?: OperationAlert[];
+  pix_review?: {
+    count: number;
+    current_count: number;
+    previous_count: number;
+    oldest_at: string | null;
+  };
 };
 export type TodaySummary = TodayOperation & {
   hoje: { recebido: number; pedidos: number; ticket_medio: number };
