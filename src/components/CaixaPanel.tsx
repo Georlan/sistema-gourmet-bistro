@@ -248,6 +248,23 @@ export function CaixaPanel({
   } = useCashierChat(apiBaseUrl, authHeaders.Authorization || "");
 
   const {
+    setupMode,
+    activeTab,
+    setActiveTab,
+    activeSubTab,
+    setActiveSubTab,
+    isMobileSidebarOpen,
+    setIsMobileSidebarOpen,
+    mobileOrdersStage,
+    setMobileOrdersStage,
+    handleTabChange,
+    isSidebarTabActive,
+    handleSidebarNavigation: navigateCashier,
+  } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
+  const movementsVisible = activeTab === 'financeiro'
+    && ['movimentacoes', 'ajustes', 'suprimento', 'sangria'].includes(activeSubTab);
+
+  const {
     turno,
     turnoLoadState,
     showAbrirModal,
@@ -274,6 +291,7 @@ export function CaixaPanel({
     apiBaseUrl,
     authHeaders,
     onRefreshTurnoResumo,
+    movementsVisible,
     showToast,
     setErrorMsg,
     setIsLoading,
@@ -291,20 +309,6 @@ export function CaixaPanel({
         : 'closed'
       : summaryShiftState ?? (turnoLoadState === 'error' ? 'error' : 'loading');
 
-  const {
-    setupMode,
-    activeTab,
-    setActiveTab,
-    activeSubTab,
-    setActiveSubTab,
-    isMobileSidebarOpen,
-    setIsMobileSidebarOpen,
-    mobileOrdersStage,
-    setMobileOrdersStage,
-    handleTabChange,
-    isSidebarTabActive,
-    handleSidebarNavigation: navigateCashier,
-  } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
   const mobileMenuEdgeSwipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
 
@@ -624,7 +628,6 @@ export function CaixaPanel({
   useEffect(() => {
     if (activeTab === 'financeiro') {
       fetchTurnoResumo();
-      fetchCaixaMovimentacoes();
     }
   }, [activeTab, activeSubTab]);
 
@@ -1554,7 +1557,7 @@ export function CaixaPanel({
                   turnoResumo,
                   isLoading: Boolean(isTurnoResumoLoading),
                   hasError: !isTurnoResumoLoading && !turnoResumo && turnoLoadState !== 'loading',
-                  onRetry: () => { void fetchTurno(); void fetchTurnoResumo(); void fetchCaixaMovimentacoes(); },
+                  onRetry: () => { void fetchTurno(); void fetchTurnoResumo(); },
                   pendingPaymentsCount: pagamentosPendentes.length,
                   pendingPaymentsTotal,
                   onNavigateToFechamento: () => setActiveSubTab('fechamento'),
@@ -1572,10 +1575,7 @@ export function CaixaPanel({
             </div>
 
             <DeferredCashierSection
-              active={
-                activeTab === 'financeiro' &&
-                (activeSubTab === 'movimentacoes' || activeSubTab === 'ajustes' || activeSubTab === 'suprimento' || activeSubTab === 'sangria')
-              }
+              active={movementsVisible}
               label="Movimentações"
               load={loadCaixaMovimentacoesTab}
               sectionProps={{

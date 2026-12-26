@@ -34,7 +34,11 @@ export function createVisibleRefresh(
     // A slow request must not accumulate periodic work behind itself.
     tick: () => { if (!running) void run(); },
     resume: () => {
-      if (stopped || !isVisible() || now() - lastResumeAt < 750) return;
+      if (stopped) return;
+      // A quick hide/show may have missed a real invalidation. Reset only
+      // while invisible so focus + visibility events still coalesce on return.
+      if (!isVisible()) { lastResumeAt = -Infinity; return; }
+      if (now() - lastResumeAt < 750) return;
       lastResumeAt = now();
       void run();
     },

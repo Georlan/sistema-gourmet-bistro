@@ -1,9 +1,11 @@
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
+import { createVisibleRefresh } from '../../../utils/visibleRefresh';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { CaixaMovimentacao, CaixaTurno, FechamentoCaixaResult } from '../../../types';
 import type { CaixaPanelProps, CashierNotice } from '../cashierContracts';
 
 type Props = Pick<CaixaPanelProps, 'apiBaseUrl' | 'authHeaders' | 'onRefreshTurnoResumo'> & {
+  movementsVisible: boolean;
   showToast: CashierNotice;
   setErrorMsg: (value: string) => void;
   setIsLoading: (value: boolean) => void;
@@ -16,6 +18,7 @@ export function useCashShift({
   apiBaseUrl,
   authHeaders,
   onRefreshTurnoResumo,
+  movementsVisible,
   showToast,
   setErrorMsg,
   setIsLoading,
@@ -31,6 +34,8 @@ export function useCashShift({
   // A lista vazia só é autoritativa depois da primeira leitura concluir.
   const [isCaixaMovimentacoesLoading, setIsCaixaMovimentacoesLoading] = useState(true);
   const caixaMovimentacoesRequestRef = useRef(0);
+  const movementsVisibleRef = useRef(movementsVisible);
+  movementsVisibleRef.current = movementsVisible;
   const [fechamentoResult, setFechamentoResult] = useState<FechamentoCaixaResult | null>(null);
   const [showSangriaModal, setShowSangriaModal] = useState<boolean>(false);
   const [showSuprimentoModal, setShowSuprimentoModal] = useState<boolean>(false);
@@ -94,11 +99,26 @@ export function useCashShift({
     }
   }, [apiBaseUrl, authHeaders]);
 
+  // History is a secondary read model. Do not scan it on every cash event
+  // while the operator works in orders, dashboard or another financial tab.
   useEffect(() => {
-    const handleCashUpdated = () => void fetchCaixaMovimentacoes();
-    window.addEventListener('koma_cash_updated', handleCashUpdated);
-    return () => window.removeEventListener('koma_cash_updated', handleCashUpdated);
-  }, [fetchCaixaMovimentacoes]);
+    if (!movementsVisible) return;
+    const refresh = createVisibleRefresh(fetchCaixaMovimentacoes,
+      () => !document.hidden && navigator.onLine);
+    refresh.resume();
+    window.addEventListener('koma_cash_updated', refresh.invalidate);
+    window.addEventListener('focus', refresh.resume);
+    window.addEventListener('online', refresh.invalidate);
+    document.addEventListener('visibilitychange', refresh.resume);
+    return () => {
+      refresh.stop();
+      ++caixaMovimentacoesRequestRef.current;
+      window.removeEventListener('koma_cash_updated', refresh.invalidate);
+      window.removeEventListener('focus', refresh.resume);
+      window.removeEventListener('online', refresh.invalidate);
+      document.removeEventListener('visibilitychange', refresh.resume);
+    };
+  }, [movementsVisible, fetchCaixaMovimentacoes]);
 
   const handleRegistrarSangria = async (payload: { valor: number; motivo: string; observacao: string }) => {
     if (isMovingCashRef.current) return;
@@ -115,7 +135,7 @@ export function useCashShift({
       }
       showToast('Sangria registrada com sucesso!');
       await fetchTurnoResumo();
-      await fetchCaixaMovimentacoes();
+      if (movementsVisibleRef.current) await fetchCaixaMovimentacoes();
     } finally {
       isMovingCashRef.current = false;
     }
@@ -136,7 +156,7 @@ export function useCashShift({
       }
       showToast('Suprimento registrado com sucesso!');
       await fetchTurnoResumo();
-      await fetchCaixaMovimentacoes();
+      if (movementsVisibleRef.current) await fetchCaixaMovimentacoes();
     } finally {
       isMovingCashRef.current = false;
     }
