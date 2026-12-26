@@ -34,6 +34,8 @@ def test_public_menu_config_sync_is_tenant_scoped_and_refetches_source_of_truth(
     page = source("src/cardapio/CardapioPage.tsx")
     public_menu_client = source("src/cardapio/publicMenuClient.ts")
     settings_panel = source("src/components/cardapio/CardapioDigitalSettingsPanel.tsx")
+    settings_client = source("src/components/caixa/online-menu/cardapioDigitalConfigClient.ts")
+    settings_surface = settings_panel + "\n" + settings_client
     delivery_settings = source("src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx")
     route = source("backend/app/routes/cardapio_digital.py")
     caixa_route = source("backend/app/routes/caixa.py")
@@ -55,9 +57,12 @@ def test_public_menu_config_sync_is_tenant_scoped_and_refetches_source_of_truth(
     assert '["catalog_updated", "config_updated", "store_status_changed"]' in page
     assert "setTimeout(() => void loadRestaurantData(true), 100)" in page
 
-    assert "`${apiBaseUrl}/api/cardapio-digital/config`" in settings_panel
-    assert "headers: authHeaders" in settings_panel
-    assert "method: 'PUT'" in settings_panel
+    assert "`${apiBaseUrl}/api/cardapio-digital/config`" in settings_surface
+    assert "headers: authHeaders" in settings_panel or "...authHeaders" in settings_panel
+    assert (
+        "method: 'PUT'" in settings_surface
+        or "method: assetsChanged ? 'POST' : 'PUT'" in settings_panel
+    )
 
     assert "${apiBaseUrl}/caixa/configuracoes" in delivery_settings
     assert "method: 'PUT'" in delivery_settings

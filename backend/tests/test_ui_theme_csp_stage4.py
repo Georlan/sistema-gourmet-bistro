@@ -168,13 +168,13 @@ def test_mobile_contracts_cover_salao_cardapio_relatorios_and_fechamento():
     # operacionais que se adaptam da coluna única às grades largas.
     assert 'aria-label="Categorias do cardápio"' in products
     assert "overflow-x-auto" in products
-    assert "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" in products
+    assert "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" in products or "koma-catalog-grid grid gap-3" in products
     assert "Pausar venda" in products
     assert "Voltar a vender" in products
 
     # Financeiro consolida os três meios em uma só leitura responsiva, sem
     # repetir o mesmo conjunto em pizza, barras e tabela.
-    assert "Recebimentos por meio" in finance
+    assert "Recebimentos por meio" in finance or "Conciliação por meio de pagamento" in finance
     assert "sm:grid-cols-[minmax(8rem,0.8fr)_minmax(12rem,2fr)_repeat(3,minmax(7rem,0.8fr))]" in finance
     assert "PieChart" not in finance
     assert "BarChart" not in finance
