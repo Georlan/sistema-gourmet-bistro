@@ -483,6 +483,75 @@ def test_pg17_concurrent_workers_race_on_recovery_single_get_and_single_order(pg
 
 
 @pg17
+def test_pg17_replay_racing_with_commit_does_not_reserve_a_second_get(pg17_envs):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.services.ifood_order_recovery import load_or_fetch_order
+    from app.services.ifood_pilot import _require_only_binding
+
+    sessions = pg17_envs["runtime_sessions"]
+    engine = pg17_envs["runtime_engine"]
+    cfg, product = _pilot(pg17_envs["owner_sessions"], sessions)
+    rid, mid, oid = cfg.restaurant_id, str(cfg.merchant_id), uuid4()
+    reads = []
+
+    class Api:
+        def get_order(self, order_id, *, merchant_id):
+            reads.append(order_id)
+            return _build_raw_ifood_order(
+                order_id=str(order_id), merchant_uuid=merchant_id, prod_ext_uuid=uuid4(),
+                prepaid=48, pending=0, methods=[{"value": 48, "method": "CREDIT", "type": "ONLINE"}],
+            )
+
+    def guard(db):
+        return _require_only_binding(db, cfg, lock=True)
+
+    def fetch():
+        return load_or_fetch_order(sessions, config=cfg, order_id=oid, api=Api(), guard=guard)
+
+    assert fetch()["id"] == str(oid)
+    with sessions(restaurante_id=rid) as db:
+        store_ifood_events(db, restaurant_id=rid, events=[_make_event(merchant_id=mid, order_id=str(oid))])
+        db.commit()
+
+    # The first worker commits both the reference and the recovery deletion
+    # just as the replay is about to reserve its detail. No sleeps or polling.
+    reserving, completed = Event(), Event()
+
+    def pause_replay(conn, cursor, statement, parameters, context, many):
+        if statement.startswith("INSERT INTO ifood_order_recovery"):
+            reserving.set()
+            assert completed.wait(10)
+
+    event.listen(engine, "before_cursor_execute", pause_replay)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            replay = pool.submit(fetch)
+            try:
+                assert reserving.wait(10)
+                with sessions(restaurante_id=rid) as db:
+                    outcome, = consume_tenant_inbox(
+                        db, restaurant_id=rid, merchant_id=mid, worker_id="original",
+                        details_fetcher=lambda _, m, o: _make_intake(
+                            merchant_id=m, external_order_id=o, product_id=product,
+                        ),
+                        binding_guard=guard,
+                    )
+                    assert outcome.created
+            finally:
+                completed.set()
+            result = replay.result(timeout=10)
+    finally:
+        event.remove(engine, "before_cursor_execute", pause_replay)
+
+    assert len(reads) == 1
+    assert result is None
+    with sessions(restaurante_id=rid) as db:
+        assert db.scalars(select(Comanda)).one().delivery_status == "pendente"
+        assert not db.scalar(select(IfoodOrderRecovery.order_id))
+
+
+@pg17
 def test_pg17_offline_purge_delay_and_qa_watchdog_alert(pg17_envs, tmp_path, monkeypatch):
     from app.services.ifood_order_recovery import expire_recoveries
     from scripts import ifood_recovery_maintenance as maintenance
