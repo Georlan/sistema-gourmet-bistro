@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 import type { B8DreResponse } from '../../contracts/b8Contracts';
+import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestGuard';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
 interface RelatorioDreTabProps {
@@ -22,27 +23,42 @@ export default function RelatorioDreTab({ apiBaseUrl, authHeaders }: RelatorioDr
   const [data, setData] = useState<B8DreResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestGuardRef = useRef(createAsyncRequestGuard());
 
   const loadDre = useCallback(async () => {
+    const token = requestGuardRef.current.next();
     setLoading(true);
     setError(null);
     try {
       const qs = new URLSearchParams({ data_inicio: dataInicio, data_fim: dataFim }).toString();
-      const res = await fetch(`${apiBaseUrl}/b8/financeiro/dre?${qs}`, { headers: authHeaders });
+      const res = await fetch(`${apiBaseUrl}/b8/financeiro/dre?${qs}`, {
+        headers: authHeaders,
+        signal: token.signal,
+      });
+      if (!requestGuardRef.current.isCurrent(token)) return;
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Erro ${res.status} ao carregar DRE.`);
       }
-      setData(await res.json());
+      const payload = await res.json();
+      if (!requestGuardRef.current.isCurrent(token)) return;
+      setData(payload);
     } catch (err) {
+      if (isAbortError(err) || !requestGuardRef.current.isCurrent(token)) return;
       setError(err instanceof Error ? err.message : 'Erro ao carregar DRE Gerencial.');
     } finally {
-      setLoading(false);
+      if (requestGuardRef.current.isCurrent(token)) {
+        setLoading(false);
+      }
     }
   }, [apiBaseUrl, authHeaders, dataFim, dataInicio]);
 
   useEffect(() => {
     void loadDre();
+    const guard = requestGuardRef.current;
+    return () => {
+      guard.abort();
+    };
   }, [loadDre]);
 
   const linhas = data?.linhas;

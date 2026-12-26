@@ -74,12 +74,14 @@ function mergeCachedData(previous: unknown, next: unknown): unknown {
   return next;
 }
 
-export function invalidateCardapioDigitalConfigCache(): void {
+export function invalidateCardapioDigitalConfigCache(options?: { silent?: boolean }): void {
   inFlightRequests.clear();
   recentResponses.clear();
   lastScopeKey = null;
   cacheStats.invalidations += 1;
-  emitCardapioDigitalConfigUpdated();
+  if (!options?.silent) {
+    emitCardapioDigitalConfigUpdated();
+  }
 }
 
 export function updateCardapioDigitalConfigCache<T = Record<string, unknown>>(

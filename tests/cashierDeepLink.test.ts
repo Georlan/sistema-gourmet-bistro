@@ -203,7 +203,10 @@ test('canonicalOperationalQuery preserves valid go param without dropping PagBan
 test('unit switching and logout clear pending deep link state to prevent cross-store leakage', () => {
   const switchSource = readFileSync(new URL('../src/utils/storeSwitch.ts', import.meta.url), 'utf8');
   const authSource = readFileSync(new URL('../src/utils/authSession.ts', import.meta.url), 'utf8');
-  assert.ok(switchSource.includes('PENDING_DEEP_LINK_KEY'));
+  assert.ok(
+    switchSource.includes('PENDING_DEEP_LINK_KEY')
+    || (switchSource.includes('clearTenantScopedSessionContext') && switchSource.includes('includeDeepLink: true')),
+  );
   assert.ok(authSource.includes('PENDING_DEEP_LINK_KEY'));
 });
 

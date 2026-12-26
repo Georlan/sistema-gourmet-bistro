@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react';
+import { buildTenantScopedStorageKey, resolveActiveTenantId } from '../../../utils/tenantStorageScope';
 
 export interface ProductUpdateEntry {
   number: number;
@@ -55,9 +56,15 @@ const READ_STORAGE_KEY = 'koma_product_updates_read_v1';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_SIMULTANEOUS_NEW_BADGES = 2;
 
-function loadReadNumbers(): Set<number> {
+export function productUpdatesReadStorageKey(tenantId?: number | null): string | null {
+  return buildTenantScopedStorageKey(READ_STORAGE_KEY, tenantId);
+}
+
+export function loadReadProductUpdates(tenantId?: number | null): Set<number> {
+  const scopedKey = productUpdatesReadStorageKey(tenantId);
+  if (!scopedKey || typeof window === 'undefined') return new Set();
   try {
-    const raw = window.localStorage.getItem(READ_STORAGE_KEY);
+    const raw = window.localStorage.getItem(scopedKey);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -67,9 +74,11 @@ function loadReadNumbers(): Set<number> {
   }
 }
 
-function saveReadNumbers(nums: Set<number>) {
+export function saveReadProductUpdates(nums: Set<number>, tenantId?: number | null) {
+  const scopedKey = productUpdatesReadStorageKey(tenantId);
+  if (!scopedKey || typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(READ_STORAGE_KEY, JSON.stringify([...nums]));
+    window.localStorage.setItem(scopedKey, JSON.stringify([...nums]));
   } catch {
     // ignore
   }
@@ -83,6 +92,7 @@ export function isUpdateBadgeFresh(publishedAt: string, isRead: boolean, nowMs =
 }
 
 interface Props {
+  restaurantId?: number | null;
   restaurantSlug?: string | null;
   restaurantName?: string | null;
   onNavigate: (navigationId: string) => void;
@@ -91,15 +101,23 @@ interface Props {
 
 /** Noble right-column panel: Novidades/Sugestões (bounded height, never pushes Ver relatórios) + Marketing helpers. */
 export function CashierHojeGrowth({
+  restaurantId,
   restaurantSlug,
   restaurantName,
   onNavigate,
   canNavigate,
 }: Props) {
+  const effectiveTenantId = resolveActiveTenantId(restaurantId);
   const [copied, setCopied] = useState(false);
-  const [readNumbers, setReadNumbers] = useState<Set<number>>(() => loadReadNumbers());
+  const [readNumbers, setReadNumbers] = useState<Set<number>>(() => loadReadProductUpdates(effectiveTenantId));
   const [changelogTab, setChangelogTab] = useState<'novidades' | 'sugestoes'>('novidades');
   const [onlyUnread, setOnlyUnread] = useState(false);
+  const [forceExpanded, setForceExpanded] = useState(false);
+
+  useEffect(() => {
+    setReadNumbers(loadReadProductUpdates(effectiveTenantId));
+    setForceExpanded(false);
+  }, [effectiveTenantId]);
 
   const menuUrl = useMemo(() => {
     if (!restaurantSlug || typeof window === 'undefined') return null;
@@ -136,14 +154,14 @@ export function CashierHojeGrowth({
     setReadNumbers((prev) => {
       const next = new Set(prev);
       next.add(num);
-      saveReadNumbers(next);
+      saveReadProductUpdates(next, effectiveTenantId);
       return next;
     });
   };
 
   const markAllRead = () => {
     const all = new Set(PRODUCT_UPDATES.map((u) => u.number));
-    saveReadNumbers(all);
+    saveReadProductUpdates(all, effectiveTenantId);
     setReadNumbers(all);
   };
 
@@ -151,7 +169,6 @@ export function CashierHojeGrowth({
   const showCampaigns = canNavigate('clientes_campanhas');
   const hasMarketing = Boolean(menuUrl || showPromos || showCampaigns);
 
-  const [forceExpanded, setForceExpanded] = useState(false);
   const allRead = unreadUpdates.length === 0;
   const isCollapsed = allRead && !forceExpanded;
 

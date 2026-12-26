@@ -23,7 +23,7 @@ test('reports preserve explicit civil interval across tabs and reload', async ({
   });
   await page.route('**/relatorios/inteligencia-cardapio?*', route => route.fulfill({ json: { inicio_anterior: '2026-09-29', fim_anterior: '2026-10-01', unidades: 0, produtos: [] } }));
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.addInitScript(() => {
     sessionStorage.setItem('koma_active_tab', 'relatorios');
     sessionStorage.setItem('koma_active_subtab', 'visao_geral');
@@ -78,11 +78,11 @@ test('menu decisions show unknown costs and filter active products without outpu
     ],
   } }));
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.addInitScript(() => {
     sessionStorage.setItem('koma_active_tab', 'relatorios');
     sessionStorage.setItem('koma_active_subtab', 'gestao_cardapio');
-    sessionStorage.setItem('koma_reports_period', JSON.stringify({ inicio: '2026-10-02', fim: '2026-10-04' }));
+    sessionStorage.setItem('koma_reports_period:tenant:99001', JSON.stringify({ inicio: '2026-10-02', fim: '2026-10-04' }));
   });
   await page.goto('/?view=caixa');
   await expect(page.getByText('Suco de acerola', { exact: true })).toBeVisible();
@@ -139,7 +139,7 @@ const intelligenceFixture = {
 
 test('intelligence has four shared-read tabs, category matrix, explainable opportunities and reversible price simulation', async ({ page }, info) => {
   test.skip(!['mobile-390', 'desktop-1366'].includes(info.project.name));
-  await mockCashierBackend(page); await seedCashierSession(page);
+  await mockCashierBackend(page); await seedCashierSession(page, { scopedTheme: true });
   let reads = 0, calculations = 0;
   await page.route('**/relatorios/inteligencia-cardapio?*', route => { reads++; return route.fulfill({ json: intelligenceFixture }); });
   await page.route('**/relatorios/inteligencia-cardapio/simulacoes', async route => {
@@ -154,7 +154,7 @@ test('intelligence has four shared-read tabs, category matrix, explainable oppor
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await page.addInitScript(() => {
     sessionStorage.setItem('koma_active_tab', 'relatorios'); sessionStorage.setItem('koma_active_subtab', 'gestao_cardapio');
-    sessionStorage.setItem('koma_reports_period', JSON.stringify({ inicio: '2026-10-01', fim: '2026-10-30' }));
+    sessionStorage.setItem('koma_reports_period:tenant:99001', JSON.stringify({ inicio: '2026-10-01', fim: '2026-10-30' }));
   });
   await page.goto('/?view=caixa');
   await expect(page.getByRole('heading', { name: 'Inteligência do Cardápio' })).toBeVisible();

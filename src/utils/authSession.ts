@@ -2,6 +2,8 @@ import { normalizeStaffRole, resolveOperationalPortal, type OperationalPortal } 
 import { forgetInstalledOperatorSession, rememberInstalledOperatorSession } from './installedOperatorSession';
 import { PENDING_DEEP_LINK_KEY, stripGoParamFromUrl } from './deepLinkStorage';
 import { RECENT_API_ERRORS_KEY, clearRecentApiErrors } from './supportCode';
+import { invalidateOnlineOrdersControlCache } from '../components/caixa/online-menu/onlineOrdersControlClient';
+import { invalidateCardapioDigitalConfigCache } from '../components/caixa/online-menu/cardapioDigitalConfigClient';
 import {
   resetKomaThemeToNeutral,
   resolveActiveOperationalThemeScope,
@@ -45,6 +47,25 @@ export const CASHIER_LAST_SUBTAB_KEYS = {
   estoque: 'koma_estoque_last_subtab',
   cardapio_digital: 'koma_cardapio_digital_last_subtab',
 } as const;
+const TENANT_CONTEXT_SESSION_KEYS = [
+  'koma_settings_vFinal_v3',
+  'koma_restaurant_name_v3',
+  ...Object.values(CASHIER_LAST_SUBTAB_KEYS),
+  'koma_active_tab',
+  'koma_active_subtab',
+  'koma_relationship_last_subtab',
+  'koma_relationship_last_benefit',
+  'koma_onboarding_test_order',
+  'koma_open_contract_offer',
+  'koma_caixa_selected_table_v3',
+  'koma_garcom_selected_table_v3',
+  'koma_onboarding_setup_mode',
+] as const;
+const TENANT_SCOPED_SESSION_PREFIXES = [
+  'koma:recent-functions',
+  'koma_reports_period',
+  'koma_receipt_focus',
+] as const;
 const FALLBACK_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const CAIXA_ALIAS_KEYS = [
   'koma_caixa_token',
@@ -81,6 +102,38 @@ function clearKeys(storage: Storage | null, keys: readonly string[]): void {
   for (const key of keys) {
     try { if (storage?.getItem(key) !== null) storage?.removeItem(key); } catch { /* Storage may be blocked. */ }
   }
+}
+
+export function clearTenantScopedSessionContext(
+  storage: Storage | null,
+  options?: { includeDeepLink?: boolean; includeRecentErrors?: boolean; tenantId?: number | null },
+): void {
+  clearKeys(storage, [
+    ...TENANT_CONTEXT_SESSION_KEYS,
+    ...(options?.includeDeepLink ? [PENDING_DEEP_LINK_KEY] : []),
+    ...(options?.includeRecentErrors ? [RECENT_API_ERRORS_KEY] : []),
+  ]);
+  if (storage) {
+    const tenantId = typeof options?.tenantId === 'number' && Number.isInteger(options.tenantId) && options.tenantId > 0
+      ? options.tenantId
+      : null;
+    for (const prefix of TENANT_SCOPED_SESSION_PREFIXES) {
+      clearKeys(storage, tenantId !== null ? [prefix, `${prefix}:tenant:${tenantId}`] : [prefix]);
+    }
+    try {
+      if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+        for (let i = storage.length - 1; i >= 0; i -= 1) {
+          const key = storage.key(i);
+          if (!key) continue;
+          if (TENANT_SCOPED_SESSION_PREFIXES.some((prefix) => key === prefix || key.startsWith(`${prefix}:`))) {
+            storage.removeItem(key);
+          }
+        }
+      }
+    } catch { /* Storage enumeration may be blocked. */ }
+  }
+  invalidateOnlineOrdersControlCache();
+  invalidateCardapioDigitalConfigCache({ silent: true });
 }
 
 function getTabPortal(): OperationalPortal | null {
@@ -175,10 +228,11 @@ export function saveOperatorSession(token: string, user: any, requestedPortal?: 
   if (!portal) throw new Error('Este perfil não possui acesso operacional.');
   const previous = getOperatorSession();
   if (previous && (previous.user.id !== minimalUser.id || previous.user.restaurante_id !== minimalUser.restaurante_id)) {
-    clearKeys(storage, ['koma_settings_vFinal_v3', 'koma_restaurant_name_v3',
-      ...Object.values(CASHIER_LAST_SUBTAB_KEYS),
-      'koma_caixa_selected_table_v3', 'koma_garcom_selected_table_v3', 'koma_onboarding_setup_mode',
-      PENDING_DEEP_LINK_KEY, RECENT_API_ERRORS_KEY]);
+    clearTenantScopedSessionContext(storage, {
+      includeDeepLink: true,
+      includeRecentErrors: true,
+      tenantId: previous.user.restaurante_id,
+    });
     stripGoParamFromUrl();
   }
   // Uma identidade operacional por aba; nenhuma escrita em sessão de outra aba.
@@ -222,13 +276,24 @@ export function clearOperatorSession(portal?: OperationalPortal, notify = true):
   discardSharedAuthentication();
   const storage = getTabStorage();
   const selectedPortal = portal || getTabPortal();
+  let previousTenantId: number | null = null;
+  try {
+    const raw = selectedPortal ? storage?.getItem(SESSION_KEY_BY_PORTAL[selectedPortal]) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Number.isInteger(parsed?.user?.restaurante_id) && parsed.user.restaurante_id > 0) {
+        previousTenantId = parsed.user.restaurante_id;
+      }
+    }
+  } catch { /* Ignore malformed session snapshot during cleanup. */ }
   clearKeys(storage, selectedPortal
     ? [SESSION_KEY_BY_PORTAL[selectedPortal], ...(selectedPortal === 'garcom' ? WAITER_ALIAS_KEYS : CAIXA_ALIAS_KEYS)]
     : [...Object.values(SESSION_KEY_BY_PORTAL), ...CAIXA_ALIAS_KEYS, ...WAITER_ALIAS_KEYS]);
-  clearKeys(storage, ['koma_settings_vFinal_v3', 'koma_restaurant_name_v3',
-    ...Object.values(CASHIER_LAST_SUBTAB_KEYS),
-    'koma_caixa_selected_table_v3', 'koma_garcom_selected_table_v3', 'koma_onboarding_setup_mode',
-    ...(notify ? [PENDING_DEEP_LINK_KEY] : [])]);
+  clearTenantScopedSessionContext(storage, {
+    includeDeepLink: notify,
+    includeRecentErrors: notify,
+    tenantId: previousTenantId,
+  });
   if (notify) {
     stripGoParamFromUrl();
     clearRecentApiErrors();
