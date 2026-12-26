@@ -1448,7 +1448,7 @@ def reopen_command_guarded(
             .filter(
                 Item.restaurante_id == restaurante_id,
                 Item.comanda_id == command.id,
-                Item.status != "cancelado",
+                or_(Item.status.is_(None), Item.status != "cancelado"),
             )
             .scalar()
             or 0

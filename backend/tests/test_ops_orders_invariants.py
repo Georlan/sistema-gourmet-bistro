@@ -611,3 +611,51 @@ def test_reopen_blocks_cancelled_rejected_and_legacy_occupied_table():
         assert exc3.value.status_code == 409
     finally:
         db.close()
+
+
+def test_reopen_allows_check_with_null_status_items():
+    db = SessionLocal()
+    try:
+        comanda = Comanda(
+            id="cmd-reopen-null-status",
+            restaurante_id=TENANT,
+            mesa_id=1,
+            garcom_id=USER_ADMIN,
+            tipo="Consumo no Local",
+            numero_pedido=405,
+            fechada=True,
+            criado_em=datetime.datetime.now(datetime.timezone.utc),
+        )
+        lanc = Lancamento(
+            id="lanc-reopen-null-405",
+            restaurante_id=TENANT,
+            comanda_id=comanda.id,
+            garcom_id=USER_ADMIN,
+            status="finalizado",
+            origem="garcom",
+        )
+        null_item = Item(
+            id="item-reopen-null-405",
+            restaurante_id=TENANT,
+            comanda_id=comanda.id,
+            lancamento_id=lanc.id,
+            produto_id=PRODUCT,
+            preco_unit=25.0,
+            status="preparando",
+        )
+        db.add_all([comanda, lanc, null_item])
+        db.flush()
+        # Persiste NULL explícito em itens.status (válido segundo ck_itens_status)
+        db.query(Item).filter(
+            Item.restaurante_id == TENANT,
+            Item.id == null_item.id,
+        ).update({Item.status: None}, synchronize_session=False)
+        db.commit()
+
+        assert db.query(Item.status).filter_by(id=null_item.id).scalar() is None
+
+        reopened = reopen_command_guarded(db, TENANT, comanda.id, actor_id=USER_ADMIN)
+        db.commit()
+        assert reopened.fechada is False
+    finally:
+        db.close()
