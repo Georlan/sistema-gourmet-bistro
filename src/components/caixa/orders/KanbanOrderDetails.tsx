@@ -1,4 +1,4 @@
-import { PAYMENT_LABELS, type PaymentMethod } from '../../../cardapio/paymentMethods';
+import { getDigitalOrderPaymentMethodLabel, isCashPayment, ifoodOnlinePayment } from './digitalOrderPresentation';
 import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React from 'react';
@@ -7,7 +7,7 @@ import { X, Check, Trash2, Smartphone, Clock, AlertTriangle, Ellipsis, ChevronDo
 import type { Table } from '../../../types';
 import type { TableOrderContext as Context } from '../../../domain/tableReadModel';
 import { TableOrderContext } from '../../shared/TableOrderContext';
-import type { CashierTableCard } from './cashierWorkspaceTypes';
+import type { CashierTableCard, DeliveryOrderView } from './cashierWorkspaceTypes';
 import {
   getCashierDeliveryStatusLabel as deliveryStatusLabel,
   getNamedCashierCustomer,
@@ -84,6 +84,7 @@ export interface KanbanDetailOrder {
   readonly courierAssignment?: KanbanCourierAssignment;
   readonly pendingExternalConfirm?: boolean;
   readonly hasSyncDivergence?: boolean;
+  readonly partner?: DeliveryOrderView['partner'];
   readonly paymentNeedsReview?: boolean;
   readonly paymentReviewReason?: string | null;
 }
@@ -303,7 +304,10 @@ export function KanbanOrderDetails({
   const customerNames = selectedIsQuickSale ? [] : selectedKanbanOrder.customerNames ?? (fallbackCustomerName ? [fallbackCustomerName] : []);
   const customerName = customerNames.join(' · ');
   const customerPhone = customerNames.length === 1 ? selectedKanbanOrder.telefone || selectedKanbanOrder.clientePhone : null;
-  const paymentLabel = selectedKanbanOrder.paymentMethod && (Object.hasOwn(PAYMENT_LABELS, selectedKanbanOrder.paymentMethod) ? PAYMENT_LABELS[selectedKanbanOrder.paymentMethod as PaymentMethod] : selectedKanbanOrder.paymentMethod.replace(/_/g, ' '));
+  const paymentLabel = getDigitalOrderPaymentMethodLabel(selectedKanbanOrder.paymentMethod);
+  const cash = isCashPayment(selectedKanbanOrder.paymentMethod);
+  const ifoodPayment = ifoodOnlinePayment(selectedKanbanOrder);
+  const ifoodPrepaid = ifoodPayment === 'prepaid';
   const detailArt = selectedIsDelivery ? 'delivery' : selectedKanbanOrder.mesaId > 0 || selectedIsDineIn ? 'table' : 'pickup';
 
   return (
@@ -469,17 +473,26 @@ export function KanbanOrderDetails({
           </details>)}
           </AdjustableOrderItems>
           <div className="kd-account">
-            {(selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
+            {(ifoodPayment || selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
               const paid = Math.max(0, Number(selectedKanbanOrder.amountPaid || 0));
               const due = Math.max(0, selectedKanbanOrder.amountDue ?? (selectedOrderTotal - paid));
               const onlineApproved = ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
               // Online approval is not proof of a settled balance when the values are missing or disagree.
-              const fullyPaid = selectedOrderTotal > 0 && paid + 0.01 >= selectedOrderTotal && due <= 0.01;
-              const needsVerification = onlineApproved && !fullyPaid && paid <= 0;
+              const fullyPaid = ifoodPayment !== 'check' && selectedOrderTotal > 0 && paid + 0.01 >= selectedOrderTotal && due <= 0.01;
+              const needsVerification = ifoodPayment === 'check' || (onlineApproved && !fullyPaid && paid <= 0);
               if (fullyPaid) {
+                const paidByPix = selectedKanbanOrder.confirmedPaymentMethod === 'pix'
+                  || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && paymentLabel === 'Pix');
+                const receipt = ifoodPrepaid
+                  ? 'Pago online no iFood'
+                  : paidByPix ? 'Pago no Pix' : selectedKanbanOrder.onlinePaymentStatus === 'approved'
+                    ? 'Pagamento online aprovado' : 'Pagamento registrado';
                 return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
                   <span className="kd-payment__paid-symbol" aria-hidden="true"><Check size={20} strokeWidth={2.5} /></span>
-                  <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{(selectedKanbanOrder.confirmedPaymentMethod === 'pix' || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'pix')) ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
+                  <div className="kd-payment__copy">
+                    <strong>{ifoodPrepaid || selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong>
+                    <span>{receipt}</span>
+                  </div>
                 </div>;
               }
               if (needsVerification) {
@@ -494,11 +507,18 @@ export function KanbanOrderDetails({
                   {!selectedIsDelivery && selectedOrderTotal > 0 && paid > 0 && due > 0.01 && <strong>Restante: {formatCurrency(due)}</strong>}
                   {paid > 0 && due > 0.01 && <span>{onlineApproved ? `Pagamento parcial (${formatCurrency(paid)} pago online)` : `Pagamento parcial (${formatCurrency(paid)} já pago)`}</span>}
                   {selectedKanbanOrder.paymentMethod && <span className={selectedIsDelivery && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) ? 'sr-only' : undefined}>{paymentLabel}</span>}
-                  {String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'dinheiro' && Number(selectedKanbanOrder.changeFor || 0) > 0 && <p>Troco para {formatCurrency(Number(selectedKanbanOrder.changeFor))}</p>}
+                  {cash && Number(selectedKanbanOrder.changeFor || 0) > 0 && <p>Troco para {formatCurrency(Number(selectedKanbanOrder.changeFor))}</p>}
                 </div>
                 {selectedIsDelivery && selectedKanbanOrder.paymentMethod && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) && <CourierPaymentArtwork method={selectedKanbanOrder.paymentMethod === 'dinheiro' ? 'cash' : 'card'} />}
               </div>;
             })()}
+            {selectedKanbanOrder.paymentNeedsReview && (
+              <p className="text-sm text-koma-muted">
+                {selectedKanbanOrder.paymentReviewReason === 'inactive_internal_method'
+                  ? 'Forma interna desativada.'
+                  : 'Confira o vínculo da forma de pagamento.'}
+              </p>
+            )}
             <div className="kd-price-breakdown" role="region" aria-label="Composição do total">
               {showSubtotal && <div className="kd-price-breakdown__row">
                 <span>Itens ({totalUnits})</span>

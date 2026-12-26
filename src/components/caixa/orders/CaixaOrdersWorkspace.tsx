@@ -27,7 +27,7 @@ import { canMarkTableReady } from './cashierWorkspaceTypes';
 import type { CashierTableCard, DeliveryOrderView, OrdersStage, PendingCashPayment, PendingCashPaymentCard } from './cashierWorkspaceTypes';
 import { DigitalReceiptAction } from '../digital-receipt/DigitalReceiptAction';
 import { getCardDestination, getCardUrgency, getOrderLaneWeight } from './cashierCardPresentation';
-import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind } from './digitalOrderPresentation';
+import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind, isCashPayment, ifoodOnlinePayment } from './digitalOrderPresentation';
 
 export interface CaixaOrdersWorkspaceProps {
   readonly pixConferenceTrigger?: React.ReactNode;
@@ -1281,9 +1281,9 @@ export function CaixaOrdersWorkspaceView({
                         <span>{order.endereco}</span>
                       </span>
                     )}
-                    {order.paymentMethod && (
+                    {(order.paymentMethod || ifoodOnlinePayment(order)) && (
                       <div className="orders-pending-payment" aria-label="Pagamento do pedido">
-                        <CheckoutPaymentArt method={order.paymentMethod.toLowerCase().includes('dinheiro') ? 'dinheiro' : order.paymentMethod.toLowerCase().includes('pix') ? 'pix' : 'cartao_credito'} />
+                        {order.paymentMethod && <CheckoutPaymentArt method={isCashPayment(order.paymentMethod) ? 'dinheiro' : order.paymentMethod.toLowerCase().includes('pix') ? 'pix' : 'cartao_credito'} />}
                         <span>{getDigitalOrderPaymentSummary(order)}</span>
                       </div>
                     )}
