@@ -1195,14 +1195,14 @@
   height: 44px;
   border-radius: 999px;
   border: 0;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.72);
+  background: var(--km-header-deep);
+  color: var(--km-header-ink);
   cursor: pointer;
 }
 
 .km-koma-cta-dismiss:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--km-header-ink);
+  background: color-mix(in srgb, var(--km-header-ink) 12%, var(--km-header-deep));
 }
 
 .km-koma-cta-card {
