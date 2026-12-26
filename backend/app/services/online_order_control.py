@@ -112,6 +112,20 @@ def is_effectively_paused(
     return pause_until > (now or utcnow())
 
 
+def _aggregate_operational_status_counts(
+    rows: list[tuple[Any, Any]] | tuple[tuple[Any, Any], ...],
+) -> dict[str, int]:
+    counts = {status: 0 for status in ACTIVE_OPERATIONAL_STATUSES}
+    for status_value, quantity in rows:
+        bucket = ACTIVE_OPERATIONAL_STATUS_BUCKETS.get(
+            str(status_value or "").strip().lower()
+        )
+        if bucket in counts:
+            counts[bucket] += int(quantity or 0)
+    counts["active"] = sum(counts.values())
+    return counts
+
+
 def operational_counts(db: Session, restaurante_id: int) -> dict[str, int]:
     """Conta somente pedidos liberados para operação, não agendados futuros."""
     unreleased_schedule = db.query(ScheduledOrder.id).filter(
@@ -135,15 +149,7 @@ def operational_counts(db: Session, restaurante_id: int) -> dict[str, int]:
         .group_by(normalized_status)
         .all()
     )
-    counts = {status: 0 for status in ACTIVE_OPERATIONAL_STATUSES}
-    for status_value, quantity in rows:
-        bucket = ACTIVE_OPERATIONAL_STATUS_BUCKETS.get(
-            str(status_value or "").strip().lower()
-        )
-        if bucket in counts:
-            counts[bucket] += int(quantity or 0)
-    counts["active"] = sum(counts.values())
-    return counts
+    return _aggregate_operational_status_counts(rows)
 
 
 def operational_status(db: Session, restaurante_id: int) -> dict[str, Any]:
