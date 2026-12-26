@@ -122,9 +122,30 @@ class WaiterAdapter:
                 )
                 for item in lancamento_in.itens
             )
+            expected_garcom_id = lancamento_in.garcom_id or current_user.id
+            same_command_scope = existing_launch.comanda_id == comanda_id
             if (
-                existing_launch.comanda_id != comanda_id
-                or existing_launch.garcom_id != lancamento_in.garcom_id
+                not same_command_scope
+                and comanda.fechada
+                and comanda.mesa_id is not None
+                and comanda.tipo == "Consumo no Local"
+            ):
+                replay_comanda = (
+                    db.query(Comanda.mesa_id, Comanda.tipo)
+                    .filter(
+                        Comanda.restaurante_id == rid,
+                        Comanda.id == existing_launch.comanda_id,
+                    )
+                    .first()
+                )
+                same_command_scope = bool(
+                    replay_comanda is not None
+                    and replay_comanda.mesa_id == comanda.mesa_id
+                    and replay_comanda.tipo == "Consumo no Local"
+                )
+            if (
+                not same_command_scope
+                or existing_launch.garcom_id != expected_garcom_id
                 or existing_items != requested_items
             ):
                 raise HTTPException(
