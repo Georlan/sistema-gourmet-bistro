@@ -22,6 +22,7 @@ from ..models import Comanda, ConfiguracaoRestaurante, Restaurante, Usuario
 from ..online_order_control_models import OnlineOrderCustomerBlock, OnlineOrderOperationalAudit
 from ..security import require_roles
 from ..services.online_order_control import (
+    OnlineOrderStateConflictError,
     block_from_order,
     operational_status,
     pause_online_orders,
@@ -41,10 +42,14 @@ router = APIRouter(prefix="/api/online-orders", tags=["Online Order Operational 
 class PauseOrdersPayload(BaseModel):
     reason: str = Field(min_length=3, max_length=160)
     duration_minutes: Literal[15, 30, 60] | None = None
+    expected_paused: bool | None = None
+    expected_updated_at: str | None = Field(default=None, max_length=64)
 
 
 class ResumeOrdersPayload(BaseModel):
     reason: str = Field(default="Reabertura manual", min_length=3, max_length=160)
+    expected_paused: bool | None = None
+    expected_updated_at: str | None = Field(default=None, max_length=64)
 
 
 class CapacityPayload(BaseModel):
@@ -147,13 +152,19 @@ def pause_orders(
     current_user: Usuario = Depends(_authorized_operator),
 ):
     rid = require_tenant_id()
-    pause_online_orders(
-        db,
-        restaurante_id=rid,
-        actor_user_id=str(current_user.id),
-        reason=payload.reason,
-        duration_minutes=payload.duration_minutes,
-    )
+    try:
+        pause_online_orders(
+            db,
+            restaurante_id=rid,
+            actor_user_id=str(current_user.id),
+            reason=payload.reason,
+            duration_minutes=payload.duration_minutes,
+            expected_paused=payload.expected_paused,
+            expected_updated_at=payload.expected_updated_at,
+        )
+    except OnlineOrderStateConflictError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     db.commit()
     result = operational_status(db, rid)
     _notify_public_menu(background_tasks, rid)
@@ -168,12 +179,18 @@ def resume_orders(
     current_user: Usuario = Depends(_authorized_operator),
 ):
     rid = require_tenant_id()
-    resume_online_orders(
-        db,
-        restaurante_id=rid,
-        actor_user_id=str(current_user.id),
-        reason=payload.reason,
-    )
+    try:
+        resume_online_orders(
+            db,
+            restaurante_id=rid,
+            actor_user_id=str(current_user.id),
+            reason=payload.reason,
+            expected_paused=payload.expected_paused,
+            expected_updated_at=payload.expected_updated_at,
+        )
+    except OnlineOrderStateConflictError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     db.commit()
     result = operational_status(db, rid)
     _notify_public_menu(background_tasks, rid)

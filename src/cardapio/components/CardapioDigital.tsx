@@ -58,7 +58,13 @@ import {
   KomaOrderStatusAsset,
   KomaPickupAsset,
 } from "../v2/KomaVisualAssets";
-import { fulfillmentUnavailableMessage, getFulfillmentAvailability, isPublicFulfillmentAvailable } from "../fulfillment";
+import {
+  fulfillmentUnavailableMessage,
+  getFulfillmentAvailability,
+  isPublicFulfillmentAvailable,
+  isPublicModeDisabledConflict,
+  isPublicStoreAcceptingImmediateOrders,
+} from "../fulfillment";
 import { getCheckoutPaymentMethods, getPaymentSelectionError } from "../paymentMethods";
 import { isLocalOrderSimulation } from "../devSimulation";
 import {
@@ -609,6 +615,14 @@ export default function CardapioDigital({
           throw new Error("Não foi possível atualizar o cardápio para confirmar a sacola. Tente novamente.");
         }
         const latestCatalog = await catalogResponse.json();
+        if (!eligibleReplay && !scheduledForIso && !isPublicStoreAcceptingImmediateOrders(latestCatalog.restaurante)) {
+          diagnosticOutcome = 'ordering_blocked';
+          throw new Error(
+            typeof latestCatalog.restaurante?.motivo_indisponibilidade === "string" && latestCatalog.restaurante.motivo_indisponibilidade.trim()
+              ? latestCatalog.restaurante.motivo_indisponibilidade
+              : "Pedidos temporariamente pausados. Tente novamente em alguns minutos.",
+          );
+        }
         if (!eligibleReplay && !isPublicFulfillmentAvailable(latestCatalog.restaurante, deliveryMethod)) {
           diagnosticOutcome = 'catalog_changed';
           setCanCorrectSubmission(true);
@@ -746,7 +760,8 @@ export default function CardapioDigital({
         setErrorMessage(`O valor mudou desde a revisão.${newTotal} Confira a sacola para continuar.`);
         return;
       }
-      if (!eligibleReplay && response.status === 409 && data?.detail === "Esta modalidade de pedido está desativada para o restaurante.") {
+      if (!eligibleReplay && isPublicModeDisabledConflict(response.status, data?.detail)) {
+        submissionMightHaveReachedStore = false;
         clearPendingSubmission(idempotencyKey);
         diagnostic.finish('catalog_changed');
         setCanCorrectSubmission(true);
@@ -756,12 +771,17 @@ export default function CardapioDigital({
         return;
       }
       if (isOrderingBlockConflict(response.status, data?.detail)) {
+        submissionMightHaveReachedStore = false;
         clearPendingSubmission(idempotencyKey);
         diagnostic.finish('ordering_blocked');
         setOrderingBlocked(true);
         return;
       }
       if (!response.ok || !(data?.comanda_id || data?.id) || data?.numero_pedido == null) {
+        if (!eligibleReplay && response.status === 409) {
+          submissionMightHaveReachedStore = false;
+          clearPendingSubmission(idempotencyKey);
+        }
         // A catalogue update can race with the fresh snapshot above.
         // Keep technical request IDs in backend logs; show a useful next action.
         const detail = typeof data?.detail === "string" ? data.detail : "";

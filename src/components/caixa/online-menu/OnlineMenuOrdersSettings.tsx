@@ -47,6 +47,7 @@ type OrdersConfig = {
 
 type OperationalControlState = {
   paused: boolean;
+  updated_at?: string | null;
   pause_reason: string | null;
   pause_until: string | null;
   max_active_orders: number | null;
@@ -237,6 +238,7 @@ export function OnlineMenuOrdersSettings({
       const raw = result.payload as Partial<OperationalControlState>;
       setControlData({
         paused: Boolean(raw.paused),
+        updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
         pause_reason: typeof raw.pause_reason === 'string' ? raw.pause_reason : null,
         pause_until: typeof raw.pause_until === 'string' ? raw.pause_until : null,
         max_active_orders: typeof raw.max_active_orders === 'number' ? raw.max_active_orders : null,
@@ -366,16 +368,30 @@ export function OnlineMenuOrdersSettings({
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify(
           action === 'pause'
-            ? { reason: resolvedPauseReason, duration_minutes: pauseDuration }
-            : { reason: 'Reabertura manual em Horários e pedidos' },
+            ? {
+                reason: resolvedPauseReason,
+                duration_minutes: pauseDuration,
+                expected_paused: controlData.paused,
+                ...(controlData.updated_at ? { expected_updated_at: controlData.updated_at } : {}),
+              }
+            : {
+                reason: 'Reabertura manual em Horários e pedidos',
+                expected_paused: controlData.paused,
+                ...(controlData.updated_at ? { expected_updated_at: controlData.updated_at } : {}),
+              },
         ),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        await loadControl(true);
+        throw new Error(data.detail || 'O estado do cardápio online mudou. Atualize e tente novamente.');
+      }
       if (!response.ok) throw new Error(data.detail || 'Não foi possível atualizar o recebimento de pedidos.');
       if (data && typeof data === 'object' && !Array.isArray(data)) {
         const raw = data as Partial<OperationalControlState>;
         setControlData((current) => ({
           paused: Boolean(raw.paused),
+          updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : (current?.updated_at ?? null),
           pause_reason: typeof raw.pause_reason === 'string' ? raw.pause_reason : null,
           pause_until: typeof raw.pause_until === 'string' ? raw.pause_until : null,
           max_active_orders: typeof raw.max_active_orders === 'number' ? raw.max_active_orders : (current?.max_active_orders ?? null),

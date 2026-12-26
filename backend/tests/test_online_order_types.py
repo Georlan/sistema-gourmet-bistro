@@ -138,3 +138,90 @@ def test_order_types_update_dedup_and_tenant_isolation():
             assert cfg_b.tipos_pedido_online_ativos == ["consumo_local"]
     finally:
         db.close()
+
+
+def test_pause_and_resume_enforce_optimistic_concurrency_and_preserve_physical_modes():
+    rid, token = _ensure_tenant_and_user("hoje-pause-concurrency", "admin")
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Garante estado inicial aberto
+    r_init = client.post("/api/online-orders/resume", headers=headers, json={"reason": "Preparacao teste"})
+    assert r_init.status_code == 200
+    initial_status = r_init.json()
+    assert initial_status["paused"] is False
+    initial_updated_at = initial_status["updated_at"]
+    assert initial_updated_at is not None
+
+    # Operador A pausa com expected_paused=False e expected_updated_at válido
+    r_pause_a = client.post(
+        "/api/online-orders/pause",
+        headers=headers,
+        json={
+            "reason": "Cozinha lotada",
+            "duration_minutes": 30,
+            "expected_paused": False,
+            "expected_updated_at": initial_updated_at,
+        },
+    )
+    assert r_pause_a.status_code == 200
+    paused_a = r_pause_a.json()
+    assert paused_a["paused"] is True
+
+    # Operador B tenta pausar usando o snapshot antigo (antes do Operador A) -> 409 Conflict
+    r_pause_stale = client.post(
+        "/api/online-orders/pause",
+        headers=headers,
+        json={
+            "reason": "Outro motivo antigo",
+            "duration_minutes": 15,
+            "expected_paused": False,
+            "expected_updated_at": initial_updated_at,
+        },
+    )
+    assert r_pause_stale.status_code == 409
+
+    # Operador B reabre usando o estado atual de A
+    r_resume_b = client.post(
+        "/api/online-orders/resume",
+        headers=headers,
+        json={
+            "reason": "Reabertura Operador B",
+            "expected_paused": True,
+            "expected_updated_at": paused_a["updated_at"],
+        },
+    )
+    assert r_resume_b.status_code == 200
+    assert r_resume_b.json()["paused"] is False
+
+    # Operador A tenta desfazer/reabrir com snapshot antigo de quando estava pausado -> 409 Conflict
+    r_resume_stale = client.post(
+        "/api/online-orders/resume",
+        headers=headers,
+        json={
+            "reason": "Desfazer antigo",
+            "expected_paused": True,
+            "expected_updated_at": paused_a["updated_at"],
+        },
+    )
+    assert r_resume_stale.status_code == 409
+
+    # Desligar consumo_local no cardápio online nunca desliga operação física (tipos_pedido_ativos permanece intacto)
+    r_types = client.put(
+        "/api/online-orders/order-types",
+        headers=headers,
+        json={
+            "tipos_pedido_ativos": ["delivery", "retirada"],
+            "expected_types": ["consumo_local", "retirada", "delivery"],
+        },
+    )
+    assert r_types.status_code == 200
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, rid):
+            cfg = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rid).first()
+            assert cfg is not None
+            assert cfg.tipos_pedido_ativos is None
+            assert cfg.tipos_pedido_online_ativos == ["delivery", "retirada"]
+    finally:
+        db.close()

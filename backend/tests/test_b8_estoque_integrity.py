@@ -373,3 +373,120 @@ def test_movimentacoes_date_only_filter_includes_full_operational_day():
         "Entrada tarde operacional",
         "Perda noite operacional (22:30 Fortaleza)",
     }
+
+
+def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifier_idempotently():
+    from app.b8_models import FichaTecnicaComponente
+    from app.models import Comanda, GrupoModificador, Item, ItemModificador, OpcaoModificador, Produto, ProdutoInsumo
+    from app.services.inventory import SALE_ORIGIN, SALE_REVERSAL_ORIGIN, baixar_estoque_dos_itens, estornar_estoque_dos_itens
+
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, 1):
+            insumo = Insumo(
+                id="ins-bacon-shared",
+                restaurante_id=1,
+                nome="Bacon Fatiado",
+                unidade_medida="g",
+                estoque_atual=200.0,
+                custo_unitario=0.10,
+            )
+            produto = Produto(
+                id="prod-xbacon",
+                restaurante_id=1,
+                nome="X-Bacon",
+                preco=30.0,
+                categoria="Lanches",
+            )
+            grupo = GrupoModificador(
+                id="grp-adicionais",
+                restaurante_id=1,
+                nome="Adicionais",
+            )
+            opcao = OpcaoModificador(
+                id="opt-extra-bacon",
+                restaurante_id=1,
+                grupo_id="grp-adicionais",
+                nome="Extra Bacon",
+                preco_adicional=6.0,
+            )
+            comanda = Comanda(
+                id="cmd-bacon-1",
+                restaurante_id=1,
+                tipo="delivery",
+                delivery_status="producao",
+                total=36.0,
+            )
+            item = Item(
+                id="item-bacon-1",
+                restaurante_id=1,
+                comanda_id="cmd-bacon-1",
+                produto_id="prod-xbacon",
+                preco_unitario=36.0,
+                status="ativo",
+            )
+            db.add_all([
+                insumo,
+                produto,
+                grupo,
+                opcao,
+                comanda,
+                item,
+                ProdutoInsumo(
+                    restaurante_id=1,
+                    produto_id="prod-xbacon",
+                    insumo_id="ins-bacon-shared",
+                    quantidade=50.0,
+                ),
+                FichaTecnicaComponente(
+                    restaurante_id=1,
+                    entidade_tipo="opcao_modificador",
+                    entidade_id="opt-extra-bacon",
+                    insumo_id="ins-bacon-shared",
+                    quantidade=30.0,
+                ),
+                ItemModificador(
+                    restaurante_id=1,
+                    item_id="item-bacon-1",
+                    opcao_id="opt-extra-bacon",
+                    nome_opcao="Extra Bacon",
+                    preco_adicional=6.0,
+                ),
+            ])
+            db.flush()
+
+            # Primeira baixa: deve consolidar 50g (produto) + 30g (modificador) = 80g em 1 movimento
+            baixar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            db.flush()
+            db.refresh(insumo)
+            assert insumo.estoque_atual == pytest.approx(120.0)
+
+            # Segunda baixa no mesmo item: 100% idempotente (não baixa novamente)
+            baixar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            db.flush()
+            db.refresh(insumo)
+            assert insumo.estoque_atual == pytest.approx(120.0)
+            sale_movs = db.query(MovimentacaoEstoque).filter(
+                MovimentacaoEstoque.restaurante_id == 1,
+                MovimentacaoEstoque.origem == SALE_ORIGIN,
+                MovimentacaoEstoque.referencia_id == "item-bacon-1",
+            ).all()
+            assert len(sale_movs) == 1
+            assert sale_movs[0].quantidade == pytest.approx(80.0)
+
+            # Estorno no cancelamento: devolve exatamente 80g uma única vez
+            estornar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            estornar_estoque_dos_itens(db, [item], usuario_id="u-admin-1")
+            db.flush()
+            db.refresh(insumo)
+            assert insumo.estoque_atual == pytest.approx(200.0)
+            rev_movs = db.query(MovimentacaoEstoque).filter(
+                MovimentacaoEstoque.restaurante_id == 1,
+                MovimentacaoEstoque.origem == SALE_REVERSAL_ORIGIN,
+                MovimentacaoEstoque.referencia_id == "item-bacon-1",
+            ).all()
+            assert len(rev_movs) == 1
+            assert rev_movs[0].quantidade == pytest.approx(80.0)
+            db.commit()
+    finally:
+        db.close()
