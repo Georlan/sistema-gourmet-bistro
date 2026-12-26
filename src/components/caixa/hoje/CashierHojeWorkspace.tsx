@@ -15,7 +15,7 @@ import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPerio
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
-import { CashierHojeWaiting, formatMonthOneLiner } from './CashierHojeWaiting';
+import { CashierHojeWaiting } from './CashierHojeWaiting';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
 import './cashierHoje.css';
@@ -25,6 +25,9 @@ const CashierHojeChannels = React.lazy(() =>
 );
 const CashierHojeGrowth = React.lazy(() =>
   import('./CashierHojeGrowth').then((m) => ({ default: m.CashierHojeGrowth })),
+);
+const CashierHojeAnalytics = React.lazy(() =>
+  import('./CashierHojeAnalytics').then((m) => ({ default: m.CashierHojeAnalytics })),
 );
 
 export type TodayViewState = {
@@ -116,7 +119,6 @@ export function CashierHojeWorkspace({
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
   const availability = useAvailabilityContext();
   const store = useOnlineStatus(finance?.corte_local);
-  const initialLoading = !summary.data && summary.state === 'loading';
   const [channelBusy, setChannelBusy] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
 
@@ -274,15 +276,46 @@ export function CashierHojeWorkspace({
   const pendingCount = queueState === 'loaded' ? pendingOrders.length : 0;
 
   return (
-    <div className="koma-hoje" ref={workspaceRef}>
+    <div className="koma-hoje koma-hoje--analytics" ref={workspaceRef}>
       {finance?.corte_local && /^\d{4}-\d{2}-\d{2}/.test(finance.corte_local) && (
         <time className="koma-hoje__data" dateTime={finance.corte_local} title="Data do último resumo confirmado">
           {finance.corte_local.slice(8, 10)}/{finance.corte_local.slice(5, 7)}/{finance.corte_local.slice(0, 4)}
         </time>
       )}
 
-      {/* Coluna esquerda: Faixa de chegada + Esperando por você + Canais de venda + Atalhos de turno */}
-      <div className="koma-hoje__col">
+      {/* Coluna principal: Período único, 2 KPIs, Gráfico de vendas, Acumulado, Composição e Origens */}
+      <div className="koma-hoje__col koma-hoje__col--main">
+        <FeatureErrorBoundary label="Gráficos e indicadores">
+          <React.Suspense
+            fallback={
+              hasAdvancedReports ? (
+                <div className="koma-hoje__surface koma-hoje__chart-skel" aria-busy="true" />
+              ) : null
+            }
+          >
+            <CashierHojeAnalytics
+              apiBaseUrl={apiBaseUrl}
+              authorization={authorization}
+              hasAdvancedReports={hasAdvancedReports}
+              fallbackFinance={finance}
+              onOpenReports={openReports}
+              canOpenReports={canNavigate('relatorios_visao_geral')}
+              slot="all"
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
+
+        {!hasAdvancedReports && canNavigate('relatorios_visao_geral') && (
+          <button type="button" className="koma-hoje__reports-link" onClick={openReports}>
+            <BarChart3 size={16} aria-hidden="true" />
+            <span>Ver relatórios</span>
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {/* Coluna de operação (separada da leitura do relatório): Faixa de chegada, Atalhos, Pendências reais, Canais, Cobrança, Novidades */}
+      <div className="koma-hoje__col koma-hoje__col--ops">
         <CashierHojeAgora
           {...agora}
           onlineMenu={onlineMenu}
@@ -294,6 +327,25 @@ export function CashierHojeWorkspace({
           canNavigate={canNavigate}
           hideInlineStoreToggle={onlineMenu}
         />
+
+        {shiftShortcuts.length > 0 && (
+          <section
+            aria-label="Atalhos de turno"
+            className="koma-hoje__shortcuts koma-hoje__stagger koma-hoje__stagger--2"
+          >
+            {shiftShortcuts.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="koma-hoje__shortcut-btn"
+                onClick={() => onNavigate(id)}
+              >
+                <Icon size={15} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </section>
+        )}
 
         <CashierHojeWaiting
           pendingAcceptanceCount={pendingCount}
@@ -329,40 +381,7 @@ export function CashierHojeWorkspace({
           />
         </React.Suspense>
 
-        {shiftShortcuts.length > 0 && (
-          <section
-            aria-label="Atalhos de turno"
-            className="koma-hoje__shortcuts koma-hoje__stagger koma-hoje__stagger--4"
-          >
-            {shiftShortcuts.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className="koma-hoje__shortcut-btn"
-                onClick={() => onNavigate(id)}
-              >
-                <Icon size={15} aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </section>
-        )}
-
         <div ref={billingNoticeRef} className="koma-hoje__billing-slot" />
-      </div>
-
-      {/* Coluna direita: Novidades e dicas no espaço nobre + Dica acionável + Mês em 1 linha */}
-      <div className="koma-hoje__col koma-hoje__stagger koma-hoje__stagger--2">
-        <FeatureErrorBoundary label="Novidades e dicas">
-          <React.Suspense fallback={null}>
-            <CashierHojeGrowth
-              restaurantSlug={restaurantSlug}
-              restaurantName={restaurantName}
-              onNavigate={onNavigate}
-              canNavigate={canNavigate}
-            />
-          </React.Suspense>
-        </FeatureErrorBoundary>
 
         {advisory && (
           <div className="koma-hoje__advisory koma-hoje__stagger koma-hoje__stagger--3" role="status">
@@ -389,49 +408,16 @@ export function CashierHojeWorkspace({
           </div>
         )}
 
-        {/* Mês em uma linha (sem gráfico, sem barra de meta, sem Recebido hoje/Contas/Ticket) */}
-        {initialLoading && hasAdvancedReports ? (
-          <div
-            role="status"
-            aria-busy="true"
-            aria-label="Carregando resumo do mês"
-            className="koma-hoje__surface koma-hoje__month-line"
-          >
-            <div className="koma-hoje__skeleton-bar" style={{ width: '58%', height: 18 }} />
-          </div>
-        ) : summary.state === 'error' && !finance?.mes ? (
-          <div role="alert" className="koma-hoje__surface koma-hoje__month-line">
-            <span className="koma-hoje__month-line-text">Não foi possível consultar o mês.</span>
-            <button type="button" className="koma-hoje__channel-btn" onClick={() => void summary.refresh()}>
-              Tentar novamente
-            </button>
-          </div>
-        ) : finance?.mes ? (
-          <section aria-label="Resumo do mês" className="koma-hoje__surface koma-hoje__month-line">
-            <span className="koma-hoje__month-line-text">
-              {formatMonthOneLiner(finance.mes, finance.corte_local)}
-              {summary.state === 'error' ? ' · Falha ao atualizar. Exibindo última leitura.' : ''}
-            </span>
-            {summary.state === 'error' && (
-              <button type="button" className="koma-hoje__channel-btn" onClick={() => void summary.refresh()}>
-                Tentar novamente
-              </button>
-            )}
-            {canNavigate('relatorios_visao_geral') && (
-              <button type="button" className="koma-hoje__month-line-link" onClick={openReports}>
-                <BarChart3 size={15} aria-hidden="true" />
-                <span>Ver relatórios</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            )}
-          </section>
-        ) : canNavigate('relatorios_visao_geral') ? (
-          <button type="button" className="koma-hoje__reports-link" onClick={openReports}>
-            <BarChart3 size={16} aria-hidden="true" />
-            <span>Ver relatórios</span>
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
-        ) : null}
+        <FeatureErrorBoundary label="Novidades e dicas">
+          <React.Suspense fallback={null}>
+            <CashierHojeGrowth
+              restaurantSlug={restaurantSlug}
+              restaurantName={restaurantName}
+              onNavigate={onNavigate}
+              canNavigate={canNavigate}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       </div>
     </div>
   );

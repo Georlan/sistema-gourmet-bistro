@@ -315,7 +315,7 @@ export function CashierHojeChannels({
                 </div>
                 {status === 'unavailable' && channel?.reason && <span className="koma-hoje__row-meta">{channel.reason}</span>}
               </div>
-              {canToggleStore && verified && channel?.available_for_configuration && (
+              {canToggleStore && verified && channel?.available_for_configuration && status !== 'paused_with_store' && (
                 <button
                   type="button"
                   className="koma-hoje__channel-btn"

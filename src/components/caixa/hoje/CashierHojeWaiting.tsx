@@ -158,6 +158,8 @@ export function CashierHojeWaiting({
     });
   }
 
+  if (items.length === 0) return null;
+
   return (
     <section
       aria-label="Esperando por você"
@@ -167,32 +169,28 @@ export function CashierHojeWaiting({
         <span className="koma-hoje__section-title">Esperando por você</span>
       </div>
 
-      {items.length === 0 ? (
-        <div className="koma-hoje__waiting-empty">Nada esperando agora</div>
-      ) : (
-        items.map(({ id, icon: Icon, label, detail, tone, destination }) => (
-          <button
-            key={id}
-            type="button"
-            className="koma-hoje__row koma-hoje__row--compact"
-            onClick={() => onNavigate(destination)}
-          >
-            <Icon size={16} className="koma-hoje__row-icon" aria-hidden="true" />
-            <div className="koma-hoje__row-body">
-              <div className="koma-hoje__row-head">
-                <span className="koma-hoje__row-label">{label}</span>
-                {tone === 'wine' ? (
-                  <span className="koma-hoje__pill koma-hoje__pill--wine">Urgente</span>
-                ) : tone === 'warning' ? (
-                  <span className="koma-hoje__pill koma-hoje__pill--warning">Pendente</span>
-                ) : null}
-              </div>
-              {detail && <span className="koma-hoje__row-meta">{detail}</span>}
+      {items.map(({ id, icon: Icon, label, detail, tone, destination }) => (
+        <button
+          key={id}
+          type="button"
+          className="koma-hoje__row koma-hoje__row--compact"
+          onClick={() => onNavigate(destination)}
+        >
+          <Icon size={16} className="koma-hoje__row-icon" aria-hidden="true" />
+          <div className="koma-hoje__row-body">
+            <div className="koma-hoje__row-head">
+              <span className="koma-hoje__row-label">{label}</span>
+              {tone === 'wine' ? (
+                <span className="koma-hoje__pill koma-hoje__pill--wine">Urgente</span>
+              ) : tone === 'warning' ? (
+                <span className="koma-hoje__pill koma-hoje__pill--warning">Pendente</span>
+              ) : null}
             </div>
-            <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />
-          </button>
-        ))
-      )}
+            {detail && <span className="koma-hoje__row-meta">{detail}</span>}
+          </div>
+          <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />
+        </button>
+      ))}
     </section>
   );
 }

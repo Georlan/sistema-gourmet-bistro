@@ -151,13 +151,33 @@ export function CashierHojeGrowth({
   const showCampaigns = canNavigate('clientes_campanhas');
   const hasMarketing = Boolean(menuUrl || showPromos || showCampaigns);
 
+  const [forceExpanded, setForceExpanded] = useState(false);
+  const allRead = unreadUpdates.length === 0;
+  const isCollapsed = allRead && !forceExpanded;
+
   const visibleUpdates = onlyUnread ? unreadUpdates : PRODUCT_UPDATES;
   let newBadgesShown = 0;
 
   return (
     <div className="koma-hoje__col">
-      {/* Painel próprio de Novidades e Sugestões no espaço nobre (altura fixa contida, nunca empurra a tela) */}
+      {/* Faixa secundária de Novidades e Sugestões: encolhe quando todas estiverem lidas */}
       <section className="koma-hoje__surface koma-hoje__changelog koma-hoje__stagger koma-hoje__stagger--2" aria-label="Novidades e sugestões">
+        {isCollapsed ? (
+          <div className="koma-hoje__section-head">
+            <div className="koma-hoje__inline-actions">
+              <Sparkles size={14} className="koma-hoje__row-icon" aria-hidden="true" />
+              <span className="koma-hoje__section-title">Novidades em dia</span>
+            </div>
+            <button
+              type="button"
+              className="koma-hoje__channel-btn"
+              onClick={() => setForceExpanded(true)}
+            >
+              Ver histórico
+            </button>
+          </div>
+        ) : (
+        <>
         <div className="koma-hoje__section-head">
           <div className="koma-hoje__inline-actions">
             <Sparkles size={14} className="koma-hoje__row-icon" aria-hidden="true" />
@@ -259,6 +279,8 @@ export function CashierHojeGrowth({
               </div>
             ))}
           </div>
+        )}
+        </>
         )}
       </section>
 

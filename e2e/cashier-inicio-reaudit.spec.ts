@@ -41,9 +41,10 @@ for(const theme of ['dark','light'] as const){
   expect(await billing.evaluate(el=>{const op=document.querySelector('[aria-label="Estado da operação"]')!;return Boolean(op.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);})).toBe(true);
   const waiting=workspace.getByRole('region',{name:'Esperando por você'});
   await expect(waiting).toBeVisible();
-  const monthLine=workspace.getByRole('region',{name:'Resumo do mês'});
-  await expect(monthLine).toContainText(/Dezembro: R\$\s*530/);
-  await expect(monthLine.getByRole('button',{name:'Ver relatórios'})).toBeVisible();
+  const panorama=workspace.getByRole('region',{name:'Panorama de vendas'});
+  await expect(panorama).toBeVisible();
+  await expect(panorama).toContainText(/R\$\s*530/);
+  await expect(workspace.getByRole('button',{name:/Ver relatórios/})).toBeVisible();
   const updates=workspace.getByRole('region',{name:'Novidades e sugestões'});
   await expect(updates).toBeVisible();
   await expect(updates).not.toContainText(/#15/);
@@ -55,7 +56,7 @@ for(const theme of ['dark','light'] as const){
   }
   const path=process.env.KOMA_INICIO_SCREENSHOTS;
   if(path){await mkdir(path,{recursive:true});await workspace.locator('.koma-hoje__data').scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-top.png`,animations:'disabled'});
-    await monthLine.scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-finance.png`,animations:'disabled'});}
+    await panorama.scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-finance.png`,animations:'disabled'});}
   const openSearch=async()=>{
     if(!desktop)await page.getByRole('button',{name:'Abrir menu principal'}).click();
     await page.getByRole('button',{name:'Buscar tela ou função'}).click();
