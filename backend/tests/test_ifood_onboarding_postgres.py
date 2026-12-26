@@ -272,3 +272,25 @@ def test_concurrent_distinct_requests_same_email_never_share_a_tenant(client, op
         assert db.scalar(text("""
             SELECT count(*) FROM koma_internal.auth_user_candidates(:email, NULL)
         """), {"email": email}) == 1
+
+
+def test_assisted_existing_operator_concurrent_and_tenant_boundary(client, operator):
+    tenant, login = _create_store()
+    other, other_login = _create_store()
+    merchant = str(uuid4())
+    payload = {
+        "restaurante_id": tenant, "cnpj": CNPJ, "merchant_id": merchant,
+        "owner_authorized": True, "evidence": "Responsável autorizou preparação sintética QA.",
+    }
+    responses = _race(lambda _: client.post(f"{QUEUE}/existing", headers=operator, json=payload))
+    assert [response.status_code for response in responses] == [201, 201]
+    first, second = [response.json() for response in responses]
+    assert first["id"] == second["id"]
+    assert first["evidence"] == second["evidence"]
+    assert first["status"] == "received" and first["binding_id"] is None
+    assert client.get(TENANT, headers=login).json()["id"] == first["id"]
+    assert client.get(TENANT, headers=other_login).json()["status"] == "not_started"
+    with SessionLocal(restaurante_id=tenant) as db:
+        assert not db.query(MarketplaceMerchantBinding).filter_by(merchant_id=merchant).count()
+    with SessionLocal(restaurante_id=other) as db:
+        assert db.scalar(text("SELECT count(*) FROM ifood_onboarding_requests WHERE id=:id"), {"id": first["id"]}) == 0

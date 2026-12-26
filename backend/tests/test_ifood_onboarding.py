@@ -891,3 +891,56 @@ def test_replay_publico_revalida_colisao_no_insert(client, monkeypatch):
     monkeypatch.setattr(service, "_public_replay", miss_first_lookup)
     assert client.post(path, json=payload, headers=headers).json() == receipt
     assert len(attempts) == 2
+
+
+def test_operador_prepara_restaurante_existente_sem_ativar_ou_duplicar(client):
+    rid, _ = _make_tenant(_suffix(), label="Assistido")
+    merchant = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.query(Usuario).filter(Usuario.restaurante_id == rid).update({"status": "pendente_ativacao"})
+        db.commit()
+        restaurants_before = db.query(Restaurante).count()
+    payload = {
+        "restaurante_id": rid,
+        "cnpj": VALID_CNPJ,
+        "merchant_id": merchant,
+        "merchant_name": "Unidade conferida",
+        "owner_authorized": True,
+        "evidence": "Responsável autorizou preparar a conexão, sem operar pedidos.",
+    }
+    path = "/api/super-admin/ifood-onboarding/existing"
+    created = client.post(path, json=payload)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["restaurante_id"] == rid
+    assert body["status"] == "received"
+    assert body["binding_id"] is None
+    assert body["source"] == "existing"
+    assert body["evidence"][-1]["action"] == "prepare_existing"
+    assert body["evidence"][-1]["actor"] == "operador@koma.test"
+    repeated = client.post(path, json=payload)
+    assert repeated.status_code == 201
+    assert repeated.json()["id"] == body["id"]
+    assert repeated.json()["evidence"] == body["evidence"]
+    assert client.post(path, json={**payload, "merchant_id": str(uuid.uuid4())}).status_code == 409
+    assert client.post(path, json={**payload, "owner_authorized": False}).status_code == 422
+    assert client.post(path, json={**payload, "restaurante_id": 6}).status_code == 409
+    with SessionLocal() as db:
+        assert db.query(Restaurante).count() == restaurants_before
+        assert db.query(Usuario).filter(Usuario.restaurante_id == rid, Usuario.status == "ativo").count() == 0
+    assert not _bindings_for_merchant(merchant)
+
+
+def test_preparacao_assistida_exige_rbac_de_integracoes(client):
+    rid, _ = _make_tenant(_suffix(), label="SemPermissao")
+    app.dependency_overrides[get_current_admin] = lambda: {
+        "user": "leitor@koma.test", "role": "superadmin", "permissions": ["audit:read"]
+    }
+    response = client.post("/api/super-admin/ifood-onboarding/existing", json={
+        "restaurante_id": rid,
+        "cnpj": VALID_CNPJ,
+        "merchant_id": str(uuid.uuid4()),
+        "owner_authorized": True,
+        "evidence": "Responsável autorizou apenas preparação.",
+    })
+    assert response.status_code == 403, response.text

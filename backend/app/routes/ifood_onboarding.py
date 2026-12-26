@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -20,7 +20,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..database import current_restaurante_id, get_db, require_tenant_id
+from ..database import current_restaurante_id, get_db, require_tenant_id, tenant_session_scope
 from ..models import Usuario
 from ..security import IPRateLimiter, require_permission
 from ..services import ifood_onboarding as service
@@ -99,6 +99,17 @@ class TenantRequestPayload(BaseModel):
     cnpj: Optional[str] = Field(default=None, max_length=32)
     merchant_id: Optional[str] = Field(default=None, max_length=128)
     merchant_name: Optional[str] = Field(default=None, max_length=160)
+
+
+class AssistedExistingPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    restaurante_id: int = Field(gt=0)
+    cnpj: str = Field(min_length=14, max_length=32)
+    merchant_id: str = Field(min_length=36, max_length=36)
+    merchant_name: Optional[str] = Field(default=None, max_length=160)
+    owner_authorized: Literal[True]
+    evidence: str = Field(min_length=10, max_length=2000)
 
 
 class TransitionPayload(BaseModel):
@@ -277,6 +288,38 @@ def list_operator_queue(
     rows = service.list_operator_queue(db, status=status_filter)
     db.commit()  # persiste eventuais expirações preguiçosas
     return {"items": [service.operator_view(row) for row in rows]}
+
+
+@admin_router.post("/existing", status_code=status.HTTP_201_CREATED)
+def prepare_existing_request(
+    payload: AssistedExistingPayload,
+    response: Response,
+    admin: dict = Depends(require_super_admin_permission("platform:integrations:manage")),
+    db: Session = Depends(get_db),
+):
+    """Preparação auditada; não cria conta, contato, binding ou autorização externa."""
+    response.headers["Cache-Control"] = "no-store"
+    actor = str(admin.get("user") or admin.get("username") or "superadmin")
+    try:
+        # Fiscal e vínculos têm RLS própria: a preparação segue a identidade
+        # exata do restaurante, não o contexto global da fila.
+        with tenant_session_scope(db, payload.restaurante_id):
+            row = service.create_or_reuse_existing_request(
+                db, restaurante_id=payload.restaurante_id,
+                contact_name=None, contact_email=None, contact_phone=None,
+                cnpj=payload.cnpj, merchant_id=payload.merchant_id,
+                merchant_name=payload.merchant_name,
+                assisted_actor=actor, assisted_evidence=payload.evidence,
+            )
+            result = service.operator_view(row)
+            db.commit()
+    except service.OnboardingError as exc:
+        db.rollback()
+        raise _raise_onboarding(exc) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Unidade já vinculada; revise a fila.") from exc
+    return result
 
 
 @admin_router.post("/{request_id}/transitions")

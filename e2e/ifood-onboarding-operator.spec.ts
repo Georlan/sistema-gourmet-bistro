@@ -105,3 +105,59 @@ for (const theme of ['light', 'dark']) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   });
 }
+
+for (const theme of ['light', 'dark']) {
+  test(`Preparação existente em ${theme} reutiliza loja, exige autorização e não ativa pedidos`, async ({ page }) => {
+    let stored: Record<string, unknown>[] = [];
+    let created: Record<string, unknown> | null = null;
+    await page.addInitScript(value => {
+      localStorage.setItem('koma_superadmin_theme', value);
+      sessionStorage.setItem('koma_super_admin_token', 'qa-operador');
+    }, theme);
+    await page.route('**/api/super-admin/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/super-admin/restaurantes') return route.fulfill({ json: [
+        { id: '10', name: 'Restaurante de QA', status: 'ACTIVE', plan: 'Pro' },
+        { id: '6', name: 'Loja protegida', status: 'ACTIVE', plan: 'Pro' },
+      ] });
+      if (path === '/api/super-admin/ifood-onboarding/existing') {
+        expect(route.request().method()).toBe('POST');
+        const payload = route.request().postDataJSON();
+        stored.push(payload);
+        created = {
+          id: 'qa-existente', status: 'received', source: 'existing', restaurante_id: 10,
+          restaurant_name: 'Restaurante de QA', cnpj: '11222333000181', merchant_id: merchant,
+          merchant_name: 'Loja QA iFood', evidence: [], created_at: new Date().toISOString(),
+        };
+        return route.fulfill({ status: 201, json: created });
+      }
+      if (path === '/api/super-admin/ifood-onboarding') return route.fulfill({ json: { items: created ? [created] : [] } });
+      return route.fulfill({ json: [] });
+    });
+    await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
+    await page.goto('/super-admin');
+    if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
+    await page.getByRole('button', { name: 'Onboarding iFood' }).click();
+    const queue = page.getByRole('region', { name: 'Onboarding iFood' });
+    await queue.getByRole('button', { name: 'Preparar restaurante existente' }).click();
+    const form = queue.getByRole('form', { name: 'Preparar restaurante existente' });
+    await expect(form.getByRole('option', { name: /Loja protegida/ })).toHaveCount(0);
+    await form.getByLabel('Restaurante KÔMA').selectOption('10');
+    await form.getByLabel('CNPJ da unidade').fill('11222333000181');
+    await form.getByLabel('ID da unidade iFood').fill(merchant);
+    await form.getByLabel('Nome no iFood (opcional)').fill('Loja QA iFood');
+    await form.getByLabel('Evidência da autorização').fill('Responsável confirmou preparação em QA.');
+    const submit = form.getByRole('button', { name: 'Salvar preparação' });
+    await expect(submit).toBeDisabled();
+    await form.getByRole('checkbox', { name: /responsável autorizou/ }).check();
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(form).toHaveCount(0);
+    await expect(queue.getByText('Restaurante de QA', { exact: true })).toBeVisible();
+    expect(stored).toEqual([{
+      restaurante_id: 10, cnpj: '11222333000181', merchant_id: merchant,
+      merchant_name: 'Loja QA iFood', owner_authorized: true, evidence: 'Responsável confirmou preparação em QA.',
+    }]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  });
+}

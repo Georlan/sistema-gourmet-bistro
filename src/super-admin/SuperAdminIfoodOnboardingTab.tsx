@@ -13,6 +13,8 @@ import {
   type IfoodOnboardingStatus,
 } from "../domain/ifoodOnboarding";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
+import { SuperAdminIfoodPrepareExisting } from "./SuperAdminIfoodPrepareExisting";
+import type { Tenant } from "./superAdminTypes";
 
 const STATUS_FILTERS: Array<{ id: string; label: string }> = [
   { id: "", label: "Todas" },
@@ -37,7 +39,9 @@ interface PendingAction {
  * Toda transição exige evidência; verify/mark_requested pedem o
  * merchant_id exato conferido no Portal do Parceiro.
  */
-export function SuperAdminIfoodOnboardingTab() {
+export function SuperAdminIfoodOnboardingTab({ tenants = [], tenantsReady = false }: { tenants?: Tenant[]; tenantsReady?: boolean }) {
+  const [preparing, setPreparing] = useState(false);
+  const prepareButton = useRef<HTMLButtonElement | null>(null);
   const [items, setItems] = useState<IfoodOnboardingOperatorItem[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -150,10 +154,27 @@ export function SuperAdminIfoodOnboardingTab() {
     }
   };
 
+  const closePreparation = () => {
+    setPreparing(false);
+    requestAnimationFrame(() => prepareButton.current?.focus());
+  };
+  const onPrepared = (row: IfoodOnboardingOperatorItem) => {
+    setStatusFilter("");
+    setPreparing(false);
+    setFeedback(`Preparação registrada para ${row.restaurant_name || "a loja"}. Pedidos não foram ativados.`);
+    if (!statusFilter) void loadQueue();
+  };
+
   return (
     <section aria-label="Onboarding iFood" className="space-y-3 [overflow-wrap:anywhere] admin-ifood-focus">
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Filtrar por status" disabled={submitting || Boolean(pending)}
+        <button type="button" ref={prepareButton}
+          disabled={!tenantsReady || loading || stale || submitting || Boolean(pending) || preparing}
+          onClick={() => { setFeedback(null); setPreparing(true); }}
+          className="min-h-11 rounded-lg bg-[var(--koma-action-bg)] px-3 text-sm font-semibold text-[var(--koma-action-text)] disabled:opacity-50">
+          Preparar restaurante existente
+        </button>
+        <select aria-label="Filtrar por status" disabled={submitting || Boolean(pending) || preparing}
           value={statusFilter} onChange={event => {
             setItems([]);
             setFeedback(null);
@@ -165,7 +186,7 @@ export function SuperAdminIfoodOnboardingTab() {
           ))}
         </select>
         <button type="button" onClick={() => { setFeedback(null); void loadQueue(); }}
-          disabled={loading || submitting || Boolean(pending)}
+          disabled={loading || submitting || Boolean(pending) || preparing}
           className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm font-semibold text-koma-foreground disabled:opacity-50">
           <RefreshCw size={14} aria-hidden="true" /> Atualizar fila
         </button>
@@ -174,6 +195,10 @@ export function SuperAdminIfoodOnboardingTab() {
         Confira a unidade exata no Portal do Parceiro. A verificação é manual e não libera pedidos.
       </p>
 
+      {preparing && (
+        <SuperAdminIfoodPrepareExisting tenants={tenants} disabled={!tenantsReady || stale || loading}
+          onCancel={closePreparation} onPrepared={onPrepared} />
+      )}
       {error && (
         <p
           role="alert" ref={statusMessage} tabIndex={-1}
@@ -325,7 +350,7 @@ export function SuperAdminIfoodOnboardingTab() {
                       <button
                         key={action}
                         type="button"
-                        disabled={stale || loading || submitting || Boolean(pending)}
+                        disabled={stale || loading || submitting || Boolean(pending) || preparing}
                         onClick={event => { trigger.current = event.currentTarget; openAction(item, action); }}
                         className={`inline-flex min-h-11 items-center justify-center rounded-xl border px-3 py-2 text-sm font-semibold disabled:opacity-50 ${["verify", "record_approval", "mark_requested"].includes(action)
                           ? "border-transparent bg-[var(--koma-action-bg)] text-[var(--koma-action-text)]"

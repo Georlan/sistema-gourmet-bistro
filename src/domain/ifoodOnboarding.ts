@@ -388,3 +388,39 @@ export function ifoodOnboardingErrorMessage(payload: unknown, fallback: string):
   }
   return fallback;
 }
+
+/** Preparação assistida, distinta do cadastro público e da ativação do canal. */
+export interface IfoodAssistedExistingForm {
+  restaurantId: string;
+  cnpj: string;
+  merchantId: string;
+  merchantName: string;
+  evidence: string;
+  ownerAuthorized: boolean;
+}
+
+export function validateIfoodAssistedExistingForm(form: IfoodAssistedExistingForm): string | null {
+  const id = Number(form.restaurantId);
+  if (!/^\d+$/.test(form.restaurantId) || !Number.isSafeInteger(id) || id <= 0 || [1, 6].includes(id)) {
+    return 'Selecione um restaurante elegível.';
+  }
+  if (!isValidNumericCnpj(form.cnpj)) return 'CNPJ inválido.';
+  if (!isValidMerchantId(form.merchantId.trim())) return 'Confira o ID da unidade.';
+  if (form.merchantName.trim().length > 160) return 'Nome da unidade muito longo.';
+  if (form.evidence.trim().length < 10 || form.evidence.trim().length > 2000) return 'Registre a autorização do responsável.';
+  if (!form.ownerAuthorized) return 'Confirme a autorização do responsável.';
+  return null;
+}
+
+export function buildIfoodAssistedExistingPayload(form: IfoodAssistedExistingForm) {
+  const error = validateIfoodAssistedExistingForm(form);
+  if (error) throw new Error(error);
+  return {
+    restaurante_id: Number(form.restaurantId),
+    cnpj: normalizeCnpjDigits(form.cnpj),
+    merchant_id: form.merchantId.trim().toLowerCase(),
+    ...(form.merchantName.trim() ? { merchant_name: form.merchantName.trim() } : {}),
+    evidence: form.evidence.trim(),
+    owner_authorized: true as const,
+  };
+}

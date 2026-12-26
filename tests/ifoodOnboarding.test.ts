@@ -183,3 +183,20 @@ test('sem sessionStorage, a tentativa se mantém em memória até conclusão ou 
   assert.notEqual(ensureIfoodSubmissionKey(), first);
   clearPendingIfoodSubmission();
 });
+
+test('preparação assistida usa o ID existente e não pode autorizar pedido ou criar plano', async () => {
+  const mod = await import('../src/domain/ifoodOnboarding');
+  const form = {
+    restaurantId: '10', cnpj: '11.222.333/0001-81',
+    merchantId: '6cf96ed2-08fd-4d90-9e06-53966897f2af', merchantName: 'Loja QA',
+    evidence: 'Responsável autorizou preparação.', ownerAuthorized: true,
+  };
+  assert.equal(mod.validateIfoodAssistedExistingForm(form), null);
+  assert.ok(mod.validateIfoodAssistedExistingForm({ ...form, ownerAuthorized: false }));
+  assert.ok(mod.validateIfoodAssistedExistingForm({ ...form, restaurantId: '6' }));
+  assert.ok(mod.validateIfoodAssistedExistingForm({ ...form, merchantId: '' }));
+  assert.deepEqual(mod.buildIfoodAssistedExistingPayload(form), {
+    restaurante_id: 10, cnpj: '11222333000181', merchant_id: form.merchantId,
+    merchant_name: 'Loja QA', evidence: form.evidence, owner_authorized: true,
+  });
+});
