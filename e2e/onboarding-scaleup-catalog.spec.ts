@@ -55,6 +55,9 @@ test('onboarding permite criar categorias do segmento em 1 toque e importar card
   await page.getByLabel('Nova Senha', { exact: true }).fill('test-only-password');
   await page.getByLabel('Confirme a Senha', { exact: true }).fill('test-only-password');
   await page.locator('button[type=submit]').click();
+  await expect(page).toHaveURL(/\?view=caixa$/);
+  // A ativação termina no Caixa. A implantação opcional reutiliza a sessão desta aba.
+  await page.goto('/ativar?resume=1');
 
   await expect(page.getByText(/Caminho rápido: publique seu cardápio agora no celular/i)).toBeVisible({ timeout: 15_000 });
 
@@ -72,6 +75,7 @@ test('onboarding permite criar categorias do segmento em 1 toque e importar card
   await dialog.getByRole('button', { name: /Publicar 2 item/i }).click();
 
   await expect.poll(() => importPayload?.mode).toBe('merge');
+  expect(importPayload?.products).toHaveLength(2);
   await expect(dialog.getByText(/2 produtos publicados/i)).toBeVisible();
   await dialog.getByRole('button', { name: 'Concluir', exact: true }).click();
 
