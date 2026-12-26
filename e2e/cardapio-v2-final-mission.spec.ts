@@ -485,6 +485,58 @@ test.describe('Missão Final Cardápio V2', () => {
     await expect(modal).toContainText(/Massa/);
   });
 
+  for (const theme of ['dark', 'light'] as const) test(`montagem: cabeçalho nunca cobre opções e foco das pílulas não desloca controles (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await setupMockBackend(page, { defaultMenu: buildMenuPayload() });
+    await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
+    if (theme === 'light') await page.getByRole('button', { name: 'Mudar para modo claro' }).click();
+    await page.locator('#product-card-101').click();
+    const modal = page.locator('#product-details-modal');
+    const steps = modal.getByTestId('modifier-steps-bar');
+    const scroller = modal.getByTestId('product-modal-scroll');
+    const group = modal.locator('section[aria-label="Adicionais da Pizza"]');
+    const heading = group.getByRole('heading', { name: /Adicionais da Pizza/ });
+    const header = heading.locator('xpath=../..');
+    const options = group.locator('#modifier-options-grp-adicionais');
+    await steps.getByRole('button', { name: /Adicionais da Pizza/i }).click();
+    await expect(group).toHaveAttribute('data-focus-state', 'navigate');
+    await expect(options).toBeVisible();
+    await expect.poll(async () => Math.abs((await group.boundingBox())!.y - (await scroller.boundingBox())!.y)).toBeLessThanOrEqual(2);
+    const focused = await options.boundingBox();
+    await expect(group).toHaveAttribute('data-focus-state', 'idle', { timeout: 5000 });
+    const idle = await options.boundingBox();
+    expect(Math.abs(focused!.x - idle!.x), 'o destaque não altera posição horizontal').toBeLessThanOrEqual(1);
+    expect(Math.abs(focused!.width - idle!.width), 'o destaque não estreita as opções').toBeLessThanOrEqual(1);
+    await scroller.evaluate((el) => {
+      const section = el.querySelector('section[aria-label="Adicionais da Pizza"]')!;
+      el.scrollTop += section.getBoundingClientRect().top - el.getBoundingClientRect().top + 100;
+    });
+    const collision = await header.evaluate((el) => {
+      const h = el.getBoundingClientRect();
+      const viewport = el.closest('[data-testid="product-modal-scroll"]')!.getBoundingClientRect();
+      const rows = [...el.parentElement!.querySelectorAll('[id^="modifier-options-"] > *')];
+      return rows.some(row => {
+        const r = row.getBoundingClientRect();
+        return r.height > 0 && h.bottom > viewport.top && r.bottom > viewport.top
+          && Math.max(h.top, r.top, viewport.top) < Math.min(h.bottom, r.bottom, viewport.bottom) - 1;
+      });
+    });
+    expect(collision, 'cabeçalho não pode pintar sobre uma opção ao rolar').toBe(false);
+    await steps.getByRole('button', { name: /Adicionais da Pizza/i }).click();
+    const pill = steps.getByRole('button', { name: /Adicionais da Pizza/i });
+    const bacon = group.getByRole('button', { name: 'Adicionar uma unidade de Bacon Crocante' });
+    const baconPrice = bacon.locator('xpath=../..').getByText(/R\$\s*6,00/);
+    const priceBefore = await baconPrice.boundingBox();
+    await bacon.click();
+    const priceAfter = await baconPrice.boundingBox();
+    expect(Math.abs(priceBefore!.x - priceAfter!.x), 'preço não muda de coluna quando selecionado').toBeLessThanOrEqual(1);
+    await expect(pill).toHaveAttribute('data-step-state', 'selected');
+    await expect(pill).toHaveAccessibleName(/1\/4/);
+    await expect(pill).not.toHaveAccessibleName(/concluído/);
+    await modal.getByRole('button', { name: 'Remover uma unidade de Bacon Crocante' }).click();
+    await expect(pill).toHaveAttribute('data-step-state', 'optional');
+  });
+
   test('pedidos e código de entrega: accepted não avança para preparing, alterna 2 pedidos e resolve tema laranja #ea580c', async ({ page }) => {
     const ordersById: Record<string, Record<string, unknown>> = {
       'ord-101': {

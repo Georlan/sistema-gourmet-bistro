@@ -1,5 +1,23 @@
 # Cardápio: direção de produto para adicionais
 
+## Montagem pública — cabeçalho sem colisão (26/12/2026)
+
+No Android físico (Samsung SM-A176B), o cabeçalho fixo do grupo cobria as
+opções durante a rolagem; a pílula de navegação também estreitava o grupo em
+30 px (deslocamento de 15 px de cada lado) enquanto o destaque existia. A única
+navegação fixa dentro do modal é a barra de etapas, separada do conteúdo. O
+título, contador e estado de cada grupo rolam junto com as opções; a pílula
+alinha a seção à borda do scroller, sem mover a página. O título e os estados
+ocupam a primeira linha, e a instrução ocupa a largura completa abaixo.
+Destaques de navegação e de erro não alteram a geometria dos controles.
+O preço de um adicional não desloca quando selecionado; o contador e a
+superfície já sinalizam a opção. Um grupo opcional com escolhas não é
+marcado como etapa concluída: sua contagem permanece legível. Obrigatoriedade,
+limites de tipos/porções, repetição, preço, disponibilidade e regras do checkout
+continuam pertencendo aos contratos existentes. O teste real usa fixture
+sintética e bloqueia envios de pedidos.
+
+
 ## Entrada por grupos — 20/12/2026
 
 **Complementos** abre diretamente na lista de grupos para todos os perfis, sem abas internas. Busque por grupo ou opção

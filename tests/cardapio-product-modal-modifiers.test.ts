@@ -78,8 +78,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   );
   assert.doesNotMatch(
     modalSource,
-    /sticky\s+-top-/,
-    'Cabeçalho de grupo de modificadores não deve usar sticky -top- que colide com steppers durante a rolagem',
+    /sticky\s+(?:-top-|top-0)/,
+    'Cabeçalho do grupo deve rolar com as opções; somente a barra de etapas é fixa',
   );
   assert.doesNotMatch(
     modalSource,
@@ -125,8 +125,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   );
   assert.match(
     modalSource,
-    /isNavFocused[\s\S]*border-\[var\(--km-accent-border\)\] bg-\[var\(--km-accent-soft\)\]/,
-    'Navegação por aba deve destacar grupo com --km-accent-border e --km-accent-soft sem pintura de erro',
+    /isNavFocused\s*\? "border-\[var\(--km-accent-border\)\]"/,
+    'Navegação por aba deve destacar a divisória com --km-accent-border sem pintura de erro',
   );
   assert.doesNotMatch(
     modalSource,
@@ -135,8 +135,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   );
   assert.match(
     modalSource,
-    /isErrorFocused[\s\S]*rounded-2xl border p-3\.5 overflow-hidden[\s\S]*var\(--km-alert-soft\)[\s\S]*var\(--km-alert-border\)[\s\S]*var\(--km-alert-dot\)/,
-    'Grupo com erro real deve formar container único coeso com tokens --km-alert-*',
+    /isErrorFocused[\s\S]*scroll-mt-3 rounded-xl[\s\S]*var\(--km-alert-soft\)[\s\S]*boxShadow: "0 0 0 2px var\(--km-alert-dot\)"/,
+    'Erro real deve usar superfície e contorno sem deslocar a geometria do grupo',
   );
 
   // 8. Scroll-spy passivo com requestAnimationFrame e cleanup completo + pill scrollIntoView horizontal-only

@@ -329,8 +329,15 @@ export default function CardapioProductModal({
       const group = groupRefs.current.get(groupId);
       const reducedMotion = typeof window.matchMedia === "function"
         && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      group?.scrollIntoView({ block: "start", behavior: reducedMotion ? "auto" : "smooth" });
-      group?.focus({ preventScroll: true });
+      const container = scrollContainerRef.current;
+      if (!group || !container) return;
+      // A barra de etapas já está fora do scroller. Alinhar o grupo à borda
+      // interna evita a faixa com parte da opção anterior e não move a página.
+      container.scrollTo({
+        top: container.scrollTop + group.getBoundingClientRect().top - container.getBoundingClientRect().top,
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+      group.focus({ preventScroll: true });
     });
   };
 
@@ -884,7 +891,8 @@ export default function CardapioProductModal({
               const selectedTotal = selectionCount(rules, selectedIds);
               const satisfied = selectionWithinRules(rules, selectedIds);
               const missingCount = Math.max(0, (rules.minSelection || 0) - selectedTotal);
-              const isComplete = modifier.required ? satisfied : selections.length > 0;
+              const isComplete = modifier.required && satisfied;
+              const hasOptionalSelections = !modifier.required && selections.length > 0;
               const isPendingRequired = modifier.required && !satisfied;
               const isActiveStep = effectiveActiveModifierId === modifier.id;
               const tabCounter = modifier.maxSelection && modifier.maxSelection > 0
@@ -902,7 +910,7 @@ export default function CardapioProductModal({
                     borderColor: "var(--km-accent)",
                     color: "var(--km-on-accent)",
                   }
-                : isComplete
+                : isComplete || hasOptionalSelections
                   ? {
                       backgroundColor: "var(--km-accent-soft)",
                       borderColor: "var(--km-accent-border)",
@@ -934,10 +942,10 @@ export default function CardapioProductModal({
                   aria-label={stepAriaLabel}
                   aria-current={isActiveStep ? "step" : undefined}
                   data-step-active={isActiveStep ? "true" : "false"}
-                  data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : "optional"}
+                  data-step-state={isComplete ? "complete" : isPendingRequired ? "pending" : hasOptionalSelections ? "selected" : "optional"}
                   style={statusStyle}
                   className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition-all cursor-pointer active:scale-[0.98] ${
-                    !isActiveStep && !isComplete && !isPendingRequired
+                    !isActiveStep && !isComplete && !isPendingRequired && !hasOptionalSelections
                       ? "border-[var(--km-line)] bg-[var(--km-raised)] text-[var(--km-muted)] hover:border-[var(--km-line-strong)] hover:text-[var(--km-ink)]"
                       : "hover:opacity-95"
                   }`}
@@ -1254,18 +1262,14 @@ export default function CardapioProductModal({
                     aria-label={modifier.title}
                     data-focus-state={isErrorFocused ? "error" : isNavFocused ? "navigate" : "idle"}
                     ref={node => { if (node) groupRefs.current.set(modifier.id, node); else groupRefs.current.delete(modifier.id); }}
-                    className={`scroll-mt-3 focus:outline-none transition-all ${
+                    className={`scroll-mt-3 rounded-xl focus:outline-none transition-colors motion-reduce:transition-none ${
                       isErrorFocused
-                        ? "rounded-2xl border p-3.5 overflow-hidden"
-                        : isNavFocused
-                          ? "rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-3.5 overflow-hidden"
-                          : ""
+                        ? "bg-[var(--km-alert-soft)]"
+                        : ""
                     }`}
                     style={
                       isErrorFocused
                         ? {
-                            backgroundColor: "var(--km-alert-soft)",
-                            borderColor: "var(--km-alert-border)",
                             boxShadow: "0 0 0 2px var(--km-alert-dot)",
                           }
                         : undefined
@@ -1280,39 +1284,34 @@ export default function CardapioProductModal({
                             onClick: () => setExpandedExtras((current) => ({ ...current, [modifier.id]: !expanded })),
                           }
                         : {})}
-                      className={`flex w-full items-center justify-between gap-3 text-left ${
+                      className={`grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 rounded-t-lg border-b text-left transition-colors motion-reduce:transition-none ${
                         collapsible && !expanded
-                          ? "rounded-2xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3.5 transition hover:border-[var(--km-accent-border)] cursor-pointer"
-                          : isErrorFocused
-                            ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b" + (collapsible ? " cursor-pointer" : "")
-                            : isNavFocused
-                              ? "sticky top-0 z-10 bg-[var(--km-dialog)] pb-2.5 border-b border-[var(--km-accent-border)]" + (collapsible ? " cursor-pointer" : "")
-                              : "sticky top-0 z-10 bg-[var(--km-dialog)] py-2.5 border-b border-[var(--km-line-subtle)]" + (collapsible ? " cursor-pointer" : "")
+                          ? "rounded-xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3 cursor-pointer hover:border-[var(--km-accent-border)]"
+                          : `py-2.5 ${isErrorFocused
+                              ? "border-[var(--km-alert-border)]"
+                              : isNavFocused
+                                ? "border-[var(--km-accent-border)]"
+                                : "border-[var(--km-line-subtle)]"}${collapsible ? " cursor-pointer" : ""}`
                       }`}
-                      style={
-                        !(collapsible && !expanded) && isErrorFocused
-                          ? { borderColor: "color-mix(in srgb, var(--km-alert-border) 38%, transparent)" }
-                          : undefined
-                      }
                     >
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-black text-[var(--km-ink)]">
+                      <div className="contents">
+                        <h3 className="col-start-1 row-start-1 min-w-0 self-center break-words text-sm font-black leading-snug text-[var(--km-ink)]">
                           {modifierIndex + 1}. {modifier.title}
                         </h3>
+                        <p className="col-span-2 row-start-2 min-w-0 text-xs font-medium leading-relaxed text-[var(--km-muted)]">
+                          {instruction}
+                          {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
+                          {counterPresentation.hintSuffix}
+                        </p>
                         {collapsible && !expanded && (
-                          <p className="mt-0.5 text-xs font-bold text-[var(--km-accent-text)]">
+                          <p className="col-span-2 row-start-3 text-xs font-bold text-[var(--km-accent-text)]">
                             {selections.length === 0
                               ? "Nenhum selecionado"
                               : `${selections.length} selecionado${selections.length === 1 ? "" : "s"}${surcharge > 0 ? ` · + ${formatPrice(surcharge)}` : ""}`}
                           </p>
                         )}
-                        <p className="mt-0.5 text-xs font-medium text-[var(--km-muted)]">
-                          {instruction}
-                          {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
-                          {counterPresentation.hintSuffix}
-                        </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5">
                         {collapsible && <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--km-muted)] transition-transform ${expanded ? "rotate-180" : ""}`} />}
                         {showCounter && (
                           <span
@@ -1328,7 +1327,7 @@ export default function CardapioProductModal({
                           </span>
                         )}
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                             complete
                               ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"
                               : modifier.required
@@ -1485,7 +1484,6 @@ export default function CardapioProductModal({
                                   + {formatPrice(option.extraPrice)}{modifier.selectionMode === "porcoes" && max > 1 ? " cada" : ""}
                                 </span>
                               )}
-                            {selected && !simpleSelection && <Check aria-hidden="true" size={16} className="pointer-events-none shrink-0" />}
                             {simpleSelection ? (
                               <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
                                 <input
