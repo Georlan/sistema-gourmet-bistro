@@ -218,3 +218,5 @@ As escritas canônicas de grupo e de disponibilidade sincronizam na mesma transa
 serializada por restaurante. Ciclos, origem de outro restaurante e exclusão de
 opções vinculadas são bloqueados; pausa preserva as referências históricas.
 Guarnições continuam compartilhadas pelas quentinhas sem criar extras pagos.
+
+O cabeçalho de cada grupo tem superfície tonal própria do motor (`--km-modifier-header-bg`): contraste visual mínimo 1,6:1 sobre o diálogo, texto principal ≥7:1 e instrução ≥4,5:1; sem voltar ao sticky, sem deslocar opções e sem transformar o título em alerta.

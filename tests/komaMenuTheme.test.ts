@@ -229,3 +229,16 @@ test('estado público mantém aberto verde e fechado vinho em qualquer marca, co
     }
   }
 });
+
+test('modifier heading separates the group from the dialog with readable type in both themes', () => {
+  for (const {hex} of [...BRAND_COLOR_PRESETS, ...ADDITIONAL_EDGE_COLORS, {hex:'#c80019'}]) {
+    for (const mode of ['dark', 'light'] as const) {
+      const {vars} = buildMenuThemeTokens(hex, mode);
+      const bg = vars['--km-modifier-header-bg'];
+      assert.ok(bg, hex + ' ' + mode);
+      assert.ok(getContrastRatio(bg, vars['--km-dialog']) >= 1.6);
+      assert.ok(getContrastRatio(bg, vars['--km-ink']) >= 7);
+      assert.ok(getContrastRatio(bg, vars['--km-modifier-header-muted']) >= 4.5);
+    }
+  }
+});

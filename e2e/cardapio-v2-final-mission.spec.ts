@@ -505,6 +505,15 @@ test.describe('Missão Final Cardápio V2', () => {
     const heading = group.getByRole('heading', { name: /Adicionais da Pizza/ });
     const header = heading.locator('xpath=../..');
     const options = group.locator('#modifier-options-grp-adicionais');
+    const visual = await header.evaluate(el => {
+      const cs = getComputedStyle(el);
+      const dialog = getComputedStyle(el.closest('.koma-art-modal-sheet')!);
+      return { background: cs.backgroundColor, dialog: dialog.backgroundColor, token: cs.getPropertyValue('--km-modifier-header-bg').trim(), padding: parseFloat(cs.paddingLeft) };
+    });
+    expect(visual.token).toBeTruthy();
+    expect(visual.background).not.toBe(visual.dialog);
+    expect(visual.padding).toBeGreaterThanOrEqual(10);
+
     await steps.getByRole('button', { name: /Adicionais da Pizza/i }).click();
     await expect(group).toHaveAttribute('data-focus-state', 'navigate');
     await expect(options).toBeVisible();
@@ -624,12 +633,11 @@ test.describe('Missão Final Cardápio V2', () => {
       if (state === 'closed') {
         const notice = page.locator('#menu-availability');
         await expect(notice).toBeVisible();
-        const colors = await notice.evaluate(el => ({
-          background: getComputedStyle(el).backgroundColor,
-          heading: getComputedStyle(el.querySelector('strong')!).color,
-        }));
-        expect(colors.background).toBe(await status.evaluate(el => getComputedStyle(el).backgroundColor));
-        expect(colors.heading).toBe(await status.evaluate(el => getComputedStyle(el).color));
+        await expect.poll(async () => notice.evaluate(el => {
+          const status = document.querySelector('.km-status-inline')!;
+          return getComputedStyle(el).backgroundColor === getComputedStyle(status).backgroundColor
+            && getComputedStyle(el.querySelector('strong')!).color === getComputedStyle(status).color;
+        }), {message: 'aviso e selo devem convergir para a mesma paleta após a transição de tema'}).toBe(true);
       }
     }
   });

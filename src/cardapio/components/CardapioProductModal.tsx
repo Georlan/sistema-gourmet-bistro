@@ -1286,21 +1286,19 @@ export default function CardapioProductModal({
                             onClick: () => setExpandedExtras((current) => ({ ...current, [modifier.id]: !expanded })),
                           }
                         : {})}
-                      className={`grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 rounded-t-lg border-b text-left transition-colors motion-reduce:transition-none ${
-                        collapsible && !expanded
-                          ? "rounded-xl border border-[var(--km-line)] bg-[var(--km-panel)] p-3 cursor-pointer hover:border-[var(--km-accent-border)]"
-                          : `py-2.5 ${isErrorFocused
-                              ? "border-[var(--km-alert-border)]"
-                              : isNavFocused
-                                ? "border-[var(--km-accent-border)]"
-                                : "border-[var(--km-line-subtle)]"}${collapsible ? " cursor-pointer" : ""}`
-                      }`}
+                      className={`km-modifier-heading grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 rounded-lg border p-3 text-left transition-colors motion-reduce:transition-none ${
+                        isErrorFocused
+                          ? "border-[var(--km-alert-border)]"
+                          : isNavFocused
+                            ? "border-[var(--km-accent-border)]"
+                            : "border-[var(--km-line)]"
+                      }${collapsible ? " cursor-pointer hover:border-[var(--km-accent-border)]" : ""}`}
                     >
                       <div className="contents">
                         <h3 className="km-modifier-title col-start-1 row-start-1 min-w-0 self-center break-words text-base font-bold leading-snug tracking-tight text-[var(--km-ink)]">
-                          <span className="mr-1.5 text-[var(--km-muted)] tabular-nums text-xs font-semibold">{String(modifierIndex + 1).padStart(2, "0")}</span>{modifier.title}
+                          <span className="mr-1.5 text-[var(--km-modifier-header-muted)] tabular-nums text-xs font-semibold">{String(modifierIndex + 1).padStart(2, "0")}</span>{modifier.title}
                         </h3>
-                        <p className="col-span-2 row-start-2 min-w-0 text-xs font-medium leading-relaxed text-[var(--km-muted)]">
+                        <p className="col-span-2 row-start-2 min-w-0 text-xs font-medium leading-relaxed text-[var(--km-modifier-header-muted)]">
                           {instruction}
                           {isMeioAMeio && max > 1 ? ` · ${meioAMeioPricingRuleLabel(modifier.meioAMeioPricingRule)}` : ""}
                           {counterPresentation.hintSuffix}
@@ -1314,7 +1312,7 @@ export default function CardapioProductModal({
                         )}
                       </div>
                       <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5">
-                        {collapsible && <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--km-muted)] transition-transform ${expanded ? "rotate-180" : ""}`} />}
+                        {collapsible && <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[var(--km-modifier-header-muted)] transition-transform ${expanded ? "rotate-180" : ""}`} />}
                         {showCounter && (
                           <span
                             aria-label={counterPresentation.ariaLabel}

@@ -1464,6 +1464,7 @@
   overflow-wrap: anywhere;
   font-kerning: normal;
 }
+.km-modifier-heading { background: var(--km-modifier-header-bg); }
 .km-product-modal-header { box-shadow: 0 1px 0 var(--km-line-subtle); }
 .km-modal-icon-button {
   display: grid;
