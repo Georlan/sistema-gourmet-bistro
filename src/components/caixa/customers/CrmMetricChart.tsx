@@ -19,7 +19,17 @@ export function CrmMetricChart({ title, rows, unit }: Props) {
             <CartesianGrid {...KOMA_CHART_GRID} />
             <XAxis {...KOMA_CHART_AXIS} type="number" tickCount={2} interval={0} allowDecimals={unit === 'BRL'} tickFormatter={format} domain={unit === 'BRL' ? [(min: number) => Math.min(0, min), (max: number) => Math.max(1, max)] : [0, (max: number) => Math.max(1, max)]} />
             <YAxis {...KOMA_CHART_AXIS} type="category" dataKey="label" width={120} />
-            <Tooltip contentStyle={{ background: 'var(--koma-surface-panel)', borderRadius: 12 }} cursor={false} />
+            <Tooltip
+              contentStyle={{
+                background: 'var(--koma-surface-dialog)',
+                border: '1px solid var(--koma-border-default)',
+                borderRadius: 12,
+                color: 'var(--koma-text-primary)',
+              }}
+              labelStyle={{ color: 'var(--koma-text-primary)', fontWeight: 700 }}
+              itemStyle={{ color: 'var(--koma-text-secondary)' }}
+              cursor={false}
+            />
             <Bar dataKey="value" name={unit === 'BRL' ? 'Contribuição' : 'Clientes'} fill={KOMA_CHART_COLORS.primary} radius={[0, 5, 5, 0]} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>

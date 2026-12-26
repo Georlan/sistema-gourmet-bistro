@@ -750,7 +750,7 @@ export default function CashierCustomers({
     <>
       {customersStatus === 'refreshing' && <p role="status" className="text-xs text-koma-muted">Atualizando clientes…</p>}
       {customersStatus === 'error' && (
-        <div role="alert" className="rounded-lg border border-amber-700 p-3 text-xs text-amber-300">
+        <div role="alert" className="rounded-lg border border-koma-warning-border bg-koma-warning-bg p-3 text-xs text-koma-warning-text">
           Mostrando os últimos clientes carregados.{' '}
           <button type="button" className="underline" onClick={() => void refreshLoyaltyUsers()}>
             Tentar novamente
@@ -889,7 +889,7 @@ export default function CashierCustomers({
                                 key={c.id}
                                 type="button"
                                 onClick={() => setSelectedProfileCustomerId(c.id)}
-                                className="min-h-8 rounded-lg bg-koma-raised px-2.5 py-1 text-xs font-medium text-koma-foreground hover:bg-emerald-500/10 focus-visible:outline-2 focus-visible:outline-emerald-500"
+                                className="min-h-8 rounded-lg bg-koma-raised px-2.5 py-1 text-xs font-medium text-koma-foreground hover:bg-koma-success-bg hover:text-koma-success-text focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
                               >
                                 {c.cliente}
                               </button>
@@ -1058,7 +1058,7 @@ export default function CashierCustomers({
                     onClick={() => setCustomerSegment(value)}
                     className={`min-h-10 rounded-lg border px-3 text-sm focus-visible:outline-2 focus-visible:outline-emerald-500 ${
                       customerSegment === value
-                        ? 'border-emerald-600 bg-emerald-500/10 font-semibold text-emerald-700 dark:text-emerald-300'
+                        ? 'border-koma-success-border bg-koma-success-bg font-semibold text-koma-success-text'
                         : 'border-koma-border text-koma-muted hover:bg-koma-raised'
                     }`}>
                     {label}
@@ -1083,7 +1083,7 @@ export default function CashierCustomers({
                         onClick={() => setCustomerSegment(value)}
                         className={`min-h-10 rounded-lg border px-3 text-sm focus-visible:outline-2 focus-visible:outline-emerald-500 ${
                           customerSegment === value
-                            ? 'border-emerald-600 bg-emerald-500/10 font-semibold text-emerald-700 dark:text-emerald-300'
+                            ? 'border-koma-success-border bg-koma-success-bg font-semibold text-koma-success-text'
                             : 'border-koma-border text-koma-muted hover:bg-koma-raised'
                         }`}>
                         {label}
@@ -1694,7 +1694,7 @@ export default function CashierCustomers({
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingCrmUser(null);
           }}
-          className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
         >
           <div className="cashier-customer-modal w-full max-w-md bg-koma-card border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8">
             <div className="flex justify-between items-center pb-2 border-b border-koma-border">
@@ -1815,7 +1815,7 @@ export default function CashierCustomers({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowNewCrmModal(false);
           }}
-          className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
         >
           <div className="cashier-customer-modal w-full max-w-md bg-koma-card border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8">
             <div className="flex justify-between items-center pb-2 border-b border-koma-border">
@@ -1918,7 +1918,7 @@ export default function CashierCustomers({
       )}
 
       {showSatisfactionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-koma-overlay animate-fade-in">
           <div className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-panel p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-koma-border-subtle">
               <div>
@@ -1976,10 +1976,10 @@ export default function CashierCustomers({
                       className={`flex-1 py-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
                         satisfactionNota === n
                           ? n >= 4
-                            ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/30'
+                            ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
                             : n === 3
-                            ? 'border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/30'
-                            : 'border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500/30'
+                            ? 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text'
+                            : 'border-koma-danger-border bg-koma-danger-bg text-koma-danger-text'
                           : 'border-koma-border bg-koma-canvas/50 text-koma-muted hover:border-koma-border/80'
                       }`}
                     >
@@ -2013,14 +2013,14 @@ export default function CashierCustomers({
                 <button
                   type="button"
                   onClick={() => setShowSatisfactionModal(false)}
-                  className="flex-1 py-2 border border-koma-border bg-zinc-950 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  className="flex-1 py-2 border border-koma-border bg-koma-raised text-koma-secondary hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingSatisfaction || loyaltyUsers.length === 0}
-                  className="flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-[#121214] rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+                  className="koma-btn-primary flex-1 py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
                 >
                   {isSubmittingSatisfaction ? 'Salvando…' : 'Registrar avaliação'}
                 </button>

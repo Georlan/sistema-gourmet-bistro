@@ -89,10 +89,10 @@ export function CashierMobileSidebar({
             aria-label="Menu principal"
             className="cashier-sidebar cashier-sidebar--mobile relative w-[17rem] max-w-[88vw] flex flex-col justify-between shrink-0 h-full z-10 border-r border-koma-border overflow-y-auto"
           >
-            <SidebarHeader data-koma-theme="dark" data-shift-state={!setupMode && shiftClosed ? 'closed' : !setupMode && shiftOpen ? 'open' : 'neutral'} className="cashier-sidebar__header p-3">
+            <SidebarHeader data-koma-theme={!setupMode && shiftClosed ? 'dark' : undefined} data-shift-state={!setupMode && shiftClosed ? 'closed' : !setupMode && shiftOpen ? 'open' : 'neutral'} className="cashier-sidebar__header p-3">
               <div className="cashier-sidebar__brand-row">
                 <div className="cashier-sidebar__brand">
-                  <span className="cashier-sidebar__logo-wrap"><KomaLogo size="md" withText variant="dark" /></span>
+                  <span className="cashier-sidebar__logo-wrap"><KomaLogo size="md" withText variant={!setupMode && shiftClosed ? 'dark' : 'auto'} /></span>
                   {setupMode && <span className="cashier-sidebar__brand-copy"><small>Configuração inicial</small></span>}
                 </div>
                 <div className="flex items-center gap-1.5">

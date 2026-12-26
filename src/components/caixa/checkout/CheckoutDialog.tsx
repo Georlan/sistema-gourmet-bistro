@@ -147,13 +147,13 @@ export function CheckoutDialog({
     : orderLabel ? `Pedido ${orderLabel}` : 'Pedido';
   const content = (
       <div
-        className="cashier-checkout fixed inset-0 bg-black/85 backdrop-blur-xs z-[80] flex items-center justify-center p-2 sm:p-4"
+        className="cashier-checkout fixed inset-0 bg-koma-overlay z-[80] flex items-center justify-center p-2 sm:p-4"
         onClick={() => closeRef.current()}
       >
         <div
           ref={dialogRef}
           role="dialog" aria-modal="true" aria-label="Receber pagamento" tabIndex={-1}
-          className="cashier-checkout__dialog bg-koma-input/95 backdrop-blur-xl rounded-2xl sm:rounded-3xl border border-koma-accent/15 shadow-2xl w-full max-w-3xl overflow-hidden max-h-[92vh] sm:max-h-[90vh] flex flex-col"
+          className="cashier-checkout__dialog bg-koma-dialog rounded-2xl sm:rounded-3xl border border-koma-border-strong shadow-2xl w-full max-w-3xl overflow-hidden max-h-[92vh] sm:max-h-[90vh] flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
           <div
@@ -170,17 +170,17 @@ export function CheckoutDialog({
               </h3>
               {selectedOrder.mesaOrigemId && Number(selectedOrder.mesaOrigemId) !== Number(selectedOrder.mesaId) && (
                 <span
-                  className={"inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border border-emerald-500/25 rounded-full"}
+                  className={"inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-koma-success-bg text-koma-success-text border border-koma-success-border rounded-full"}
                 >
-                  🔗 Mesclado de Mesa {selectedOrder.mesaOrigemId}
+                  Mesclado de Mesa {selectedOrder.mesaOrigemId}
                 </span>
               )}
               {selectedOrder.mesaTransferidaDe &&
                 Number(selectedOrder.mesaTransferidaDe) !== Number(selectedOrder.mesaId) && (
                   <span
-                    className={"inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-purple-500/10 text-purple-800 dark:text-purple-300 border border-purple-500/25 rounded-full"}
+                    className={"inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-koma-info-bg text-koma-info-text border border-koma-info-border rounded-full"}
                   >
-                    🔗 Transferido da Mesa {selectedOrder.mesaTransferidaDe}
+                    Transferido da Mesa {selectedOrder.mesaTransferidaDe}
                   </span>
                 )}
             </div>
@@ -205,8 +205,8 @@ export function CheckoutDialog({
                 'p-4',
                 'text-left',
                 selectedCheckoutSmartPosState.canReconcile
-                  ? 'border-emerald-500/30 bg-emerald-500/10'
-                  : 'border-amber-500/30 bg-amber-500/10'
+                  ? 'border-koma-success-border bg-koma-success-bg'
+                  : 'border-koma-warning-border bg-koma-warning-bg'
               )}
             >
               <div className="flex items-start gap-3">
@@ -246,7 +246,7 @@ export function CheckoutDialog({
                     </button>
                   </div>
                   {smartPosRecoveryError && (
-                    <p className="mt-3 rounded-xl border border-rose-500/25 bg-rose-500/10 p-2.5 text-[10px] font-semibold text-rose-400">
+                    <p className="mt-3 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-2.5 text-[10px] font-semibold text-koma-danger-text">
                       {smartPosRecoveryError}
                     </p>
                   )}
@@ -323,13 +323,13 @@ export function CheckoutDialog({
                       }}
                       className={`cashier-checkout__item flex items-start justify-between p-2.5 rounded-xl border border-transparent transition-all text-[11px] ${
                         isCancelled
-                          ? 'bg-rose-500/5 border-rose-500/10 text-rose-400 opacity-60'
+                          ? 'bg-koma-danger-bg border-koma-danger-border text-koma-danger-text opacity-75'
                           : isPaid
-                            ? 'bg-emerald-500/5 border-emerald-500/10 text-emerald-400'
+                            ? 'bg-koma-success-bg border-koma-success-border text-koma-success-text'
                             : !isReadyForCheckout
-                              ? 'bg-amber-500/5 border-amber-500/15 text-koma-secondary cursor-not-allowed opacity-80'
+                              ? 'bg-koma-warning-bg border-koma-warning-border text-koma-warning-text cursor-not-allowed'
                               : selectedItemIds.includes(item.id)
-                                ? 'bg-emerald-500/15 border-emerald-500/30 cursor-pointer shadow-inner'
+                                ? 'bg-koma-success-bg border-koma-success-border cursor-pointer'
                                 : 'bg-koma-card/60 border-koma-border/50 hover:border-koma-border cursor-pointer'
                       }`}
                     >
@@ -337,7 +337,7 @@ export function CheckoutDialog({
                         {canSelect && (
                           <div
                             className={`mt-0.5 h-3.5 w-3.5 rounded border border-koma-border flex items-center justify-center shrink-0 bg-koma-card ${
-                              selectedItemIds.includes(item.id) ? 'border-[#10b981] bg-emerald-500/15' : ''
+                              selectedItemIds.includes(item.id) ? 'border-koma-success-border bg-koma-success-bg' : ''
                             }`}
                           >
                             {selectedItemIds.includes(item.id) && (
@@ -463,9 +463,9 @@ export function CheckoutDialog({
               </h4>
 
               {selectedItemIds.length > 0 ? (
-                <div className="flex items-center justify-between p-3 bg-emerald-500/10 rounded-2xl border border-emerald-500/25 shrink-0">
+                <div className="flex items-center justify-between p-3 bg-koma-success-bg rounded-2xl border border-koma-success-border shrink-0">
                   <div>
-                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
+                    <span className="text-[10px] font-bold text-koma-success-text uppercase tracking-wider block">
                       Itens Selecionados
                     </span>
                     <strong className="text-sm font-bold text-koma-foreground font-mono">
@@ -474,10 +474,10 @@ export function CheckoutDialog({
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="text-right">
-                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
+                      <span className="text-[10px] font-bold text-koma-success-text uppercase tracking-wider block">
                         Valor dos Itens
                       </span>
-                      <strong className="text-sm font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                      <strong className="text-sm font-bold text-koma-success-text font-mono">
                         {formatCurrency(selectedTotal)}
                       </strong>
                     </div>
@@ -488,7 +488,7 @@ export function CheckoutDialog({
                         setSplitPeople('1');
                         setPaymentValor(currentBalance);
                       }}
-                      className="px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg border border-koma-success-border text-koma-success-text hover:bg-koma-raised transition-colors cursor-pointer"
                     >
                       Limpar
                     </button>
@@ -538,17 +538,17 @@ export function CheckoutDialog({
                     Dividir pagamento
                   </label>
                   {mixedPayment && (
-                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3" aria-live="polite">
+                    <div className="rounded-xl border border-koma-success-border bg-koma-success-bg p-3" aria-live="polite">
                       <p className="text-sm font-bold text-koma-foreground">Saldo restante: {formatCurrency(currentBalance)}</p>
                       <p className="mt-1 text-xs text-koma-secondary">Receba uma parte por vez, escolhendo o valor e a forma de pagamento.</p>
                       {!hasSplitPlan && inputVal > 0 && inputVal <= currentBalance && <p className="mt-2 text-xs text-koma-secondary">Após esta parte, faltam {formatCurrency(Math.max(0, currentBalance - inputVal))}.</p>}
                       {mixedPaymentAwaitingRefresh && (
-                        <p className="mt-2 text-xs font-bold text-amber-400">
+                        <p className="mt-2 text-xs font-bold text-koma-warning-text">
                           Conferindo o saldo atualizado com o servidor. Não realize outra cobrança ainda.
                         </p>
                       )}
                       {paymentVerificationRequired && (
-                        <p className="mt-2 text-xs font-bold text-amber-400">
+                        <p className="mt-2 text-xs font-bold text-koma-warning-text">
                           Pagamento sem confirmação definitiva. Feche esta tela e consulte o histórico do Caixa antes de tentar novamente.
                         </p>
                       )}
@@ -557,7 +557,7 @@ export function CheckoutDialog({
                   {mixedPayment && !hasSplitPlan && (
                     <button type="button" onClick={beginSplitPlan}
                       disabled={splitPartLocked || mixedPaymentAwaitingRefresh || paymentVerificationRequired}
-                      className="min-h-11 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                      className="min-h-11 w-full rounded-xl border border-koma-success-border bg-koma-success-bg px-3 text-sm font-bold text-koma-success-text">
                       Planejar divisão: dinheiro + Pix + cartão
                     </button>
                   )}
@@ -587,7 +587,7 @@ export function CheckoutDialog({
                     <div
                       className={clsx(
                         'grid grid-cols-2 sm:grid-cols-4 gap-2',
-                        !paymentMetodo && errorMsg && 'p-1 rounded-2xl border border-rose-500/40 bg-rose-500/5'
+                        !paymentMetodo && errorMsg && 'p-1 rounded-2xl border border-koma-danger-border bg-koma-danger-bg'
                       )}
                     >
                       {[
@@ -648,7 +648,7 @@ export function CheckoutDialog({
                             setSelectedItemIds([]);
                             setPaymentValor(currentBalance);
                           }}
-                          className="px-3.5 py-2 bg-emerald-500/15 hover:bg-[#10b981]/25 border border-emerald-500/30 rounded-xl text-[10px] font-bold text-emerald-700 dark:text-emerald-400 transition-all cursor-pointer whitespace-nowrap"
+                          className="px-3.5 py-2 bg-koma-success-bg hover:bg-koma-raised border border-koma-success-border rounded-xl text-[10px] font-bold text-koma-success-text transition-all cursor-pointer whitespace-nowrap"
                         >
                           Digitar outro valor
                         </button>
@@ -659,7 +659,7 @@ export function CheckoutDialog({
                             setSplitPeople('1');
                             setPaymentValor(currentBalance);
                           }}
-                          className="px-3.5 py-2 bg-emerald-500/15 hover:bg-[#10b981]/25 border border-emerald-500/30 rounded-xl text-[10px] font-bold text-emerald-700 dark:text-emerald-400 transition-all cursor-pointer whitespace-nowrap"
+                          className="px-3.5 py-2 bg-koma-success-bg hover:bg-koma-raised border border-koma-success-border rounded-xl text-[10px] font-bold text-koma-success-text transition-all cursor-pointer whitespace-nowrap"
                         >
                           Usar saldo total
                         </button>
@@ -693,25 +693,25 @@ export function CheckoutDialog({
 
                   {/* Celular / Fidelidade */}
                   {identifiedCustomer && identifiedCustomer.telefone ? (
-                    <div className="p-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-koma-foreground space-y-1">
+                    <div className="p-2.5 rounded-xl border border-koma-success-border bg-koma-success-bg text-koma-foreground space-y-1">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-400">
+                        <div className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-koma-success-text">
                           <Check size={11} className="stroke-[3]" />
                           <span>Cliente Identificado</span>
                         </div>
                         {(Number(identifiedCustomer.saldoCashback || 0) > 0 ||
                           Number(identifiedCustomer.pontos || 0) > 0) && (
-                          <span className="text-[9px] font-bold text-emerald-800 dark:text-emerald-300">
+                          <span className="text-[9px] font-bold text-koma-success-text">
                             Cashback: {formatCurrency(Number(identifiedCustomer.saldoCashback || 0))}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center justify-between text-xs font-bold pt-0.5">
                         <span className="text-koma-foreground flex items-center gap-1.5 min-w-0">
-                          <User size={12} className="text-emerald-400 shrink-0" />
+                          <User size={12} className="text-koma-success-text shrink-0" />
                           <span className="truncate">{identifiedCustomer.nome}</span>
                         </span>
-                        <span className="font-mono text-emerald-800 dark:text-emerald-300 text-[11px] shrink-0 ml-2">
+                        <span className="font-mono text-koma-success-text text-[11px] shrink-0 ml-2">
                           {aplicarMascaraTelefoneInput(identifiedCustomer.telefone)}
                         </span>
                       </div>
@@ -740,11 +740,11 @@ export function CheckoutDialog({
                     if (paymentMetodo === 'dinheiro' && inputVal > restante) {
                       const troco = inputVal - restante;
                       return (
-                        <div className="bg-emerald-950/45 border border-emerald-800/40 text-emerald-600 dark:text-emerald-300 p-2.5 rounded-xl text-xs font-mono flex justify-between items-center shadow-md shadow-emerald-950/20">
-                          <span className="font-bold uppercase text-[9px] tracking-wider text-emerald-400">
+                        <div className="bg-koma-success-bg border border-koma-success-border text-koma-success-text p-2.5 rounded-xl text-xs font-mono flex justify-between items-center">
+                          <span className="font-bold uppercase text-[9px] tracking-wider text-koma-success-text">
                             Troco devido:
                           </span>
-                          <span className="font-extrabold text-sm text-emerald-600 dark:text-emerald-300">
+                          <span className="font-extrabold text-sm text-koma-success-text">
                             {formatCurrency(troco)}
                           </span>
                         </div>
@@ -756,7 +756,7 @@ export function CheckoutDialog({
 
                 <div className="space-y-2 pt-2">
                   {errorMsg && (
-                    <div className="bg-rose-500/10 border border-rose-500/25 text-rose-400 p-2.5 rounded-xl text-center text-xs font-semibold block">
+                    <div className="bg-koma-danger-bg border border-koma-danger-border text-koma-danger-text p-2.5 rounded-xl text-center text-xs font-semibold block">
                       {errorMsg}
                     </div>
                   )}

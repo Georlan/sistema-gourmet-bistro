@@ -33,13 +33,8 @@
 }
 
 .cashier-sidebar {
-  background: var(--koma-sidebar-bg) !important;
-  border-color: var(--koma-border-default) !important;
-  box-shadow: 14px 0 38px rgba(0, 0, 0, 0.12);
-}
-
-[data-koma-theme="light"] .cashier-sidebar {
-  box-shadow: 1px 0 0 var(--koma-border-default), 8px 0 24px rgba(15, 23, 42, 0.04);
+  background: var(--koma-sidebar-bg);
+  border-color: var(--koma-border-default);
 }
 
 .cashier-sidebar__header {
@@ -247,27 +242,13 @@
 
 .cashier-sidebar [data-sidebar="menu-button"]:hover {
   color: var(--koma-text-primary);
-  background: var(--koma-surface-raised) !important;
-}
-
-[data-koma-theme="light"] .cashier-sidebar [data-sidebar="menu-button"]:hover {
-  background: #f1f5f7 !important;
-  color: var(--koma-text-primary) !important;
+  background: var(--koma-surface-raised);
 }
 
 .cashier-sidebar [data-sidebar="menu-button"][data-active="true"] {
-  color: var(--koma-text-primary) !important;
-  border-color: rgba(0, 201, 150, 0.22) !important;
-  background: linear-gradient(90deg, rgba(0, 201, 150, 0.13), rgba(0, 201, 150, 0.055)) !important;
-  box-shadow: inset 3px 0 0 rgba(0, 201, 150, 0.9) !important;
-  font-weight: 750;
-}
-
-[data-koma-theme="light"] .cashier-sidebar [data-sidebar="menu-button"][data-active="true"] {
-  color: #065f46 !important;
-  border-color: #a7f3d0 !important;
-  background: #e6f7f2 !important;
-  box-shadow: inset 3px 0 0 #00875f !important;
+  color: var(--kc-chrome-on-selected, var(--koma-text-primary));
+  border-color: var(--kc-chrome-selected, var(--koma-accent-border));
+  background: var(--kc-chrome-selected, var(--koma-accent-soft));
   font-weight: 750;
 }
 
@@ -505,9 +486,8 @@
 
 .cashier-topbar,
 .cashier-subnav {
-  background: var(--koma-topbar-bg) !important;
-  border-color: var(--koma-border-default) !important;
-  backdrop-filter: blur(18px);
+  background: var(--koma-topbar-bg);
+  border-color: var(--koma-border-default);
 }
 
 /* Unified management navigation and toolbars */

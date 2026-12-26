@@ -620,7 +620,7 @@ export function CustomerCampaignsWorkspace({
           <button key={item.id} type="button" aria-current={step === item.id ? 'step' : undefined}
             disabled={item.id > 1 && selectedCustomers.length === 0 || item.id === 3 && !activeCampaignId}
             onClick={() => setStep(item.id)}
-            className={`min-h-11 rounded-xl border px-2 py-3 text-sm font-bold disabled:opacity-40 ${step === item.id ? 'border-emerald-600 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-koma-border text-koma-muted'}`}>
+            className={`min-h-11 rounded-xl border px-2 py-3 text-sm font-bold disabled:opacity-40 ${step === item.id ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text' : 'border-koma-border text-koma-muted'}`}>
             <span className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-koma-raised"><item.icon size={17} aria-hidden="true"/></span>
             <span className="block">{item.id}. {item.label}</span>
           </button>
@@ -749,7 +749,7 @@ export function CustomerCampaignsWorkspace({
                 onClick={() => handleApproachChange('SEM_DESCONTO')}
                 className={`rounded-xl border p-3 text-left text-sm ${
                   tipoAbordagem === 'SEM_DESCONTO'
-                    ? 'border-emerald-500 bg-emerald-500/10 text-koma-foreground'
+                    ? 'border-koma-success-border bg-koma-success-bg text-koma-foreground'
                     : 'border-koma-border bg-koma-card text-koma-muted'
                 }`}
               >
@@ -765,7 +765,7 @@ export function CustomerCampaignsWorkspace({
                   onClick={() => handleApproachChange('FIDELIDADE')}
                   className={`rounded-xl border p-3 text-left text-sm ${
                     tipoAbordagem === 'FIDELIDADE'
-                      ? 'border-emerald-500 bg-emerald-500/10 text-koma-foreground'
+                      ? 'border-koma-success-border bg-koma-success-bg text-koma-foreground'
                       : 'border-koma-border bg-koma-card text-koma-muted'
                   }`}
                 >
@@ -782,7 +782,7 @@ export function CustomerCampaignsWorkspace({
                   onClick={() => handleApproachChange('CUPOM')}
                   className={`rounded-xl border p-3 text-left text-sm ${
                     tipoAbordagem === 'CUPOM'
-                      ? 'border-emerald-500 bg-emerald-500/10 text-koma-foreground'
+                      ? 'border-koma-success-border bg-koma-success-bg text-koma-foreground'
                       : 'border-koma-border bg-koma-card text-koma-muted'
                   }`}
                 >
@@ -832,7 +832,7 @@ export function CustomerCampaignsWorkspace({
                 )}
 
                 {selectedCoupon && (
-                  <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] p-2.5 text-xs text-koma-foreground">
+                  <div className="rounded-lg border border-koma-success-border bg-koma-success-bg p-2.5 text-xs text-koma-foreground">
                     <strong>Condições do cupom {selectedCoupon.codigo}:</strong>{' '}
                     {selectedCoupon.tipo_desconto === 'porcentagem'
                       ? `${selectedCoupon.valor_desconto}% de desconto`

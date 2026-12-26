@@ -114,7 +114,7 @@ export default function ModifierPicker({
               className={`rounded-2xl border p-3.5 transition-all ${
                 valid
                   ? 'border-koma-border bg-koma-card/80'
-                  : 'border-rose-500/30 bg-rose-950/10'
+                  : 'border-koma-danger-border bg-koma-danger-bg'
               }`}
             >
               <div className="mb-2.5 flex items-start justify-between gap-3">
@@ -126,8 +126,8 @@ export default function ModifierPicker({
                         className={`rounded-md px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider border ${
                           min > 0 || group.tipo === 'obrigatorio'
                             ? valid
-                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                              : 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                              ? 'bg-koma-success-bg border-koma-success-border text-koma-success-text'
+                              : 'bg-koma-danger-bg border-koma-danger-border text-koma-danger-text'
                             : 'bg-koma-raised border-koma-border text-koma-muted'
                         }`}
                       >
@@ -151,8 +151,8 @@ export default function ModifierPicker({
                 </div>
                 <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border ${
                   valid
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                    ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text'
+                    : 'border-koma-danger-border bg-koma-danger-bg text-koma-danger-text'
                 }`}>
                   {quantityMode && max > 1 ? `${selectedCount}/${max} ${group.modo_selecao === "porcoes" ? "porções" : "tipos"}` : `${selectedCount}/${max}`}
                 </span>
@@ -170,8 +170,8 @@ export default function ModifierPicker({
                         key={option.id}
                         className={`group flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 transition-all ${
                           selected
-                            ? 'border-emerald-500/50 bg-emerald-500/10 shadow-xs'
-                            : 'border-koma-border bg-koma-card hover:border-emerald-500/30'
+                            ? 'border-koma-success-border bg-koma-success-bg shadow-xs'
+                            : 'border-koma-border bg-koma-card hover:border-koma-border-strong'
                         }`}
                       >
                         <div
@@ -187,11 +187,11 @@ export default function ModifierPicker({
                           <span
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-all ${
                               selected
-                                ? 'border-emerald-400 bg-emerald-400 text-zinc-950'
-                                : 'border-koma-border bg-koma-raised group-hover:border-emerald-500/40'
+                                ? 'border-[var(--koma-action-bg)] bg-[var(--koma-action-bg)] text-[var(--koma-action-text)]'
+                                : 'border-koma-border bg-koma-raised group-hover:border-koma-border-strong'
                             }`}
                           >
-                            {selected && <span className="h-1.5 w-1.5 rounded-full bg-zinc-950" />}
+                            {selected && <span className="h-1.5 w-1.5 rounded-full bg-[var(--koma-action-text)]" />}
                           </span>
                           <div className="min-w-0">
                             <span className={`block truncate text-xs ${selected ? 'font-bold text-koma-foreground' : 'font-medium text-koma-foreground'}`}>
@@ -239,7 +239,7 @@ export default function ModifierPicker({
                       key={option.id}
                       type="button"
                       onClick={() => onToggle?.(group, option.id)}
-                      className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${selected ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-koma-border bg-koma-card hover:border-emerald-500/25'}`}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${selected ? 'border-koma-success-border bg-koma-success-bg' : 'border-koma-border bg-koma-card hover:border-koma-border-strong'}`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selected ? 'border-emerald-500 bg-emerald-500 text-black' : 'border-koma-border'}`}>

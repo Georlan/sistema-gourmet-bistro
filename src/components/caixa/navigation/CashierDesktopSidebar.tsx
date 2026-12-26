@@ -81,17 +81,17 @@ export function CashierDesktopSidebar({
       className="cashier-sidebar hidden lg:flex flex-col justify-between shrink-0"
     >
       <RailTooltip rail={rail} collapsed={!open}/>
-      <SidebarHeader data-koma-theme="dark" data-shift-state={!setupMode && shiftClosed ? 'closed' : !setupMode && shiftOpen ? 'open' : 'neutral'} {...swipe} className="cashier-sidebar__header cashier-sidebar__drag-surface p-3.5">
+      <SidebarHeader data-koma-theme={!setupMode && shiftClosed ? 'dark' : undefined} data-shift-state={!setupMode && shiftClosed ? 'closed' : !setupMode && shiftOpen ? 'open' : 'neutral'} {...swipe} className="cashier-sidebar__header cashier-sidebar__drag-surface p-3.5">
         <div className="cashier-sidebar__brand-row">
           <div className="cashier-sidebar__brand group/brand">
             <span className="cashier-sidebar__logo-wrap cashier-sidebar__logo-wrap--expanded">
-              <KomaLogo size="md" withText variant="dark" />
+              <KomaLogo size="md" withText variant={!setupMode && shiftClosed ? 'dark' : 'auto'} />
             </span>
             <span
               className="cashier-sidebar__logo-wrap cashier-sidebar__logo-wrap--compact"
               aria-hidden="true"
             >
-              <KomaLogo size="md" variant="dark" contextualWordmark={false} alt="" />
+              <KomaLogo size="md" variant={!setupMode && shiftClosed ? 'dark' : 'auto'} contextualWordmark={false} alt="" />
             </span>
             {setupMode && <span className="cashier-sidebar__brand-copy"><small>Configuração inicial</small></span>}
           </div>
