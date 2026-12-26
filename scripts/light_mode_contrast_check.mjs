@@ -20,7 +20,9 @@ function stripComments(css) {
 }
 
 function extractCssBlocks(css) {
-  const clean = stripComments(css);
+  // Imports are declarations, not part of the selector of the first rule.
+  // Token owners are read explicitly above; keep all their assertions below.
+  const clean = stripComments(css).replace(/@import\s+[^;]+;/g, '');
   const blocks = [];
   const pattern = /([^{}@]+)\{([^{}]+)\}/g;
   for (const match of clean.matchAll(pattern)) {
