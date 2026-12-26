@@ -20,7 +20,7 @@ const deferred = [
   'inventory/CashierInventory', 'catalog/CashierCatalog', 'customers/CashierCustomers',
   'settings/CashierSettings', 'online-menu/CashierOnlineMenu', 'team/CashierTeam',
   'reports/CashierReports', 'pdv/CashierPdvView',
-  'hoje/CashierHojeChart', 'orders/CashierShiftOrderHistory',
+  'hoje/CashierHojeGrowth', 'orders/CashierShiftOrderHistory',
   'online-menu/CashierQaMenuActions', 'navigation/PanelPendingRoadmapView',
 ].map(file => 'src/components/caixa/' + file + '.tsx');
 // With deferred overlays, shared exports can make Rollup use a generated

@@ -39,16 +39,14 @@ for(const theme of ['dark','light'] as const){
   await expect(workspace.locator('.koma-hoje__billing-slot').getByTestId('koma-billing-notice')).toHaveCount(1);
   await expect(billing).toHaveCount(1);
   expect(await billing.evaluate(el=>{const op=document.querySelector('[aria-label="Estado da operação"]')!;return Boolean(op.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING);})).toBe(true);
-  const numbers=workspace.getByRole('region',{name:'Hoje em números'});
-  await expect(numbers.getByText('Contas pagas')).toBeVisible();
-  expect(await numbers.getByText('Contas pagas').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-  const chart=workspace.getByRole('region',{name:'Resumo do mês'});
-  await expect(chart.locator('.koma-hoje__yaxis')).toContainText('R$');
-  await chart.getByRole('button',{name:'Contas',exact:true}).click();
-  await expect(chart.locator('.koma-hoje__yaxis')).not.toContainText('R$');
-  await chart.getByRole('button',{name:'Recebido',exact:true}).click();
-  const updates=workspace.locator('.koma-hoje__updates-trigger');await expect(updates).not.toContainText(/#15/);
-  await updates.click();await expect(workspace.getByRole('region',{name:'Novidades e sugestões'})).not.toContainText(/#15/);
+  const waiting=workspace.getByRole('region',{name:'Esperando por você'});
+  await expect(waiting).toBeVisible();
+  const monthLine=workspace.getByRole('region',{name:'Resumo do mês'});
+  await expect(monthLine).toContainText(/Dezembro: R\$\s*530/);
+  await expect(monthLine.getByRole('button',{name:'Ver relatórios'})).toBeVisible();
+  const updates=workspace.getByRole('region',{name:'Novidades e sugestões'});
+  await expect(updates).toBeVisible();
+  await expect(updates).not.toContainText(/#15/);
   if(!desktop){
     const dock=page.getByRole('navigation',{name:'Navegação móvel principal'});
     await expect(dock.getByRole('button',{name:'Início',exact:true})).toHaveAttribute('aria-current','page');
@@ -57,7 +55,7 @@ for(const theme of ['dark','light'] as const){
   }
   const path=process.env.KOMA_INICIO_SCREENSHOTS;
   if(path){await mkdir(path,{recursive:true});await workspace.locator('.koma-hoje__data').scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-top.png`,animations:'disabled'});
-    await chart.scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-finance.png`,animations:'disabled'});}
+    await monthLine.scrollIntoViewIfNeeded();await page.screenshot({path:`${path}/${info.project.name}-${theme}-finance.png`,animations:'disabled'});}
   const openSearch=async()=>{
     if(!desktop)await page.getByRole('button',{name:'Abrir menu principal'}).click();
     await page.getByRole('button',{name:'Buscar tela ou função'}).click();

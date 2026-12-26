@@ -4,9 +4,10 @@ import {
   ArrowRight,
   BarChart3,
   BookOpen,
-  Package,
-  Printer,
-  Users,
+  ChefHat,
+  ClipboardList,
+  Plus,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAvailabilityContext, useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
@@ -14,16 +15,11 @@ import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPerio
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
-import { CashierHojeNumbers } from './CashierHojeNumbers';
-import { CashierHojeGoal } from './CashierHojeGoal';
-import type { ChartMetric } from './CashierHojeChart';
+import { CashierHojeWaiting, formatMonthOneLiner } from './CashierHojeWaiting';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
 import './cashierHoje.css';
 
-const CashierHojeChart = React.lazy(() =>
-  import('./CashierHojeChart').then((m) => ({ default: m.CashierHojeChart })),
-);
 const CashierHojeChannels = React.lazy(() =>
   import('./CashierHojeChannels').then((m) => ({ default: m.CashierHojeChannels })),
 );
@@ -100,7 +96,8 @@ export function CashierHojeWorkspace({
   authorization,
   onlineMenu,
   activeOrderTypes,
-  presencialControl,hasPresencialPending,
+  presencialControl,
+  hasPresencialPending,
   restaurantSlug,
   restaurantName,
   onOrderTypesUpdated,
@@ -109,48 +106,64 @@ export function CashierHojeWorkspace({
   billingNoticeRef,
   pendingOrders = [],
   queueState,
+  unreadCount,
+  unreadAgeLabel,
   onNavigate,
   canNavigate = () => true,
   ...agora
 }: Props) {
   const summary = useTodaySummary(apiBaseUrl, authorization, viewState?.snapshot);
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
-  const store = useOnlineStatus(finance?.corte_local);
   const availability = useAvailabilityContext();
-  const workspaceRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const workspace = workspaceRef.current;
-    const content = workspace?.closest<HTMLElement>('.cashier-content');
-    if (!workspace || !content || !viewState) return;
-    const mobile = window.matchMedia('(max-width: 1023px)').matches;
-    const target = mobile ? window : content;
-    const read = () => mobile ? window.scrollY : content.scrollTop;
-    const desired = viewState.scrollTop ?? 0;
-    let restoring = desired > 0;
-    const cancelRestore = () => { restoring = false; };
-    const restore = () => {
-      if (!restoring) return;
-      const maxScroll = mobile
-        ? document.documentElement.scrollHeight - window.innerHeight
-        : content.scrollHeight - content.clientHeight;
-      target.scrollTo(0, Math.min(desired, Math.max(0, maxScroll)));
-    };
-    const save = () => { if (!restoring) viewState.scrollTop = read(); };
-    const observer = new ResizeObserver(restore);
-    observer.observe(workspace);
-    const frame = window.requestAnimationFrame(restore);
-    const timeout = window.setTimeout(() => { restore(); cancelRestore(); save(); }, 1000);
-    target.addEventListener('scroll', save, {passive:true});
-    target.addEventListener('wheel', cancelRestore, {passive:true});
-    target.addEventListener('touchmove', cancelRestore, {passive:true});
-    target.addEventListener('pointerdown', cancelRestore, {passive:true});
-    return () => {
-      observer.disconnect(); window.cancelAnimationFrame(frame); window.clearTimeout(timeout);
-      target.removeEventListener('scroll', save); target.removeEventListener('wheel', cancelRestore); target.removeEventListener('touchmove', cancelRestore); target.removeEventListener('pointerdown', cancelRestore);
-    };
-  }, [viewState]);
+  const store = useOnlineStatus(finance?.corte_local);
   const initialLoading = !summary.data && summary.state === 'loading';
   const [channelBusy, setChannelBusy] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
+  // Preserve scroll position on browser Back/Forward return to Início.
+  useLayoutEffect(() => {
+    const scroller = workspaceRef.current?.closest<HTMLElement>('.cashier-content');
+    if (!scroller || !viewState) return;
+    const isMobile = window.matchMedia('(max-width: 1023px)').matches;
+    const readScroll = () => (isMobile ? window.scrollY : scroller.scrollTop);
+    const applyScroll = (top: number) => {
+      if (isMobile) window.scrollTo(0, top);
+      else scroller.scrollTop = top;
+    };
+    const target = viewState.scrollTop ?? 0;
+    let restoring = target > 0;
+    const save = () => {
+      if (!restoring) viewState.scrollTop = readScroll();
+    };
+    const restore = () => {
+      if (!restoring) return;
+      applyScroll(target);
+      if (Math.abs(readScroll() - target) <= 2) {
+        restoring = false;
+        observer.disconnect();
+      }
+    };
+    const observer = new ResizeObserver(restore);
+    if (restoring && workspaceRef.current) {
+      observer.observe(workspaceRef.current);
+      restore();
+    }
+    const stopRestore = () => {
+      restoring = false;
+      observer.disconnect();
+      save();
+    };
+    const scrollTarget: EventTarget = isMobile ? window : scroller;
+    scrollTarget.addEventListener('scroll', save, { passive: true });
+    scrollTarget.addEventListener('pointerdown', stopRestore, { passive: true });
+    scrollTarget.addEventListener('wheel', stopRestore, { passive: true });
+    return () => {
+      observer.disconnect();
+      scrollTarget.removeEventListener('scroll', save);
+      scrollTarget.removeEventListener('pointerdown', stopRestore);
+      scrollTarget.removeEventListener('wheel', stopRestore);
+    };
+  }, [viewState]);
 
   const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() => {
     const map: Record<string, boolean> = {};
@@ -168,7 +181,7 @@ export function CashierHojeWorkspace({
         return {
           id: entry.id,
           fact: `${entry.quantidade} ${entry.quantidade === 1 ? 'ingrediente' : 'ingredientes'} com estoque baixo`,
-          actionLabel: 'Ver',
+          actionLabel: 'Conferir estoque',
           destination: 'estoque_ingredientes',
         };
       }
@@ -176,7 +189,7 @@ export function CashierHojeWorkspace({
         return {
           id: entry.id,
           fact: `${entry.quantidade} ${entry.quantidade === 1 ? 'conta' : 'contas'} a pagar hoje`,
-          actionLabel: 'Ver',
+          actionLabel: 'Conferir contas',
           destination: 'relatorios_contas_financeiras',
         };
       }
@@ -184,7 +197,7 @@ export function CashierHojeWorkspace({
         return {
           id: entry.id,
           fact: `${entry.quantidade} ${entry.quantidade === 1 ? 'conta' : 'contas'} a receber hoje`,
-          actionLabel: 'Ver',
+          actionLabel: 'Conferir contas',
           destination: 'relatorios_contas_financeiras',
         };
       }
@@ -244,27 +257,31 @@ export function CashierHojeWorkspace({
     onNavigate('relatorios_visao_geral');
   };
 
-  const shortcuts = useMemo(
+  // Shift operational shortcuts only (no Impressão / Equipe cadastro shortcuts).
+  const shiftShortcuts = useMemo(
     () =>
       [
+        { id: 'vendas_pedidos', label: 'Pedidos', icon: ClipboardList },
+        { id: 'vendas_cozinha', label: 'Cozinha', icon: ChefHat },
+        { id: 'caixa_turno_atual', label: 'Caixa', icon: Wallet },
+        { id: 'vendas_novo_pedido', label: 'Novo pedido', icon: Plus },
         { id: 'cardapio_produtos', label: 'Cardápio', icon: BookOpen },
-        { id: 'estoque_ingredientes', label: 'Estoque', icon: Package },
-        { id: 'config_impressao', label: 'Impressão', icon: Printer },
-        { id: 'permissoes_cargos', label: 'Equipe', icon: Users },
       ].filter((item) => canNavigate(item.id)),
     [canNavigate],
   );
 
-  const [chartMetric, setChartMetric] = useState<ChartMetric>(
-    viewState?.metric === 'pedidos' ? 'pedidos' : 'recebido',
-  );
   const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
+  const pendingCount = queueState === 'loaded' ? pendingOrders.length : 0;
 
   return (
     <div className="koma-hoje" ref={workspaceRef}>
       {finance?.corte_local && /^\d{4}-\d{2}-\d{2}/.test(finance.corte_local) && (
-        <time className="koma-hoje__data" dateTime={finance.corte_local} title="Data do último resumo confirmado">{finance.corte_local.slice(8,10)}/{finance.corte_local.slice(5,7)}/{finance.corte_local.slice(0,4)}</time>
+        <time className="koma-hoje__data" dateTime={finance.corte_local} title="Data do último resumo confirmado">
+          {finance.corte_local.slice(8, 10)}/{finance.corte_local.slice(5, 7)}/{finance.corte_local.slice(0, 4)}
+        </time>
       )}
+
+      {/* Coluna esquerda: Faixa de chegada + Esperando por você + Canais de venda + Atalhos de turno */}
       <div className="koma-hoje__col">
         <CashierHojeAgora
           {...agora}
@@ -272,10 +289,24 @@ export function CashierHojeWorkspace({
           store={store}
           apiBaseUrl={apiBaseUrl}
           authorization={authorization}
-          pendingAcceptanceCount={queueState === 'loaded' ? pendingOrders.length : 0}
+          pendingAcceptanceCount={pendingCount}
           onNavigate={onNavigate}
           canNavigate={canNavigate}
           hideInlineStoreToggle={onlineMenu}
+        />
+
+        <CashierHojeWaiting
+          pendingAcceptanceCount={pendingCount}
+          queueOldestMinutes={agora.queueOldestMinutes}
+          unreadCount={unreadCount}
+          waitingConversations={agora.waitingConversations}
+          waitingSince={agora.waitingSince}
+          unreadAgeLabel={unreadAgeLabel}
+          nowTimestamp={agora.nowTimestamp}
+          store={store}
+          alerts={summary.data?.alertas}
+          onNavigate={onNavigate}
+          canNavigate={canNavigate}
         />
 
         <React.Suspense fallback={null}>
@@ -298,12 +329,12 @@ export function CashierHojeWorkspace({
           />
         </React.Suspense>
 
-        {shortcuts.length > 0 && (
+        {shiftShortcuts.length > 0 && (
           <section
-            aria-label="Atalhos de chegada"
+            aria-label="Atalhos de turno"
             className="koma-hoje__shortcuts koma-hoje__stagger koma-hoje__stagger--4"
           >
-            {shortcuts.map(({ id, label, icon: Icon }) => (
+            {shiftShortcuts.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -318,9 +349,23 @@ export function CashierHojeWorkspace({
         )}
 
         <div ref={billingNoticeRef} className="koma-hoje__billing-slot" />
+      </div>
+
+      {/* Coluna direita: Novidades e dicas no espaço nobre + Dica acionável + Mês em 1 linha */}
+      <div className="koma-hoje__col koma-hoje__stagger koma-hoje__stagger--2">
+        <FeatureErrorBoundary label="Novidades e dicas">
+          <React.Suspense fallback={null}>
+            <CashierHojeGrowth
+              restaurantSlug={restaurantSlug}
+              restaurantName={restaurantName}
+              onNavigate={onNavigate}
+              canNavigate={canNavigate}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
 
         {advisory && (
-          <div className="koma-hoje__advisory koma-hoje__stagger koma-hoje__stagger--4" role="status">
+          <div className="koma-hoje__advisory koma-hoje__stagger koma-hoje__stagger--3" role="status">
             <span className="koma-hoje__advisory-fact">{advisory.fact}</span>
             <button
               type="button"
@@ -343,87 +388,50 @@ export function CashierHojeWorkspace({
             </button>
           </div>
         )}
-      </div>
 
-      <div className="koma-hoje__col koma-hoje__stagger koma-hoje__stagger--2">
-        {finance && <CashierHojeNumbers data={finance} />}
-
+        {/* Mês em uma linha (sem gráfico, sem barra de meta, sem Recebido hoje/Contas/Ticket) */}
         {initialLoading && hasAdvancedReports ? (
           <div
             role="status"
             aria-busy="true"
             aria-label="Carregando resumo do mês"
-            className="koma-hoje__surface koma-hoje__chart-panel"
+            className="koma-hoje__surface koma-hoje__month-line"
           >
-            <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
-            <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 156 }} />
+            <div className="koma-hoje__skeleton-bar" style={{ width: '58%', height: 18 }} />
           </div>
         ) : summary.state === 'error' && !finance?.mes ? (
-          <div role="alert" className="koma-hoje__surface koma-hoje__chart-panel">
-            <span className="koma-hoje__kpi-label">Não foi possível consultar o resumo do mês.</span>
-            <button type="button" className="koma-hoje__store-btn" onClick={() => void summary.refresh()}>
+          <div role="alert" className="koma-hoje__surface koma-hoje__month-line">
+            <span className="koma-hoje__month-line-text">Não foi possível consultar o mês.</span>
+            <button type="button" className="koma-hoje__channel-btn" onClick={() => void summary.refresh()}>
               Tentar novamente
             </button>
           </div>
         ) : finance?.mes ? (
-          <FeatureErrorBoundary label="Resumo do mês">
-            <React.Suspense
-              fallback={
-                <div
-                  role="status"
-                  aria-busy="true"
-                  aria-label="Carregando resumo do mês"
-                  className="koma-hoje__surface koma-hoje__chart-panel"
-                >
-                  <div className="koma-hoje__skeleton-bar" style={{ width: '42%', height: 28 }} />
-                  <div className="koma-hoje__skeleton-bar" style={{ width: '100%', height: 156 }} />
-                </div>
-              }
-            >
-              <CashierHojeChart
-                month={finance.mes}
-                cutoff={finance.corte_local}
-                initialMetric={chartMetric}
-                onMetricChange={(next) => {
-                  setChartMetric(next);
-                  if (viewState) viewState.metric = next;
-                }}
-              />
-            </React.Suspense>
+          <section aria-label="Resumo do mês" className="koma-hoje__surface koma-hoje__month-line">
+            <span className="koma-hoje__month-line-text">
+              {formatMonthOneLiner(finance.mes, finance.corte_local)}
+              {summary.state === 'error' ? ' · Falha ao atualizar. Exibindo última leitura.' : ''}
+            </span>
             {summary.state === 'error' && (
-              <div className="koma-hoje__advisory" role="status">
-                <span className="koma-hoje__advisory-fact">Falha ao atualizar. Exibindo última leitura.</span>
-                <button
-                  type="button"
-                  className="koma-hoje__advisory-action"
-                  onClick={() => void summary.refresh()}
-                >
-                  <span>Tentar novamente</span>
-                </button>
-              </div>
+              <button type="button" className="koma-hoje__channel-btn" onClick={() => void summary.refresh()}>
+                Tentar novamente
+              </button>
             )}
-            {chartMetric === 'recebido' && (
-              <CashierHojeGoal month={finance.mes} cutoff={finance.corte_local} />
+            {canNavigate('relatorios_visao_geral') && (
+              <button type="button" className="koma-hoje__month-line-link" onClick={openReports}>
+                <BarChart3 size={15} aria-hidden="true" />
+                <span>Ver relatórios</span>
+                <ArrowRight size={14} aria-hidden="true" />
+              </button>
             )}
-          </FeatureErrorBoundary>
-        ) : null}
-
-        <React.Suspense fallback={null}>
-          <CashierHojeGrowth
-            restaurantSlug={restaurantSlug}
-            restaurantName={restaurantName}
-            onNavigate={onNavigate}
-            canNavigate={canNavigate}
-          />
-        </React.Suspense>
-
-        {canNavigate('relatorios_visao_geral') && (
+          </section>
+        ) : canNavigate('relatorios_visao_geral') ? (
           <button type="button" className="koma-hoje__reports-link" onClick={openReports}>
             <BarChart3 size={16} aria-hidden="true" />
             <span>Ver relatórios</span>
             <ArrowRight size={15} aria-hidden="true" />
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );
