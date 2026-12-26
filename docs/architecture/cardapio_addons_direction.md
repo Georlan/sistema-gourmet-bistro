@@ -18,6 +18,25 @@ continuam pertencendo aos contratos existentes. O teste real usa fixture
 sintética e bloqueia envios de pedidos.
 
 
+## Refinamento de apresentação — 26/12/2026
+
+A montagem precisa manter nome e preço unitário no topo, com hierarquia
+tipográfica e botões de compartilhar/fechar acessíveis. A foto real (inclusive
+galeria e seus controles) pertence ao conteúdo rolável; se não existe foto,
+não exibir hero vazio na montagem. A capa da loja quando configurada como
+cor permanece fiel à marca, em uma faixa compacta; uma capa com foto mantém
+sua altura. Em mobile, sacola e total pertencem ao dock, sem segundo botão
+flutuante; em desktop, o atalho flutuante continua disponível. Abrir a sacola
+oculta o dock conforme #1996 e fechá-la devolve os destinos; o comprovante
+mantém tinta neutra de alto contraste conforme #1998. Nenhuma regra de
+pedido ou cobrança é alterada por essas decisões.
+
+O par semântico do status público é calculado pelo motor OKLCH: aberto verde
+e fechado vinho contrastante. Mantém os tokens `--km-accent*` da marca para
+ações e `--km-alert*` para avisos. Os estados usam `--km-store-open-*` e
+`--km-store-closed-*` nos dois temas; texto >= 4,5:1, indicador e borda
+>= 3:1 sobre a superfície real, sem depender apenas de cor.
+
 ## Entrada por grupos — 20/12/2026
 
 **Complementos** abre diretamente na lista de grupos para todos os perfis, sem abas internas. Busque por grupo ou opção

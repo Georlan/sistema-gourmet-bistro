@@ -256,7 +256,7 @@ async function openBag(page: Page) {
 }
 
 test.describe('Missão Final Cardápio V2', () => {
-  test('dock permanente: navega entre todas as abas sem colisão e oculta apenas em modais bloqueantes', async ({ page }, testInfo) => {
+  test('dock: navegação sem colisão, sacola modal e retorno preservado', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile-390', 'Dock mobile permanente existe apenas abaixo de 768px');
 
     const ordersById: Record<string, Record<string, unknown>> = {
@@ -319,9 +319,12 @@ test.describe('Missão Final Cardápio V2', () => {
     const cartDrawer = page.locator('#cart-drawer-container');
     await expect(cartDrawer).toBeVisible();
     await expect(ordersPanel).toBeHidden();
+    // #1996: sacola tem modal próprio, sem segundo chrome por cima.
+    await expect(dock).toBeHidden();
+    await expect(cartDrawer.getByRole('button', { name: 'Ver cardápio' })).toBeInViewport();
+    await page.locator('#btn-close-cart').click();
+    await expect(cartDrawer).toBeHidden();
     await expect(dock).toBeVisible();
-    await expect(page.locator('#mobile-nav-cart')).toHaveAttribute('aria-current', 'page');
-    await assertDockAboveTarget(cartDrawer.getByRole('button', { name: 'Ver cardápio' }), 'Botão Ver cardápio na Sacola vazia');
     await assertDockClickable('#mobile-nav-account');
 
     await page.locator('#mobile-nav-account').click();
@@ -362,8 +365,10 @@ test.describe('Missão Final Cardápio V2', () => {
     await page.locator('#btn-fast-add-201').click();
     await page.locator('#mobile-nav-cart').click();
     await expect(cartDrawer).toBeVisible();
+    await expect(dock).toBeHidden();
+    await expect(cartDrawer.locator('#btn-confirm-order')).toBeInViewport();
+    await page.locator('#btn-close-cart').click();
     await expect(dock).toBeVisible();
-    await assertDockAboveTarget(cartDrawer.locator('#btn-confirm-order'), 'CTA checkout #btn-confirm-order');
     await assertDockClickable('#mobile-nav-orders');
 
     await page.locator('#mobile-nav-orders').click();
@@ -376,10 +381,12 @@ test.describe('Missão Final Cardápio V2', () => {
     await page.locator('#mobile-nav-cart').click();
     await expect(cartDrawer).toBeVisible();
     await expect(ordersPanel).toBeHidden();
-    await expect(dock).toBeVisible();
-    await assertDockAboveTarget(cartDrawer.locator('#btn-confirm-order'), 'CTA checkout após retorno de Pedidos → Sacola');
+    await expect(dock).toBeHidden();
+    await expect(cartDrawer.locator('#btn-confirm-order')).toBeInViewport();
+    await expect(cartDrawer.locator('#cart-items')).toContainText('Refrigerante Lata 350ml');
 
-    // 3. Dock oculto somente ao abrir ProductModal ou Checkout
+    // 3. Dock oculto em sacola, produto e checkout.
+    await page.locator('#btn-close-cart').click();
     await page.locator('#mobile-nav-home').click();
     await expect(dock).toBeVisible();
     await page.locator('#product-card-101').click();
@@ -537,6 +544,86 @@ test.describe('Missão Final Cardápio V2', () => {
     await expect(pill).toHaveAttribute('data-step-state', 'optional');
   });
 
+
+  test('cabeçalho de montagem compacto mantém produto e preço, e sacola mobile tem um único acesso', async ({ page }, testInfo) => {
+    await setupMockBackend(page, { defaultMenu: buildMenuPayload({ primaryColor: '#c80019' }) });
+    await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
+    await page.locator('#product-card-101').click();
+    const modal = page.locator('#product-details-modal');
+    const header = modal.getByTestId('product-modal-header');
+    const scroller = modal.getByTestId('product-modal-scroll');
+    await expect(header.locator('#modal-product-name')).toHaveText('Pizza Margherita Especial');
+    await expect(header.getByTestId('product-unit-price')).toContainText('48,00');
+    expect((await header.boundingBox())!.height).toBeLessThanOrEqual(112);
+    await modal.getByTestId('modifier-steps-bar').getByRole('button', { name: /Adicionais da Pizza/ }).click();
+    await expect(header.locator('#modal-product-name')).toBeInViewport();
+    expect((await scroller.boundingBox())!.height).toBeGreaterThan(220);
+    // Sem foto real não há hero vazio/placeholder que consome a montagem.
+    await expect(modal.getByTestId('product-photo-gallery')).toHaveCount(0);
+    await modal.locator('#btn-close-modal').click();
+    await page.locator('#btn-fast-add-201').click();
+    if (testInfo.project.name.startsWith('mobile')) {
+      await expect(page.locator('.km-bag-fab')).toBeHidden();
+      await expect(page.locator('#mobile-nav-cart')).toBeVisible();
+      await expect(page.locator('#mobile-nav-cart')).toHaveAccessibleName(/Sacola.*7,00/);
+      await page.locator('#mobile-nav-cart').click();
+    } else {
+      await expect(page.locator('.km-bag-fab')).toBeVisible();
+      await page.locator('.km-bag-fab').click();
+    }
+    await expect(page.locator('#cart-drawer-container')).toBeVisible();
+  });
+
+
+  test('foto real fica no conteúdo, galeria continua operante e capa sem foto não ocupa altura inútil', async ({ page }, testInfo) => {
+    const photo = (fill: string) => 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="${fill}"/></svg>`);
+    const menu = buildMenuPayload();
+    const product = menu.produtos[0] as Record<string, unknown>;
+    product.imagem_url = photo('#78350f');
+    product.imagens_galeria = [photo('#78350f'), photo('#166534')];
+    await setupMockBackend(page, { defaultMenu: menu });
+    await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
+    const cover = page.locator('.km-hero-wave-wrap');
+    expect((await cover.boundingBox())!.height).toBeLessThanOrEqual(testInfo.project.name.startsWith('mobile') ? 90 : 108);
+    await page.locator('#product-card-101').click();
+    const modal = page.locator('#product-details-modal');
+    const header = modal.getByTestId('product-modal-header');
+    const gallery = modal.getByTestId('product-modal-scroll').getByTestId('product-photo-gallery');
+    await expect(gallery.locator('img')).toHaveAttribute('src', photo('#78350f'));
+    await gallery.getByRole('button', { name: 'Próxima foto' }).click();
+    await expect(gallery.locator('img')).toHaveAttribute('src', photo('#166534'));
+    await modal.getByTestId('modifier-steps-bar').getByRole('button', { name: /Adicionais da Pizza/ }).click();
+    await expect(header).toBeInViewport();
+    await expect(gallery).not.toBeInViewport();
+    await expect(modal.getByRole('heading', { name: /Adicionais da Pizza/ })).toBeInViewport();
+  });
+
+  for (const mode of ['dark', 'light'] as const) test(`estado aberto/fechado mantém cor semântica e contraste na marca vermelha (${mode})`, async ({ page }) => {
+    const openMenu = buildMenuPayload({ primaryColor: '#c80019', restaurantId: 2, acceptingOrders: true });
+    const closedMenu = buildMenuPayload({ primaryColor: '#c80019', restaurantId: 3, acceptingOrders: false });
+    await setupMockBackend(page, { menusByIdentifier: { '2': openMenu, '3': closedMenu } });
+    for (const [id, state, label] of [['2', 'open', 'Aberto'], ['3', 'closed', 'Fechado']] as const) {
+      await page.goto(`/cardapio?restaurante_id=${id}&vitrine=artistic-total`);
+      if (mode === 'light') await page.getByRole('button', { name: 'Mudar para modo claro' }).click();
+      const status = page.locator('.km-status-inline');
+      await expect(status).toHaveText(label);
+      const palette = await status.evaluate((el, state) => {
+        const bg = getComputedStyle(el).backgroundColor;
+        const fg = getComputedStyle(el).color;
+        const raw = getComputedStyle(el.querySelector('.km-status-dot')!).backgroundColor;
+        const token = getComputedStyle(el).getPropertyValue(`--km-store-${state}-dot`).trim();
+        const [r,g,b] = raw.match(/\d+/g)!.map(Number);
+        const lum = (v: string) => v.match(/\d+/g)!.map(Number).slice(0,3).map(c => c/255).map(c => c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4).reduce((sum,c,i) => sum+c*[.2126,.7152,.0722][i],0);
+        const contrast=(a: string,b: string)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+        return { token, r,g,b,textContrast:contrast(bg,fg),dotContrast:contrast(bg,raw) };
+      }, state);
+      expect(palette.token).toBeTruthy();
+      expect(state === 'open' ? palette.g > palette.r && palette.g > palette.b : palette.r > palette.g && palette.r > palette.b).toBe(true);
+      expect(palette.textContrast).toBeGreaterThanOrEqual(4.5);
+      expect(palette.dotContrast).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   test('pedidos e código de entrega: accepted não avança para preparing, alterna 2 pedidos e resolve tema laranja #ea580c', async ({ page }) => {
     const ordersById: Record<string, Record<string, unknown>> = {
       'ord-101': {
@@ -611,17 +698,18 @@ test.describe('Missão Final Cardápio V2', () => {
     await expect(banner).toContainText('R$ 64,50');
     await expect(banner.locator('.k-delivery-receipt strong')).toHaveText('4819');
 
-    // DeliveryReceiptCode resolve cor do tema da loja (#ea580c laranja != verde fixo)
+    // #1998: código tem tinta neutra do card, não cor de marca forçada.
+    // Verificar cor real e contraste no tema laranja, conservando a leitura do código.
     const receiptPalette = await banner.locator('.k-delivery-receipt strong').evaluate((el) => {
+      const card = el.closest('.k-delivery-receipt')!;
       const color = getComputedStyle(el).color;
-      const rootAccentText = getComputedStyle(document.documentElement).getPropertyValue('--km-accent-text').trim();
-      const rgb = color.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
-      return { color, rootAccentText, r: rgb[0], g: rgb[1], b: rgb[2] };
+      const cardColor = getComputedStyle(card).color;
+      const bg = getComputedStyle(card).backgroundColor;
+      const lum = (v: string) => v.match(/\d+/g)!.map(Number).slice(0,3).map(c => c/255).map(c => c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4).reduce((sum,c,i) => sum+c*[.2126,.7152,.0722][i],0);
+      return { color, cardColor, contrast: (Math.max(lum(color),lum(bg))+.05)/(Math.min(lum(color),lum(bg))+.05) };
     });
-    expect(receiptPalette.color).not.toBe('rgb(5, 196, 157)');
-    expect(receiptPalette.color).not.toBe('rgb(0, 135, 95)');
-    expect(receiptPalette.r).toBeGreaterThan(receiptPalette.g);
-    expect(receiptPalette.r).toBeGreaterThan(receiptPalette.b);
+    expect(receiptPalette.color).toBe(receiptPalette.cardColor);
+    expect(receiptPalette.contrast).toBeGreaterThanOrEqual(4.5);
 
     // Alternar para pedido #102 atualiza status, código, total e progresso
     await banner.getByRole('button', { name: '#102' }).click();

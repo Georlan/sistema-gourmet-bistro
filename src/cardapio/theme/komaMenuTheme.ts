@@ -200,6 +200,26 @@ function ensureMinContrastPair(
   return oklchToHex(l, chroma, hue);
 }
 
+/** Availability is a semantic pair, not an extension of the restaurant's action accent.
+ * Green and wine occupy opposite perceptual hue families; the contrast solver
+ * adapts their lightness to the published menu surface without changing brand or status. */
+function buildStoreAvailabilityTokens(mode: MenuThemeMode, page: string): Record<string, string> {
+  const dark = mode === 'dark';
+  const direction = dark ? 'lighter' : 'darker';
+  const vars: Record<string, string> = {};
+  for (const [state, hue] of [['open', 155], ['closed', 350]] as const) {
+    const soft = oklchToHex(dark ? 0.285 : 0.95, dark ? 0.045 : 0.025, hue);
+    const text = ensureMinContrastPair(dark ? 0.83 : 0.43, 0.105, hue, page, soft, 4.8, direction);
+    const dot = ensureMinContrastPair(dark ? 0.76 : 0.49, 0.13, hue, page, soft, 3.2, direction);
+    const border = ensureMinContrastPair(dark ? 0.59 : 0.63, 0.065, hue, page, soft, 3.0, direction);
+    vars[`--km-store-${state}-soft`] = soft;
+    vars[`--km-store-${state}-text`] = text;
+    vars[`--km-store-${state}-dot`] = dot;
+    vars[`--km-store-${state}-border`] = border;
+  }
+  return vars;
+}
+
 /** Resolves `--km-accent`, `--km-accent-hover`, and adaptive `--km-on-accent` preserving pastel/earthy/vibrant character. */
 function resolveAdaptiveAccent(
   parsedLightness: number,
@@ -487,6 +507,7 @@ export function buildMenuThemeTokens(
         '--km-alert-text': alertText,
         '--km-alert-dot': alertDot,
         '--km-on-alert': onAlert,
+        ...buildStoreAvailabilityTokens(mode, page),
         '--km-shadow-card': '0 6px 20px -6px rgba(17, 24, 21, 0.08)',
         '--km-shadow-tactile': '0 2px 0 rgba(17, 24, 21, 0.08)',
         '--km-shadow-cta': '0 8px 20px -6px rgba(17, 24, 21, 0.22)',
@@ -623,6 +644,7 @@ export function buildMenuThemeTokens(
         '--km-alert-text': alertText,
         '--km-alert-dot': alertDot,
         '--km-on-alert': onAlert,
+        ...buildStoreAvailabilityTokens(mode, page),
         '--km-shadow-card': '0 10px 24px -10px rgba(0, 0, 0, 0.45)',
         '--km-shadow-tactile': '0 2px 0 rgba(0, 0, 0, 0.22)',
         '--km-shadow-cta': '0 10px 24px -8px rgba(0, 0, 0, 0.48)',

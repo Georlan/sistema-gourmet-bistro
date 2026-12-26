@@ -667,7 +667,7 @@ export default function MenuV2Experience({
     >
       {/* Full-Bleed Integrated Organic Wave Hero */}
       <header className="km-hero-header" id="km-top">
-        <div className="km-hero-wave-wrap" id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
+        <div className={`km-hero-wave-wrap${showBanner ? "" : " km-hero-wave-wrap--color"}`} id={activeBrand.hasCustomBanner && showBanner ? "brand-banner-hero" : undefined}>
           {showBanner && (
             <>
               <img

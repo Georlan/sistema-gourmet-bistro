@@ -73,8 +73,8 @@ test('CardapioProductModal - modificadores, barra sincronizada com scroll-spy e 
   // sem z-10 em .koma-art-stepper-pill, z-20/z-0 explícitos e zero z-index 9999
   assert.match(
     modalSource,
-    /allModifiers\.length > 0 \? "h-28 sm:h-40" : "h-52 sm:h-64"/,
-    'Hero do modal deve ficar compacto (h-28 sm:h-40) quando houver grupos de modificadores',
+    /data-testid="product-modal-header"[\s\S]*id="modal-product-name"[\s\S]*data-testid="product-modal-scroll"[\s\S]*galleryImages\.length > 0[\s\S]*data-testid="product-photo-gallery"/,
+    'Identidade do produto fica fixa e foto real rola dentro da montagem',
   );
   assert.doesNotMatch(
     modalSource,

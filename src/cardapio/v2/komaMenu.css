@@ -23,9 +23,7 @@
   overflow-x: clip;
 }
 
-.km-root--with-bag {
-  padding-bottom: calc(156px + env(safe-area-inset-bottom));
-}
+/* On mobile the dock owns the cart; do not reserve a second FAB row. */
 
 .km-root * {
   box-sizing: border-box;
@@ -76,8 +74,12 @@
   background: var(--km-accent);
 }
 
+/* A real cover retains its canvas; a solid brand band doesn't pretend to
+ * be a photo. Leave enough height for the 44px topbar + avatar overlap. */
+.km-hero-wave-wrap--color { height: 86px; }
 @media (min-width: 640px) {
   .km-hero-wave-wrap { height: 148px; }
+  .km-hero-wave-wrap--color { height: 104px; }
 }
 
 .km-hero-banner-bg {
@@ -311,15 +313,15 @@
 }
 
 .km-status-inline--open {
-  background: var(--km-accent-soft);
-  border: 1px solid var(--km-accent-border);
-  color: var(--km-accent-text);
+  background: var(--km-store-open-soft);
+  border: 1px solid var(--km-store-open-border);
+  color: var(--km-store-open-text);
 }
 
 .km-status-inline--closed {
-  background: var(--km-alert-soft);
-  border: 1px solid var(--km-alert-border);
-  color: var(--km-alert-text);
+  background: var(--km-store-closed-soft);
+  border: 1px solid var(--km-store-closed-border);
+  color: var(--km-store-closed-text);
 }
 
 .km-store-facts {
@@ -396,14 +398,14 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--km-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--km-accent) 24%, transparent);
+  background: var(--km-store-open-dot);
   flex-shrink: 0;
 }
 
 .km-status-dot--closed {
-  background: var(--km-alert-dot);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--km-alert-dot) 24%, transparent);
+  background: var(--km-store-closed-dot);
+  border-radius: 2px;
+  height: 3px;
 }
 
 .km-fees-link {
@@ -1056,7 +1058,7 @@
   box-shadow: 0 0 0 2px var(--km-accent);
 }
 
-/* Sacola */
+/* Sacola: floating shortcut is desktop-only, where the dock is hidden. */
 .km-bag-fab-wrap {
   position: fixed;
   left: 0;
@@ -1067,6 +1069,13 @@
   pointer-events: none;
   display: flex;
   justify-content: center;
+}
+
+@media (max-width: 767px) {
+  .km-bag-fab-wrap { display: none; }
+}
+@media (min-width: 768px) {
+  .km-bag-fab-wrap { bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 
 @keyframes km-bag-fab-in {
@@ -1449,7 +1458,36 @@
   }
 }
 
-#modal-product-name { font-family: var(--km-title-font, var(--koma-font-display, sans-serif)); }
+#modal-product-name,
+.km-modifier-title {
+  font-family: var(--km-title-font, var(--koma-font-display, sans-serif));
+  overflow-wrap: anywhere;
+  font-kerning: normal;
+}
+.km-product-modal-header { box-shadow: 0 1px 0 var(--km-line-subtle); }
+.km-modal-icon-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: 1px solid var(--km-line);
+  border-radius: 12px;
+  background: var(--km-raised);
+  color: var(--km-ink);
+}
+.km-modal-icon-button:hover { border-color: var(--km-focus); }
+.km-dock__btn.is-cart-filled:not(.is-active) {
+  color: var(--km-accent-text);
+  font-weight: 800;
+}
+.km-dock__btn.is-cart-filled:not(.is-active) .km-dock__icon-wrap {
+  color: var(--km-accent-text);
+}
+.km-dock__btn.is-cart-filled:not(.is-active) .km-dock__badge {
+  background: var(--km-accent);
+  color: var(--km-on-accent);
+}
 :is(#cart-drawer-container, #checkout-card, #product-details-modal) :where(button, summary) { min-width: 44px; min-height: 44px; }
 #btn-add-to-cart-action, #btn-confirm-order { min-height: 52px; }
 @media (min-width: 768px) {
