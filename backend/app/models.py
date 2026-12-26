@@ -593,7 +593,7 @@ class Comanda(Base):
         ).ddl_if(dialect="postgresql"),
     )
     
-    id = Column(String, primary_key=True, index=True)
+    id = Column(String, primary_key=True)
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     mesa_id = Column(Integer, nullable=True, index=True)
     mesa_origem_id = Column(Integer, nullable=True)
@@ -698,7 +698,7 @@ class Lancamento(Base):
         Index("ix_lancamentos_tenant_comanda_status", "restaurante_id", "comanda_id", "status").ddl_if(dialect="postgresql"),
     )
 
-    id = Column(String, primary_key=True, index=True)
+    id = Column(String, primary_key=True)
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     comanda_id = Column(String, ForeignKey("comandas.id"), nullable=False)
     garcom_id = Column(String, ForeignKey("usuarios.id"), nullable=False)
@@ -754,7 +754,7 @@ class Item(Base):
         ).ddl_if(dialect="postgresql"),
     )
     
-    id = Column(String, primary_key=True, index=True)
+    id = Column(String, primary_key=True)
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     comanda_id = Column(String, ForeignKey("comandas.id"), nullable=False, index=True)
     lancamento_id = Column(String, ForeignKey("lancamentos.id"), nullable=False, index=True)
@@ -926,7 +926,7 @@ class Pagamento(Base):
         ).ddl_if(dialect="postgresql"),
     )
     
-    id = Column(String, primary_key=True, index=True)
+    id = Column(String, primary_key=True)
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     comanda_id = Column(String, ForeignKey("comandas.id"), nullable=False, index=True)
     turno_id = Column(Integer, ForeignKey("caixa_turnos.id"), nullable=False)
@@ -1440,7 +1440,7 @@ class ItemModificador(Base):
         Index("ix_item_modificadores_opcao_modificador_id", "opcao_modificador_id").ddl_if(dialect="postgresql"),
     )
     
-    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    id = Column(Integer, primary_key=True, autoincrement=True)
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     item_id = Column(String, ForeignKey("itens.id"), nullable=False)
     opcao_modificador_id = Column(String, ForeignKey("opcao_modificadores.id"), nullable=False)
