@@ -61,6 +61,7 @@ import {
 import {
   fulfillmentUnavailableMessage,
   getFulfillmentAvailability,
+  isPrePersistenceOrderConflict,
   isPublicFulfillmentAvailable,
   isPublicModeDisabledConflict,
   isPublicStoreAcceptingImmediateOrders,
@@ -778,7 +779,7 @@ export default function CardapioDigital({
         return;
       }
       if (!response.ok || !(data?.comanda_id || data?.id) || data?.numero_pedido == null) {
-        if (!eligibleReplay && response.status === 409) {
+        if (!eligibleReplay && isPrePersistenceOrderConflict(response.status, data?.detail)) {
           submissionMightHaveReachedStore = false;
           clearPendingSubmission(idempotencyKey);
         }

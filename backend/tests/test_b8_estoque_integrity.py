@@ -376,7 +376,7 @@ def test_movimentacoes_date_only_filter_includes_full_operational_day():
 
 
 def test_inventory_deduction_aggregates_shared_insumo_across_product_and_modifier_idempotently():
-    from app.b8_models import FichaTecnicaComponente
+    from app.b8_supply_models import FichaTecnicaComponente
     from app.models import Comanda, GrupoModificador, Item, ItemModificador, OpcaoModificador, Produto, ProdutoInsumo
     from app.services.inventory import SALE_ORIGIN, SALE_REVERSAL_ORIGIN, baixar_estoque_dos_itens, estornar_estoque_dos_itens
 

@@ -75,3 +75,35 @@ export function isPublicModeDisabledConflict(status: number, detail: unknown): b
     || normalized === "O delivery está desativado para este restaurante."
   );
 }
+
+const PRE_PERSISTENCE_CONFLICT_DETAILS = new Set([
+  "Esta modalidade de pedido está desativada para o restaurante.",
+  "O delivery está desativado para este restaurante.",
+  "A retirada está desativada para este restaurante.",
+  "Pedidos temporariamente pausados. Tente novamente em alguns minutos.",
+  "O restaurante está fechado para novos pedidos online no momento.",
+  "O estabelecimento está fechado até a abertura do caixa.",
+  "Escolha um horário dentro do funcionamento do restaurante para agendar.",
+  "O restaurante não está aceitando pedidos online no momento.",
+  "Restaurante em fase de preparação. Operação comercial não liberada.",
+  "Restaurante ainda não está pronto para receber pedidos online.",
+]);
+
+/**
+ * Returns true only for 409 conflicts known to be rejected before order
+ * persistence (store paused, modality disabled, closed hours). Post-commit
+ * conflicts such as online payment / Mercado Pago OAuth configuration errors
+ * must return false so the submission key is preserved for idempotent recovery.
+ */
+export function isPrePersistenceOrderConflict(status: number, detail: unknown): boolean {
+  if (status !== 409 || typeof detail !== "string") return false;
+  const normalized = detail.trim();
+  if (!normalized) return false;
+  if (PRE_PERSISTENCE_CONFLICT_DETAILS.has(normalized)) return true;
+  if (isPublicModeDisabledConflict(status, normalized)) return true;
+  return (
+    normalized.startsWith("Pedidos temporariamente pausados")
+    || normalized.startsWith("O restaurante está fechado")
+    || normalized.startsWith("O estabelecimento está fechado")
+  );
+}

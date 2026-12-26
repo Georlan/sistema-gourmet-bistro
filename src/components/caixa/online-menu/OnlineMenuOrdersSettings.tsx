@@ -440,7 +440,19 @@ export function OnlineMenuOrdersSettings({
         );
       }
       const persisted = Boolean(data.auto_accept);
-      setControlData((current) => (current ? { ...current, auto_accept: persisted } : current));
+      const nextUpdatedAt = typeof data.updated_at === 'string' ? data.updated_at : null;
+      setControlData((current) => (
+        current
+          ? {
+              ...current,
+              auto_accept: persisted,
+              ...(nextUpdatedAt ? { updated_at: nextUpdatedAt } : {}),
+            }
+          : current
+      ));
+      if (!nextUpdatedAt) {
+        await loadControl(true);
+      }
       setFeedback({
         type: 'success',
         text: persisted ? 'Aceite automático ativado.' : 'Aceite automático desativado.',
