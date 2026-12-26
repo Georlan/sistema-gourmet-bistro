@@ -210,6 +210,21 @@ def _log_auth_rejection(request: Request, reason: str) -> None:
     }, separators=(",", ":")))
 
 
+def _dbapi_diagnostic(exc: Exception) -> dict:
+    """Classifica falhas DBAPI sem registrar SQL, parâmetros, DSN ou mensagem."""
+    from sqlalchemy.exc import DBAPIError
+
+    if not isinstance(exc, DBAPIError):
+        return {}
+    diagnostic = {"db_connection_invalidated": bool(exc.connection_invalidated)}
+    for field in ("sqlstate", "pgcode"):  # psycopg 3 / psycopg2
+        code = getattr(exc.orig, field, None)
+        if isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{5}", code):
+            diagnostic["db_sqlstate"] = code
+            break
+    return diagnostic
+
+
 def _log_unexpected_error(request: Request, exc: Exception) -> None:
     request_logger.error(json.dumps({
         "event": "http_exception",
@@ -224,6 +239,7 @@ def _log_unexpected_error(request: Request, exc: Exception) -> None:
         "duration_ms": round((perf_counter() - getattr(request.state, "started_at", perf_counter())) * 1_000, 2),
         "exception_type": type(exc).__name__,
         **_validation_diagnostic(exc),
+        **_dbapi_diagnostic(exc),
     }, separators=(",", ":")))
 
 
