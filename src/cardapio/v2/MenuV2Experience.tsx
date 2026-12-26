@@ -46,6 +46,7 @@ import {
   type StoredOrder,
 } from "../orderTracking";
 import {
+  getContrastRatio,
   KOMA_DEFAULT_BRAND_HEX,
   type MenuThemeMode,
 } from "../theme/komaMenuTheme";
@@ -109,20 +110,88 @@ export interface MenuV2ExperienceProps {
   onDockNavigate?: (tab: "home" | "orders" | "bag" | "account") => void;
 }
 
-function readInitialThemeMode(): MenuThemeMode {
+function resolveMenuThemeStorageKey(restaurantScopeId: string): string | null {
+  const normalized = restaurantScopeId.trim();
+  return normalized ? `@koma:menu-theme:v2:${normalized}` : null;
+}
+
+function readInitialThemeMode(restaurantScopeId: string): MenuThemeMode {
   if (typeof window === "undefined") return "dark";
   const params = new URLSearchParams(window.location?.search || "");
   const urlTheme = params.get("tema");
   if (urlTheme === "light" || urlTheme === "dark") return urlTheme;
-  try {
-    const stored = typeof window.localStorage?.getItem === "function"
-      ? window.localStorage.getItem("koma_menu_theme_mode")
-      : null;
-    if (stored === "light" || stored === "dark") return stored;
-  } catch {
-    // Ignore storage access errors in restricted contexts
+  const storageKey = resolveMenuThemeStorageKey(restaurantScopeId);
+  if (storageKey) {
+    try {
+      const stored = typeof window.localStorage?.getItem === "function"
+        ? window.localStorage.getItem(storageKey)
+        : null;
+      if (stored === "light" || stored === "dark") return stored;
+    } catch {
+      // Ignore storage access errors in restricted contexts
+    }
   }
   return "dark";
+}
+
+function pickBestContrastText(bgHex: string, preferredHex: string, minRatio = 4.5): string {
+  if (getContrastRatio(bgHex, preferredHex) >= minRatio) return preferredHex;
+  const darkInk = "#0b1a14";
+  const lightInk = "#ffffff";
+  const darkRatio = getContrastRatio(bgHex, darkInk);
+  const lightRatio = getContrastRatio(bgHex, lightInk);
+  if (Math.max(darkRatio, lightRatio) >= minRatio) {
+    return darkRatio >= lightRatio ? darkInk : lightInk;
+  }
+  return getContrastRatio(bgHex, "#000000") >= getContrastRatio(bgHex, lightInk) ? "#000000" : lightInk;
+}
+
+function enforceMenuWcagContrast<T extends { vars: Record<string, string> }>(tokens: T): T {
+  const vars = { ...tokens.vars };
+  const accent = vars["--km-accent"];
+  if (accent) {
+    const safeOnAccent = pickBestContrastText(accent, vars["--km-on-accent"] || "#ffffff", 4.5);
+    vars["--km-on-accent"] = safeOnAccent;
+    const accentHover = vars["--km-accent-hover"];
+    if (!accentHover || getContrastRatio(accentHover, safeOnAccent) < 4.5) {
+      vars["--km-accent-hover"] = accent;
+    }
+  }
+  const badgeBg = vars["--km-badge-pastel-bg"];
+  if (badgeBg) {
+    vars["--km-badge-pastel-ink"] = pickBestContrastText(
+      badgeBg,
+      vars["--km-badge-pastel-ink"] || vars["--km-ink"] || "#0b1a14",
+      4.5,
+    );
+  }
+  const cardBg = vars["--km-card"];
+  const pageBg = vars["--km-page"];
+  const softBg = vars["--km-accent-soft"];
+  const accentText = vars["--km-accent-text"];
+  if (
+    accentText
+    && ((cardBg && getContrastRatio(accentText, cardBg) < 4.5)
+      || (pageBg && getContrastRatio(accentText, pageBg) < 4.5)
+      || (softBg && getContrastRatio(accentText, softBg) < 4.5))
+  ) {
+    vars["--km-accent-text"] = vars["--km-ink"] || pickBestContrastText(cardBg || pageBg || "#ffffff", accentText, 4.5);
+  }
+  const subtle = vars["--km-subtle"];
+  if (
+    subtle
+    && ((pageBg && getContrastRatio(subtle, pageBg) < 4.5)
+      || (cardBg && getContrastRatio(subtle, cardBg) < 4.5))
+  ) {
+    const muted = vars["--km-muted"];
+    const ink2 = vars["--km-ink-2"];
+    if (muted && (!pageBg || getContrastRatio(muted, pageBg) >= 4.5) && (!cardBg || getContrastRatio(muted, cardBg) >= 4.5)) {
+      vars["--km-subtle"] = muted;
+    } else if (ink2) {
+      vars["--km-subtle"] = ink2;
+    }
+  }
+  return { ...tokens, vars };
 }
 
 export default function MenuV2Experience({
@@ -163,8 +232,30 @@ export default function MenuV2Experience({
   activeDockTab = "home",
   onDockNavigate,
 }: MenuV2ExperienceProps) {
-  const [selectedMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode());
+  const restaurantThemeScopeId = String(activeBrand.id || activeBrand.slug || "").trim();
+  const menuThemeStorageKey = useMemo(
+    () => resolveMenuThemeStorageKey(restaurantThemeScopeId),
+    [restaurantThemeScopeId],
+  );
+  const [selectedMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode(restaurantThemeScopeId));
   const themeMode = previewMode || selectedMode;
+
+  useEffect(() => {
+    if (previewMode) return;
+    setThemeMode(readInitialThemeMode(restaurantThemeScopeId));
+  }, [restaurantThemeScopeId, previewMode]);
+
+  useEffect(() => {
+    if (previewMode || !menuThemeStorageKey || typeof window === "undefined") return undefined;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== menuThemeStorageKey) return;
+      if (event.newValue === "light" || event.newValue === "dark") {
+        setThemeMode(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [menuThemeStorageKey, previewMode]);
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -198,7 +289,9 @@ export default function MenuV2Experience({
   const brandColorHex =
     readDevBrandColorOverride() || activeBrand.colors?.primary || KOMA_DEFAULT_BRAND_HEX;
   const themeTokens = useMemo(
-    () => storeTokens(brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme),
+    () => enforceMenuWcagContrast(
+      storeTokens(brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme),
+    ),
     [brandColorHex, themeMode, activeBrand.colors?.background, activeBrand.menuTheme],
   );
 
@@ -248,14 +341,16 @@ export default function MenuV2Experience({
     }
     document.body.style.backgroundColor = vars["--km-page"];
     document.body.style.color = vars["--km-ink"];
-    try {
-      if (typeof window.localStorage?.setItem === "function") {
-        window.localStorage.setItem("koma_menu_theme_mode", themeMode);
+    if (menuThemeStorageKey) {
+      try {
+        if (typeof window.localStorage?.setItem === "function") {
+          window.localStorage.setItem(menuThemeStorageKey, themeMode);
+        }
+      } catch {
+        // Ignore storage access errors
       }
-    } catch {
-      // Ignore storage access errors
     }
-  }, [themeMode, themeTokens, previewMode]);
+  }, [themeMode, themeTokens, previewMode, menuThemeStorageKey]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {

@@ -11,19 +11,26 @@ import {
 
 const SuperAdminPanel = React.lazy(() => import("./SuperAdminPanel"));
 
-const THEME_STORAGE_KEY = "koma_superadmin_theme";
+const THEME_STORAGE_KEY = "@koma:theme:v2:super-admin";
+const LEGACY_THEME_STORAGE_KEY = "koma_superadmin_theme";
 
 function readGateTheme(): "dark" | "light" {
   if (typeof window !== "undefined") {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === "light" || saved === "dark") return saved;
+      const legacy = window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
+      if (legacy === "light" || legacy === "dark") {
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, legacy);
+        } catch {
+          // ignore migration write error
+        }
+        return legacy;
+      }
     } catch {
       // ignore storage errors
     }
-  }
-  if (typeof document !== "undefined") {
-    return document.documentElement.getAttribute("data-koma-theme") === "light" ? "light" : "dark";
   }
   return "dark";
 }
@@ -48,6 +55,18 @@ export function SuperAdminGate() {
       }
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY) return;
+      if (event.newValue === "light" || event.newValue === "dark") {
+        setTheme(event.newValue);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   useEffect(() => {
     const requireLogin = () => {
