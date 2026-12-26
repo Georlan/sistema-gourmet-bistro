@@ -142,6 +142,34 @@ def get_hoje_financeiro(
     return {**operation, **load_today_financial_summary(db, rest_id)}
 
 
+def get_inicio_panorama_financeiro(
+    data_inicio: Optional[str] = Query(None),
+    data_fim: Optional[str] = Query(None),
+    hora_inicio: Optional[str] = Query(None),
+    hora_fim: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_entitled_permission(
+        "relatorios:consultar",
+        "advanced_reports",
+        detail="Relatórios avançados não estão disponíveis no plano atual.",
+    )),
+):
+    from ..services.inicio_panorama import load_inicio_panorama
+
+    rest_id = require_tenant_id()
+    try:
+        return load_inicio_panorama(
+            db,
+            rest_id,
+            data_inicio=data_inicio,
+            data_fim=data_fim,
+            hora_inicio=hora_inicio,
+            hora_fim=hora_fim,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 def get_relatorio_visao_geral_financeiro(
     data_inicio: Optional[str] = Query(None),
     data_fim: Optional[str] = Query(None),

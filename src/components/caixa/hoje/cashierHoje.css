@@ -1156,3 +1156,672 @@ button.koma-hoje__row:focus-visible {
 .koma-hoje__number-value { overflow-wrap:anywhere; }
 .koma-hoje__segmented { min-width:min(156px,100%); max-width:100%; }
 .koma-hoje__segmented-btn { white-space:nowrap; }
+
+/* === Início com gráficos (espírito BeeFood sem defeitos, 100% tokens KÔMA) === */
+.koma-hoje--analytics {
+  overflow-anchor: none;
+}
+
+.koma-hoje--analytics .koma-hoje__shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.koma-hoje--analytics .koma-hoje__shortcut-btn {
+  flex: 1 1 92px;
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .koma-hoje--analytics {
+    grid-template-columns: minmax(0, 1.48fr) minmax(330px, 0.92fr);
+    align-items: start;
+  }
+}
+
+.koma-hoje__analytics-top,
+.koma-hoje__analytics-bottom,
+.koma-hoje__analytics-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.koma-hoje__analytics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.koma-hoje__analytics-bar-left,
+.koma-hoje__analytics-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.koma-hoje__period-btn,
+.koma-hoje__privacy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 160ms var(--hoje-ease-state), background-color 160ms var(--hoje-ease-state);
+}
+
+.koma-hoje__period-btn:hover,
+.koma-hoje__privacy-btn:hover {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+}
+
+.koma-hoje__period-range {
+  color: var(--koma-text-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__partial-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--koma-status-warning-bg);
+  color: var(--koma-status-warning-text);
+  border: 1px solid var(--koma-status-warning-border);
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__comp-label {
+  font-size: 0.75rem;
+  color: var(--koma-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__comp-label strong {
+  color: var(--koma-text-secondary);
+  font-weight: 600;
+}
+
+/* 2 KPIs grandes clicáveis */
+.koma-hoje__kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .koma-hoje__kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.koma-hoje__kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--koma-border-default);
+  transition: border-color 160ms var(--hoje-ease-state), background-color 160ms var(--hoje-ease-state);
+}
+
+.koma-hoje__kpi-card:hover {
+  border-color: var(--koma-border-strong);
+}
+
+.koma-hoje__kpi-card.is-selected {
+  border-color: var(--koma-action-bg);
+  background: var(--koma-surface-raised);
+}
+
+.koma-hoje__kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.koma-hoje__kpi-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+}
+
+.koma-hoje__kpi-hint {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--koma-text-muted);
+}
+
+.koma-hoje__kpi-card.is-selected .koma-hoje__kpi-hint {
+  color: var(--koma-status-open-text);
+}
+
+.koma-hoje__kpi-value {
+  font-family: var(--koma-font-display, var(--koma-font-body));
+  font-size: clamp(1.375rem, 2.4vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--koma-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__kpi-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.koma-hoje__kpi-sub {
+  font-size: 0.75rem;
+  color: var(--koma-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pílulas de variação com semântica por métrica */
+.koma-hoje__delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.koma-hoje__delta--positive {
+  background: var(--koma-status-open-bg);
+  color: var(--koma-status-open-text);
+}
+
+.koma-hoje__delta--negative {
+  background: var(--koma-status-danger-bg);
+  color: var(--koma-status-danger-text);
+}
+
+.koma-hoje__delta--neutral {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-muted);
+}
+
+/* Gráfico de vendas por período + Acumulado */
+.koma-hoje__chart-panel,
+.koma-hoje__cum-panel {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.koma-hoje__chart-head,
+.koma-hoje__cum-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.koma-hoje__chart-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__chart-sub {
+  font-size: 0.75rem;
+  color: var(--koma-text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.koma-hoje__granularity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-subtle);
+  background: var(--koma-surface-canvas);
+}
+
+.koma-hoje__gran-btn {
+  border: 0;
+  background: transparent;
+  color: var(--koma-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 150ms var(--hoje-ease-state), color 150ms var(--hoje-ease-state);
+}
+
+.koma-hoje__gran-btn.is-active {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__gran-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.koma-hoje__chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.75rem;
+  color: var(--koma-text-secondary);
+}
+
+.koma-hoje__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.koma-hoje__legend-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.koma-hoje__legend-swatch--bar {
+  background: var(--koma-text-muted);
+  opacity: 0.75;
+}
+
+.koma-hoje__legend-swatch--today {
+  background: var(--koma-action-bg);
+}
+
+.koma-hoje__legend-swatch--line {
+  width: 14px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--koma-text-primary);
+}
+
+.koma-hoje__chart-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.koma-hoje__svg-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.koma-hoje__svg-grid {
+  stroke: var(--koma-border-subtle);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+}
+
+.koma-hoje__svg-axis {
+  fill: var(--koma-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__svg-axis.is-today {
+  fill: var(--koma-status-open-text);
+  font-weight: 700;
+}
+
+.koma-hoje__svg-bar {
+  fill: var(--koma-text-muted);
+  opacity: 0.65;
+  transition: opacity 140ms var(--hoje-ease-state);
+}
+
+.koma-hoje__svg-bar.is-today {
+  fill: var(--koma-action-bg);
+  opacity: 0.95;
+}
+
+.koma-hoje__svg-bar.is-hover {
+  opacity: 1;
+}
+
+.koma-hoje__svg-order-line {
+  stroke: var(--koma-text-primary);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.koma-hoje__svg-order-dot {
+  fill: var(--koma-text-primary);
+}
+
+.koma-hoje__svg-cum-curr {
+  stroke: var(--koma-action-bg);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.koma-hoje__svg-cum-prev {
+  stroke: var(--koma-text-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.koma-hoje__svg-goal-line {
+  stroke: var(--koma-status-warning-text);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.7;
+}
+
+.koma-hoje__svg-cum-today {
+  fill: var(--koma-action-bg);
+  stroke: var(--koma-surface-panel);
+  stroke-width: 2;
+}
+
+.koma-hoje__chart-tooltip {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-strong);
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.koma-hoje__cum-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__cum-vs {
+  font-size: 0.75rem;
+  color: var(--koma-text-muted);
+}
+
+.koma-hoje__meta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-subtle);
+  background: var(--koma-surface-canvas);
+  font-size: 0.75rem;
+  color: var(--koma-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tabelas abaixo da dobra: Composição + Origens */
+.koma-hoje__table-card {
+  overflow-x: auto;
+}
+
+.koma-hoje__table-comp {
+  font-size: 0.72rem;
+  color: var(--koma-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__table th {
+  padding: 8px 14px;
+  text-align: left;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--koma-text-muted);
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+
+.koma-hoje__table td {
+  padding: 10px 14px;
+  color: var(--koma-text-primary);
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+
+.koma-hoje__table tr:last-child td {
+  border-bottom: 0;
+}
+
+.koma-hoje__table tr.is-total td {
+  font-weight: 700;
+  background: var(--koma-surface-raised);
+}
+
+.koma-hoje__table .is-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.koma-hoje__table .is-center {
+  text-align: center;
+}
+
+.koma-hoje__spark {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.koma-hoje__spark--up {
+  color: var(--koma-status-open-text);
+}
+
+.koma-hoje__spark--down {
+  color: var(--koma-status-danger-text);
+}
+
+.koma-hoje__spark--flat,
+.koma-hoje__spark-empty {
+  color: var(--koma-text-muted);
+}
+
+.koma-hoje__reports-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Skeleton geométrico (sem fundo preto parecendo buraco) */
+.koma-hoje__kpi-skel {
+  height: 98px;
+  background: var(--koma-surface-panel);
+}
+
+.koma-hoje__chart-skel {
+  height: 250px;
+  background: var(--koma-surface-panel);
+}
+
+/* Modal de período e confirmação de privacidade */
+.koma-hoje__modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.koma-hoje__modal {
+  width: 100%;
+  max-width: 460px;
+  background: var(--koma-surface-panel);
+  border: 1px solid var(--koma-border-strong);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--koma-text-primary);
+}
+
+.koma-hoje__modal--sm {
+  max-width: 390px;
+}
+
+.koma-hoje__modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.koma-hoje__modal-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.koma-hoje__modal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.koma-hoje__modal-close {
+  border: 0;
+  background: transparent;
+  color: var(--koma-text-muted);
+  padding: 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.koma-hoje__modal-desc {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--koma-text-secondary);
+}
+
+.koma-hoje__modal-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.koma-hoje__preset-btn {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-canvas);
+  color: var(--koma-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.koma-hoje__preset-btn.is-active {
+  border-color: var(--koma-action-bg);
+  background: var(--koma-surface-raised);
+  color: var(--koma-status-open-text);
+}
+
+.koma-hoje__modal-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.koma-hoje__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+}
+
+.koma-hoje__field > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.koma-hoje__field input {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-canvas);
+  color: var(--koma-text-primary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__modal-summary {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--koma-border-subtle);
+  background: var(--koma-surface-canvas);
+  font-size: 0.8125rem;
+  color: var(--koma-text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.koma-hoje__modal-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--koma-status-danger-text);
+}
+
+.koma-hoje__modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.koma-hoje__modal-apply {
+  min-height: 40px;
+  padding: 0 16px;
+  width: auto;
+}

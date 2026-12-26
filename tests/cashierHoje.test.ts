@@ -279,6 +279,7 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   );
   assert.equal((pausedHtml.match(/Pausado com a loja/g) ?? []).length, 3);
   assert.match(pausedHtml, /Consumo no local/);
+  assert.doesNotMatch(pausedHtml, />Desligar</);
 });
 
 import { isUpdateBadgeFresh } from '../src/components/caixa/hoje/CashierHojeGrowth';
@@ -303,7 +304,7 @@ test('Mês em uma linha formata com e sem meta sem inventar dados', () => {
   );
 });
 
-test('Esperando por você lista pendências acionáveis com idade ou mostra Nada esperando agora', () => {
+test('Esperando por você lista pendências acionáveis com idade e some completamente quando vazio', () => {
   const emptyHtml = renderToStaticMarkup(
     React.createElement(CashierHojeWaiting, {
       pendingAcceptanceCount: 0,
@@ -312,8 +313,7 @@ test('Esperando por você lista pendências acionáveis com idade ou mostra Nada
       canNavigate: () => true,
     }),
   );
-  assert.match(emptyHtml, /Nada esperando agora/);
-  assert.doesNotMatch(emptyHtml, /0 pedidos|0 conversas/i);
+  assert.equal(emptyHtml, '');
 
   const activeHtml = renderToStaticMarkup(
     React.createElement(CashierHojeWaiting, {
@@ -329,6 +329,94 @@ test('Esperando por você lista pendências acionáveis com idade ou mostra Nada
   assert.match(activeHtml, /14 min/);
   assert.match(activeHtml, /5 mensagens não lidas/);
   assert.match(activeHtml, /3 ingredientes em estoque crítico/);
+});
+
+import {
+  buildCumulativeSeries,
+  computeClientComparisonRange,
+  resolveGranularityBuckets,
+  sparklineDirection,
+  variationTone,
+} from '../src/components/caixa/hoje/inicioAnalyticsModel';
+
+test('Início com gráficos: comparação justa de período parcial, base zero e semântica de cor', () => {
+  const comp = computeClientComparisonRange('2026-12-01', '2026-12-26', '2026-12-26');
+  assert.equal(comp.inicio, '2026-11-01');
+  assert.equal(comp.fim, '2026-11-26');
+  assert.equal(comp.rotulo, '01/11 — 26/11');
+
+  // Base zero -> neutro, sem percentual falso
+  assert.equal(variationTone(null, 'income'), 'neutral');
+  // Desconto/estorno (cost) caindo é bom -> positive (verde)
+  assert.equal(variationTone(-18.5, 'cost'), 'positive');
+  assert.equal(variationTone(12.0, 'cost'), 'negative');
+  // Receita (income) subindo é bom -> positive
+  assert.equal(variationTone(12.0, 'income'), 'positive');
+
+  // Sparkline segue direção real
+  assert.equal(sparklineDirection([100, 120, 180, 240]), 'up');
+  assert.equal(sparklineDirection([240, 180, 120, 80]), 'down');
+  assert.equal(sparklineDirection([0, 0, 0, 0]), 'flat');
+});
+
+test('Início com gráficos: granularidade Auto, bloqueio <2 pontos, agregado por hora e acumulado', () => {
+  const hourly = Array.from({ length: 24 }, (_, h) => ({
+    hora: `${String(h).padStart(2, '0')}h`,
+    bruto: h === 12 ? 300 : 0,
+    estornos: 0,
+    liquido: h === 12 ? 300 : 0,
+    pedidos: h === 12 ? 5 : 0,
+  }));
+  const oneDay = [{ data: '2026-12-26', bruto: 300, estornos: 0, liquido: 300, pedidos: 5, parcial: true }];
+  const autoOne = resolveGranularityBuckets('auto', oneDay, hourly);
+  assert.equal(autoOne.resolved, 'hora');
+  assert.equal(autoOne.available.diario, false);
+  assert.equal(autoOne.aggregatedHourly, false);
+
+  const monthDays = Array.from({ length: 26 }, (_, i) => ({
+    data: `2026-12-${String(i + 1).padStart(2, '0')}`,
+    bruto: 150,
+    estornos: 0,
+    liquido: 150,
+    pedidos: 3,
+    parcial: i === 25,
+  }));
+  const autoMonth = resolveGranularityBuckets('auto', monthDays, hourly);
+  assert.equal(autoMonth.resolved, 'diario');
+  assert.equal(autoMonth.available.mensal, false);
+  assert.equal(autoMonth.available.semanal, true);
+
+  const hourOverMonth = resolveGranularityBuckets('hora', monthDays, hourly);
+  assert.equal(hourOverMonth.aggregatedHourly, true);
+
+  const cum = buildCumulativeSeries(
+    [
+      { data: '2026-12-01', bruto: 100, estornos: 0, liquido: 100, pedidos: 2 },
+      { data: '2026-12-02', bruto: 200, estornos: 0, liquido: 200, pedidos: 4, parcial: true },
+    ],
+    [
+      { data: '2026-11-01', liquido: 0, pedidos: 0 },
+      { data: '2026-11-02', liquido: 250, pedidos: 5 },
+    ],
+  );
+  assert.equal(cum[0].variationPct, null); // base zero -> null
+  assert.equal(cum[1].currAcc, 300);
+  assert.equal(cum[1].prevAcc, 250);
+  assert.equal(cum[1].variationPct, 20);
+  assert.equal(cum[1].isToday, true);
+
+  // Mês anterior mais longo (ex.: Nov 30d vs Out 31d): inclui todos os dias de comparação no acumulado final
+  const longerPrev = buildCumulativeSeries(
+    [{ data: '2026-11-01', bruto: 100, estornos: 0, liquido: 100, pedidos: 2 }],
+    [
+      { data: '2026-10-01', liquido: 100, pedidos: 2 },
+      { data: '2026-10-02', liquido: 100, pedidos: 2 },
+    ],
+  );
+  assert.equal(longerPrev.length, 2);
+  assert.equal(longerPrev[1].currAcc, 100);
+  assert.equal(longerPrev[1].prevAcc, 200);
+  assert.equal(longerPrev[1].variationPct, -50);
 });
 
 test('Início apresenta pendências antigas confirmadas uma vez e mantém operador do turno', () => {
