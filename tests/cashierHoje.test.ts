@@ -404,6 +404,19 @@ test('Início com gráficos: granularidade Auto, bloqueio <2 pontos, agregado po
   assert.equal(cum[1].prevAcc, 250);
   assert.equal(cum[1].variationPct, 20);
   assert.equal(cum[1].isToday, true);
+
+  // Mês anterior mais longo (ex.: Nov 30d vs Out 31d): inclui todos os dias de comparação no acumulado final
+  const longerPrev = buildCumulativeSeries(
+    [{ data: '2026-11-01', bruto: 100, estornos: 0, liquido: 100, pedidos: 2 }],
+    [
+      { data: '2026-10-01', liquido: 100, pedidos: 2 },
+      { data: '2026-10-02', liquido: 100, pedidos: 2 },
+    ],
+  );
+  assert.equal(longerPrev.length, 2);
+  assert.equal(longerPrev[1].currAcc, 100);
+  assert.equal(longerPrev[1].prevAcc, 200);
+  assert.equal(longerPrev[1].variationPct, -50);
 });
 
 test('Início apresenta pendências antigas confirmadas uma vez e mantém operador do turno', () => {

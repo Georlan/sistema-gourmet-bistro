@@ -111,6 +111,13 @@ function buildFallbackPayload(
   fb: FallbackMonthData | null | undefined,
 ): InicioPanoramaPayload | null {
   if (!fb?.mes) return null;
+  const expectedStart = fb.mes.inicio ?? `${todayIso.slice(0, 7)}-01`;
+  const matchesCurrentMonth =
+    query.inicio === expectedStart &&
+    query.fim === todayIso &&
+    query.horaInicio === '00:00' &&
+    query.horaFim === '23:59';
+  if (!matchesCurrentMonth) return null;
   const dias = (fb.mes.dias ?? []).map((d) => ({
     data: d.data,
     bruto: d.bruto ?? d.total,
@@ -199,9 +206,9 @@ export function useInicioAnalyticsState(
   const [metric, setMetric] = useState<MetricKey>('valor_total');
   const [granularity, setGranularity] = useState<GranularityMode>('auto');
   const [privacyHidden, setPrivacyHidden] = useState(false);
-  const cacheKey = `${apiBaseUrl}|${query.inicio}|${query.fim}|${query.horaInicio}|${query.horaFim}`;
+  const cacheKey = `${authorization}|${apiBaseUrl}|${query.inicio}|${query.fim}|${query.horaInicio}|${query.horaFim}`;
   const [data, setData] = useState<InicioPanoramaPayload | null>(() => {
-    if (!hasAdvancedReports || !apiBaseUrl) return null;
+    if (!hasAdvancedReports || !apiBaseUrl || !authorization) return null;
     return panoramaMemoryCache.get(cacheKey) ?? buildFallbackPayload(query, todayIso, fallbackFinance);
   });
   const [loading, setLoading] = useState(false);
@@ -209,15 +216,26 @@ export function useInicioAnalyticsState(
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const lastAuthRef = useRef(authorization);
 
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   useEffect(() => {
-    if (!hasAdvancedReports || !apiBaseUrl) {
+    if (lastAuthRef.current !== authorization) {
+      lastAuthRef.current = authorization;
+      panoramaMemoryCache.clear();
+      setData(null);
+    }
+    if (!hasAdvancedReports || !apiBaseUrl || !authorization) {
       setData(null);
       setLoading(false);
       setShowSkeleton(false);
       return;
+    }
+
+    const cached = panoramaMemoryCache.get(cacheKey);
+    if (cached) {
+      setData(cached);
     }
 
     abortRef.current?.abort();
@@ -260,10 +278,10 @@ export function useInicioAnalyticsState(
         if (controller.signal.aborted) return;
         const fb = buildFallbackPayload(query, todayIso, fallbackFinance);
         if (fb) {
-          panoramaMemoryCache.set(cacheKey, fb);
           setData(fb);
           setError(null);
         } else {
+          setData(null);
           setError('Não foi possível carregar os gráficos deste período.');
         }
       })

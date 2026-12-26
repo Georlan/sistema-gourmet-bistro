@@ -402,23 +402,29 @@ export function buildCumulativeSeries(
   daily: readonly DailySeriesRow[],
   prevDaily: readonly PrevDailyRow[],
 ): CumulativePoint[] {
+  const len = Math.max(daily.length, prevDaily.length);
+  if (len === 0) return [];
   let currAcc = 0;
   let prevAcc = 0;
-  return daily.map((row, index) => {
-    currAcc += row.liquido;
+  const lastCurr = daily[daily.length - 1];
+  const points: CumulativePoint[] = [];
+  for (let index = 0; index < len; index += 1) {
+    const currRow = daily[index];
     const prevRow = prevDaily[index];
+    if (currRow) currAcc += currRow.liquido;
     if (prevRow) prevAcc += prevRow.liquido;
     const variationPct = prevAcc > 0 ? Math.round(((currAcc - prevAcc) / prevAcc) * 1000) / 10 : null;
-    return {
+    points.push({
       index,
-      currDate: row.data,
+      currDate: currRow?.data ?? lastCurr?.data ?? prevRow?.data ?? '',
       prevDate: prevRow?.data ?? null,
       currAcc,
       prevAcc,
       variationPct,
-      isToday: Boolean(row.parcial),
-    };
-  });
+      isToday: Boolean(currRow?.parcial),
+    });
+  }
+  return points;
 }
 
 export function presetLabelFor(query: PanoramaPeriodQuery): string {
