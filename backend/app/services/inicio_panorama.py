@@ -57,6 +57,20 @@ def _prev_month_year_month(year: int, month: int) -> tuple[int, int]:
     return (year - 1, 12) if month == 1 else (year, month - 1)
 
 
+def is_calendar_month_period(
+    start_day: datetime.date,
+    end_day: datetime.date,
+    today: datetime.date,
+) -> bool:
+    """Retorna True somente quando o intervalo representa um mês-calendário (em andamento ou fechado)."""
+    if start_day.year != end_day.year or start_day.month != end_day.month:
+        return False
+    if start_day.day != 1:
+        return False
+    last_day_of_end_month = calendar.monthrange(end_day.year, end_day.month)[1]
+    return end_day == today or end_day.day == last_day_of_end_month
+
+
 def compute_comparison_range(
     start_day: datetime.date,
     end_day: datetime.date,
@@ -66,13 +80,8 @@ def compute_comparison_range(
     if start_day > end_day:
         raise ValueError("data_inicio deve ser anterior ou igual a data_fim.")
 
-    is_same_month = start_day.year == end_day.year and start_day.month == end_day.month
     last_day_of_end_month = calendar.monthrange(end_day.year, end_day.month)[1]
-    is_month_to_date_or_full_month = (
-        is_same_month
-        and start_day.day == 1
-        and (end_day == today or end_day.day == last_day_of_end_month)
-    )
+    is_month_to_date_or_full_month = is_calendar_month_period(start_day, end_day, today)
 
     if is_month_to_date_or_full_month:
         py, pm = _prev_month_year_month(start_day.year, start_day.month)
@@ -319,13 +328,18 @@ def load_inicio_panorama(
     curr_gross = curr_snap.totals.vendas_brutas
     curr_refunds = curr_snap.totals.estornos
     curr_orders = len(curr_snap.sales)
-    curr_ticket = money(curr_net / curr_orders) if curr_orders else Decimal("0.00")
+    curr_ticket: Optional[Decimal] = money(curr_net / curr_orders) if curr_orders > 0 else None
 
     prev_net = prev_snap.totals.vendas_liquidas
     prev_gross = prev_snap.totals.vendas_brutas
     prev_refunds = prev_snap.totals.estornos
     prev_orders = len(prev_snap.sales)
-    prev_ticket = money(prev_net / prev_orders) if prev_orders else Decimal("0.00")
+    prev_ticket: Optional[Decimal] = money(prev_net / prev_orders) if prev_orders > 0 else None
+    ticket_variation = (
+        safe_variation_pct(curr_ticket, prev_ticket)
+        if curr_ticket is not None and prev_ticket is not None
+        else None
+    )
 
     curr_daily = _complete_daily_series(curr_snap, today)
     prev_daily = _complete_daily_series(prev_snap, today)
@@ -334,21 +348,25 @@ def load_inicio_panorama(
     curr_fee, curr_disc, curr_origins = _command_aggregates(db, rest_id, curr_snap)
     prev_fee, prev_disc, prev_origins = _command_aggregates(db, rest_id, prev_snap)
 
-    raw_goal = (
-        db.query(ConfiguracaoRestaurante.meta_mensal)
-        .filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
-        .scalar()
+    is_meta_applicable = (
+        is_calendar_month_period(start_day, end_day, today)
+        and start_hhmm == (0, 0)
+        and end_hhmm == (23, 59)
     )
-    goal_val = money(raw_goal or 0)
-    meta = (
-        {
-            "valor": float(goal_val),
-            "realizada": float(curr_net),
-            "percentual": round(float(curr_net * Decimal("100") / goal_val), 1),
-        }
-        if goal_val > Decimal("0.00")
-        else None
-    )
+    meta = None
+    if is_meta_applicable:
+        raw_goal = (
+            db.query(ConfiguracaoRestaurante.meta_mensal)
+            .filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
+            .scalar()
+        )
+        goal_val = money(raw_goal or 0)
+        if goal_val > Decimal("0.00"):
+            meta = {
+                "valor": float(goal_val),
+                "realizada": float(curr_net),
+                "percentual": round(float(curr_net * Decimal("100") / goal_val), 1),
+            }
 
     composition = [
         {
@@ -447,9 +465,9 @@ def load_inicio_panorama(
                 "pedidos_anterior": prev_orders,
             },
             "ticket_medio": {
-                "atual": float(curr_ticket),
-                "anterior": float(prev_ticket),
-                "variacao_pct": safe_variation_pct(curr_ticket, prev_ticket),
+                "atual": float(curr_ticket) if curr_ticket is not None else None,
+                "anterior": float(prev_ticket) if prev_ticket is not None else None,
+                "variacao_pct": ticket_variation,
                 "pedidos_atual": curr_orders,
                 "pedidos_anterior": prev_orders,
             },

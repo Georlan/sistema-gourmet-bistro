@@ -1481,6 +1481,11 @@ button.koma-hoje__row:focus-visible {
   stroke-width: 1;
 }
 
+.koma-hoje__svg-zero-line {
+  stroke: var(--koma-border-strong);
+  stroke-width: 1;
+}
+
 .koma-hoje__svg-axis {
   fill: var(--koma-text-muted);
   font-size: 10px;
@@ -1502,6 +1507,11 @@ button.koma-hoje__row:focus-visible {
 .koma-hoje__svg-bar.is-today {
   fill: var(--koma-action-bg);
   opacity: 0.95;
+}
+
+.koma-hoje__svg-bar.is-negative {
+  fill: var(--koma-danger-text);
+  opacity: 0.9;
 }
 
 .koma-hoje__svg-bar.is-hover {

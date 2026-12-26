@@ -95,7 +95,7 @@ function buildPanoramaMock(dataInicio: string, dataFim: string) {
       },
     },
     series: { diario, diario_anterior: diarioAnterior, horario },
-    meta: { valor: 10000, realizada: totalAtual, percentual: isToday ? 4.4 : 39.1 },
+    meta: isToday ? null : { valor: 10000, realizada: totalAtual, percentual: 39.1 },
     composicao: [
       { id: 'vendas_brutas', label: 'Vendas brutas', kind: 'income', atual: totalAtual + 180, anterior: totalAnterior + 240, variacao_pct: 10.9 },
       { id: 'taxas_entrega', label: 'Taxas de entrega', kind: 'income', atual: 260, anterior: 210, variacao_pct: 23.8 },
@@ -247,6 +247,7 @@ test('Início com gráficos: período, métrica KPI, granularidade, privacidade 
   await dialog.getByRole('button', { name: 'Aplicar período' }).click();
   await expect(workspace).toContainText('25/12/2026');
   await expect(workspace).toContainText('Exibindo 24 pontos');
+  await expect(workspace).not.toContainText('da meta de');
 
   // Voltar para Este mês
   await workspace.getByRole('button', { name: 'Selecionar período da Início' }).click();

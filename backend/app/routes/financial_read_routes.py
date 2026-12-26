@@ -61,9 +61,9 @@ def _float(value: Decimal | float | int | None) -> float:
     return float(money(value))
 
 
-def _pct(current: Decimal, previous: Decimal) -> float:
-    if previous == Decimal("0.00"):
-        return 0.0
+def _pct(current: Decimal, previous: Decimal) -> Optional[float]:
+    if previous <= Decimal("0.00"):
+        return None
     return round(float((current - previous) / previous * Decimal("100")), 1)
 
 
@@ -239,7 +239,7 @@ def get_relatorio_visao_geral_financeiro(
             "variacao_pedidos_pct": (
                 round((total_sales - prev_sales_count) / prev_sales_count * 100.0, 1)
                 if prev_sales_count
-                else 0.0
+                else None
             ),
         },
     }
@@ -480,7 +480,7 @@ def get_dashboard_financeiro(
             "variacao_contas_pct": (
                 round((total_sales - prev_sales_count) / prev_sales_count * 100.0, 1)
                 if prev_sales_count
-                else 0.0
+                else None
             ),
         },
     }
