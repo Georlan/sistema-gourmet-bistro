@@ -190,6 +190,7 @@ def operational_status(db: Session, restaurante_id: int) -> dict[str, Any]:
 
     return {
         "paused": paused,
+        "updated_at": _aware(control.updated_at).isoformat() if control.updated_at else None,
         "paused_at": paused_at_iso,
         "pause_reason": pause_reason_val,
         "pause_until": control.pause_until.isoformat() if paused and control.pause_until else None,
@@ -226,6 +227,40 @@ def _audit(
     )
 
 
+class OnlineOrderStateConflictError(ValueError):
+    """Raised when optimistic concurrency fails on pause/resume mutations."""
+
+
+def _assert_pause_concurrency(
+    control: OnlineOrderControl,
+    *,
+    expected_paused: bool | None,
+    expected_updated_at: str | None,
+) -> None:
+    if expected_paused is not None and is_effectively_paused(control) != bool(expected_paused):
+        raise OnlineOrderStateConflictError(
+            "O estado do cardápio online mudou. Atualize e tente novamente."
+        )
+    if expected_updated_at is not None:
+        current_updated = _aware(control.updated_at)
+        current_iso = current_updated.isoformat() if current_updated is not None else None
+        normalized_expected = expected_updated_at.strip()
+        if normalized_expected != (current_iso or ""):
+            matched = False
+            if current_updated is not None and normalized_expected:
+                try:
+                    parsed = datetime.datetime.fromisoformat(
+                        normalized_expected.replace("Z", "+00:00")
+                    )
+                    matched = _aware(parsed) == current_updated
+                except ValueError:
+                    matched = False
+            if not matched:
+                raise OnlineOrderStateConflictError(
+                    "O estado do cardápio online mudou. Atualize e tente novamente."
+                )
+
+
 def pause_online_orders(
     db: Session,
     *,
@@ -233,8 +268,15 @@ def pause_online_orders(
     actor_user_id: str | None,
     reason: str,
     duration_minutes: int | None,
+    expected_paused: bool | None = None,
+    expected_updated_at: str | None = None,
 ) -> OnlineOrderControl:
     control = get_or_create_control(db, restaurante_id, for_update=True)
+    _assert_pause_concurrency(
+        control,
+        expected_paused=expected_paused,
+        expected_updated_at=expected_updated_at,
+    )
     before = operational_status(db, restaurante_id)
     control.paused = True
     control.pause_reason = reason.strip()
@@ -265,8 +307,15 @@ def resume_online_orders(
     restaurante_id: int,
     actor_user_id: str | None,
     reason: str,
+    expected_paused: bool | None = None,
+    expected_updated_at: str | None = None,
 ) -> OnlineOrderControl:
     control = get_or_create_control(db, restaurante_id, for_update=True)
+    _assert_pause_concurrency(
+        control,
+        expected_paused=expected_paused,
+        expected_updated_at=expected_updated_at,
+    )
     before = operational_status(db, restaurante_id)
     control.paused = False
     control.pause_reason = None

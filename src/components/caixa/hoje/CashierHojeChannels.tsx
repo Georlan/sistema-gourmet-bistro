@@ -16,6 +16,44 @@ import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersC
 
 export type OrderChannelType = 'delivery' | 'retirada' | 'consumo_local';
 
+export interface ChannelUndoState {
+  label: string;
+  previousTypes: OrderChannelType[];
+  afterTypes: OrderChannelType[];
+}
+
+export function sameOrderTypeSet(
+  a: readonly OrderChannelType[] | null | undefined,
+  b: readonly OrderChannelType[] | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  if (setA.size !== setB.size) return false;
+  for (const item of setA) {
+    if (!setB.has(item)) return false;
+  }
+  return true;
+}
+
+export function reconcileChannelUndoWithServer(
+  undo: ChannelUndoState | null,
+  serverTypes: readonly OrderChannelType[] | null | undefined,
+): ChannelUndoState | null {
+  if (!undo || !serverTypes) return undo;
+  return sameOrderTypeSet(undo.afterTypes, serverTypes) ? undo : null;
+}
+
+export function buildChannelUndoMutation(undo: ChannelUndoState): {
+  target: OrderChannelType[];
+  expected: OrderChannelType[];
+} {
+  return {
+    target: [...undo.previousTypes],
+    expected: [...undo.afterTypes],
+  };
+}
+
 export interface IfoodChannelStatus {
   state: string;
   activity_state?: string;
@@ -79,9 +117,9 @@ export function CashierHojeChannels({
   const [ifood, setIfood] = useState<IfoodChannelStatus | null>(null);
   const [channelError, setChannelError] = useState<string | null>(null);
   const [optimisticTypes, setOptimisticTypes] = useState<OrderChannelType[] | null>(null);
-  const [channelUndo, setChannelUndo] = useState<{ label: string; previousTypes: OrderChannelType[] } | null>(null);
+  const [channelUndo, setChannelUndo] = useState<ChannelUndoState | null>(null);
   const inFlightRef = useRef(false);
-  const pendingNextRef = useRef<OrderChannelType[] | null>(null);
+  const pendingNextRef = useRef<{ target: OrderChannelType[]; expected?: OrderChannelType[] } | null>(null);
   const serverTypesRef = useRef<OrderChannelType[] | null>(null);
   const latestTypesRef = useRef<OrderChannelType[] | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -91,6 +129,14 @@ export function CashierHojeChannels({
   useEffect(() => {
     if (serverTypes && !inFlightRef.current) {
       serverTypesRef.current = serverTypes;
+      setChannelUndo((current) => {
+        const nextUndo = reconcileChannelUndoWithServer(current, serverTypes);
+        if (current && !nextUndo && undoTimerRef.current) {
+          window.clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = null;
+        }
+        return nextUndo;
+      });
     }
   }, [serverTypes]);
 
@@ -135,12 +181,10 @@ export function CashierHojeChannels({
     let lastConfirmedTypes: OrderChannelType[] | null = null;
     try {
       while (pendingNextRef.current) {
-        const target = pendingNextRef.current;
+        const { target, expected: explicitExpected } = pendingNextRef.current;
         pendingNextRef.current = null;
-        const expected = serverTypesRef.current ?? serverTypes ?? target;
-        const sameAsServer =
-          target.length === expected.length && target.every((id) => expected.includes(id));
-        if (sameAsServer) {
+        const expected = explicitExpected ?? serverTypesRef.current ?? serverTypes ?? target;
+        if (sameOrderTypeSet(target, expected)) {
           continue;
         }
         const res = await fetch(`${apiBaseUrl}/api/online-orders/order-types`, {
@@ -186,20 +230,25 @@ export function CashierHojeChannels({
     }
   };
 
-  const scheduleOrderTypes = (next: OrderChannelType[], previous: OrderChannelType[], undoLabel: string | null) => {
+  const scheduleOrderTypes = (
+    next: OrderChannelType[],
+    previous: OrderChannelType[],
+    undoLabel: string | null,
+    explicitExpected?: OrderChannelType[],
+  ) => {
     if (!apiBaseUrl || next.length === 0) return;
     if (!serverTypesRef.current && serverTypes) {
       serverTypesRef.current = serverTypes;
     }
     latestTypesRef.current = next;
-    pendingNextRef.current = next;
+    pendingNextRef.current = { target: next, expected: explicitExpected };
     setOptimisticTypes(next);
     setChannelError(null);
     if (undoTimerRef.current) {
       window.clearTimeout(undoTimerRef.current);
       undoTimerRef.current = null;
     }
-    setChannelUndo(undoLabel ? { label: undoLabel, previousTypes: previous } : null);
+    setChannelUndo(undoLabel ? { label: undoLabel, previousTypes: previous, afterTypes: next } : null);
     if (undoLabel) {
       undoTimerRef.current = window.setTimeout(() => setChannelUndo(null), 6000);
     }
@@ -338,9 +387,9 @@ export function CashierHojeChannels({
             type="button"
             className="koma-hoje__undo-btn"
             onClick={() => {
-              const prev = channelUndo.previousTypes;
-              const curr = latestTypesRef.current ?? serverTypes ?? prev;
-              scheduleOrderTypes(prev, curr, null);
+              const { target, expected } = buildChannelUndoMutation(channelUndo);
+              const curr = latestTypesRef.current ?? serverTypes ?? expected;
+              scheduleOrderTypes(target, curr, null, expected);
             }}
           >
             Desfazer
