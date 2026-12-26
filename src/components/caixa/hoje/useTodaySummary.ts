@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createAsyncRequestGuard } from '../../../utils/asyncRequestGuard';
 import { snapshotFetch } from '../../../utils/snapshotFetch';
 import type { TodaySummary, TodayOperation } from './CashierHojeFinanceiro';
 
@@ -41,41 +42,60 @@ function isSummary(value: unknown): value is TodayResponse {
 }
 
 /** A single cancellable read per screen; reconcile on payment updates/focus, no polling. */
-export type TodaySnapshotCache = { data?: TodayResponse; readAt?: number };
+export type TodaySnapshotCache = { data?: TodayResponse; readAt?: number; scopeKey?: string };
 export function useTodaySummary(apiBaseUrl: string, authorization: string, cache?: TodaySnapshotCache) {
-  const [data, setData] = useState<TodayResponse | null>(cache?.data ?? null);
-  const [state, setState] = useState<'loading' | 'loaded' | 'error'>(cache?.data?'loaded':'loading');
-  const [readAt, setReadAt] = useState<number|undefined>(cache?.readAt);
-  const request = useRef<AbortController | null>(null);
+  const scopeKey = `${apiBaseUrl}|${authorization}`;
+  const initialCacheData = cache && (!cache.scopeKey || cache.scopeKey === scopeKey) ? cache.data ?? null : null;
+  const initialCacheReadAt = cache && (!cache.scopeKey || cache.scopeKey === scopeKey) ? cache.readAt : undefined;
+  const [data, setData] = useState<TodayResponse | null>(initialCacheData);
+  const [state, setState] = useState<'loading' | 'loaded' | 'error'>(initialCacheData ? 'loaded' : 'loading');
+  const [readAt, setReadAt] = useState<number | undefined>(initialCacheReadAt);
+  const guardRef = useRef(createAsyncRequestGuard());
+  const scopeRef = useRef(scopeKey);
   const lastRead = useRef(0);
   const activationPending = useRef(false);
+
+  useEffect(() => {
+    if (scopeRef.current === scopeKey) return;
+    scopeRef.current = scopeKey;
+    guardRef.current.abort();
+    const scopedData = cache && cache.scopeKey === scopeKey ? cache.data ?? null : null;
+    const scopedReadAt = cache && cache.scopeKey === scopeKey ? cache.readAt : undefined;
+    if (cache && cache.scopeKey && cache.scopeKey !== scopeKey) {
+      delete cache.data;
+      delete cache.readAt;
+      cache.scopeKey = scopeKey;
+    }
+    setData(scopedData);
+    setReadAt(scopedReadAt);
+    setState(scopedData ? 'loaded' : 'loading');
+  }, [scopeKey, cache]);
+
   const refresh = useCallback(async () => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
+    const token = guardRef.current.next();
     lastRead.current = Date.now();
     setState(previous => previous === 'loaded' ? previous : 'loading');
     try {
       const response = await snapshotFetch(`${apiBaseUrl}/relatorios/hoje`, {
         headers: { Authorization: authorization },
-        signal: controller.signal,
+        signal: token.signal,
         cache: 'no-store',
       });
       if (!response.ok) throw new Error('HOJE_UNAVAILABLE');
       const value: unknown = await response.json();
       if (!isSummary(value)) throw new Error('HOJE_INVALID');
-      if (!controller.signal.aborted) {
+      if (guardRef.current.isCurrent(token) && scopeRef.current === scopeKey) {
         activationPending.current = Boolean(value.ativacao);
         const stamp = Date.now();
-        if (cache) {cache.data=value;cache.readAt=stamp;}
+        if (cache) { cache.data = value; cache.readAt = stamp; cache.scopeKey = scopeKey; }
         setReadAt(stamp);
         setData(value);
         setState('loaded');
       }
     } catch {
-      if (!controller.signal.aborted) setState('error');
+      if (guardRef.current.isCurrent(token) && scopeRef.current === scopeKey) setState('error');
     }
-  }, [apiBaseUrl, authorization, cache]);
+  }, [apiBaseUrl, authorization, cache, scopeKey]);
   useEffect(() => {
     void refresh();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,7 +106,7 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string, cache
     };
     const offline = () => {
       clearTimeout(timer);
-      request.current?.abort();
+      guardRef.current.abort();
       setState('error');
     };
     const onFocus = () => { if (Date.now() - lastRead.current >= 1500) reconcile(); };
@@ -97,9 +117,10 @@ export function useTodaySummary(apiBaseUrl: string, authorization: string, cache
     document.addEventListener('visibilitychange', onFocus);
     window.addEventListener('online', reconcile);
     window.addEventListener('offline', offline);
+    const guard = guardRef.current;
     return () => {
       clearTimeout(timer);
-      request.current?.abort();
+      guard.abort();
       window.removeEventListener('koma_cash_updated', reconcile);
       window.removeEventListener('koma_orders_updated', onOrders);
       window.removeEventListener('focus', onFocus);

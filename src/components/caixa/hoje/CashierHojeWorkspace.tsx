@@ -12,10 +12,12 @@ import {
 } from 'lucide-react';
 import { useAvailabilityContext, useOnlineStatus } from '../online-menu/OnlineOrderEmergencyControl';
 import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
+import { resolveActiveTenantId } from '../../../utils/tenantStorageScope';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
 import { CashierHojeWaiting } from './CashierHojeWaiting';
+import { readDismissedAdvisories, snoozeAdvisory } from './hojeStorage';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
 import './cashierHoje.css';
@@ -47,6 +49,7 @@ type Props = Omit<CashierHojeAgoraProps, 'store' | 'pendingAcceptanceCount'> & {
   activeOrderTypes?: readonly string[] | null;
   presencialControl?: PresencialControl;
   hasPresencialPending?: boolean;
+  restaurantId?: number | null;
   restaurantSlug?: string | null;
   restaurantName?: string | null;
   onOrderTypesUpdated?: (nextTypes: ('delivery' | 'retirada' | 'consumo_local')[]) => void;
@@ -67,23 +70,6 @@ type AdvisoryItem = {
   destination: string;
 };
 
-const ADVISORY_SNOOZE_MS = 24 * 60 * 60 * 1000;
-
-function snoozeStorageKey(id: string): string {
-  return `koma_hoje_advisory_snooze_until_${id}`;
-}
-
-function isAdvisorySnoozed(id: string): boolean {
-  try {
-    const raw = window.localStorage.getItem(snoozeStorageKey(id));
-    if (!raw) return false;
-    const until = Number(raw);
-    return Number.isFinite(until) && until > Date.now();
-  } catch {
-    return false;
-  }
-}
-
 function emitAdvisoryEvent(action: 'impression' | 'click' | 'dismiss', ruleId: string) {
   try {
     const ph = (window as unknown as { posthog?: { capture?: (e: string, p: Record<string, string>) => void } }).posthog;
@@ -101,6 +87,7 @@ export function CashierHojeWorkspace({
   activeOrderTypes,
   presencialControl,
   hasPresencialPending,
+  restaurantId,
   restaurantSlug,
   restaurantName,
   onOrderTypesUpdated,
@@ -115,6 +102,7 @@ export function CashierHojeWorkspace({
   canNavigate = () => true,
   ...agora
 }: Props) {
+  const effectiveTenantId = resolveActiveTenantId(restaurantId);
   const summary = useTodaySummary(apiBaseUrl, authorization, viewState?.snapshot);
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
   const availability = useAvailabilityContext();
@@ -167,13 +155,13 @@ export function CashierHojeWorkspace({
     };
   }, [viewState]);
 
-  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(() => {
-    const map: Record<string, boolean> = {};
-    for (const id of ['estoque_minimo', 'contas_pagar', 'contas_receber']) {
-      if (isAdvisorySnoozed(id)) map[id] = true;
-    }
-    return map;
-  });
+  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>(
+    () => readDismissedAdvisories(effectiveTenantId),
+  );
+
+  useEffect(() => {
+    setDismissedIds(readDismissedAdvisories(effectiveTenantId));
+  }, [effectiveTenantId]);
 
   const advisory: AdvisoryItem | null = useMemo(() => {
     const fromSummary = summary.data?.alertas ?? [];
@@ -218,11 +206,7 @@ export function CashierHojeWorkspace({
   const dismissAdvisory = (id: string) => {
     emitAdvisoryEvent('dismiss', id);
     setDismissedIds((prev) => ({ ...prev, [id]: true }));
-    try {
-      window.localStorage.setItem(snoozeStorageKey(id), String(Date.now() + ADVISORY_SNOOZE_MS));
-    } catch {
-      // ignore
-    }
+    snoozeAdvisory(id, effectiveTenantId);
   };
 
   const toggleOnlineChannel = async (nextPaused: boolean) => {
@@ -254,7 +238,7 @@ export function CashierHojeWorkspace({
   const openReports = () => {
     if (finance) {
       const date = finance.corte_local.slice(0, 10);
-      persistSharedReportPeriod(finance.mes?.inicio ?? date, date);
+      persistSharedReportPeriod(finance.mes?.inicio ?? date, date, effectiveTenantId);
     }
     onNavigate('relatorios_visao_geral');
   };
@@ -412,6 +396,7 @@ export function CashierHojeWorkspace({
         <FeatureErrorBoundary label="Novidades e dicas">
           <React.Suspense fallback={null}>
             <CashierHojeGrowth
+              restaurantId={effectiveTenantId}
               restaurantSlug={restaurantSlug}
               restaurantName={restaurantName}
               onNavigate={onNavigate}

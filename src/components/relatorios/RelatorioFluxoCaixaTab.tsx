@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Info, RefreshCw, Wallet } from 'lucide-react';
 import type { B8FluxoCaixaResponse } from '../../contracts/b8Contracts';
+import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestGuard';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
 interface RelatorioFluxoCaixaTabProps {
@@ -23,28 +24,43 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
   const [data, setData] = useState<B8FluxoCaixaResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestGuardRef = useRef(createAsyncRequestGuard());
 
   const loadFluxo = useCallback(async () => {
+    const token = requestGuardRef.current.next();
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ data_inicio: dataInicio, data_fim: dataFim });
       if (contaId) params.set('conta_financeira_id', contaId);
-      const res = await fetch(`${apiBaseUrl}/b8/financeiro/fluxo-caixa?${params.toString()}`, { headers: authHeaders });
+      const res = await fetch(`${apiBaseUrl}/b8/financeiro/fluxo-caixa?${params.toString()}`, {
+        headers: authHeaders,
+        signal: token.signal,
+      });
+      if (!requestGuardRef.current.isCurrent(token)) return;
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `Erro ${res.status} ao carregar Fluxo de Caixa.`);
       }
-      setData(await res.json());
+      const payload = await res.json();
+      if (!requestGuardRef.current.isCurrent(token)) return;
+      setData(payload);
     } catch (err) {
+      if (isAbortError(err) || !requestGuardRef.current.isCurrent(token)) return;
       setError(err instanceof Error ? err.message : 'Erro ao carregar Fluxo de Caixa.');
     } finally {
-      setLoading(false);
+      if (requestGuardRef.current.isCurrent(token)) {
+        setLoading(false);
+      }
     }
   }, [apiBaseUrl, authHeaders, contaId, dataFim, dataInicio]);
 
   useEffect(() => {
     void loadFluxo();
+    const guard = requestGuardRef.current;
+    return () => {
+      guard.abort();
+    };
   }, [loadFluxo]);
 
   return (

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestGuard';
 import { Check, Plus, RefreshCw, Repeat, Wallet, X, XCircle } from 'lucide-react';
 import type {
   B8ContaPagar,
@@ -84,18 +85,23 @@ export default function FinanceiroGestaoTab({ apiBaseUrl, authHeaders, showToast
   const [contaTipo, setContaTipo] = useState('conta_bancaria');
   const [contaSaldoInicial, setContaSaldoInicial] = useState('0');
 
+  const loadGuardRef = useRef(createAsyncRequestGuard());
+
   const loadAll = useCallback(async () => {
+    const token = loadGuardRef.current.next();
     setLoading(true);
     try {
       const [sRes, pRes, rRes, recRes, mRes] = await Promise.all([
-        fetch(`${apiBaseUrl}/b8/financeiro/setup`, { headers: authHeaders }),
-        fetch(`${apiBaseUrl}/b8/financeiro/contas-pagar`, { headers: authHeaders }),
-        fetch(`${apiBaseUrl}/b8/financeiro/contas-receber`, { headers: authHeaders }),
-        fetch(`${apiBaseUrl}/b8/financeiro/recorrencias`, { headers: authHeaders }),
-        fetch(`${apiBaseUrl}/b8/financeiro/movimentacoes`, { headers: authHeaders }),
+        fetch(`${apiBaseUrl}/b8/financeiro/setup`, { headers: authHeaders, signal: token.signal }),
+        fetch(`${apiBaseUrl}/b8/financeiro/contas-pagar`, { headers: authHeaders, signal: token.signal }),
+        fetch(`${apiBaseUrl}/b8/financeiro/contas-receber`, { headers: authHeaders, signal: token.signal }),
+        fetch(`${apiBaseUrl}/b8/financeiro/recorrencias`, { headers: authHeaders, signal: token.signal }),
+        fetch(`${apiBaseUrl}/b8/financeiro/movimentacoes`, { headers: authHeaders, signal: token.signal }),
       ]);
+      if (!loadGuardRef.current.isCurrent(token)) return;
       if (sRes.ok) {
         const sData: B8FinanceSetup = await sRes.json();
+        if (!loadGuardRef.current.isCurrent(token)) return;
         setSetup(sData);
         if (!categoriaId && sData.categorias.length > 0) {
           setCategoriaId(sData.categorias[0].id);
@@ -103,27 +109,40 @@ export default function FinanceiroGestaoTab({ apiBaseUrl, authHeaders, showToast
       }
       if (pRes.ok) {
         const list = await pRes.json();
+        if (!loadGuardRef.current.isCurrent(token)) return;
         setPagar(Array.isArray(list) ? list : []);
       }
       if (rRes.ok) {
         const list = await rRes.json();
+        if (!loadGuardRef.current.isCurrent(token)) return;
         setReceber(Array.isArray(list) ? list : []);
       }
       if (recRes.ok) {
         const list = await recRes.json();
+        if (!loadGuardRef.current.isCurrent(token)) return;
         setRecorrencias(Array.isArray(list) ? list : []);
       }
       if (mRes.ok) {
         const list = await mRes.json();
+        if (!loadGuardRef.current.isCurrent(token)) return;
         setMovimentacoes(Array.isArray(list) ? list : []);
       }
+    } catch (err) {
+      if (isAbortError(err) || !loadGuardRef.current.isCurrent(token)) return;
+      throw err;
     } finally {
-      setLoading(false);
+      if (loadGuardRef.current.isCurrent(token)) {
+        setLoading(false);
+      }
     }
   }, [apiBaseUrl, authHeaders, categoriaId]);
 
   useEffect(() => {
     void loadAll();
+    const guard = loadGuardRef.current;
+    return () => {
+      guard.abort();
+    };
   }, [loadAll]);
 
   const openPagarCount = useMemo(
