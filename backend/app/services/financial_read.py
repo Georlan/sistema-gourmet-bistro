@@ -150,6 +150,58 @@ def _refunds_in_period(db: Session, restaurante_id: int, period: FinancialPeriod
     )
 
 
+def financial_history_start_day(
+    db: Session,
+    restaurante_id: int,
+    *,
+    now: datetime.datetime | None = None,
+) -> datetime.date:
+    """Primeiro dia do ledger elegível, sem materializar o histórico financeiro.
+
+    Usa os mesmos joins/filtros dos snapshots: pagamentos aprovados e eventos
+    de estorno, excluindo comandas de onboarding do mesmo tenant. O instante
+    persistido é UTC; o início retornado pertence ao fuso operacional.
+    """
+    local_now = to_operational_local_time(now or get_operational_now())
+    cutoff_utc = to_database_utc(local_now)
+    payment_first = (
+        db.query(func.min(Pagamento.criado_em).label("first_at"))
+        .outerjoin(
+            Comanda,
+            (Comanda.id == Pagamento.comanda_id)
+            & (Comanda.restaurante_id == Pagamento.restaurante_id),
+        )
+        .filter(
+            Pagamento.restaurante_id == restaurante_id,
+            Pagamento.status == "aprovado",
+            Pagamento.criado_em <= cutoff_utc,
+            _exclude_onboarding_test_condition(),
+        )
+    )
+    refund_first = (
+        db.query(func.min(PagamentoEstorno.criado_em).label("first_at"))
+        .outerjoin(
+            Pagamento,
+            (Pagamento.id == PagamentoEstorno.pagamento_id)
+            & (Pagamento.restaurante_id == PagamentoEstorno.restaurante_id),
+        )
+        .outerjoin(
+            Comanda,
+            (Comanda.id == Pagamento.comanda_id)
+            & (Comanda.restaurante_id == Pagamento.restaurante_id),
+        )
+        .filter(
+            PagamentoEstorno.restaurante_id == restaurante_id,
+            PagamentoEstorno.criado_em <= cutoff_utc,
+            _exclude_onboarding_test_condition(),
+        )
+    )
+    first_events = payment_first.union_all(refund_first).subquery()
+    first_at = db.query(func.min(first_events.c.first_at)).scalar()
+    first_local = to_operational_local_time(first_at)
+    return first_local.date() if first_local is not None else local_now.date()
+
+
 def load_period_totals(db: Session, restaurante_id: int, start_day: str, end_day: str) -> FinancialTotals:
     """Duas agregações limitadas ao período, sem carregar identidades/ledger inteiro."""
     period = resolve_financial_period(db, restaurante_id, start_day, end_day)

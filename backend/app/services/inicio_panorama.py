@@ -23,6 +23,7 @@ from .financial_read import (
     FinancialSnapshot,
     _db_bounds,
     aggregate_sales,
+    financial_history_start_day,
     load_financial_period_snapshot,
     money,
     totais_financeiros,
@@ -442,6 +443,7 @@ def load_inicio_panorama(
     return {
         "periodo": {
             "inicio": start_day.isoformat(),
+            "inicio_historico": financial_history_start_day(db, rest_id, now=now).isoformat(),
             "fim": end_day.isoformat(),
             "hora_inicio": f"{start_hhmm[0]:02d}:{start_hhmm[1]:02d}",
             "hora_fim": f"{end_hhmm[0]:02d}:{end_hhmm[1]:02d}",

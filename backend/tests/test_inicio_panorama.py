@@ -170,12 +170,14 @@ def test_load_inicio_panorama_ticket_none_sem_pedidos_e_meta_nula_fora_de_mes():
 
     with (
         patch("app.services.inicio_panorama.get_operational_now", return_value=fixed_now),
+        patch("app.services.inicio_panorama.financial_history_start_day", return_value=datetime.date(2026, 8, 4)),
         patch("app.services.inicio_panorama.load_financial_period_snapshot", side_effect=fake_loader),
     ):
         payload = load_inicio_panorama(db, 1, data_inicio="2026-12-26", data_fim="2026-12-26")
 
     # Meta mensal não se aplica a 1 dia ("Hoje")
     assert payload["meta"] is None
+    assert payload["periodo"]["inicio_historico"] == "2026-08-04"
     # Ticket médio sem pedidos é None e não inventa variação -100%
     assert payload["kpis"]["ticket_medio"]["atual"] is None
     assert payload["kpis"]["ticket_medio"]["anterior"] == 50.0
@@ -197,6 +199,7 @@ def test_load_inicio_panorama_meta_presente_em_mes_calendario_e_ausente_com_jane
 
     with (
         patch("app.services.inicio_panorama.get_operational_now", return_value=fixed_now),
+        patch("app.services.inicio_panorama.financial_history_start_day", return_value=datetime.date(2026, 8, 4)),
         patch("app.services.inicio_panorama.load_financial_period_snapshot", side_effect=fake_loader),
     ):
         full_month = load_inicio_panorama(db, 1, data_inicio="2026-12-01", data_fim="2026-12-26")

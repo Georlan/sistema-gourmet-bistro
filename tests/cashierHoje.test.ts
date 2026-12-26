@@ -139,15 +139,6 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   assert.doesNotMatch(pausedHtml, />Desligar</);
 });
 
-import { isUpdateBadgeFresh } from '../src/components/caixa/hoje/CashierHojeGrowth';
-
-test('Selo NOVO expira após 30 dias ou ao marcar como lida', () => {
-  const now = Date.parse('2026-12-25T12:00:00Z');
-  assert.equal(isUpdateBadgeFresh('2026-12-20', false, now), true);
-  assert.equal(isUpdateBadgeFresh('2026-12-20', true, now), false);
-  assert.equal(isUpdateBadgeFresh('2026-11-01', false, now), false);
-});
-
 import { CashierHojeWaiting, formatMonthOneLiner } from '../src/components/caixa/hoje/CashierHojeWaiting';
 
 test('Mês em uma linha formata com e sem meta sem inventar dados', () => {
@@ -528,19 +519,27 @@ test('Panorama usa eixo monetário legível e inteiro no eixo independente de pe
   assert.match(chart, /R\$\s*500<\/text>/);
   assert.match(chart, /R\$\s*250<\/text>/);
   assert.match(chart, /R\$\s*0<\/text>/);
-  assert.doesNotMatch(chart, /218,1|436,1/);
-  // Zero = nenhuma barra monetária, mas os quatro dias têm valor de pedidos.
-  assert.equal((chart.match(/class="koma-hoje__svg-bar/g) ?? []).length, 2);
-  assert.equal((chart.match(/class="koma-hoje__svg-order-dot/g) ?? []).length, 4);
-  assert.match(chart, /koma-hoje__svg-axis is-today">26\/12<\/text>/);
-  assert.match(html, /Hoje parcial até 15:28/);
+  // O eixo tem marcas inteiras; o detalhe acessível conserva os centavos reais.
+  const moneyTicks = [...chart.matchAll(/text-anchor="end" class="koma-hoje__svg-axis">([^<]+)<\/text>/g)].map(m => m[1]);
+  assert.deepEqual(moneyTicks.map(tick => tick.replace(/\s/g, '')), ['R$500', 'R$250', 'R$0']);
+  assert.match(chart, /aria-label="[^"]*R\$\s*436,10; 14 pedidos"/);
+  // Os retângulos dos dias sem venda têm altura zero, não barras fictícias.
+  const bars = [...chart.matchAll(/<rect[^>]*class="koma-hoje__svg-bar[^"]*"[^>]*height="([\d.]+)px"/g)].map(m => Number(m[1]));
+  assert.equal(bars.length, 4);
+  assert.deepEqual(bars.map(height => height > 0), [false, true, true, false]);
+  // A série independente de pedidos contém os quatro dias.
+  const orderSeries = chart.match(/<g aria-hidden="true" style="pointer-events:none">[\s\S]*?<\/g>/)?.[0];
+  assert.ok(orderSeries);
+  assert.equal((orderSeries.match(/class="koma-hoje__svg-order-dot/g) ?? []).length, 4);
+  assert.match(chart, /koma-hoje__svg-axis is-today"[^>]*>26\/12<\/text>/);
+  assert.match(chart, /26\/12\/2026 \(Parcial até agora\)/);
   const quantityTicks = [...chart.matchAll(/text-anchor="start" class="koma-hoje__svg-axis">(\d+)<\/text>/g)].map(m => Number(m[1]));
   assert.equal(quantityTicks.length, 3);
   assert.ok(quantityTicks[0] >= 14);
   assert.equal(quantityTicks[2], 0);
   assert.ok(quantityTicks.every(Number.isInteger));
 
-  // Contas/pedidos são uma série independente; o seletor real é Valor total/Ticket.
+  // Pedidos têm indicador selecionável, mantendo a série independente.
   assert.match(html, /aria-pressed="true" data-kpi="valor_total"/);
   const ticketHtml = renderCurrentPanorama(panoramaForRetiredGuarantees(), 'ticket_medio');
   assert.match(ticketHtml, /aria-pressed="true" data-kpi="ticket_medio"/);

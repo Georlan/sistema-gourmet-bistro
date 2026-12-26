@@ -37,3 +37,34 @@ export function readDismissedAdvisories(tenantId?: number | null): Record<string
   }
   return map;
 }
+
+// Preferências preservadas independentemente da apresentação de novidades.
+const READ_STORAGE_KEY = 'koma_product_updates_read_v1';
+
+export function productUpdatesReadStorageKey(tenantId?: number | null): string | null {
+  return buildTenantScopedStorageKey(READ_STORAGE_KEY, tenantId);
+}
+
+export function loadReadProductUpdates(tenantId?: number | null): Set<number> {
+  const scopedKey = productUpdatesReadStorageKey(tenantId);
+  if (!scopedKey || typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(scopedKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((n): n is number => typeof n === 'number'));
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveReadProductUpdates(nums: Set<number>, tenantId?: number | null) {
+  const scopedKey = productUpdatesReadStorageKey(tenantId);
+  if (!scopedKey || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(scopedKey, JSON.stringify([...nums]));
+  } catch {
+    // ignore
+  }
+}
