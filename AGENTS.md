@@ -27,6 +27,11 @@
 
 Antes de projetar ou alterar interfaces, consulte `docs/design-system/DESIGN_SYSTEM.md` e os documentos especializados referenciados; preserve contratos, exceções de contexto e distinção entre direção e padrão validado.
 
+- Tema claro/escuro é uma preferência visual isolada por tenant autorizado e aplicativo; abrange shell, lateral, conteúdo, portais e estados. Não reutilizar a preferência de outro contexto nem confundi-la com a aparência pública da loja. Consulte [contrato de aparência e seus testes de aceite](docs/design-system/THEME_CONTRACT.md).
+- Antes de alterar interface, registre o componente dono e o fluxo operacional real; teste claro/escuro, sem bypass, com dados sintéticos. Mudanças de tema, tokens ou CSS compartilhado exigem evidência de contraste composto, regressões de isolamento e navegação e a matriz de viewports do contrato. Resultado estático, screenshot isolado ou build verde não bastam.
+- Identidade autoral e ativos: usar a assinatura, tokens e família de componentes existentes; criar ativos locais apenas quando melhoram reconhecimento ou compreensão, seguindo [catálogo e política de assets](docs/design-system/ASSETS.md) e `ASSET_PROVENANCE.md`. Não confundir presença no repo com direitos.
+
+
 
 ### Carregamento de telas — critério de aceite obrigatório
 

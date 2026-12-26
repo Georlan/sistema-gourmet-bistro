@@ -1239,9 +1239,9 @@ button.koma-hoje__row:focus-visible {
   align-items: center;
   padding: 3px 8px;
   border-radius: 6px;
-  background: var(--koma-status-warning-bg);
-  color: var(--koma-status-warning-text);
-  border: 1px solid var(--koma-status-warning-border);
+  background: var(--koma-warning-bg);
+  color: var(--koma-warning-text);
+  border: 1px solid var(--koma-warning-border);
   font-size: 0.72rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1311,7 +1311,7 @@ button.koma-hoje__row:focus-visible {
 }
 
 .koma-hoje__kpi-card.is-selected .koma-hoje__kpi-hint {
-  color: var(--koma-status-open-text);
+  color: var(--koma-accent-text);
 }
 
 .koma-hoje__kpi-value {
@@ -1349,13 +1349,13 @@ button.koma-hoje__row:focus-visible {
 }
 
 .koma-hoje__delta--positive {
-  background: var(--koma-status-open-bg);
-  color: var(--koma-status-open-text);
+  background: var(--koma-success-bg);
+  color: var(--koma-success-text);
 }
 
 .koma-hoje__delta--negative {
-  background: var(--koma-status-danger-bg);
-  color: var(--koma-status-danger-text);
+  background: var(--koma-danger-bg);
+  color: var(--koma-danger-text);
 }
 
 .koma-hoje__delta--neutral {
@@ -1488,13 +1488,14 @@ button.koma-hoje__row:focus-visible {
 }
 
 .koma-hoje__svg-axis.is-today {
-  fill: var(--koma-status-open-text);
+  fill: var(--koma-accent-text);
   font-weight: 700;
 }
 
 .koma-hoje__svg-bar {
   fill: var(--koma-text-muted);
-  opacity: 0.65;
+  /* The actual composited bar must stay distinguishable on both chart surfaces. */
+  opacity: 0.85;
   transition: opacity 140ms var(--hoje-ease-state);
 }
 
@@ -1531,10 +1532,10 @@ button.koma-hoje__row:focus-visible {
 }
 
 .koma-hoje__svg-goal-line {
-  stroke: var(--koma-status-warning-text);
-  stroke-width: 1;
+  /* A target is a neutral reference, not a warning or an achieved result. */
+  stroke: var(--koma-text-secondary);
+  stroke-width: 1.5;
   stroke-dasharray: 2 3;
-  opacity: 0.7;
 }
 
 .koma-hoje__svg-cum-today {
@@ -1646,11 +1647,11 @@ button.koma-hoje__row:focus-visible {
 }
 
 .koma-hoje__spark--up {
-  color: var(--koma-status-open-text);
+  color: var(--koma-success-text);
 }
 
 .koma-hoje__spark--down {
-  color: var(--koma-status-danger-text);
+  color: var(--koma-danger-text);
 }
 
 .koma-hoje__spark--flat,
@@ -1760,7 +1761,7 @@ button.koma-hoje__row:focus-visible {
 .koma-hoje__preset-btn.is-active {
   border-color: var(--koma-action-bg);
   background: var(--koma-surface-raised);
-  color: var(--koma-status-open-text);
+  color: var(--koma-accent-text);
 }
 
 .koma-hoje__modal-fields {
@@ -1811,7 +1812,7 @@ button.koma-hoje__row:focus-visible {
 .koma-hoje__modal-error {
   margin: 0;
   font-size: 0.8125rem;
-  color: var(--koma-status-danger-text);
+  color: var(--koma-danger-text);
 }
 
 .koma-hoje__modal-actions {

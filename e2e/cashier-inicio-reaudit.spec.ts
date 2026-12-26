@@ -10,6 +10,18 @@ for(const theme of ['dark','light'] as const){
   await mockCashierBackend(page);await seedCashierSession(page);
   await page.routeWebSocket(/\/ws\//,s=>s.onMessage(()=>{}));
   await page.route('**/relatorios/hoje',r=>r.fulfill({json:finance}));
+  // This flow tests the actual panorama contract rather than the legacy
+  // summary being misrepresented as a full response.
+  await page.route('**/relatorios/inicio-panorama*',r=>{
+    const params=new URL(r.request().url()).searchParams;
+    return r.fulfill({json:{
+      periodo:{inicio:params.get('data_inicio'),fim:params.get('data_fim'),hora_inicio:params.get('hora_inicio'),hora_fim:params.get('hora_fim'),inclui_hoje:true,parcial_ate:'15:40',corte_local:finance.corte_local,fuso:finance.fuso},
+      comparacao:{inicio:'2026-11-01',fim:'2026-11-25',rotulo:'01/11 — 25/11',tem_base:false},
+      kpis:{valor_total:{atual:530,anterior:0,variacao_pct:null,pedidos_atual:4,pedidos_anterior:0},ticket_medio:{atual:132.5,anterior:0,variacao_pct:null,pedidos_atual:4,pedidos_anterior:0}},
+      series:{diario:[{data:'2026-12-24',bruto:400,estornos:0,liquido:400,pedidos:3},{data:'2026-12-25',bruto:130,estornos:0,liquido:130,pedidos:1,parcial:true}],diario_anterior:[],horario:[]},
+      meta:null,composicao:[],origens:[]
+    }});
+  });
   const oldOrder={id:'old-qa',restaurante_id:99001,numero_pedido:901,tipo:'Delivery',identificador:'Pedido antigo QA',fechada:false,garcom_id:'caixa-e2e',valor_pago:0,delivery_status:'pendente',delivery_taxa:5,delivery_endereco:'Rua QA',delivery_forma_pagamento:'dinheiro',criado_em:new Date(Date.now()-90*60000).toISOString(),lancamentos:[{id:'launch-old-qa',origem:'cardapio',status:'pendente'}],itens:[{id:'item-old-qa',produto_id:'101',produto:{nome:'Prato QA'},preco_unit:42,pago:false,status:'preparando',lancamento_id:'launch-old-qa'}]};
   let mutations=0;
   await page.route('**/comandas/delivery/ativos',r=>r.fulfill({json:[oldOrder]}));
