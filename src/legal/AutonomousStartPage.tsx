@@ -15,8 +15,7 @@ import {
   User,
 } from 'lucide-react';
 import { handleTabNavigation } from '../components/shared/handleTabNavigation';
-import { readKomaTheme } from '../config/theme';
-import { KOMA_WORDMARK_ON_DARK_SRC, KOMA_WORDMARK_ON_LIGHT_SRC } from '../brand/komaBrand';
+import { KOMA_WORDMARK_ON_DARK_SRC } from '../brand/komaBrand';
 import { API_BASE_URL } from '../config/api';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanId } from '../config/subscriptionPlans';
 import {
@@ -101,9 +100,6 @@ function generateIdempotencyKey(): string {
 }
 
 export function AutonomousStartPage() {
-  const [theme] = useState(() => {
-    try { return readKomaTheme(); } catch { return 'dark'; }
-  });
   const [path, setPath] = useState<StartPath>(readInitialPath);
   const [mode, setMode] = useState<StartMode>('guided');
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>(readInitialPlan);
@@ -256,7 +252,7 @@ export function AutonomousStartPage() {
       <header className="border-b border-koma-border bg-koma-shell">
         <div className="mx-auto flex min-h-14 max-w-5xl items-center justify-between gap-3 px-4 autonomous-start-header">
           <a href="/" aria-label="Voltar para o KÔMA" className="flex min-h-11 items-center">
-            <img width="100" src={theme === 'light' ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
+            <img width="100" src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
           </a>
           <span className="flex items-center gap-1.5 text-sm font-medium text-koma-secondary">
             <ShieldCheck size={16} aria-hidden="true" /> Sem cobrança

@@ -3,31 +3,61 @@ import { Monitor, Moon, Sun, Type } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import {
   KOMA_THEME_CHANGED_EVENT,
+  applyKomaTheme,
+  isMatchingThemeChangedEvent,
+  isMatchingThemeStorageEvent,
   persistKomaTheme,
-  readKomaTheme,
+  readScopedKomaTheme,
+  resolveActiveOperationalThemeScope,
+  resolveThemeStorageKey,
   type KomaTheme,
 } from '../../../config/theme';
+import { OPERATOR_SESSION_CHANGED } from '../../../utils/authSession';
 
 import { KOMA_TEXT_SIZE_EVENT, readKomaTextSize, persistKomaTextSize, type KomaTextSize as CashierFontSize } from '../../../config/textSize';
 
 export function CashierAppearanceSettings() {
-  const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
+  const [theme, setTheme] = useState<KomaTheme>(() =>
+    readScopedKomaTheme(resolveActiveOperationalThemeScope({ portalOverride: 'caixa' })),
+  );
   const [fontSize, setFontSize] = useState<CashierFontSize>(() => readKomaTextSize());
 
   useEffect(() => {
-    const syncPreferences = () => {
-      setTheme(readKomaTheme());
+    const resolveScope = () => resolveActiveOperationalThemeScope({ portalOverride: 'caixa' });
+    const syncSessionTheme = () => {
+      setTheme(readScopedKomaTheme(resolveScope()));
+    };
+    const handleStorage = (event: StorageEvent) => {
+      const scope = resolveScope();
+      const activeStorageKey = resolveThemeStorageKey(scope);
+      if (isMatchingThemeStorageEvent(event, activeStorageKey)) {
+        const next = readScopedKomaTheme(scope);
+        applyKomaTheme(next);
+        setTheme(next);
+      }
+      setFontSize(readKomaTextSize());
+    };
+    const handleThemeChanged = (event: Event) => {
+      const scope = resolveScope();
+      const activeStorageKey = resolveThemeStorageKey(scope);
+      if (isMatchingThemeChangedEvent(event, activeStorageKey)) {
+        setTheme(readScopedKomaTheme(scope));
+      }
+    };
+    const syncTextSize = () => {
       setFontSize(readKomaTextSize());
     };
 
-    window.addEventListener('storage', syncPreferences);
-    window.addEventListener(KOMA_THEME_CHANGED_EVENT, syncPreferences);
-    window.addEventListener(KOMA_TEXT_SIZE_EVENT, syncPreferences);
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener(KOMA_THEME_CHANGED_EVENT, handleThemeChanged);
+    window.addEventListener(KOMA_TEXT_SIZE_EVENT, syncTextSize);
+    window.addEventListener(OPERATOR_SESSION_CHANGED, syncSessionTheme);
 
     return () => {
-      window.removeEventListener('storage', syncPreferences);
-      window.removeEventListener(KOMA_THEME_CHANGED_EVENT, syncPreferences);
-      window.removeEventListener(KOMA_TEXT_SIZE_EVENT, syncPreferences);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(KOMA_THEME_CHANGED_EVENT, handleThemeChanged);
+      window.removeEventListener(KOMA_TEXT_SIZE_EVENT, syncTextSize);
+      window.removeEventListener(OPERATOR_SESSION_CHANGED, syncSessionTheme);
     };
   }, []);
 
