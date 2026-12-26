@@ -110,18 +110,22 @@ def load_or_fetch_order(session_factory, *, config: IfoodPilotConfig, order_id: 
     with session_factory(restaurante_id=rid) as db:
         identity = _identity(guard(db), order_id)
         _scope(db, rid, merchant)
-        if db.scalar(select(ExternalOrderReference.id).where(
-            ExternalOrderReference.restaurante_id == rid, ExternalOrderReference.provider == "ifood",
-            ExternalOrderReference.merchant_id == merchant, ExternalOrderReference.external_order_id == oid,
-        )) is not None:
-            return None
         insert = {"postgresql": pg_insert, "sqlite": sqlite_insert}[db.get_bind().dialect.name]
         reservation = insert(Recovery).values(
             restaurante_id=rid, merchant_id=merchant, order_id=oid,
             expires_at=datetime.now(timezone.utc) + _RECOVERY_WINDOW,
         ).on_conflict_do_nothing().returning(Recovery.order_id)
-        if db.scalar(reservation) is None:
-            record = db.get(Recovery, key)
+        reserved = db.scalar(reservation) is not None
+        record = None if reserved else db.get(Recovery, key)
+        # A concurrent import can delete its reservation and commit its reference
+        # while our INSERT waits. Check in a fresh READ COMMITTED statement after
+        # the reservation. Closing this session rolls back any speculative insert.
+        if db.scalar(select(ExternalOrderReference.id).where(
+            ExternalOrderReference.restaurante_id == rid, ExternalOrderReference.provider == "ifood",
+            ExternalOrderReference.merchant_id == merchant, ExternalOrderReference.external_order_id == oid,
+        )) is not None:
+            return None
+        if not reserved:
             if not record or _utc(record.expires_at) <= datetime.now(timezone.utc):
                 raise ValueError("ifood_detail_expired_reconcile")
             return _restore(record, identity)
