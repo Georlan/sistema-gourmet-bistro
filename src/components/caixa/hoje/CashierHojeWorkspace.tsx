@@ -5,7 +5,6 @@ import {
   BarChart3,
   BookOpen,
   ChefHat,
-  ClipboardList,
   Plus,
   Wallet,
   X,
@@ -18,6 +17,7 @@ import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersC
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
 import { CashierHojeWaiting } from './CashierHojeWaiting';
 import { readDismissedAdvisories, snoozeAdvisory } from './hojeStorage';
+import { useInicioAnalyticsState } from './useInicioAnalyticsState';
 import { hasTodayFinance, useTodaySummary, type TodaySnapshotCache } from './useTodaySummary';
 import type { TodayAlert } from './CashierHojeAlertas';
 import './cashierHoje.css';
@@ -25,11 +25,11 @@ import './cashierHoje.css';
 const CashierHojeChannels = React.lazy(() =>
   import('./CashierHojeChannels').then((m) => ({ default: m.CashierHojeChannels })),
 );
-const CashierHojeGrowth = React.lazy(() =>
-  import('./CashierHojeGrowth').then((m) => ({ default: m.CashierHojeGrowth })),
-);
 const CashierHojeAnalytics = React.lazy(() =>
   import('./CashierHojeAnalytics').then((m) => ({ default: m.CashierHojeAnalytics })),
+);
+const CashierInicioInsights = React.lazy(() =>
+  import('./CashierInicioInsights').then((m) => ({ default: m.CashierInicioInsights })),
 );
 
 export type TodayViewState = {
@@ -105,6 +105,7 @@ export function CashierHojeWorkspace({
   const effectiveTenantId = resolveActiveTenantId(restaurantId);
   const summary = useTodaySummary(apiBaseUrl, authorization, viewState?.snapshot);
   const finance = hasTodayFinance(summary.data) && hasAdvancedReports ? summary.data : null;
+  const analytics = useInicioAnalyticsState(apiBaseUrl, authorization, hasAdvancedReports, finance?.corte_local, finance ? summary.readAt : undefined);
   const availability = useAvailabilityContext();
   const store = useOnlineStatus(finance?.corte_local);
   const [channelBusy, setChannelBusy] = useState(false);
@@ -236,10 +237,7 @@ export function CashierHojeWorkspace({
   };
 
   const openReports = () => {
-    if (finance) {
-      const date = finance.corte_local.slice(0, 10);
-      persistSharedReportPeriod(finance.mes?.inicio ?? date, date, effectiveTenantId);
-    }
+    persistSharedReportPeriod(analytics.query.inicio, analytics.query.fim, effectiveTenantId);
     onNavigate('relatorios_visao_geral');
   };
 
@@ -247,7 +245,6 @@ export function CashierHojeWorkspace({
   const shiftShortcuts = useMemo(
     () =>
       [
-        { id: 'vendas_pedidos', label: 'Pedidos', icon: ClipboardList },
         { id: 'vendas_cozinha', label: 'Cozinha', icon: ChefHat },
         { id: 'caixa_turno_atual', label: 'Caixa', icon: Wallet },
         { id: 'vendas_novo_pedido', label: 'Novo pedido', icon: Plus },
@@ -260,20 +257,14 @@ export function CashierHojeWorkspace({
   const pendingCount = queueState === 'loaded' ? pendingOrders.length : 0;
 
   return (
-    <div className="koma-hoje koma-hoje--analytics" ref={workspaceRef}>
-      {finance?.corte_local && /^\d{4}-\d{2}-\d{2}/.test(finance.corte_local) && (
-        <time className="koma-hoje__data" dateTime={finance.corte_local} title="Data do último resumo confirmado">
-          {finance.corte_local.slice(8, 10)}/{finance.corte_local.slice(5, 7)}/{finance.corte_local.slice(0, 4)}
-        </time>
-      )}
-
-      {/* Coluna principal: Período único, 2 KPIs, Gráfico de vendas, Acumulado, Composição e Origens */}
+    <div className="koma-hoje koma-hoje--analytics koma-hoje--panorama" ref={workspaceRef}>
+      {/* Leitura geral: período e métricas; detalhamento sob demanda */}
       <div className="koma-hoje__col koma-hoje__col--main">
         <FeatureErrorBoundary label="Gráficos e indicadores">
           <React.Suspense
             fallback={
               hasAdvancedReports ? (
-                <div className="koma-hoje__surface koma-hoje__chart-skel" aria-busy="true" />
+                <div className="koma-inicio__overview-loading" aria-busy="true" aria-label="Carregando panorama"><div /><div /><div /></div>
               ) : null
             }
           >
@@ -286,6 +277,7 @@ export function CashierHojeWorkspace({
               onOpenReports={openReports}
               canOpenReports={canNavigate('relatorios_visao_geral')}
               slot="all"
+              sharedState={analytics}
             />
           </React.Suspense>
         </FeatureErrorBoundary>
@@ -299,7 +291,7 @@ export function CashierHojeWorkspace({
         )}
       </div>
 
-      {/* Coluna de operação (separada da leitura do relatório): Faixa de chegada, Atalhos, Pendências reais, Canais, Cobrança, Novidades */}
+      {/* Apoio operacional e produtos no mesmo recorte do panorama */}
       <div className="koma-hoje__col koma-hoje__col--ops">
         <CashierHojeAgora
           {...agora}
@@ -346,7 +338,17 @@ export function CashierHojeWorkspace({
           canNavigate={canNavigate}
         />
 
-        <React.Suspense fallback={null}>
+        <FeatureErrorBoundary label="Produtos e próximos passos">
+          <React.Suspense fallback={<div className="koma-inicio__products-loading" aria-busy="true" aria-label="Carregando produtos" />}>
+            <CashierInicioInsights apiBaseUrl={apiBaseUrl} authorization={authorization} hasAdvancedReports={hasAdvancedReports}
+              restaurantId={effectiveTenantId} query={analytics.query} revision={finance ? summary.readAt : undefined} activation={summary.data?.ativacao}
+              onlineMenu={onlineMenu} canNavigate={canNavigate} onNavigate={onNavigate} />
+          </React.Suspense>
+        </FeatureErrorBoundary>
+
+        <details className="koma-inicio__channels">
+          <summary className="koma-inicio__channels-summary">Gerenciar canais</summary>
+        <React.Suspense fallback={<div className="koma-hoje__surface" aria-busy="true" />}>
           <CashierHojeChannels
             onlineMenu={onlineMenu}
             store={store}
@@ -365,6 +367,7 @@ export function CashierHojeWorkspace({
             canNavigate={canNavigate}
           />
         </React.Suspense>
+        </details>
 
         <div ref={billingNoticeRef} className="koma-hoje__billing-slot" />
 
@@ -393,17 +396,7 @@ export function CashierHojeWorkspace({
           </div>
         )}
 
-        <FeatureErrorBoundary label="Novidades e dicas">
-          <React.Suspense fallback={null}>
-            <CashierHojeGrowth
-              restaurantId={effectiveTenantId}
-              restaurantSlug={restaurantSlug}
-              restaurantName={restaurantName}
-              onNavigate={onNavigate}
-              canNavigate={canNavigate}
-            />
-          </React.Suspense>
-        </FeatureErrorBoundary>
+
       </div>
     </div>
   );

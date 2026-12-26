@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar as CalendarIcon, Clock, X } from 'lucide-react';
 import {
   PERIOD_PRESETS,
@@ -12,14 +12,16 @@ import {
 interface Props {
   open: boolean;
   todayIso: string;
+  historyStart?: string;
   current: PanoramaPeriodQuery;
   onCancel: () => void;
   onApply: (next: PanoramaPeriodQuery) => void;
 }
 
 /** Modal de período governando toda a tela Início: atalhos nomeados, calendário, hora início/fim, resumo antes de aplicar e Cancelar seguro. */
-export function CashierHojePeriodModal({ open, todayIso, current, onCancel, onApply }: Props) {
+export function CashierHojePeriodModal({ open, todayIso, historyStart, current, onCancel, onApply }: Props) {
   const [draft, setDraft] = useState<PanoramaPeriodQuery>(current);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) setDraft(current);
@@ -27,11 +29,19 @@ export function CashierHojePeriodModal({ open, todayIso, current, onCancel, onAp
 
   useEffect(() => {
     if (!open) return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
+      if (e.key === 'Tab') {
+        const targets = dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]');
+        const first = targets?.[0], last = targets?.[targets.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); trigger?.focus(); };
   }, [open, onCancel]);
 
   if (!open) return null;
@@ -43,7 +53,7 @@ export function CashierHojePeriodModal({ open, todayIso, current, onCancel, onAp
   const compPreview = isValid ? computeClientComparisonRange(draft.inicio, draft.fim, todayIso) : null;
 
   const pickPreset = (presetId: Exclude<PeriodPresetId, 'personalizado'>) => {
-    const resolved = resolvePresetPeriod(presetId, todayIso);
+    const resolved = resolvePresetPeriod(presetId, todayIso, historyStart);
     setDraft({ ...resolved, horaInicio: draft.horaInicio, horaFim: draft.horaFim });
   };
 
@@ -55,6 +65,7 @@ export function CashierHojePeriodModal({ open, todayIso, current, onCancel, onAp
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="inicio-period-modal-title"
@@ -85,6 +96,7 @@ export function CashierHojePeriodModal({ open, todayIso, current, onCancel, onAp
                 key={p.id}
                 type="button"
                 aria-pressed={active}
+                disabled={p.id === 'todo_periodo' && !historyStart}
                 className={`koma-hoje__preset-btn${active ? ' is-active' : ''}`}
                 onClick={() => pickPreset(p.id)}
               >

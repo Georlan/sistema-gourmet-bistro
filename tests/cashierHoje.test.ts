@@ -282,15 +282,6 @@ test('Canais de venda exibe Entrega, Retirada e Consumo no local com estado real
   assert.doesNotMatch(pausedHtml, />Desligar</);
 });
 
-import { isUpdateBadgeFresh } from '../src/components/caixa/hoje/CashierHojeGrowth';
-
-test('Selo NOVO expira após 30 dias ou ao marcar como lida', () => {
-  const now = Date.parse('2026-12-25T12:00:00Z');
-  assert.equal(isUpdateBadgeFresh('2026-12-20', false, now), true);
-  assert.equal(isUpdateBadgeFresh('2026-12-20', true, now), false);
-  assert.equal(isUpdateBadgeFresh('2026-11-01', false, now), false);
-});
-
 import { CashierHojeWaiting, formatMonthOneLiner } from '../src/components/caixa/hoje/CashierHojeWaiting';
 
 test('Mês em uma linha formata com e sem meta sem inventar dados', () => {

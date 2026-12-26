@@ -77,6 +77,7 @@ for (const theme of ['light', 'dark'] as const) {
       sessionStorage.setItem('koma_active_subtab', 'resumo');
     }, theme);
     await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-shell')).toBeVisible({ timeout: 20000 });
     await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
     const chart = page.getByRole('region', { name: 'Gráfico de vendas por período' });
     await expect(chart).toBeVisible();
@@ -84,6 +85,7 @@ for (const theme of ['light', 'dark'] as const) {
     const currentDay = chart.locator('.koma-hoje__svg-axis.is-today').first();
     const regularBar = chart.locator('.koma-hoje__svg-bar:not(.is-today)').first();
     const todayBar = chart.locator('.koma-hoje__svg-bar.is-today').first();
+    await page.locator('.koma-hoje__period-details > summary').click();
     const goal = page.getByRole('region', { name: 'Acumulado no período' }).locator('.koma-hoje__svg-goal-line');
     for (const [name, target, paint, minimum] of [
       ['Data parcial', currentDay, 'fill', 4.5],

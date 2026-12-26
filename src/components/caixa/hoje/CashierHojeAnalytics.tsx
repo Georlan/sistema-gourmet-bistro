@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
   Calendar as CalendarIcon,
+  ChevronDown,
   Eye,
   EyeOff,
   Target,
@@ -13,19 +14,20 @@ import {
   formatFullDate,
   formatShortDate,
   formatVariationPct,
-  presetLabelFor,
   resolveGranularityBuckets,
   resolvePresetPeriod,
   sparklineDirection,
   variationTone,
   type GranularityMode,
-  type InicioPanoramaPayload,
-  type MetricKey,
   type PanoramaPeriodQuery,
   type ResolvedGranularity,
 } from './inicioAnalyticsModel';
 import { CashierHojePeriodModal } from './CashierHojePeriodModal';
-import { reportToday } from '../../../domain/reportPeriod';
+import { useInicioAnalyticsState, type AnalyticsSharedState } from './useInicioAnalyticsState';
+export { useInicioAnalyticsState } from './useInicioAnalyticsState';
+export type { AnalyticsSharedState } from './useInicioAnalyticsState';
+import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { PanoramaPeriodChart, type PanoramaChartMetric } from './CashierHojeChart';
 
 const wholeBrl = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -67,164 +69,6 @@ interface Props {
   slot?: 'top' | 'bottom' | 'all';
   /** Estado externo compartilhado quando split em top/bottom. */
   sharedState?: AnalyticsSharedState;
-}
-
-export interface AnalyticsSharedState {
-  todayIso: string;
-  query: PanoramaPeriodQuery;
-  setQuery: (next: PanoramaPeriodQuery) => void;
-  metric: MetricKey;
-  setMetric: (next: MetricKey) => void;
-  granularity: GranularityMode;
-  setGranularity: (next: GranularityMode) => void;
-  privacyHidden: boolean;
-  setPrivacyHidden: (next: boolean) => void;
-  data: InicioPanoramaPayload | null;
-  loading: boolean;
-  showSkeleton: boolean;
-  error: string | null;
-  refresh: () => void;
-}
-
-const panoramaMemoryCache = new Map<string, InicioPanoramaPayload>();
-
-export function useInicioAnalyticsState(
-  apiBaseUrl: string,
-  authorization: string,
-  hasAdvancedReports: boolean,
-  summaryCutoff?: string,
-  summaryRevision?: number,
-): AnalyticsSharedState {
-  const todayIso = useMemo(() => {
-    const cut = summaryCutoff;
-    return cut && /^\d{4}-\d{2}-\d{2}/.test(cut) ? cut.slice(0, 10) : reportToday();
-  }, [summaryCutoff]);
-
-  const [query, setQuery] = useState<PanoramaPeriodQuery>(() => resolvePresetPeriod('este_mes', todayIso));
-  useEffect(() => {
-    setQuery((prev) => {
-      if (prev.preset !== 'este_mes' || prev.fim === todayIso) return prev;
-      const synced = resolvePresetPeriod('este_mes', todayIso);
-      return { ...synced, horaInicio: prev.horaInicio, horaFim: prev.horaFim };
-    });
-  }, [todayIso]);
-  const [metric, setMetric] = useState<MetricKey>('valor_total');
-  const [granularity, setGranularity] = useState<GranularityMode>('auto');
-  const [privacyHidden, setPrivacyHidden] = useState(false);
-  const cacheKey = `${authorization}|${apiBaseUrl}|${query.inicio}|${query.fim}|${query.horaInicio}|${query.horaFim}`;
-  const [snapshot, setSnapshot] = useState<{ key: string; payload: InicioPanoramaPayload } | null>(() => {
-    if (!hasAdvancedReports || !apiBaseUrl || !authorization) return null;
-    const cached = panoramaMemoryCache.get(cacheKey);
-    return cached ? { key: cacheKey, payload: cached } : null;
-  });
-  // A render can occur before the effect for a new period/session. Never
-  // label a previous snapshot with a different period or tenant context.
-  const data = hasAdvancedReports && apiBaseUrl && authorization && snapshot?.key === cacheKey
-    ? snapshot.payload : null;
-  const [loading, setLoading] = useState(false);
-  const [showSkeleton, setShowSkeleton] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
-  const lastAuthRef = useRef(authorization);
-
-  const refresh = useCallback(() => setNonce((n) => n + 1), []);
-
-  // Every accepted summary read reconciles the panorama, including
-  // same-day updates that preserve the displayed cutoff.
-  useEffect(() => {
-    if (lastAuthRef.current !== authorization) {
-      lastAuthRef.current = authorization;
-      panoramaMemoryCache.clear();
-      setSnapshot(null);
-    }
-    if (!hasAdvancedReports || !apiBaseUrl || !authorization) {
-      setSnapshot(null);
-      setLoading(false);
-      setShowSkeleton(false);
-      return;
-    }
-
-    const cached = panoramaMemoryCache.get(cacheKey);
-    if (cached) {
-      setSnapshot({ key: cacheKey, payload: cached });
-    }
-
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    setError(null);
-    const skeletonTimer = window.setTimeout(() => {
-      if (!controller.signal.aborted) setShowSkeleton(true);
-    }, 180);
-
-    const params = new URLSearchParams({
-      data_inicio: query.inicio,
-      data_fim: query.fim,
-      hora_inicio: query.horaInicio,
-      hora_fim: query.horaFim,
-    });
-
-    fetch(`${apiBaseUrl}/relatorios/inicio-panorama?${params.toString()}`, {
-      headers: authorization ? { Authorization: authorization } : undefined,
-      signal: controller.signal,
-      cache: 'no-store',
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = (await res.json()) as Partial<InicioPanoramaPayload>;
-        if (!json?.kpis?.valor_total || !json?.series?.diario || !json?.periodo
-          || json.periodo.inicio !== query.inicio || json.periodo.fim !== query.fim
-          || json.periodo.hora_inicio !== query.horaInicio || json.periodo.hora_fim !== query.horaFim) {
-          throw new Error('Invalid panorama payload');
-        }
-        return json as InicioPanoramaPayload;
-      })
-      .then((payload) => {
-        if (controller.signal.aborted) return;
-        panoramaMemoryCache.set(cacheKey, payload);
-        setSnapshot({ key: cacheKey, payload });
-        setError(null);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        // The legacy Today summary has no complete comparison or hourly
-        // series. It must never be upgraded to an apparently real panorama.
-        setSnapshot(null);
-        setError('Não foi possível carregar os gráficos deste período.');
-      })
-      .finally(() => {
-        window.clearTimeout(skeletonTimer);
-        if (!controller.signal.aborted) {
-          setLoading(false);
-          setShowSkeleton(false);
-        }
-      });
-
-    return () => {
-      window.clearTimeout(skeletonTimer);
-      controller.abort();
-    };
-  }, [apiBaseUrl, authorization, hasAdvancedReports, query, nonce, summaryRevision]);
-
-  return {
-    todayIso,
-    query,
-    setQuery,
-    metric,
-    setMetric,
-    granularity,
-    setGranularity,
-    privacyHidden,
-    setPrivacyHidden,
-    data,
-    loading,
-    showSkeleton,
-    error,
-    refresh,
-  };
 }
 
 function VariationPill({
@@ -290,6 +134,89 @@ function SparklineSvg({ values, label }: { values: readonly number[]; label: str
   );
 }
 
+function PanoramaQuickPeriods({ query, todayIso, historyStart, onChange, onCustom }: {
+  query: PanoramaPeriodQuery;
+  todayIso: string;
+  historyStart?: string;
+  onChange: (next: PanoramaPeriodQuery) => void;
+  onCustom: () => void;
+}) {
+  const id = React.useId();
+  const reduced = useReducedMotion();
+  const simple = ['hoje', 'este_mes', 'todo_periodo'].includes(query.preset);
+  return <LayoutGroup id={id}><div className="koma-hoje__quick-periods" role="group" aria-label="Filtros rápidos do panorama">
+    {([{ preset: 'hoje', label: 'Dia' }, { preset: 'este_mes', label: 'Mês' }, { preset: 'todo_periodo', label: 'Todo o período' }] as const).map(({ preset, label }) => {
+      const active = query.preset === preset;
+      const disabled = preset === 'todo_periodo' && !historyStart;
+      return <button type="button" key={preset} className="koma-hoje__quick-period-btn" aria-pressed={active} disabled={disabled}
+        title={disabled ? 'Aguardando o início confirmado do histórico' : 'Selecionar período com horário completo, de 00:00 a 23:59'}
+        onClick={() => onChange(resolvePresetPeriod(preset, todayIso, historyStart))}>
+        {active && <motion.span className="koma-hoje__quick-period-active" layoutId="active-period" aria-hidden="true" transition={{ duration: reduced ? 0 : 0.2 }} />}
+        <span>{label}</span>
+      </button>;
+    })}
+    <button type="button" className="koma-hoje__quick-period-btn" aria-pressed={!simple} onClick={onCustom}>
+      {!simple && <motion.span className="koma-hoje__quick-period-active" layoutId="active-period" aria-hidden="true" transition={{ duration: reduced ? 0 : 0.2 }} />}<span>Personalizar</span>
+    </button>
+  </div></LayoutGroup>;
+}
+
+function PanoramaToolbar({ query, todayIso, historyStart, privacyHidden, disabled = false, comparison, cutoff, stale, onRetry, onQuery, onCustom, onPrivacy }: {
+  query: PanoramaPeriodQuery;
+  todayIso: string;
+  historyStart?: string;
+  privacyHidden: boolean;
+  disabled?: boolean;
+  comparison?: string;
+  cutoff?: string | null;
+  stale?: boolean;
+  onRetry?: () => void;
+  onQuery: (next: PanoramaPeriodQuery) => void;
+  onCustom: () => void;
+  onPrivacy: () => void;
+}) {
+  const range = query.inicio === query.fim ? formatFullDate(query.inicio) : `${formatShortDate(query.inicio)} — ${formatShortDate(query.fim)}`;
+  return <>
+    <div className="koma-inicio__toolbar">
+      <PanoramaQuickPeriods query={query} todayIso={todayIso} historyStart={historyStart} onChange={onQuery} onCustom={onCustom} />
+      <button type="button" className="koma-hoje__period-btn" aria-label="Selecionar período da Início" onClick={onCustom}>
+        <CalendarIcon size={15} aria-hidden="true" />
+        <span className="koma-hoje__period-range">{range}</span>
+      </button>
+      <button type="button" className="koma-hoje__privacy-btn" disabled={disabled} aria-pressed={privacyHidden}
+        aria-label={privacyHidden ? 'Mostrar valores' : 'Ocultar valores'} title={privacyHidden ? 'Mostrar valores' : 'Ocultar valores'} onClick={onPrivacy}>
+        {privacyHidden ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />}
+      </button>
+    </div>
+    <div className="koma-inicio__period-meta" aria-live="polite">
+      {comparison ? <span className="koma-inicio__comparison">Comparação: <strong>{comparison}</strong></span> : <span aria-hidden="true"> </span>}
+      {cutoff && <span className="koma-inicio__cutoff">Hoje parcial até {cutoff}</span>}
+      {stale && <span className="koma-inicio__stale-text" role="status">Dados anteriores · <button type="button" onClick={onRetry}>Tentar atualizar</button></span>}
+    </div>
+  </>;
+}
+
+function PanoramaSkeleton({ show }: { show: boolean }) {
+  return <section aria-label="Carregando painel de vendas" aria-busy="true" className={`koma-inicio__analytics-skeleton${show ? ' is-loading' : ''}`}>
+    <div className="koma-hoje__kpi-grid koma-hoje__kpi-grid--three" aria-hidden="true">
+      {['Valor total de vendas', 'Pedidos', 'Ticket médio'].map(title => <div key={title} className="koma-hoje__surface koma-hoje__kpi-card">
+        <div className="koma-hoje__kpi-head"><span className="koma-hoje__kpi-title">{title}</span></div>
+        <div className="koma-hoje__kpi-value">—</div>
+        <div className="koma-hoje__kpi-foot"><span className="koma-hoje__kpi-sub"> </span></div>
+      </div>)}
+    </div>
+    <div className="koma-hoje__surface koma-hoje__chart-panel koma-inicio__chart-skeleton" aria-hidden="true">
+      <div className="koma-hoje__chart-head">
+        <div><h3 className="koma-hoje__chart-title">Valor total por período</h3><div className="koma-hoje__chart-sub"> </div></div>
+        <div className="koma-hoje__granularity">{GRANULARITY_OPTIONS.map(option => <button type="button" key={option.id} className="koma-hoje__gran-btn" disabled tabIndex={-1}>{option.label}</button>)}</div>
+      </div>
+      <div className="koma-hoje__chart-legend"> </div>
+      <div className="koma-hoje__chart-wrap"><div className="koma-hoje__svg-chart" /></div>
+      <div className="koma-hoje__chart-readout"> </div>
+    </div>
+  </section>;
+}
+
 export function CashierHojeAnalytics({
   apiBaseUrl,
   authorization,
@@ -312,7 +239,8 @@ export function CashierHojeAnalytics({
 
   const [periodModalOpen, setPeriodModalOpen] = useState(false);
   const [privacyConfirmOpen, setPrivacyConfirmOpen] = useState(false);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const reduceMotion = useReducedMotion();
+  const kpiLayoutId = React.useId();
   const [cumHoverIdx, setCumHoverIdx] = useState<number | null>(null);
 
   const {
@@ -333,12 +261,12 @@ export function CashierHojeAnalytics({
 
   const seriesResult = useMemo(() => {
     if (!data) return null;
-    return resolveGranularityBuckets(granularity, data.series.diario, data.series.horario);
+    return resolveGranularityBuckets(granularity, data.series.diario ?? [], data.series.horario ?? []);
   }, [data, granularity]);
 
   const cumulative = useMemo(() => {
     if (!data) return [];
-    return buildCumulativeSeries(data.series.diario, data.series.diario_anterior);
+    return buildCumulativeSeries(data.series.diario ?? [], data.series.diario_anterior ?? []);
   }, [data]);
 
   if (!hasAdvancedReports) return null;
@@ -357,67 +285,23 @@ export function CashierHojeAnalytics({
   if (!data || !seriesResult) {
     if (!renderTop) return null;
     return (
+      <>
       <section className="koma-hoje__analytics-top">
-        <div className="koma-hoje__analytics-bar">
-          <button type="button" className="koma-hoje__period-btn"
-            aria-label="Selecionar período da Início" onClick={() => setPeriodModalOpen(true)}>
-            <CalendarIcon size={15} aria-hidden="true" />
-            <span className="koma-hoje__period-preset">{presetLabelFor(query)}</span>
-            <span className="koma-hoje__period-range">
-              {query.inicio === query.fim ? formatFullDate(query.inicio) : `${formatShortDate(query.inicio)} — ${formatShortDate(query.fim)}`}
-            </span>
-          </button>
-        </div>
-        {error ? (
-          <section role="alert" className="koma-hoje__surface koma-hoje__month-line">
-            <span className="koma-hoje__month-line-text">{error}</span>
-            <button type="button" className="koma-hoje__channel-btn" onClick={refresh}>Tentar novamente</button>
-          </section>
-        ) : (
-          <section aria-label="Carregando painel de vendas" aria-busy="true"
-            className="koma-hoje__analytics-skel">
-            <div className="koma-hoje__kpi-grid">
-              <div className={showSkeleton ? "koma-hoje__surface koma-hoje__kpi-skel" : "koma-hoje__surface"} style={{ minHeight: 80 }} />
-              <div className={showSkeleton ? "koma-hoje__surface koma-hoje__kpi-skel" : "koma-hoje__surface"} style={{ minHeight: 80 }} />
-            </div>
-            <div className={showSkeleton ? "koma-hoje__surface koma-hoje__chart-skel" : "koma-hoje__surface"} style={{ minHeight: 220 }} />
-          </section>
-        )}
-        <CashierHojePeriodModal open={periodModalOpen} todayIso={todayIso} current={query}
+        <PanoramaToolbar query={query} todayIso={todayIso} historyStart={data?.periodo.inicio_historico} privacyHidden={privacyHidden} disabled
+          onQuery={setQuery} onCustom={() => setPeriodModalOpen(true)} onPrivacy={handlePrivacyClick} />
+        {error ? <section role="alert" className="koma-hoje__surface koma-hoje__month-line">
+          <span className="koma-hoje__month-line-text">{error}</span>
+          <button type="button" className="koma-hoje__channel-btn" onClick={refresh}>Tentar novamente</button>
+        </section> : <PanoramaSkeleton show={showSkeleton} />}
+      </section>
+        <CashierHojePeriodModal open={periodModalOpen} todayIso={todayIso} current={query} historyStart={data?.periodo.inicio_historico}
           onCancel={() => setPeriodModalOpen(false)}
           onApply={(next) => { setQuery(next); setPeriodModalOpen(false); }} />
-      </section>
+      </>
     );
   }
 
   const { buckets, resolved, aggregatedHourly, available } = seriesResult;
-  const activeVal = (b: (typeof buckets)[number]): number | null => (metric === 'valor_total' ? b.valor : b.ticket);
-  const valAxis = computeSignedAxis(buckets.map(activeVal), 100);
-  const maxOrders = Math.max(2, Math.ceil(Math.max(...buckets.map((b) => b.pedidos), 0) * 1.15));
-
-  const chartW = 640;
-  const chartH = 210;
-  const padL = 62;
-  const padR = 38;
-  const padT = 14;
-  const padB = 26;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
-  const stepX = buckets.length > 0 ? plotW / buckets.length : plotW;
-  const barW = Math.max(6, Math.min(28, stepX * 0.56));
-  const valToY = (v: number) => padT + ((valAxis.max - v) / valAxis.range) * plotH;
-  const zeroY = valToY(0);
-
-  const orderLinePts = buckets
-    .map((b, i) => {
-      const cx = padL + i * stepX + stepX / 2;
-      const cy = padT + plotH - (b.pedidos / maxOrders) * plotH;
-      return `${cx.toFixed(1)},${cy.toFixed(1)}`;
-    })
-    .join(' ');
-
-  const hoveredBucket = hoverIdx !== null && buckets[hoverIdx] ? buckets[hoverIdx] : null;
-
   // Acumulado SVG (com escala assinada real quando há valores negativos)
   const cumW = 640;
   const cumH = 128;
@@ -440,67 +324,34 @@ export function CashierHojeAnalytics({
   const hoveredCum = cumHoverIdx !== null && cumulative[cumHoverIdx] ? cumulative[cumHoverIdx] : null;
   const lastCum = cumulative[cumulative.length - 1];
 
-  const periodRangeText =
-    query.inicio === query.fim
-      ? formatFullDate(query.inicio)
-      : `${formatShortDate(query.inicio)} — ${formatShortDate(query.fim)}`;
+  const reportedOrders = data.kpis.valor_total.pedidos_atual;
+  const reportedPreviousOrders = data.kpis.valor_total.pedidos_anterior;
+  const orders = Number.isFinite(reportedOrders) ? reportedOrders : (data.series.diario ?? []).reduce((sum, row) => sum + (Number.isFinite(row.pedidos) ? row.pedidos : 0), 0);
+  const previousOrders = Number.isFinite(reportedPreviousOrders) ? reportedPreviousOrders : (data.series.diario_anterior ?? []).reduce((sum, row) => sum + (Number.isFinite(row.pedidos) ? row.pedidos : 0), 0);
+  const orderKpi = { atual: orders, anterior: previousOrders, variacao_pct: previousOrders > 0 ? (orders - previousOrders) / previousOrders * 100 : null, pedidos_atual: orders, pedidos_anterior: previousOrders };
 
   return (
     <>
       {renderTop && (
         <section aria-label="Panorama de vendas" className="koma-hoje__analytics-top">
-          {/* Barra superior: Filtro de período único + Rótulo único de comparação + Olho de privacidade */}
-          <div className="koma-hoje__analytics-bar">
-            <div className="koma-hoje__analytics-bar-left">
-              <button
-                type="button"
-                className="koma-hoje__period-btn"
-                aria-label="Selecionar período da Início"
-                onClick={() => setPeriodModalOpen(true)}
-              >
-                <CalendarIcon size={15} aria-hidden="true" />
-                <span className="koma-hoje__period-preset">{presetLabelFor(query)}</span>
-                <span className="koma-hoje__period-range">{periodRangeText}</span>
-              </button>
+          <PanoramaToolbar query={query} todayIso={todayIso} historyStart={data.periodo.inicio_historico} privacyHidden={privacyHidden}
+            comparison={data.comparacao.rotulo} cutoff={data.periodo.parcial_ate} stale={Boolean(error)} onRetry={refresh} onQuery={setQuery} onCustom={() => setPeriodModalOpen(true)} onPrivacy={handlePrivacyClick} />
 
-              {data.periodo.parcial_ate && (
-                <span className="koma-hoje__partial-tag" title="O dia de hoje ainda está em andamento">
-                  Hoje parcial até {data.periodo.parcial_ate}
-                </span>
-              )}
-
-              <span className="koma-hoje__comp-label">
-                Comparação: <strong>{data.comparacao.rotulo}</strong>
-              </span>
-            </div>
-
-            <div className="koma-hoje__analytics-bar-right">
-              <button
-                type="button"
-                className="koma-hoje__privacy-btn"
-                aria-pressed={privacyHidden}
-                aria-label={privacyHidden ? 'Mostrar valores' : 'Ocultar valores'}
-                onClick={handlePrivacyClick}
-              >
-                {privacyHidden ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
-                <span>{privacyHidden ? 'Mostrar valores' : 'Ocultar valores'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 2 KPIs grandes clicáveis (seletores da métrica do gráfico) */}
-          <div className="koma-hoje__kpi-grid" role="group" aria-label="Indicadores principais">
+          {/* Indicadores confirmados selecionam a métrica sem reordenar o panorama. */}
+          <LayoutGroup id={kpiLayoutId}>
+          <div className="koma-hoje__kpi-grid koma-hoje__kpi-grid--three" role="group" aria-label="Indicadores principais">
             {(
               [
                 {
-                  key: 'valor_total' as MetricKey,
+                  key: 'valor_total' as PanoramaChartMetric,
                   title: 'Valor total de vendas',
                   kpi: data.kpis.valor_total,
                 },
+                { key: 'pedidos' as PanoramaChartMetric, title: 'Pedidos', kpi: orderKpi },
                 {
-                  key: 'ticket_medio' as MetricKey,
+                  key: 'ticket_medio' as PanoramaChartMetric,
                   title: 'Ticket médio',
-                  kpi: data.kpis.ticket_medio,
+                  kpi: data.kpis.ticket_medio ?? { atual: null, anterior: null, variacao_pct: null, pedidos_atual: orders, pedidos_anterior: previousOrders },
                 },
               ] as const
             ).map(({ key, title, kpi }) => {
@@ -517,37 +368,33 @@ export function CashierHojeAnalytics({
                   className={`koma-hoje__surface koma-hoje__kpi-card${selected ? ' is-selected' : ''}`}
                   onClick={() => setMetric(key)}
                 >
+                  {selected && <motion.span aria-hidden="true" className="koma-hoje__kpi-selection" layoutId="panorama-selected-kpi" transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 38 }} />}
                   <div className="koma-hoje__kpi-head">
                     <span className="koma-hoje__kpi-title">{title}</span>
-                    <span className="koma-hoje__kpi-hint">
-                      {selected ? 'No gráfico' : 'Ver no gráfico'}
-                    </span>
+
                   </div>
                   <div className="koma-hoje__kpi-value">
-                    {fmtMoney(displayValue, privacyHidden)}
+                    {key === 'pedidos' ? new Intl.NumberFormat('pt-BR').format(orders) : fmtMoney(displayValue, privacyHidden)}
                   </div>
                   <div className="koma-hoje__kpi-foot">
                     <VariationPill pct={displayVariation} comparisonLabel={data.comparacao.rotulo} />
-                    <span className="koma-hoje__kpi-sub">
-                      {kpi.pedidos_atual} {kpi.pedidos_atual === 1 ? 'pedido' : 'pedidos'} · vs. {data.comparacao.rotulo}
-                    </span>
+
                   </div>
                 </button>
               );
             })}
           </div>
 
-          {/* Gráfico de vendas por período: barras de valor + linha de quantidade + 2 eixos + segmentado */}
+          </LayoutGroup>
+
+          {/* Um gráfico principal; comparações aprofundadas ficam sob demanda. */}
           <section aria-label="Gráfico de vendas por período" className="koma-hoje__surface koma-hoje__chart-panel">
             <div className="koma-hoje__chart-head">
               <div>
                 <h3 className="koma-hoje__chart-title">
-                  {metric === 'valor_total' ? 'Valor total por período' : 'Ticket médio por período'}
+                  {metric === 'pedidos' ? 'Pedidos por período' : metric === 'valor_total' ? 'Valor total por período' : 'Ticket médio por período'}
                 </h3>
-                <div className="koma-hoje__chart-sub">
-                  <span>Exibindo {buckets.length} pontos</span>
-                  {aggregatedHourly && <span> · Agregado por hora do período</span>}
-                </div>
+                {aggregatedHourly && <div className="koma-hoje__chart-sub">Por hora · período inteiro</div>}
               </div>
 
               <div className="koma-hoje__granularity" role="group" aria-label="Granularidade do gráfico">
@@ -571,151 +418,16 @@ export function CashierHojeAnalytics({
               </div>
             </div>
 
-            {/* Legenda clara das duas séries (não interativa, sem cara de botão) */}
-            <div className="koma-hoje__chart-legend" aria-label="Legenda do gráfico">
-              <span className="koma-hoje__legend-item">
-                <span className="koma-hoje__legend-swatch koma-hoje__legend-swatch--bar" aria-hidden="true" />
-                {metric === 'valor_total' ? 'Barras: Valor (R$)' : 'Barras: Ticket médio (R$)'}
-              </span>
-              <span className="koma-hoje__legend-item">
-                <span className="koma-hoje__legend-swatch koma-hoje__legend-swatch--line" aria-hidden="true" />
-                Linha: Pedidos (un.)
-              </span>
-              {data.periodo.inclui_hoje && resolved === 'diario' && (
-                <span className="koma-hoje__legend-item">
-                  <span className="koma-hoje__legend-swatch koma-hoje__legend-swatch--today" aria-hidden="true" />
-                  Hoje (parcial)
-                </span>
-              )}
-            </div>
-
-            <div
-              className="koma-hoje__chart-wrap"
-              onMouseLeave={() => setHoverIdx(null)}
-            >
-              <svg
-                className="koma-hoje__svg-chart"
-                viewBox={`0 0 ${chartW} ${chartH}`}
-                role="img"
-                aria-label={`${metric === 'valor_total' ? 'Valor total' : 'Ticket médio'} e quantidade de pedidos, exibindo ${buckets.length} pontos`}
-              >
-                {/* Linhas de grade + eixo Y esquerdo (R$) + eixo Y direito (Pedidos) */}
-                {valAxis.ticks.map((valTick, idx) => {
-                  const y = valToY(valTick);
-                  const ordFrac = idx === 0 ? 1 : idx === 1 ? 0.5 : 0;
-                  const ordY = padT + plotH * (1 - ordFrac);
-                  const ordTick = Math.round(maxOrders * ordFrac);
-                  return (
-                    <g key={valTick}>
-                      <line
-                        x1={padL}
-                        x2={chartW - padR}
-                        y1={y}
-                        y2={y}
-                        className={valAxis.hasNegative && valTick === 0 ? 'koma-hoje__svg-zero-line' : 'koma-hoje__svg-grid'}
-                      />
-                      <text x={padL - 8} y={y + 4} textAnchor="end" className="koma-hoje__svg-axis">
-                        {privacyHidden ? '•••' : wholeBrl.format(Math.round(valTick))}
-                      </text>
-                      <text x={chartW - padR + 8} y={ordY + 4} textAnchor="start" className="koma-hoje__svg-axis">
-                        {ordTick}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Barras de valor (escala assinada: positivo acima do zero, negativo abaixo do zero, zero = altura 0) */}
-                {buckets.map((b, i) => {
-                  const v = activeVal(b);
-                  const isNeg = v !== null && v < 0;
-                  const h =
-                    v === null || v === 0
-                      ? 0
-                      : isNeg
-                        ? Math.max(2, valToY(v) - zeroY)
-                        : Math.max(2, zeroY - valToY(v));
-                  const x = padL + i * stepX + (stepX - barW) / 2;
-                  const y = isNeg ? zeroY : zeroY - h;
-                  const showLabel =
-                    buckets.length <= 10 ||
-                    i === 0 ||
-                    i === buckets.length - 1 ||
-                    (i < buckets.length - 2 && i % Math.ceil(buckets.length / 6) === 0);
-                  return (
-                    <g
-                      key={b.key}
-                      onMouseEnter={() => setHoverIdx(i)}
-                      onClick={() => setHoverIdx(i)}
-                    >
-                      <rect
-                        x={padL + i * stepX}
-                        y={padT}
-                        width={stepX}
-                        height={plotH}
-                        fill="transparent"
-                      />
-                      {h > 0 && (
-                        <rect
-                          x={x}
-                          y={y}
-                          width={barW}
-                          height={h}
-                          rx={3}
-                          className={`koma-hoje__svg-bar${isNeg ? ' is-negative' : ''}${b.parcial ? ' is-today' : ''}${hoverIdx === i ? ' is-hover' : ''}`}
-                        />
-                      )}
-                      {showLabel && (
-                        <text
-                          x={padL + i * stepX + stepX / 2}
-                          y={chartH - 6}
-                          textAnchor="middle"
-                          className={`koma-hoje__svg-axis${b.parcial ? ' is-today' : ''}`}
-                        >
-                          {b.label}
-                        </text>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* Linha de quantidade de pedidos */}
-                {buckets.length >= 2 && (
-                  <polyline
-                    fill="none"
-                    points={orderLinePts}
-                    className="koma-hoje__svg-order-line"
-                  />
-                )}
-                {buckets.map((b, i) => {
-                  const cx = padL + i * stepX + stepX / 2;
-                  const cy = padT + plotH - (b.pedidos / maxOrders) * plotH;
-                  return (
-                    <circle
-                      key={`pt-${b.key}`}
-                      cx={cx}
-                      cy={cy}
-                      r={hoverIdx === i ? 4 : 2.2}
-                      className="koma-hoje__svg-order-dot"
-                    />
-                  );
-                })}
-              </svg>
-
-              {hoveredBucket && (
-                <div className="koma-hoje__chart-tooltip" role="status">
-                  <strong>{hoveredBucket.tooltipTitle}</strong>
-                  <span>
-                    {metric === 'valor_total' ? 'Valor' : 'Ticket'}:{' '}
-                    {fmtMoney(activeVal(hoveredBucket), privacyHidden)}
-                  </span>
-                  <span>
-                    Pedidos: {hoveredBucket.pedidos}
-                  </span>
-                </div>
-              )}
-            </div>
+            <PanoramaPeriodChart buckets={buckets} metric={metric} privacyHidden={privacyHidden} includesToday={data.periodo.inclui_hoje} granularity={resolved} />
           </section>
+        </section>
+      )}
 
+
+      <details className="koma-hoje__period-details">
+        <summary className="koma-hoje__period-details-summary"><span>Detalhar período</span><ChevronDown size={16} aria-hidden="true" /></summary>
+        <div className="koma-hoje__period-details-body">
+          {renderTop && <>
           {/* Faixa de Acumulado atual vs anterior + meta com valor em reais */}
           {cumulative.length >= 2 && (
             <section aria-label="Acumulado no período" className="koma-hoje__surface koma-hoje__cum-panel">
@@ -777,7 +489,7 @@ export function CashierHojeAnalytics({
                       className="koma-hoje__svg-goal-line"
                     />
                   )}
-                  {data.series.diario_anterior.length >= 2 && (
+                  {(data.series.diario_anterior?.length ?? 0) >= 2 && (
                     <polyline fill="none" points={prevCumPts} className="koma-hoje__svg-cum-prev" />
                   )}
                   <polyline fill="none" points={currCumPts} className="koma-hoje__svg-cum-curr" />
@@ -822,8 +534,7 @@ export function CashierHojeAnalytics({
               </div>
             </section>
           )}
-        </section>
-      )}
+          </>}
 
       {renderBottom && (
         <section aria-label="Composição e origens das vendas" className="koma-hoje__analytics-bottom">
@@ -843,7 +554,7 @@ export function CashierHojeAnalytics({
                 </tr>
               </thead>
               <tbody>
-                {data.composicao.map((row) => (
+                {(data.composicao ?? []).map((row) => (
                   <tr key={row.id} className={row.id === 'receita_liquida' ? 'is-total' : undefined}>
                     <td>{row.label}</td>
                     <td className="is-num">{fmtMoney(row.atual, privacyHidden)}</td>
@@ -858,7 +569,7 @@ export function CashierHojeAnalytics({
           </div>
 
           {/* Vendas por origem com variação e sparkline */}
-          {data.origens.length > 0 && (
+          {(data.origens?.length ?? 0) > 0 && (
             <div className="koma-hoje__surface koma-hoje__table-card">
               <div className="koma-hoje__section-head">
                 <span className="koma-hoje__section-title">Vendas por origem</span>
@@ -875,13 +586,13 @@ export function CashierHojeAnalytics({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.origens.map((row) => (
+                  {(data.origens ?? []).map((row) => (
                     <tr key={row.id}>
                       <td>{row.label}</td>
                       <td className="is-num">{row.pedidos}</td>
                       <td className="is-num">{fmtMoney(row.atual, privacyHidden)}</td>
                       <td className="is-center">
-                        <SparklineSvg values={row.sparkline} label={row.label} />
+                        <SparklineSvg values={row.sparkline ?? []} label={row.label} />
                       </td>
                       <td className="is-num">
                         <VariationPill pct={row.variacao_pct} comparisonLabel={data.comparacao.rotulo} />
@@ -893,6 +604,13 @@ export function CashierHojeAnalytics({
             </div>
           )}
 
+
+        </section>
+      )}
+
+        </div>
+      </details>
+
           {canOpenReports && onOpenReports && (
             <div className="koma-hoje__reports-footer">
               <button type="button" className="koma-hoje__reports-link" onClick={onOpenReports}>
@@ -902,13 +620,12 @@ export function CashierHojeAnalytics({
               </button>
             </div>
           )}
-        </section>
-      )}
 
       {/* Modal de período */}
       <CashierHojePeriodModal
         open={periodModalOpen}
         todayIso={todayIso}
+        historyStart={data?.periodo.inicio_historico}
         current={query}
         onCancel={() => setPeriodModalOpen(false)}
         onApply={(next) => {

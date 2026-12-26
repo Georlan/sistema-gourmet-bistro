@@ -88,11 +88,12 @@ import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
 import { getCardUrgency } from './caixa/orders/cashierCardPresentation';
 import type { TodayAlert } from './caixa/hoje/CashierHojeAlertas';
 import { formatShiftDuration } from './caixa/shift/formatShiftDuration';
-import { CashierHojeWorkspace, type TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
+import type { TodayViewState } from './caixa/hoje/CashierHojeWorkspace';
 import { getPendingFeatureMeta, getPendingSubtabFeatureId, isFeatureLockedForCapabilities } from '../config/panelFeatureStatus';
 import './shared/komaThemeTransition.css';
 import './shared/tableOperationalVisual.css';
 const CashierQaMenuActions = React.lazy(() => import('./caixa/online-menu/CashierQaMenuActions').then(module => ({default:module.CashierQaMenuActions})));
+const CashierHojeWorkspace = React.lazy(() => import('./caixa/hoje/CashierHojeWorkspace').then(module => ({ default: module.CashierHojeWorkspace })));
 const PanelPendingRoadmapView = React.lazy(() => import('./caixa/navigation/PanelPendingRoadmapView').then(module => ({default:module.PanelPendingRoadmapView})));
 const PendingFeaturePlaceholder = React.lazy(() => import('./shared/PendingFeaturePlaceholder').then(module => ({default:module.PendingFeaturePlaceholder})));
 const CashierShiftOrderHistory = React.lazy(() => import('./caixa/orders/CashierShiftOrderHistory').then(module => ({ default: module.CashierShiftOrderHistory })));
@@ -1138,6 +1139,8 @@ export function CaixaPanel({
 
             <div className="contents" inert={isOperationalShiftBlocked}>
             {activeTab === 'inicio' && (
+              <FeatureErrorBoundary label="Início">
+              <React.Suspense fallback={<div role="status" aria-label="Carregando panorama" className="min-h-[630px] w-full space-y-6"><div className="h-11 border-b border-koma-border" /><div className="h-24 bg-koma-raised" /><div className="h-72 bg-koma-raised" /></div>}>
               <CashierHojeWorkspace
                 key={billingIdentity}
                 viewState={todayViewRef.current.value}
@@ -1178,6 +1181,8 @@ export function CaixaPanel({
                 canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements, showSalon, presencialEnabled).some(group => group.items.some(item => item.id === (id==='hoje_fila'?'vendas_pedidos':id) || item.children?.some(child => child.id === (id==='hoje_fila'?'vendas_pedidos':id)))))}
                 onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); void refreshChatUnreadCount(); }}
               />
+              </React.Suspense>
+              </FeatureErrorBoundary>
             )}
             {activeTab === 'financeiro' && activeSubTab === 'pix_online' && (
               <FeatureErrorBoundary label="Pix online">
