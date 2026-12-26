@@ -334,10 +334,13 @@ test('Esperando por você lista pendências acionáveis com idade e some complet
 import {
   buildCumulativeSeries,
   computeClientComparisonRange,
+  computeSignedAxis,
   resolveGranularityBuckets,
   sparklineDirection,
   variationTone,
+  type InicioPanoramaPayload,
 } from '../src/components/caixa/hoje/inicioAnalyticsModel';
+import { CashierHojeAnalytics, type AnalyticsSharedState } from '../src/components/caixa/hoje/CashierHojeAnalytics';
 
 test('Início com gráficos: comparação justa de período parcial, base zero e semântica de cor', () => {
   const comp = computeClientComparisonRange('2026-12-01', '2026-12-26', '2026-12-26');
@@ -460,4 +463,139 @@ test('Saldo esperado em dinheiro só aparece quando confirmado pelo resumo do tu
   assert.doesNotMatch(renderAgora(), /Dinheiro esperado/);
   assert.match(renderAgora({shiftCashBalance: 0}), /Dinheiro esperado: R\$\s*0,00/);
   assert.doesNotMatch(renderAgora({shiftState:'closed',shiftCashBalance:100}), /Dinheiro esperado/);
+});
+
+test('Início com gráficos: escala assinada, acumulado sem drift de centavos e ticket null sem pedidos', () => {
+  // Escala assinada preserva valores negativos abaixo de zero
+  const signed = computeSignedAxis([180, -75, 0]);
+  assert.equal(signed.hasNegative, true);
+  assert.equal(signed.max, 200);
+  assert.equal(signed.min, -100);
+  assert.deepEqual(signed.ticks, [200, 0, -100]);
+
+  const allNeg = computeSignedAxis([-30, -120]);
+  assert.equal(allNeg.hasNegative, true);
+  assert.equal(allNeg.max, 0);
+  assert.equal(allNeg.min, -200);
+  assert.deepEqual(allNeg.ticks, [0, -100, -200]);
+
+  const allPos = computeSignedAxis([10, 45]);
+  assert.equal(allPos.hasNegative, false);
+  assert.equal(allPos.max, 50);
+  assert.equal(allPos.min, 0);
+  assert.deepEqual(allPos.ticks, [50, 25, 0]);
+
+  // Buckets sem pedidos retornam ticket null (nunca 0 fabricado)
+  const dailyWithZero = [
+    { data: '2026-12-01', bruto: 100.1, estornos: 0, liquido: 100.1, pedidos: 2 },
+    { data: '2026-12-02', bruto: 0, estornos: 45.2, liquido: -45.2, pedidos: 0 },
+  ];
+  const hourlyEmpty = Array.from({ length: 24 }, (_, h) => ({
+    hora: `${String(h).padStart(2, '0')}h`,
+    bruto: 0,
+    estornos: 0,
+    liquido: 0,
+    pedidos: 0,
+  }));
+  const res = resolveGranularityBuckets('diario', dailyWithZero, hourlyEmpty);
+  assert.equal(res.buckets[0].ticket, 50.05);
+  assert.equal(res.buckets[1].ticket, null);
+
+  // Arredondamento ROUND_HALF_UP consistente com money() do backend (half-cent positivo e negativo)
+  const dailyHalfCent = [
+    { data: '2026-12-01', bruto: 2.01, estornos: 0, liquido: 2.01, pedidos: 2 },
+    { data: '2026-12-02', bruto: 0, estornos: 2.05, liquido: -2.05, pedidos: 2 },
+  ];
+  const resHalfCent = resolveGranularityBuckets('diario', dailyHalfCent, hourlyEmpty);
+  assert.equal(resHalfCent.buckets[0].ticket, 1.01);
+  assert.equal(resHalfCent.buckets[1].ticket, -1.03);
+
+  // Acumulado soma em centavos exatos sem drift IEEE-754 e preserva negativo
+  const cum = buildCumulativeSeries(
+    [
+      { data: '2026-12-01', bruto: 0.1, estornos: 0, liquido: 0.1, pedidos: 1 },
+      { data: '2026-12-02', bruto: 0.2, estornos: 0.5, liquido: -0.3, pedidos: 1 },
+    ],
+    [
+      { data: '2026-11-01', liquido: 10, pedidos: 1 },
+      { data: '2026-11-02', liquido: 10, pedidos: 1 },
+    ],
+  );
+  assert.equal(cum[0].currAcc, 0.1);
+  assert.equal(cum[1].currAcc, -0.2);
+
+  // Renderização SSR do CashierHojeAnalytics com estorno > bruto e ticket null
+  const payload: InicioPanoramaPayload = {
+    periodo: {
+      inicio: '2026-12-20',
+      fim: '2026-12-21',
+      hora_inicio: '00:00',
+      hora_fim: '23:59',
+      inclui_hoje: false,
+      parcial_ate: null,
+      corte_local: '2026-12-26T14:30:00-03:00',
+      fuso: 'America/Fortaleza',
+    },
+    comparacao: { inicio: '2026-12-18', fim: '2026-12-19', rotulo: '18/12 — 19/12', tem_base: true },
+    kpis: {
+      valor_total: { atual: -80, anterior: 100, variacao_pct: -180, pedidos_atual: 0, pedidos_anterior: 2 },
+      ticket_medio: { atual: null, anterior: 50, variacao_pct: null, pedidos_atual: 0, pedidos_anterior: 2 },
+    },
+    series: {
+      diario: [
+        { data: '2026-12-20', bruto: 20, estornos: 0, liquido: 20, pedidos: 0 },
+        { data: '2026-12-21', bruto: 0, estornos: 100, liquido: -100, pedidos: 0 },
+      ],
+      diario_anterior: [
+        { data: '2026-12-18', liquido: 50, pedidos: 1 },
+        { data: '2026-12-19', liquido: 50, pedidos: 1 },
+      ],
+      horario: hourlyEmpty,
+    },
+    meta: null,
+    composicao: [
+      { id: 'vendas_brutas', label: 'Vendas brutas', kind: 'income', atual: 20, anterior: 100, variacao_pct: -80 },
+      { id: 'estornos', label: 'Estornos', kind: 'cost', atual: 100, anterior: 0, variacao_pct: null },
+      { id: 'receita_liquida', label: 'Receita líquida', kind: 'income', atual: -80, anterior: 100, variacao_pct: -180 },
+    ],
+    origens: [],
+  };
+  const sharedState: AnalyticsSharedState = {
+    todayIso: '2026-12-26',
+    query: { preset: 'personalizado', inicio: '2026-12-20', fim: '2026-12-21', horaInicio: '00:00', horaFim: '23:59' },
+    setQuery: () => {},
+    metric: 'valor_total',
+    setMetric: () => {},
+    granularity: 'diario',
+    setGranularity: () => {},
+    privacyHidden: false,
+    setPrivacyHidden: () => {},
+    data: payload,
+    loading: false,
+    showSkeleton: false,
+    error: null,
+    refresh: () => {},
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(CashierHojeAnalytics, {
+      apiBaseUrl: 'http://localhost:8000',
+      authorization: 'Bearer test',
+      hasAdvancedReports: true,
+      sharedState,
+    }),
+  );
+
+  // Ticket médio sem pedidos exibe "—", nunca R$ 0,00
+  const ticketMatch = html.match(/data-kpi="ticket_medio"[\s\S]*?<\/button>/);
+  assert.ok(ticketMatch, 'KPI ticket_medio deveria renderizar');
+  assert.match(ticketMatch[0], />—<\/div>/);
+  assert.doesNotMatch(ticketMatch[0], /R\$\s*0,00/);
+
+  // Barras negativas renderizadas abaixo da linha de zero com classe is-negative e eixo negativo
+  assert.match(html, /koma-hoje__svg-bar is-negative/);
+  assert.match(html, /koma-hoje__svg-zero-line/);
+  assert.match(html, /-R\$\s*100/);
+
+  // Meta mensal não aparece fora de mês-calendário
+  assert.doesNotMatch(html, /da meta de/);
 });

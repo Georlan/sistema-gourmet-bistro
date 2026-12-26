@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {
   buildCumulativeSeries,
+  computeSignedAxis,
   formatFullDate,
   formatShortDate,
   formatVariationPct,
@@ -39,18 +40,11 @@ const exactBrl = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 2,
 });
 
-function fmtMoney(val: number, hidden: boolean, compact = false): string {
+function fmtMoney(val: number | null, hidden: boolean, compact = false): string {
+  if (val === null || !Number.isFinite(val)) return '—';
   if (hidden) return 'R$ •••••';
   if (compact && Number.isInteger(val)) return wholeBrl.format(val);
   return compact ? wholeBrl.format(Math.round(val)) : exactBrl.format(val);
-}
-
-function cleanAxisMax(rawMax: number): number {
-  if (!Number.isFinite(rawMax) || rawMax <= 0) return 100;
-  const exp = Math.pow(10, Math.floor(Math.log10(rawMax)));
-  const frac = rawMax / exp;
-  const nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10;
-  return nice * exp;
 }
 
 const GRANULARITY_OPTIONS: ReadonlyArray<{ id: GranularityMode; label: string }> = [
@@ -397,13 +391,13 @@ export function CashierHojeAnalytics({
   }
 
   const { buckets, resolved, aggregatedHourly, available } = seriesResult;
-  const activeVal = (b: (typeof buckets)[number]) => (metric === 'valor_total' ? b.valor : b.ticket);
-  const maxVal = cleanAxisMax(Math.max(...buckets.map(activeVal), 0));
+  const activeVal = (b: (typeof buckets)[number]): number | null => (metric === 'valor_total' ? b.valor : b.ticket);
+  const valAxis = computeSignedAxis(buckets.map(activeVal), 100);
   const maxOrders = Math.max(2, Math.ceil(Math.max(...buckets.map((b) => b.pedidos), 0) * 1.15));
 
   const chartW = 640;
   const chartH = 210;
-  const padL = 56;
+  const padL = 62;
   const padR = 38;
   const padT = 14;
   const padB = 26;
@@ -411,6 +405,8 @@ export function CashierHojeAnalytics({
   const plotH = chartH - padT - padB;
   const stepX = buckets.length > 0 ? plotW / buckets.length : plotW;
   const barW = Math.max(6, Math.min(28, stepX * 0.56));
+  const valToY = (v: number) => padT + ((valAxis.max - v) / valAxis.range) * plotH;
+  const zeroY = valToY(0);
 
   const orderLinePts = buckets
     .map((b, i) => {
@@ -422,25 +418,22 @@ export function CashierHojeAnalytics({
 
   const hoveredBucket = hoverIdx !== null && buckets[hoverIdx] ? buckets[hoverIdx] : null;
 
-  // Acumulado SVG
+  // Acumulado SVG (com escala assinada real quando há valores negativos)
   const cumW = 640;
   const cumH = 128;
-  const cumPadL = 54;
+  const cumPadL = 60;
   const cumPadR = 16;
   const cumPadT = 12;
   const cumPadB = 22;
   const cumPlotW = cumW - cumPadL - cumPadR;
   const cumPlotH = cumH - cumPadT - cumPadB;
-  const cumMax = cleanAxisMax(
-    Math.max(
-      ...cumulative.map((p) => Math.max(p.currAcc, p.prevAcc)),
-      data.meta?.valor ?? 0,
-      100,
-    ),
-  );
+  const cumValues: number[] = cumulative.flatMap((p) => [p.currAcc, p.prevAcc]);
+  if (data.meta) cumValues.push(data.meta.valor);
+  const cumAxis = computeSignedAxis(cumValues, 100);
   const cumX = (i: number) =>
     cumulative.length <= 1 ? cumPadL + cumPlotW / 2 : cumPadL + (i / (cumulative.length - 1)) * cumPlotW;
-  const cumY = (v: number) => cumPadT + cumPlotH - (Math.max(0, v) / cumMax) * cumPlotH;
+  const cumY = (v: number) => cumPadT + ((cumAxis.max - v) / cumAxis.range) * cumPlotH;
+  const cumZeroY = cumY(0);
   const currCumPts = cumulative.map((p, i) => `${cumX(i).toFixed(1)},${cumY(p.currAcc).toFixed(1)}`).join(' ');
   const prevCumPts = cumulative.map((p, i) => `${cumX(i).toFixed(1)},${cumY(p.prevAcc).toFixed(1)}`).join(' ');
   const todayCumPoint = cumulative.find((p) => p.isToday) ?? cumulative[cumulative.length - 1];
@@ -512,6 +505,9 @@ export function CashierHojeAnalytics({
               ] as const
             ).map(({ key, title, kpi }) => {
               const selected = metric === key;
+              const isUndefinedTicket = key === 'ticket_medio' && (kpi.pedidos_atual === 0 || kpi.atual === null);
+              const displayValue = isUndefinedTicket ? null : kpi.atual;
+              const displayVariation = isUndefinedTicket ? null : kpi.variacao_pct;
               return (
                 <button
                   key={key}
@@ -528,10 +524,10 @@ export function CashierHojeAnalytics({
                     </span>
                   </div>
                   <div className="koma-hoje__kpi-value">
-                    {fmtMoney(kpi.atual, privacyHidden)}
+                    {fmtMoney(displayValue, privacyHidden)}
                   </div>
                   <div className="koma-hoje__kpi-foot">
-                    <VariationPill pct={kpi.variacao_pct} comparisonLabel={data.comparacao.rotulo} />
+                    <VariationPill pct={displayVariation} comparisonLabel={data.comparacao.rotulo} />
                     <span className="koma-hoje__kpi-sub">
                       {kpi.pedidos_atual} {kpi.pedidos_atual === 1 ? 'pedido' : 'pedidos'} · vs. {data.comparacao.rotulo}
                     </span>
@@ -604,35 +600,42 @@ export function CashierHojeAnalytics({
                 aria-label={`${metric === 'valor_total' ? 'Valor total' : 'Ticket médio'} e quantidade de pedidos, exibindo ${buckets.length} pontos`}
               >
                 {/* Linhas de grade + eixo Y esquerdo (R$) + eixo Y direito (Pedidos) */}
-                {[0, 0.5, 1].map((frac) => {
-                  const y = padT + plotH * (1 - frac);
-                  const valTick = maxVal * frac;
-                  const ordTick = Math.round(maxOrders * frac);
+                {valAxis.ticks.map((valTick, idx) => {
+                  const y = valToY(valTick);
+                  const ordFrac = idx === 0 ? 1 : idx === 1 ? 0.5 : 0;
+                  const ordY = padT + plotH * (1 - ordFrac);
+                  const ordTick = Math.round(maxOrders * ordFrac);
                   return (
-                    <g key={frac}>
+                    <g key={valTick}>
                       <line
                         x1={padL}
                         x2={chartW - padR}
                         y1={y}
                         y2={y}
-                        className="koma-hoje__svg-grid"
+                        className={valAxis.hasNegative && valTick === 0 ? 'koma-hoje__svg-zero-line' : 'koma-hoje__svg-grid'}
                       />
                       <text x={padL - 8} y={y + 4} textAnchor="end" className="koma-hoje__svg-axis">
                         {privacyHidden ? '•••' : wholeBrl.format(Math.round(valTick))}
                       </text>
-                      <text x={chartW - padR + 8} y={y + 4} textAnchor="start" className="koma-hoje__svg-axis">
+                      <text x={chartW - padR + 8} y={ordY + 4} textAnchor="start" className="koma-hoje__svg-axis">
                         {ordTick}
                       </text>
                     </g>
                   );
                 })}
 
-                {/* Barras de valor (zero desenhado como zero real = altura 0) */}
+                {/* Barras de valor (escala assinada: positivo acima do zero, negativo abaixo do zero, zero = altura 0) */}
                 {buckets.map((b, i) => {
                   const v = activeVal(b);
-                  const h = v > 0 ? Math.max(2, (v / maxVal) * plotH) : 0;
+                  const isNeg = v !== null && v < 0;
+                  const h =
+                    v === null || v === 0
+                      ? 0
+                      : isNeg
+                        ? Math.max(2, valToY(v) - zeroY)
+                        : Math.max(2, zeroY - valToY(v));
                   const x = padL + i * stepX + (stepX - barW) / 2;
-                  const y = padT + plotH - h;
+                  const y = isNeg ? zeroY : zeroY - h;
                   const showLabel =
                     buckets.length <= 10 ||
                     i === 0 ||
@@ -658,7 +661,7 @@ export function CashierHojeAnalytics({
                           width={barW}
                           height={h}
                           rx={3}
-                          className={`koma-hoje__svg-bar${b.parcial ? ' is-today' : ''}${hoverIdx === i ? ' is-hover' : ''}`}
+                          className={`koma-hoje__svg-bar${isNeg ? ' is-negative' : ''}${b.parcial ? ' is-today' : ''}${hoverIdx === i ? ' is-hover' : ''}`}
                         />
                       )}
                       {showLabel && (
@@ -745,17 +748,26 @@ export function CashierHojeAnalytics({
                   role="img"
                   aria-label="Acumulado atual comparado ao período anterior"
                 >
-                  {[0, 0.5, 1].map((frac) => {
-                    const y = cumPadT + cumPlotH * (1 - frac);
+                  {cumAxis.ticks.map((tickVal) => {
+                    const y = cumY(tickVal);
                     return (
-                      <g key={frac}>
-                        <line x1={cumPadL} x2={cumW - cumPadR} y1={y} y2={y} className="koma-hoje__svg-grid" />
+                      <g key={tickVal}>
+                        <line
+                          x1={cumPadL}
+                          x2={cumW - cumPadR}
+                          y1={y}
+                          y2={y}
+                          className={cumAxis.hasNegative && tickVal === 0 ? 'koma-hoje__svg-zero-line' : 'koma-hoje__svg-grid'}
+                        />
                         <text x={cumPadL - 6} y={y + 4} textAnchor="end" className="koma-hoje__svg-axis">
-                          {privacyHidden ? '•••' : wholeBrl.format(Math.round(cumMax * frac))}
+                          {privacyHidden ? '•••' : wholeBrl.format(Math.round(tickVal))}
                         </text>
                       </g>
                     );
                   })}
+                  {cumAxis.hasNegative && !cumAxis.ticks.includes(0) && (
+                    <line x1={cumPadL} x2={cumW - cumPadR} y1={cumZeroY} y2={cumZeroY} className="koma-hoje__svg-zero-line" />
+                  )}
                   {data.meta && (
                     <line
                       x1={cumPadL}

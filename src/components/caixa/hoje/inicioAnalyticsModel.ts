@@ -23,8 +23,8 @@ export interface PanoramaPeriodQuery {
 }
 
 export interface PanoramaKpi {
-  atual: number;
-  anterior: number;
+  atual: number | null;
+  anterior: number | null;
   variacao_pct: number | null;
   pedidos_atual: number;
   pedidos_anterior: number;
@@ -113,8 +113,44 @@ export interface ChartBucket {
   tooltipTitle: string;
   valor: number;
   pedidos: number;
-  ticket: number;
+  ticket: number | null;
   parcial: boolean;
+}
+
+export interface SignedAxisScale {
+  max: number;
+  min: number;
+  range: number;
+  hasNegative: boolean;
+  ticks: [number, number, number];
+}
+
+export function cleanAxisMax(rawMax: number, fallback = 100): number {
+  if (!Number.isFinite(rawMax) || rawMax <= 0) return fallback;
+  const exp = Math.pow(10, Math.floor(Math.log10(rawMax)));
+  const frac = rawMax / exp;
+  const nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10;
+  return nice * exp;
+}
+
+export function computeSignedAxis(values: readonly (number | null)[], fallbackMax = 100): SignedAxisScale {
+  let rawMax = 0;
+  let rawMin = 0;
+  for (const v of values) {
+    if (v === null || !Number.isFinite(v)) continue;
+    if (v > rawMax) rawMax = v;
+    if (v < rawMin) rawMin = v;
+  }
+  const hasNegative = rawMin < 0;
+  const max = rawMax > 0 ? cleanAxisMax(rawMax, fallbackMax) : hasNegative ? 0 : fallbackMax;
+  const min = hasNegative ? -cleanAxisMax(Math.abs(rawMin), fallbackMax) : 0;
+  const range = max - min || fallbackMax;
+  const ticks: [number, number, number] = !hasNegative
+    ? [max, max / 2, 0]
+    : max > 0
+      ? [max, 0, min]
+      : [0, min / 2, min];
+  return { max, min, range, hasNegative, ticks };
 }
 
 export interface CumulativePoint {
@@ -276,13 +312,19 @@ export function sparklineDirection(values: readonly number[]): 'up' | 'down' | '
   return secondHalf > firstHalf ? 'up' : 'down';
 }
 
+function roundCents(value: number): number {
+  const rounded = (Math.sign(value) * Math.floor(Math.abs(value) * 100 + 0.5 + 1e-9)) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
 function groupWeekly(daily: readonly DailySeriesRow[]): ChartBucket[] {
   const buckets: ChartBucket[] = [];
   for (let i = 0; i < daily.length; i += 7) {
     const slice = daily.slice(i, i + 7);
     const first = slice[0];
     const last = slice[slice.length - 1];
-    const valor = slice.reduce((acc, r) => acc + r.liquido, 0);
+    const valorCents = slice.reduce((acc, r) => acc + Math.round(r.liquido * 100), 0);
+    const valor = valorCents / 100;
     const pedidos = slice.reduce((acc, r) => acc + r.pedidos, 0);
     const parcial = slice.some((r) => Boolean(r.parcial));
     const label = first.data === last.data ? formatShortDate(first.data) : `${formatShortDate(first.data)}–${formatShortDate(last.data)}`;
@@ -292,7 +334,7 @@ function groupWeekly(daily: readonly DailySeriesRow[]): ChartBucket[] {
       tooltipTitle: `Semana ${label}`,
       valor,
       pedidos,
-      ticket: pedidos > 0 ? valor / pedidos : 0,
+      ticket: pedidos > 0 ? roundCents(valor / pedidos) : null,
       parcial,
     });
   }
@@ -312,7 +354,8 @@ function groupMonthly(daily: readonly DailySeriesRow[]): ChartBucket[] {
   return [...map.entries()].map(([ym, rows]) => {
     const [y, m] = ym.split('-');
     const monthName = MONTH_SHORT[Number(m) - 1] ?? ym;
-    const valor = rows.reduce((acc, r) => acc + r.liquido, 0);
+    const valorCents = rows.reduce((acc, r) => acc + Math.round(r.liquido * 100), 0);
+    const valor = valorCents / 100;
     const pedidos = rows.reduce((acc, r) => acc + r.pedidos, 0);
     return {
       key: `m-${ym}`,
@@ -320,7 +363,7 @@ function groupMonthly(daily: readonly DailySeriesRow[]): ChartBucket[] {
       tooltipTitle: `${monthName} ${y}`,
       valor,
       pedidos,
-      ticket: pedidos > 0 ? valor / pedidos : 0,
+      ticket: pedidos > 0 ? roundCents(valor / pedidos) : null,
       parcial: rows.some((r) => Boolean(r.parcial)),
     };
   });
@@ -371,7 +414,7 @@ export function resolveGranularityBuckets(
       tooltipTitle: daily.length > 1 ? `${h.hora} (agregado do período)` : `Faixa ${h.hora}`,
       valor: h.liquido,
       pedidos: h.pedidos,
-      ticket: h.pedidos > 0 ? h.liquido / h.pedidos : 0,
+      ticket: h.pedidos > 0 ? roundCents(h.liquido / h.pedidos) : null,
       parcial: false,
     }));
   } else if (resolved === 'diario') {
@@ -381,7 +424,7 @@ export function resolveGranularityBuckets(
       tooltipTitle: d.parcial ? `${formatFullDate(d.data)} (Parcial até agora)` : formatFullDate(d.data),
       valor: d.liquido,
       pedidos: d.pedidos,
-      ticket: d.pedidos > 0 ? d.liquido / d.pedidos : 0,
+      ticket: d.pedidos > 0 ? roundCents(d.liquido / d.pedidos) : null,
       parcial: Boolean(d.parcial),
     }));
   } else if (resolved === 'semanal') {
@@ -404,16 +447,18 @@ export function buildCumulativeSeries(
 ): CumulativePoint[] {
   const len = Math.max(daily.length, prevDaily.length);
   if (len === 0) return [];
-  let currAcc = 0;
-  let prevAcc = 0;
+  let currCents = 0;
+  let prevCents = 0;
   const lastCurr = daily[daily.length - 1];
   const points: CumulativePoint[] = [];
   for (let index = 0; index < len; index += 1) {
     const currRow = daily[index];
     const prevRow = prevDaily[index];
-    if (currRow) currAcc += currRow.liquido;
-    if (prevRow) prevAcc += prevRow.liquido;
-    const variationPct = prevAcc > 0 ? Math.round(((currAcc - prevAcc) / prevAcc) * 1000) / 10 : null;
+    if (currRow) currCents += Math.round(currRow.liquido * 100);
+    if (prevRow) prevCents += Math.round(prevRow.liquido * 100);
+    const currAcc = currCents / 100;
+    const prevAcc = prevCents / 100;
+    const variationPct = prevCents > 0 ? Math.round(((currCents - prevCents) / prevCents) * 1000) / 10 : null;
     points.push({
       index,
       currDate: currRow?.data ?? lastCurr?.data ?? prevRow?.data ?? '',
