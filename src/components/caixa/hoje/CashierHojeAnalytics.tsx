@@ -113,8 +113,7 @@ function buildFallbackPayload(
   if (!fb?.mes) return null;
   const expectedStart = fb.mes.inicio ?? `${todayIso.slice(0, 7)}-01`;
   const matchesCurrentMonth =
-    query.inicio === expectedStart &&
-    query.fim === todayIso &&
+    (query.preset === 'este_mes' || (query.inicio === expectedStart && query.fim === todayIso)) &&
     query.horaInicio === '00:00' &&
     query.horaFim === '23:59';
   if (!matchesCurrentMonth) return null;
@@ -203,6 +202,13 @@ export function useInicioAnalyticsState(
   }, [fallbackFinance?.corte_local]);
 
   const [query, setQuery] = useState<PanoramaPeriodQuery>(() => resolvePresetPeriod('este_mes', todayIso));
+  useEffect(() => {
+    setQuery((prev) => {
+      if (prev.preset !== 'este_mes' || prev.fim === todayIso) return prev;
+      const synced = resolvePresetPeriod('este_mes', todayIso);
+      return { ...synced, horaInicio: prev.horaInicio, horaFim: prev.horaFim };
+    });
+  }, [todayIso]);
   const [metric, setMetric] = useState<MetricKey>('valor_total');
   const [granularity, setGranularity] = useState<GranularityMode>('auto');
   const [privacyHidden, setPrivacyHidden] = useState(false);
