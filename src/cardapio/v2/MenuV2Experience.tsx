@@ -983,7 +983,7 @@ export default function MenuV2Experience({
         {/* Store Availability Notice (real closed / schedule / cash status) */}
         {!isOpen && (
           <div id="menu-availability" className="km-availability-banner" role="status">
-            <Clock3 size={16} className="mt-0.5 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+            <Clock3 size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <strong>
                 {activeBrand.availabilitySource === "provisional_preparation"

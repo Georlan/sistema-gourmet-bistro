@@ -1371,9 +1371,9 @@
 
 .km-availability-banner {
   border-radius: 18px;
-  border: 1px solid var(--km-alert-border);
-  background: var(--km-alert-soft);
-  color: var(--km-ink);
+  border: 1px solid var(--km-store-closed-border);
+  background: var(--km-store-closed-soft);
+  color: var(--km-store-closed-text);
   padding: 12px 14px;
   font-size: 0.8125rem;
   line-height: 1.45;
@@ -1383,7 +1383,7 @@
 }
 
 .km-availability-banner strong {
-  color: var(--km-alert-text);
+  color: var(--km-store-closed-text);
   font-weight: 800;
 }
 

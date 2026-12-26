@@ -621,6 +621,16 @@ test.describe('Missão Final Cardápio V2', () => {
       expect(state === 'open' ? palette.g > palette.r && palette.g > palette.b : palette.r > palette.g && palette.r > palette.b).toBe(true);
       expect(palette.textContrast).toBeGreaterThanOrEqual(4.5);
       expect(palette.dotContrast).toBeGreaterThanOrEqual(3);
+      if (state === 'closed') {
+        const notice = page.locator('#menu-availability');
+        await expect(notice).toBeVisible();
+        const colors = await notice.evaluate(el => ({
+          background: getComputedStyle(el).backgroundColor,
+          heading: getComputedStyle(el.querySelector('strong')!).color,
+        }));
+        expect(colors.background).toBe(await status.evaluate(el => getComputedStyle(el).backgroundColor));
+        expect(colors.heading).toBe(await status.evaluate(el => getComputedStyle(el).color));
+      }
     }
   });
 
