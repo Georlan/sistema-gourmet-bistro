@@ -146,3 +146,45 @@ Ambiente idêntico: Docker `postgres:17-alpine`, role não-superuser `worker_tes
 3. **Armazenamento de PDFs em `catalog_assistance_requests`** (até 10 MB como BLOB no PostgreSQL) e **GC automático de fotos de promoções substituídas**: requerem migração de fluxo/storage dedicada.
 4. **Dependency Graph (`-c requirements.lock`)**: não renomeado para não arriscar quebra no build Railpack do Railway sem teste isolado de deploy.
 5. **Redução profunda de SQLs internos em `OrderApplicationService.create_order` (56 → <20 SQLs)**: próxima onda recomendada antes de ultrapassar ~30 restaurantes simultâneos em `RTT=25ms`.
+
+### 26/12/2026 — Onda estrutural: auditoria real de índices e RLS (candidata QA)
+
+Base observada: main `3d7243480`; Supabase PostgreSQL 17.6, revisão Alembic
+`20261225webmodes1`, aproximadamente 50 MB. Somente catálogos e advisors, sem
+dados de restaurantes, consultas a registros de negócio ou alterações em produção.
+
+- Security advisor: um INFO para `koma_internal.transaction_reset_backups` com RLS
+  e sem policy (fail-closed; não liberar acesso para silenciar aviso). Health advisor:
+  sem ocorrências. Das 164 tabelas de `public`, 157 têm RLS e 152 FORCE RLS.
+  Das 8 internas, 7 têm RLS e 6 FORCE RLS. Nenhuma tabela desses dois schemas sem
+  RLS tinha privilégios SELECT/INSERT/UPDATE/DELETE de `anon` ou `authenticated`.
+- Performance advisor: 76 FKs sem cobertura, 113 índices aparentemente sem uso
+  e três alertas InitPlan de `ifood_onboarding_requests`. As policies instaladas
+  já encapsulam `current_setting` em SELECT; não alterar autorização por esse
+  aviso. Estatísticas de scan sem horizonte confiável e tabelas pouco utilizadas
+  não bastam para justificar DROP ou CREATE de índices.
+- Catálogo `pg_index`: 35 pares com índice não único equivalente a PK/UNIQUE,
+  comparando chave, opclass, collation, opção, predicado, expressão e número de
+  atributos. A candidata elimina **só os cinco maiores do caminho de pedidos**:
+  `ix_item_modificadores_id`, `ix_itens_id`, `ix_comandas_id`,
+  `ix_pagamentos_id`, `ix_lancamentos_id`. O ORM para de recriá-los. Tamanho
+  acumulado observado: 524.288 bytes (512 KiB); economia de CPU/latência não
+  medida. PKs, unicidade, índices por tenant e demais índices permanecem.
+- A migração `20261226b11ididx1` verifica em cada DROP a equivalência de um PK
+  B-tree válido, sem associação a constraints, clustering ou replica identity
+  no índice legado. Sem CASCADE, com lock timeout 5s e downgrade explícito.
+  PostgreSQL 17 local/isolado: cinco tabelas, 10 mil linhas sintéticas por
+  tabela. Um índice divergente no quinto DROP abortou a transação inteira
+  (15/15 índices preservados). Upgrade válido 15→10 índices; 50 mil linhas
+  preservadas; leitura pontual usa PK, duplicata de chave negada em 5/5.
+  Downgrade/re-upgrade 10→15→10. Container de teste removido.
+- As próximas FKs a medir são a do tenant em `order_conversation_events`
+  (~3.228 linhas estimadas, 3.625 escritas registradas) e a do ator em
+  `online_order_operational_audit` (~1.042 linhas). Em tabelas pequenas,
+  seq scan pode ser mais econômico; não criar os 76 índices em massa.
+  Medir plano de consulta e custo de escrita em dados sintéticos escalados,
+  preservando RLS e o fluxo do restaurante.
+
+A candidata não foi aplicada a produção. Antes de integrar: revisar head
+Alembic, executar CI oficial/PostgreSQL completo, avaliar plano e lock de DDL,
+não executar manualmente na base Supabase.
