@@ -131,6 +131,8 @@ export function CashierHojeChannels({
   const flushOrderTypes = async () => {
     if (inFlightRef.current || !apiBaseUrl) return;
     inFlightRef.current = true;
+    let lastConfirmedData: Record<string, unknown> | null = null;
+    let lastConfirmedTypes: OrderChannelType[] | null = null;
     try {
       while (pendingNextRef.current) {
         const target = pendingNextRef.current;
@@ -161,10 +163,14 @@ export function CashierHojeChannels({
           ? (data.tipos_pedido_ativos as OrderChannelType[])
           : target;
         serverTypesRef.current = confirmed;
-        if (!pendingNextRef.current) {
-          onStatusUpdate?.(data);
-          onOrderTypesUpdated?.(confirmed);
-        }
+        lastConfirmedData = data;
+        lastConfirmedTypes = confirmed;
+      }
+      if (lastConfirmedData) {
+        onStatusUpdate?.(lastConfirmedData);
+      }
+      if (lastConfirmedTypes) {
+        onOrderTypesUpdated?.(lastConfirmedTypes);
       }
       setOptimisticTypes(null);
       invalidateOnlineOrdersControlCache();

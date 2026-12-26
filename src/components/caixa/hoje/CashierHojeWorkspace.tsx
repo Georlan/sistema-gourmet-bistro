@@ -124,7 +124,7 @@ export function CashierHojeWorkspace({
   useLayoutEffect(() => {
     const scroller = workspaceRef.current?.closest<HTMLElement>('.cashier-content');
     if (!scroller || !viewState) return;
-    const isMobile = window.matchMedia('(max-width: 767px)').matches;
+    const isMobile = window.matchMedia('(max-width: 1023px)').matches;
     const readScroll = () => (isMobile ? window.scrollY : scroller.scrollTop);
     const applyScroll = (top: number) => {
       if (isMobile) window.scrollTo(0, top);
@@ -410,7 +410,13 @@ export function CashierHojeWorkspace({
           <section aria-label="Resumo do mês" className="koma-hoje__surface koma-hoje__month-line">
             <span className="koma-hoje__month-line-text">
               {formatMonthOneLiner(finance.mes, finance.corte_local)}
+              {summary.state === 'error' ? ' · Falha ao atualizar. Exibindo última leitura.' : ''}
             </span>
+            {summary.state === 'error' && (
+              <button type="button" className="koma-hoje__channel-btn" onClick={() => void summary.refresh()}>
+                Tentar novamente
+              </button>
+            )}
             {canNavigate('relatorios_visao_geral') && (
               <button type="button" className="koma-hoje__month-line-link" onClick={openReports}>
                 <BarChart3 size={15} aria-hidden="true" />
