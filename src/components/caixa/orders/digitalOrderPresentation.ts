@@ -111,12 +111,13 @@ export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined
 }
 
 export function getDigitalOrderPaymentSummary(
-  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'>,
+  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'> & { amountPaid?: number | null },
 ): string {
   const method = getDigitalOrderPaymentMethodLabel(order.paymentMethod);
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);
-  if (order.pago || due <= 0.009) {
+  const paid = Math.max(0, Number(order.amountPaid) || 0);
+  if (due <= 0.01) {
     if (order.pago && order.confirmedPaymentMethod === 'pix') return 'Pago no Pix';
     if (method === 'Pix') {
       if (!order.pago) return 'Conferir saldo';
@@ -126,6 +127,7 @@ export function getDigitalOrderPaymentSummary(
   }
 
   const parts = [`A cobrar ${digitalMoney(due)}`];
+  if (paid > 0) parts.push(`Parcial (${digitalMoney(paid)} pago)`);
   if (method) parts.push(method);
   if (method === 'Dinheiro' && Number(order.changeFor) > 0) {
     const tender = Number(order.changeFor);

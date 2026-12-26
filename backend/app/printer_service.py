@@ -302,7 +302,8 @@ def _delivery_payment_lines(comanda, *, total: float, width: int) -> list[str]:
         _single_line(getattr(comanda, "online_payment_status", None)).casefold()
         == "approved"
     )
-    fully_paid = online_paid or bool(getattr(comanda, "fechada", False)) or amount_due < 0.01
+    online_paid_full = online_paid and (amount_due <= 0.01 or amount_paid <= 0.0)
+    fully_paid = online_paid_full or bool(getattr(comanda, "fechada", False)) or amount_due <= 0.01
     method = _payment_method_label_for_print(
         getattr(comanda, "delivery_forma_pagamento", None)
     )
@@ -311,10 +312,12 @@ def _delivery_payment_lines(comanda, *, total: float, width: int) -> list[str]:
     if fully_paid:
         if method:
             block.append(ESC_BOLD_ON + f"FORMA: {method}" + ESC_BOLD_OFF)
-        block.append(_critical_center("PAGO ONLINE" if online_paid else "PAGO", width))
+        block.append(_critical_center("PAGO ONLINE" if online_paid_full else "PAGO", width))
         block.append(_critical_center("NÃO COBRAR", width))
         return block
 
+    if amount_paid > 0:
+        block.append(f"VALOR PAGO: {_format_brl(amount_paid)}")
     block.append(_critical_center(f"COBRAR {_format_brl(amount_due)}", width))
     if method:
         block.append(ESC_BOLD_ON + f"FORMA: {method}" + ESC_BOLD_OFF)

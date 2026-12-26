@@ -77,7 +77,7 @@ export function CourierOrderDialog({ order, mode, sourceLogo, sourceLabel, code,
           payment={order.payment}
           legacyDue={order.valor_a_cobrar}
           orderTotal={order.total}
-          isPaidLegacy={order.payment?.status === 'paid' || (!order.payment && order.valor_a_cobrar <= 0 && order.valor_pago > 0)}
+          isPaidLegacy={order.payment?.status === 'paid' || (!order.payment && order.valor_a_cobrar <= 0.01 && order.valor_pago > 0 && order.valor_pago + 0.01 >= order.total)}
         />
         <form className="k-courier__confirm" onSubmit={event => { event.preventDefault(); if (!blocked && !pending) onConfirm(); }}>
           {order.requires_delivery_code ? <div className="k-courier__receipt"><label htmlFor={codeId}>Código de entrega</label><input id={codeId} ref={inputRef} type="text" inputMode="numeric" enterKeyHint="done" autoComplete="one-time-code" pattern={`[0-9]{${codeLength}}`} maxLength={codeLength} placeholder={"–".repeat(codeLength)} value={code} disabled={pending} onChange={event => onCode(event.target.value.replace(/[^0-9]/g, '').slice(0, codeLength))} aria-invalid={Boolean(error)} aria-describedby={`${codeId}-help${error ? ` ${codeId}-error` : ''}`} /><p id={`${codeId}-help`}>Peça os {codeLength} números ao cliente.</p>{error && <p id={`${codeId}-error`} className="k-courier__receipt-error" role="alert">{error}</p>}</div> : <p>{(order.payment?.status === 'collect' || (!order.payment && order.valor_a_cobrar > 0)) ? 'Recebeu o valor e entregou o pedido?' : order.payment?.status === 'paid' ? 'Pedido já pago — confirmar entrega?' : 'Pedido entregue?'}</p>}
