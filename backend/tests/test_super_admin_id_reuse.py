@@ -763,3 +763,32 @@ def test_postgresql_sequence_is_never_manipulated_with_setval():
         assert "alter sequence" not in source, (
             f"Manipulação manual de sequência proibida em {path.name}"
         )
+
+
+def test_reservation_stops_at_first_eligible_without_rescanning_occupied_ids(isolated_env, monkeypatch):
+    _, sessions, _ = isolated_env
+    original_list = tenant_id_reuse._list_occupied_restaurants
+    original_inspect = tenant_id_reuse.inspect_tenant_id_eligibility
+    listings, checked = [], []
+
+    def track_list(db, **kwargs):
+        listings.append(1)
+        return original_list(db, **kwargs)
+
+    def track_candidate(db, candidate_id, **kwargs):
+        checked.append(candidate_id)
+        return original_inspect(db, candidate_id, **kwargs)
+
+    monkeypatch.setattr(tenant_id_reuse, "_list_occupied_restaurants", track_list)
+    monkeypatch.setattr(tenant_id_reuse, "inspect_tenant_id_eligibility", track_candidate)
+    with sessions() as db:
+        # Explicit exclusions and actual storage residue both preclude reuse.
+        db.execute(text("INSERT INTO storage_objects (id, bucket_id, name) VALUES ('qa', 'cardapio-assets', '2/a.png')"))
+        db.commit()
+        assert tenant_id_reuse.reserve_superadmin_tenant_id(db, excluded_ids={1, 6}) == (
+            3, "auto_lowest_eligible",
+        )
+        assert checked == [2, 3]
+        assert len(listings) == 1
+        # A UI request for several suggestions still receives the entire list.
+        assert tenant_id_reuse.suggest_reusable_tenant_ids(db, limit=5)["eligible_ids"] == [1, 3, 4, 5, 10]
