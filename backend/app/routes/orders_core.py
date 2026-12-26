@@ -17,10 +17,11 @@ from ..database import get_db, current_restaurante_id, require_tenant_id, tenant
 from ..config import settings
 from ..domain.orders.state_machine import OrderStateMachine
 from ..domain.orders.types import FulfillmentType, normalize_to_fulfillment
-from ..services.operational_modes import presential_enabled_for_tenant
+from ..services.operational_modes import mode_is_allowed, presential_enabled_for_tenant
 from ..models import (
     CaixaTurno,
     Comanda,
+    ConfiguracaoRestaurante,
     Mesa,
     Usuario,
     Lancamento,
@@ -293,8 +294,21 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
     else:
         numero_pedido = gerar_novo_numero_pedido(db)
 
-    if normalize_to_fulfillment(comanda_in.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, rid):
+    requested_fulfillment = normalize_to_fulfillment(comanda_in.tipo)
+    if requested_fulfillment == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, rid):
         raise HTTPException(409, "Atendimento presencial está desativado. Conclua as comandas existentes.")
+    if requested_fulfillment in {FulfillmentType.DELIVERY, FulfillmentType.PICKUP}:
+        config = (
+            db.query(ConfiguracaoRestaurante)
+            .filter(ConfiguracaoRestaurante.restaurante_id == rid)
+            .one_or_none()
+        )
+        canonical_mode = "delivery" if requested_fulfillment == FulfillmentType.DELIVERY else "retirada"
+        if not mode_is_allowed(config, canonical_mode):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Esta modalidade de pedido está desativada para o restaurante.",
+            )
 
     # 3. Validar se o garçom existe
     garcom = db.query(Usuario).filter(
@@ -669,10 +683,11 @@ def fechar_comanda(
     comanda.fechada = True
     comanda.fechado_em = datetime.datetime.now(datetime.timezone.utc)
     if comanda.delivery_status is not None or comanda.tipo in {"Delivery", "Entrega", "Retirada", "Viagem", "balcao", "balcão"}:
-        if comanda.delivery_status != "recusado":
+        if comanda.delivery_status not in {"recusado", "cancelado"}:
             comanda.delivery_status = "finalizado"
             for lanc in (comanda.lancamentos or []):
-                lanc.status = "finalizado"
+                if lanc.status not in {"recusado", "cancelado"}:
+                    lanc.status = "finalizado"
             if status_anterior != "finalizado":
                 _agendar_notificacao_whatsapp_status(
                     background_tasks,
@@ -1084,6 +1099,15 @@ def update_kds_items_ready(
         raise HTTPException(status_code=409, detail="Os itens precisam pertencer ao mesmo lançamento.")
     if any(item.status not in {None, "preparando", "pronto"} for item in items):
         raise HTTPException(status_code=409, detail="O pedido foi alterado. Atualize a cozinha antes de confirmar.")
+    launch_row = (
+        db.query(Lancamento.status)
+        .filter(Lancamento.restaurante_id == rest_id, Lancamento.id == items[0].lancamento_id)
+        .first()
+        if items[0].lancamento_id
+        else None
+    )
+    if launch_row is not None and launch_row.status in {"recusado", "cancelado", "finalizado"}:
+        raise HTTPException(status_code=409, detail="O lançamento já foi cancelado ou encerrado.")
     already_ready = [item.id for item in items if item.status == "pronto"]
     changed = False
     for item in items:
@@ -1143,8 +1167,15 @@ def serve_launch_items(
     if check is None:
         raise HTTPException(status_code=404, detail="Comanda não encontrada.")
     if (check.fechada or check.tipo != "Consumo no Local" or check.mesa_id != payload.mesa_id
-        or check.delivery_status in {"recusado", "finalizado"}):
+        or check.delivery_status in {"recusado", "cancelado", "finalizado"}):
         raise HTTPException(status_code=409, detail="O atendimento mudou. Confira a mesa antes de servir.")
+    launch_row = (
+        db.query(Lancamento.status)
+        .filter(Lancamento.restaurante_id == rid, Lancamento.id == launch_id)
+        .first()
+    )
+    if launch_row is not None and launch_row.status in {"recusado", "cancelado"}:
+        raise HTTPException(status_code=409, detail="O lançamento já foi cancelado ou recusado.")
 
     items = db.query(Item).filter(
         Item.restaurante_id == rid, Item.comanda_id == check.id,
@@ -1243,6 +1274,17 @@ def update_item_status(
             status_code=409,
             detail="Não é possível alterar o status de um item já cancelado.",
         )
+    if item.lancamento_id:
+        launch_row = (
+            db.query(Lancamento.status)
+            .filter(Lancamento.restaurante_id == rest_id, Lancamento.id == item.lancamento_id)
+            .first()
+        )
+        if launch_row is not None and launch_row.status in {"recusado", "cancelado"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Não é possível alterar item de um lançamento cancelado ou recusado.",
+            )
     if user_role == "garcom" and item.status not in ("pronto", "entregue"):
         raise HTTPException(
             status_code=409,
@@ -1319,6 +1361,7 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
                 ),
             ),
             Comanda.fechada == False,
+            or_(Comanda.delivery_status.is_(None), Comanda.delivery_status != "recusado"),
             _operational_online_payment_filter(),
             *([Comanda.delivery_status.in_(["pendente", "analise", "recebido", "pending"])] if pending_only else []),
         )

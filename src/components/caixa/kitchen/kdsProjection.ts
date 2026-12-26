@@ -52,7 +52,7 @@ const ticketKeyFor = (item: KdsKitchenItem) =>
 
 /** A KDS ticket may start only after acceptance; local orders have no gate. */
 export const isKdsKitchenOrderEligible = (status?: Order['deliveryStatus'] | string | null, ifoodPreparationStartsAt?: string | null) =>
-  !(status === 'aceito' && ifoodPreparationStartsAt) && !['pendente', 'analise', 'recusado', 'transito', 'finalizado'].includes(String(status || '').toLowerCase());
+  !(status === 'aceito' && ifoodPreparationStartsAt) && !['pendente', 'analise', 'recusado', 'cancelado', 'cancelada', 'cancelled', 'rejected', 'transito', 'finalizado'].includes(String(status || '').toLowerCase());
 
 const normalizeSearchText = (value: unknown): string =>
   String(value ?? '')

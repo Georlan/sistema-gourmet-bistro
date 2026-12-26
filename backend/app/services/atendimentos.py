@@ -942,6 +942,12 @@ def associate_order_to_table(
     modalidade atual passa canonicamente a Consumo no Local e o atendimento de
     mesa é materializado. Delivery nunca pode receber mesa.
     """
+    if not presential_enabled_for_tenant(db, restaurante_id):
+        raise AtendimentoError(
+            "Atendimento presencial está desativado para este restaurante.",
+            status_code=409,
+        )
+
     command = (
         db.query(Comanda)
         .filter(
@@ -953,6 +959,11 @@ def associate_order_to_table(
     )
     if command is None:
         raise AtendimentoError("Comanda não encontrada", status_code=404)
+    if command.delivery_status in {"recusado", "finalizado"}:
+        raise AtendimentoError(
+            "Não é possível associar mesa a um pedido encerrado ou recusado.",
+            status_code=409,
+        )
 
     if (
         db.query(Mesa.id)
@@ -1422,12 +1433,48 @@ def reopen_command_guarded(
 
     if normalize_to_fulfillment(command.tipo) == FulfillmentType.DINE_IN and not presential_enabled_for_tenant(db, restaurante_id):
         raise AtendimentoError("Atendimento presencial está desativado.", status_code=409)
+    if command.delivery_status == "recusado":
+        raise AtendimentoError("Não é possível reabrir uma comanda recusada ou cancelada.", status_code=409)
+
+    total_items_count = (
+        db.query(func.count(Item.id))
+        .filter(Item.restaurante_id == restaurante_id, Item.comanda_id == command.id)
+        .scalar()
+        or 0
+    )
+    if total_items_count > 0:
+        active_items_count = (
+            db.query(func.count(Item.id))
+            .filter(
+                Item.restaurante_id == restaurante_id,
+                Item.comanda_id == command.id,
+                or_(Item.status.is_(None), Item.status != "cancelado"),
+            )
+            .scalar()
+            or 0
+        )
+        if active_items_count == 0:
+            raise AtendimentoError(
+                "Não é possível reabrir uma comanda cujo consumo foi totalmente cancelado.",
+                status_code=409,
+            )
 
     account = _account_for_comanda(db, restaurante_id, command.id, lock=True)
     if account is None:
         if command.mesa_id is not None:
             occupied = reconcile_table_principal(db, restaurante_id, command.mesa_id, actor_id=actor_id)
-            if occupied is not None:
+            legacy_occupied = (
+                db.query(Comanda.id)
+                .filter(
+                    Comanda.restaurante_id == restaurante_id,
+                    Comanda.mesa_id == command.mesa_id,
+                    Comanda.tipo == "Consumo no Local",
+                    Comanda.fechada == False,
+                    Comanda.id != command.id,
+                )
+                .first()
+            )
+            if occupied is not None or legacy_occupied is not None:
                 raise AtendimentoError(
                     "A mesa original já está ocupada. Reabra escolhendo uma nova mesa ou mesclagem explícita.",
                     status_code=409,
