@@ -6,7 +6,6 @@ import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRest
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
-import { DirectPixPendingPanel } from './caixa/orders/DirectPixPendingPanel';
 import clsx from 'clsx';
 import { Loader2, Lock, Maximize2, Menu, MessageSquare, Minimize2, SlidersHorizontal } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -130,6 +129,7 @@ const CashierCancelConsumptionDialog = React.lazy(() => import('./caixa/orders/C
 const FulfillmentConversionDialog = React.lazy(() => import('./caixa/orders/FulfillmentConversionDialog').then(module => ({ default: module.FulfillmentConversionDialog })));
 const CourierReassignmentDialog = React.lazy(() => import('./caixa/orders/CourierReassignmentDialog').then(module => ({ default: module.CourierReassignmentDialog })));
 const CashierOpenShiftDialog = React.lazy(() => import('./caixa/shift/CashierOpenShiftDialog').then(module => ({ default: module.CashierOpenShiftDialog })));
+const DirectPixPendingPanel = React.lazy(() => import('./caixa/orders/DirectPixPendingPanel').then(module => ({ default: module.DirectPixPendingPanel })));
 
 const formatClockTime = (value: unknown) => {
   const timestamp = normalizeOperationalTimestamp(value);
@@ -248,6 +248,23 @@ export function CaixaPanel({
   } = useCashierChat(apiBaseUrl, authHeaders.Authorization || "");
 
   const {
+    setupMode,
+    activeTab,
+    setActiveTab,
+    activeSubTab,
+    setActiveSubTab,
+    isMobileSidebarOpen,
+    setIsMobileSidebarOpen,
+    mobileOrdersStage,
+    setMobileOrdersStage,
+    handleTabChange,
+    isSidebarTabActive,
+    handleSidebarNavigation: navigateCashier,
+  } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
+  const movementsVisible = activeTab === 'financeiro'
+    && ['movimentacoes', 'ajustes', 'suprimento', 'sangria'].includes(activeSubTab);
+
+  const {
     turno,
     turnoLoadState,
     showAbrirModal,
@@ -274,6 +291,7 @@ export function CaixaPanel({
     apiBaseUrl,
     authHeaders,
     onRefreshTurnoResumo,
+    movementsVisible,
     showToast,
     setErrorMsg,
     setIsLoading,
@@ -291,20 +309,6 @@ export function CaixaPanel({
         : 'closed'
       : summaryShiftState ?? (turnoLoadState === 'error' ? 'error' : 'loading');
 
-  const {
-    setupMode,
-    activeTab,
-    setActiveTab,
-    activeSubTab,
-    setActiveSubTab,
-    isMobileSidebarOpen,
-    setIsMobileSidebarOpen,
-    mobileOrdersStage,
-    setMobileOrdersStage,
-    handleTabChange,
-    isSidebarTabActive,
-    handleSidebarNavigation: navigateCashier,
-  } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
   const mobileMenuEdgeSwipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
 
@@ -624,7 +628,6 @@ export function CaixaPanel({
   useEffect(() => {
     if (activeTab === 'financeiro') {
       fetchTurnoResumo();
-      fetchCaixaMovimentacoes();
     }
   }, [activeTab, activeSubTab]);
 
@@ -1242,7 +1245,9 @@ export function CaixaPanel({
                 {ordersVisible && <CaixaOrdersWorkspace
                   blocked={cashShiftUiState !== 'open'}
                   pixConferenceTrigger={
-                    <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
+                    <React.Suspense fallback={null}>
+                      <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
+                    </React.Suspense>
                   }
                   hasLocalServiceWork={hasLocalServiceWork}
                   columns={cashierOrderColumns}
@@ -1554,7 +1559,7 @@ export function CaixaPanel({
                   turnoResumo,
                   isLoading: Boolean(isTurnoResumoLoading),
                   hasError: !isTurnoResumoLoading && !turnoResumo && turnoLoadState !== 'loading',
-                  onRetry: () => { void fetchTurno(); void fetchTurnoResumo(); void fetchCaixaMovimentacoes(); },
+                  onRetry: () => { void fetchTurno(); void fetchTurnoResumo(); },
                   pendingPaymentsCount: pagamentosPendentes.length,
                   pendingPaymentsTotal,
                   onNavigateToFechamento: () => setActiveSubTab('fechamento'),
@@ -1572,10 +1577,7 @@ export function CaixaPanel({
             </div>
 
             <DeferredCashierSection
-              active={
-                activeTab === 'financeiro' &&
-                (activeSubTab === 'movimentacoes' || activeSubTab === 'ajustes' || activeSubTab === 'suprimento' || activeSubTab === 'sangria')
-              }
+              active={movementsVisible}
               label="Movimentações"
               load={loadCaixaMovimentacoesTab}
               sectionProps={{
