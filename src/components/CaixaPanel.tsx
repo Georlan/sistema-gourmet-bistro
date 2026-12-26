@@ -6,7 +6,6 @@ import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRest
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
-import { DirectPixPendingPanel } from './caixa/orders/DirectPixPendingPanel';
 import clsx from 'clsx';
 import { Loader2, Lock, Maximize2, Menu, MessageSquare, Minimize2, SlidersHorizontal } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -130,6 +129,7 @@ const CashierCancelConsumptionDialog = React.lazy(() => import('./caixa/orders/C
 const FulfillmentConversionDialog = React.lazy(() => import('./caixa/orders/FulfillmentConversionDialog').then(module => ({ default: module.FulfillmentConversionDialog })));
 const CourierReassignmentDialog = React.lazy(() => import('./caixa/orders/CourierReassignmentDialog').then(module => ({ default: module.CourierReassignmentDialog })));
 const CashierOpenShiftDialog = React.lazy(() => import('./caixa/shift/CashierOpenShiftDialog').then(module => ({ default: module.CashierOpenShiftDialog })));
+const DirectPixPendingPanel = React.lazy(() => import('./caixa/orders/DirectPixPendingPanel').then(module => ({ default: module.DirectPixPendingPanel })));
 
 const formatClockTime = (value: unknown) => {
   const timestamp = normalizeOperationalTimestamp(value);
@@ -1245,7 +1245,9 @@ export function CaixaPanel({
                 {ordersVisible && <CaixaOrdersWorkspace
                   blocked={cashShiftUiState !== 'open'}
                   pixConferenceTrigger={
-                    <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
+                    <React.Suspense fallback={null}>
+                      <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
+                    </React.Suspense>
                   }
                   hasLocalServiceWork={hasLocalServiceWork}
                   columns={cashierOrderColumns}
