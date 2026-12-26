@@ -5,7 +5,7 @@ test('fichas técnicas, margem teórica vs CMV do período, cardápio diário e 
   test.skip(!['mobile-360', 'mobile-390', 'desktop-1366'].includes(info.project.name));
 
   await mockCashierBackend(page);
-  await seedCashierSession(page, { preserveNavigationOnReload: true });
+  await seedCashierSession(page, { preserveNavigationOnReload: true, scopedTheme: true });
   await page.routeWebSocket(/\/ws\//, (socket) => socket.onMessage(() => {}));
 
   let acerolaHasRecipe = false;
@@ -160,7 +160,7 @@ test('fichas técnicas, margem teórica vs CMV do período, cardápio diário e 
   await page.evaluate(() => {
     sessionStorage.setItem('koma_active_tab', 'relatorios');
     sessionStorage.setItem('koma_active_subtab', 'gestao_cardapio');
-    sessionStorage.setItem('koma_reports_period', JSON.stringify({ inicio: '2026-10-01', fim: '2026-10-30' }));
+    sessionStorage.setItem('koma_reports_period:tenant:99001', JSON.stringify({ inicio: '2026-10-01', fim: '2026-10-30' }));
   });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Inteligência do Cardápio' })).toBeVisible();

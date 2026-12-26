@@ -109,19 +109,24 @@ export default function CashierReports({
   };
 
   const [desempenhoRange, setDesempenhoRange] = useState<'7' | '15' | '30'>('7');
+  const authHeaderValue = authHeaders.Authorization || '';
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     const endDate = new Date();
     const startDate = new Date();
     startDate.setDate(endDate.getDate() - parseInt(desempenhoRange));
     const startStr = localCalendarDate(startDate);
     const endStr = localCalendarDate(endDate);
     if (activeTab === 'operacao' && ['equipe', 'relatorio_garçons'].includes(activeSubTab)) {
-      fetch(`${apiBaseUrl}/garcons/relatorio?data_inicio=${startStr}&data_fim=${endStr}`, { headers: authHeaders })
+      fetch(`${apiBaseUrl}/garcons/relatorio?data_inicio=${startStr}&data_fim=${endStr}`, { headers: authHeaders, signal })
         .then((res) => res.json())
         .then((data) => {
-          if (Array.isArray(data)) setWaitersPerformance(data);
+          if (!signal.aborted && Array.isArray(data)) setWaitersPerformance(data);
         })
-        .catch((err) => console.error('Error fetching waiter report:', err));
+        .catch((err) => {
+          if (!signal.aborted) console.error('Error fetching waiter report:', err);
+        });
     }
     if (
       activeTab === 'operacao' &&
@@ -131,25 +136,33 @@ export default function CashierReports({
     ) {
       fetch(`${apiBaseUrl}/comandas/estatisticas/geral?data_inicio=${startStr}&data_fim=${endStr}`, {
         headers: authHeaders,
+        signal,
       })
         .then((res) => res.json())
         .then((data) => {
-          if (data && data.faturamento !== undefined) setGeneralStats(data);
+          if (!signal.aborted && data && data.faturamento !== undefined) setGeneralStats(data);
         })
-        .catch((err) => console.error('Error fetching general stats report:', err));
+        .catch((err) => {
+          if (!signal.aborted) console.error('Error fetching general stats report:', err);
+        });
     }
     if (
       (activeTab === 'relatorios' || activeTab === 'dashboard') &&
       ['metas', 'metas_previsoes'].includes(activeSubTab)
     ) {
-      fetch(`${apiBaseUrl}/comandas/estatisticas/pico`, { headers: authHeaders })
+      fetch(`${apiBaseUrl}/comandas/estatisticas/pico`, { headers: authHeaders, signal })
         .then((res) => res.json())
         .then((data) => {
-          if (Array.isArray(data)) setHorariosPico(data);
+          if (!signal.aborted && Array.isArray(data)) setHorariosPico(data);
         })
-        .catch((err) => console.error('Error fetching peak hours:', err));
+        .catch((err) => {
+          if (!signal.aborted) console.error('Error fetching peak hours:', err);
+        });
     }
-  }, [activeTab, activeSubTab, desempenhoRange]);
+    return () => {
+      controller.abort();
+    };
+  }, [activeTab, activeSubTab, apiBaseUrl, authHeaderValue, desempenhoRange]);
   return (
     <>
       {activeSubTab === 'desempenho' && (

@@ -1149,6 +1149,7 @@ export function CaixaPanel({
                 activeOrderTypes={rawOrderTypes}
                 presencialControl={presencialControl}
                 hasPresencialPending={hasLocalServiceWork||hasLocalPendingPayment}
+                restaurantId={Number.isInteger(restId) && restId > 0 ? restId : null}
                 restaurantSlug={typeof restauranteConfig?.slug === 'string' ? restauranteConfig.slug : null}
                 restaurantName={typeof restauranteConfig?.nome === 'string' ? restauranteConfig.nome : null}
                 operationalAlerts={todayAlerts}

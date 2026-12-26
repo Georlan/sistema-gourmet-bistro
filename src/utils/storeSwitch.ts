@@ -1,8 +1,7 @@
 import { authFetch } from './authRequest';
-import { getOperatorSession, saveOperatorSession } from './authSession';
+import { clearTenantScopedSessionContext, getOperatorSession, saveOperatorSession } from './authSession';
 import type { OperatorIdentitySnapshot } from './authSession';
-import { PENDING_DEEP_LINK_KEY } from './deepLinkStorage';
-import { RECENT_API_ERRORS_KEY, clearRecentApiErrors } from './supportCode';
+import { clearRecentApiErrors } from './supportCode';
 import { syncScopedKomaTheme } from '../config/theme';
 
 export interface StoreOption { id: number; nome: string }
@@ -69,9 +68,11 @@ export function commitStoreSwitch(next: StoreSwitchSession, expectedToken: strin
   }
   saveOperatorSession(next.token, next.user, 'caixa');
   syncScopedKomaTheme({ app: 'caixa', tenantId: next.user.restaurante_id });
-  // Navigation and onboarding drafts are specific to the previous unit, too.
-  for (const key of ['koma_active_tab', 'koma_active_subtab', 'koma_relationship_last_subtab', 'koma_relationship_last_benefit', 'koma_onboarding_test_order', PENDING_DEEP_LINK_KEY, RECENT_API_ERRORS_KEY]) {
-    sessionStorage.removeItem(key);
-  }
+  // Navigation, recent searches, report filters and onboarding drafts are specific to the previous unit.
+  clearTenantScopedSessionContext(sessionStorage, {
+    includeDeepLink: true,
+    includeRecentErrors: true,
+    tenantId: previous.user.restaurante_id,
+  });
   clearRecentApiErrors();
 }

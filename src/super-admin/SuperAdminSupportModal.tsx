@@ -90,18 +90,19 @@ export function SuperAdminSupportModal({
       );
       localStorage.removeItem(SUPPORT_SESSION_STORAGE_KEY);
 
-      // Modo Suporte inspeciona o tenant no estado real e nunca herda o
-      // modo restrito de implantação deixado por uma sessão anterior.
-      sessionStorage.removeItem("koma_onboarding_setup_mode");
-      sessionStorage.setItem("koma_active_tab", target?.tab || "operacao");
-      sessionStorage.setItem("koma_active_subtab", target?.subTab || "pedidos");
-
       saveOperatorSession(data.access_token, {
         id: `support:${data.operator}`,
         nome: `Suporte KÔMA (${data.operator})`,
         role: "admin",
         restaurante_id: data.restaurant_id,
       });
+
+      // Modo Suporte inspeciona o tenant no estado real e nunca herda o
+      // modo restrito de implantação deixado por uma sessão anterior.
+      // Grava após saveOperatorSession para não ser apagado pela limpeza da sessão anterior.
+      sessionStorage.removeItem("koma_onboarding_setup_mode");
+      sessionStorage.setItem("koma_active_tab", target?.tab || "operacao");
+      sessionStorage.setItem("koma_active_subtab", target?.subTab || "pedidos");
 
       if (onSessionStarted) {
         onSessionStarted(tenant.id);

@@ -154,9 +154,13 @@ test('CRM navigation has six visible destinations and preserves legacy benefit a
 test('CRM remembers the last tab without sharing it across restaurant switches', () => {
   const hook = readFileSync(new URL('../src/components/caixa/navigation/useCashierNavigation.ts', import.meta.url), 'utf8');
   const switchSource = readFileSync(new URL('../src/utils/storeSwitch.ts', import.meta.url), 'utf8');
+  const authSource = readFileSync(new URL('../src/utils/authSession.ts', import.meta.url), 'utf8');
   for (const key of ['koma_relationship_last_subtab', 'koma_relationship_last_benefit']) {
     assert.ok(hook.includes(key));
-    assert.ok(switchSource.includes(key));
+    assert.ok(
+      switchSource.includes(key)
+      || (switchSource.includes('clearTenantScopedSessionContext') && authSource.includes(key)),
+    );
   }
   const subnav = readFileSync(new URL('../src/components/caixa/navigation/CashierSubNavigation.tsx', import.meta.url), 'utf8');
   assert.match(subnav, /cashier-subnav--shared/);

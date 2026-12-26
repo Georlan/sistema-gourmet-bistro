@@ -10,6 +10,42 @@ import {
   searchCashierFunctions,
   type CashierFunctionSearchEntry,
 } from './cashierFunctionSearch';
+import { buildTenantScopedStorageKey } from '../../../utils/tenantStorageScope';
+
+const RECENT_FUNCTIONS_STORAGE_KEY = 'koma:recent-functions';
+
+export function recentFunctionsStorageKey(tenantId?: number | null): string | null {
+  return buildTenantScopedStorageKey(RECENT_FUNCTIONS_STORAGE_KEY, tenantId);
+}
+
+export function loadRecentFunctions(tenantId?: number | null): string[] {
+  const scopedKey = recentFunctionsStorageKey(tenantId);
+  if (!scopedKey || typeof sessionStorage === 'undefined') return [];
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(scopedKey) || '[]');
+    return Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === 'string').slice(0, 4)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentFunction(
+  entryId: string,
+  current: readonly string[],
+  tenantId?: number | null,
+): string[] {
+  const next = [entryId, ...current.filter((id) => id !== entryId)].slice(0, 4);
+  const scopedKey = recentFunctionsStorageKey(tenantId);
+  if (!scopedKey || typeof sessionStorage === 'undefined') return next;
+  try {
+    sessionStorage.setItem(scopedKey, JSON.stringify(next));
+  } catch {
+    /* A busca permanece disponível sem armazenamento. */
+  }
+  return next;
+}
 
 export type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'newSalesBlocked' | 'handleSidebarNavigation'> & {
   groups: readonly CashierNavigationGroup[];
@@ -38,10 +74,7 @@ export default function CashierSidebarSearch({
   const [recent, setRecent] = useState<string[]>([]);
   const [visible, setVisible] = useState(false);
   React.useLayoutEffect(() => {
-    try {
-      const ids = JSON.parse(sessionStorage.getItem('koma:recent-functions') || '[]');
-      if (Array.isArray(ids)) setRecent(ids.slice(0, 4));
-    } catch { setRecent([]); }
+    setRecent(loadRecentFunctions());
     setVisible(true);
     dialog.current?.showModal();
     dialog.current?.querySelector('input')?.focus();
@@ -69,9 +102,7 @@ export default function CashierSidebarSearch({
 
   const openResult = (entry: CashierFunctionSearchEntry) => {
     if (newSalesBlocked && entry.navigationId === 'vendas_novo_pedido') return;
-    try {
-      sessionStorage.setItem('koma:recent-functions', JSON.stringify([entry.id, ...recent.filter(id => id !== entry.id)].slice(0, 4)));
-    } catch { /* A busca permanece disponível sem armazenamento. */ }
+    setRecent(saveRecentFunction(entry.id, recent));
     dialog.current?.close();
     handleSidebarNavigation(entry.navigationId, closeMobile);
     setQuery('');
