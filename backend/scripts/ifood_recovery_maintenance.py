@@ -68,10 +68,12 @@ def run_once(path: Path, cfg: _Scope, *, purge=None) -> dict:
 
 def _run_locked(path: Path, cfg: _Scope, *, purge=None) -> dict:
     # Invalid or another store's state must never be overwritten by this job.
-    _load(path, cfg)
+    previous = _load(path, cfg) or {}
+    last_completed = _last_completion(previous)
     started = _now().isoformat()
     state = {'version': 1, 'scope': [cfg.restaurant_id, str(cfg.merchant_id)],
-             'status': 'running', 'started_at': started, 'finished_at': None}
+             'status': 'running', 'started_at': started, 'finished_at': None,
+             'last_completed_at': last_completed}
     _save(path, state)
     output = StringIO()
     try:
@@ -87,7 +89,9 @@ def _run_locked(path: Path, cfg: _Scope, *, purge=None) -> dict:
         state.update(status='failed', finished_at=_now().isoformat())
         _save(path, state)
         return {'status': 'execution_failed'}
-    state.update(status='completed', finished_at=_now().isoformat(), expired_projections=count)
+    finished = _now().isoformat()
+    state.update(status='completed', finished_at=finished, last_completed_at=finished,
+                 expired_projections=count)
     _save(path, state)
     return {'status': 'execution_completed', 'expired_projections': count}
 
@@ -117,13 +121,60 @@ def check_freshness(path: Path, cfg: _Scope, *, max_age_seconds: int) -> dict:
     return {'status': 'execution_completed'}
 
 
+def _last_completion(state: dict) -> str | None:
+    # Accept v1 files written before last_completed_at existed.
+    if state.get('status') == 'completed':
+        count = state.get('expired_projections')
+        if type(count) is not int or count < 0:
+            raise ValueError('invalid_completion')
+        return state['finished_at']
+    return state.get('last_completed_at')
+
+
+def _heartbeat(path: Path, cfg: _Scope) -> None:
+    previous = _load(path, cfg)
+    if previous is not None and previous.get('status') != 'monitor':
+        raise ValueError('invalid_heartbeat_file')
+    _save(path, {'version': 1, 'scope': [cfg.restaurant_id, str(cfg.merchant_id)],
+                 'status': 'monitor', 'checked_at': _now().isoformat()})
+
+
+def watchdog(path: Path, heartbeat: Path, cfg: _Scope, *, max_age_seconds: int) -> dict:
+    # Read-only. A fresh check or an in-progress run cannot extend the completion deadline.
+    if not 1 <= max_age_seconds <= 3600:
+        raise ValueError('invalid_freshness_window')
+    state = _load(path, cfg) or {}
+    monitor = _load(heartbeat, cfg) or {}
+    if monitor and monitor.get('status') != 'monitor':
+        raise ValueError('invalid_heartbeat_file')
+    now = _now()
+
+    def overdue(stamp):
+        if stamp is None:
+            return True
+        age = (now - datetime.fromisoformat(stamp)).total_seconds()
+        if age < 0:
+            raise ValueError('future_maintenance_timestamp')
+        return age >= max_age_seconds
+
+    alerts = []
+    if state.get('status') == 'failed':
+        alerts.append('execution_failed')
+    elif state.get('status') not in ('running', 'completed') or overdue(_last_completion(state)):
+        alerts.append('completion_missing')
+    if overdue(monitor.get('checked_at')):
+        alerts.append('monitor_missing')
+    return {'status': 'watchdog_alert' if alerts else 'watchdog_current', 'alerts': alerts}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('run', 'check'))
+    parser.add_argument('action', choices=('run', 'check', 'watchdog'))
     parser.add_argument('--restaurant-id', required=True, type=int)
     parser.add_argument('--merchant-id', required=True, type=UUID)
     parser.add_argument('--state-file', required=True, type=Path)
     parser.add_argument('--max-age-seconds', type=int, default=180)
+    parser.add_argument('--heartbeat-file', type=Path)
     parser.add_argument('--enable-purge', action='store_true')
     args = parser.parse_args(argv)
     try:
@@ -132,16 +183,27 @@ def main(argv: list[str] | None = None) -> int:
         if args.restaurant_id <= 0 or args.restaurant_id in {1, 6} or not args.merchant_id.int:
             raise ValueError('invalid_maintenance_scope')
         cfg = _CommandScope(args.restaurant_id, args.merchant_id)
-        if args.action == 'run':
+        if args.heartbeat_file is not None:
+            if args.action == 'run' or args.heartbeat_file.resolve() in {
+                args.state_file.resolve(), args.state_file.with_suffix(args.state_file.suffix + '.lock').resolve()
+            }:
+                raise ValueError('invalid_heartbeat_path')
+        if args.action == 'watchdog':
+            if args.heartbeat_file is None:
+                raise ValueError('missing_heartbeat_path')
+            result = watchdog(args.state_file, args.heartbeat_file, cfg, max_age_seconds=args.max_age_seconds)
+        elif args.action == 'run':
             if not args.enable_purge:
                 raise ValueError('purge_opt_in_required')
             result = run_once(args.state_file, cfg)
         else:
             result = check_freshness(args.state_file, cfg, max_age_seconds=args.max_age_seconds)
+            if args.heartbeat_file is not None:
+                _heartbeat(args.heartbeat_file, cfg)
     except (ValueError, TypeError, KeyError, OSError):
         result = {'status': 'maintenance_configuration_invalid'}
     print(json.dumps(result))
-    return 0 if result['status'] in {'execution_completed', 'execution_running', 'execution_already_running'} else 1
+    return 0 if result['status'] in {'execution_completed', 'execution_running', 'execution_already_running', 'watchdog_current'} else 1
 
 
 if __name__ == '__main__':

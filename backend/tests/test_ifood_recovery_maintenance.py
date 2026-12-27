@@ -129,3 +129,66 @@ def test_check_stands_alone_without_app_secrets(scope, tmp_path):
     assert result.returncode == 1
     assert json.loads(result.stdout) == {'status': 'execution_missing'}
     assert not result.stderr
+
+
+def test_watchdog_uses_completion_not_exit_code_or_read_time(tmp_path, scope, monkeypatch, capsys):
+    import fcntl
+    path = tmp_path / 'state'
+    heartbeat = tmp_path / 'monitor'
+    start = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    clock = start
+    monkeypatch.setattr(maintenance, '_now', lambda: clock)
+
+    def cli(action, expected=0):
+        args = [action, '--state-file', str(path), '--restaurant-id', str(scope.restaurant_id),
+                '--merchant-id', str(scope.merchant_id), '--max-age-seconds', '120']
+        args += ['--enable-purge'] if action == 'run' else ['--heartbeat-file', str(heartbeat)]
+        assert maintenance.main(args) == expected
+        return json.loads(capsys.readouterr().out)
+
+    def purge(_):
+        print('{"expired_projections": 0}')
+        return 0
+
+    assert cli('watchdog', 1)['alerts'] == ['completion_missing', 'monitor_missing']
+    maintenance.run_once(path, scope, purge=purge)
+    assert cli('check')['status'] == 'execution_completed'
+    assert cli('watchdog')['alerts'] == []
+    clock += timedelta(seconds=119)
+    before = path.read_bytes()
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert cli('run')['status'] == 'execution_already_running'
+    assert cli('check')['status'] == 'execution_completed'
+    assert before == path.read_bytes()
+
+    def interrupted(_):
+        raise SystemExit(137)
+
+    with pytest.raises(SystemExit):
+        maintenance.run_once(path, scope, purge=interrupted)
+    clock += timedelta(seconds=1)
+    assert cli('check')['status'] == 'execution_running'
+    assert cli('watchdog', 1)['alerts'] == ['completion_missing']
+    clock += timedelta(seconds=120)
+    maintenance.run_once(path, scope, purge=purge)
+    assert cli('watchdog', 1)['alerts'] == ['monitor_missing']
+    assert cli('watchdog', 1)['alerts'] == ['monitor_missing']
+    assert cli('check')['status'] == 'execution_completed'
+    assert cli('watchdog')['alerts'] == []
+    maintenance.run_once(path, scope, purge=lambda _: 1)
+    assert cli('check', 1)['status'] == 'execution_failed'
+    assert cli('watchdog', 1)['alerts'] == ['execution_failed']
+
+
+def test_monitor_cannot_replace_ledger_lock_or_foreign_heartbeat(tmp_path, scope):
+    path = tmp_path / 'state'
+    foreign = tmp_path / 'other'
+    maintenance._heartbeat(foreign, IfoodPilotConfig(scope.restaurant_id + 1, uuid4()))
+    before = foreign.read_bytes()
+    for dest in [path, path.with_suffix('.lock'), foreign]:
+        assert maintenance.main(['check', '--restaurant-id', str(scope.restaurant_id),
+            '--merchant-id', str(scope.merchant_id), '--state-file', str(path),
+            '--heartbeat-file', str(dest)]) == 1
+    assert not path.exists() and not path.with_suffix('.lock').exists()
+    assert foreign.read_bytes() == before
