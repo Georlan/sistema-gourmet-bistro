@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 import uuid
+from decimal import Decimal
 
 import pytest
-
-from app.adapters.orders.provider_adapter import MarketplaceProviderAdapter
+from app.adapters.orders.provider_adapter import MarketplaceIntakeAdapter
 from app.application.orders.commands import (
     AcceptOrderCommand,
     CreateOrderCommand,
@@ -20,6 +19,7 @@ from app.application.orders.marketplace_ingress import (
     MarketplaceOrderItem,
     MarketplaceOrderLogistics,
     MarketplaceOrderPayment,
+    UnauthorizedMarketplaceMerchantError,
     UnmappedMarketplaceItemError,
 )
 from app.application.orders.service import OrderApplicationService
@@ -32,6 +32,7 @@ from app.models import (
     Comanda,
     ExternalOrderReference,
     GrupoModificador,
+    MarketplacePaymentMapping,
     OpcaoModificador,
     Pagamento,
     PrintJob,
@@ -46,15 +47,12 @@ from app.services.marketplace_outbound_sync import (
 )
 
 
-class SyntheticPartnerAdapter(MarketplaceProviderAdapter):
+class SyntheticPartnerAdapter(MarketplaceIntakeAdapter):
     """Segundo adaptador sintético para provar extensibilidade sem acoplar o núcleo."""
 
     @property
     def provider_name(self) -> str:
         return "synthetic_partner"
-
-    def translate_to_command(self, restaurant_id: int, raw_payload: dict):
-        raise NotImplementedError("Usa contrato canônico translate_to_intake.")
 
     def translate_to_intake(
         self,
@@ -90,6 +88,7 @@ class SyntheticPartnerAdapter(MarketplaceProviderAdapter):
             items=items,
             payment=MarketplaceOrderPayment(
                 status=raw_payload["payment_status"],
+                methods=tuple(raw_payload.get("methods", ())),
                 customer_total=Decimal(str(raw_payload["customer_total"])),
                 delivery_fee=Decimal(str(raw_payload.get("delivery_fee", "0.00"))),
                 merchant_discount=Decimal(str(raw_payload.get("merchant_discount", "0.00"))),
@@ -358,3 +357,70 @@ def test_own_pos_order_independent_from_marketplace(contract_env):
         )
         assert order.total == Decimal("40.00")
         assert db.query(ExternalOrderReference).filter(ExternalOrderReference.restaurante_id == rid).count() == 0
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_partner_payment_rules_never_inherit_ifood(contract_env, linked):
+    rid = contract_env["restaurant_id"]
+    adapter = SyntheticPartnerAdapter()
+    binding = MarketplaceMerchantBinding(adapter.provider_name, "store", rid)
+    payload = {
+        "order_ref": "opaque:0001",
+        "fulfillment": "delivery",
+        "delivered_by": "marketplace",
+        "payment_status": "prepaid",
+        "customer_total": "40.00",
+        "items": [{"ext_id": "ext", "local_product_id": contract_env["product_id"],
+                   "qty": "1", "unit_price": "40.00"}],
+        "methods": [{"type": "ONLINE", "method": "PIX", "value": "40.00"}],
+    }
+    with SessionLocal() as db:
+        if linked:
+            db.add(MarketplacePaymentMapping(
+                restaurante_id=rid, provider=adapter.provider_name, bucket="prepaid",
+                external_method="PIX", internal_method="synthetic_online",
+            ))
+            db.commit()
+        result = adapter.handle_external_intake(db, binding=binding, raw_payload=payload)
+        replay = adapter.handle_external_intake(db, binding=binding, raw_payload=payload)
+        assert result.created and replay.deduplicated
+        ref = db.query(ExternalOrderReference).filter_by(restaurante_id=rid).one()
+        payment = ref.raw_payload["payment_classification"]
+        assert payment["parts"][0]["internal_method"] == ("synthetic_online" if linked else None)
+        assert payment["needs_review"] is not linked
+        assert payment["payout_received"] is False
+        assert not payment["parts"][0]["is_manual_pix"]
+        assert db.query(MarketplacePaymentMapping).filter_by(restaurante_id=rid).count() == int(linked)
+
+
+@pytest.mark.parametrize("provider,merchant,active", [
+    ("ifood", "store", True),
+    ("synthetic_partner", "  ", True),
+    ("synthetic_partner", "store", False),
+])
+def test_adapter_checks_binding_before_translating(contract_env, provider, merchant, active):
+    binding = MarketplaceMerchantBinding(provider, merchant, contract_env["restaurant_id"], active)
+    with SessionLocal() as db, pytest.raises(UnauthorizedMarketplaceMerchantError):
+        SyntheticPartnerAdapter().handle_external_intake(db, binding=binding, raw_payload={})
+
+
+def test_partner_payment_rules_exclude_other_tenants_and_channels(contract_env):
+    from app.services.marketplace_payments import classify_marketplace_payment_for_display
+
+    rid = contract_env["restaurant_id"]
+    with SessionLocal() as db:
+        other = Restaurante(id=rid + 50000000, nome=f"Outra loja {rid}", plano="premium")
+        db.add(other)
+        db.flush()
+        for owner, channel in [(other.id, "synthetic_partner"), (rid, "ifood")]:
+            db.add(MarketplacePaymentMapping(
+                restaurante_id=owner, provider=channel, bucket="prepaid",
+                external_method="PIX", internal_method="foreign_rule",
+            ))
+        db.flush()
+        result = classify_marketplace_payment_for_display(
+            db, restaurant_id=rid, provider="synthetic_partner",
+            methods=[{"type": "ONLINE", "method": "PIX", "value": "40.00"}],
+        )
+        assert result["needs_review"] is True
+        assert result["parts"][0]["internal_method"] is None

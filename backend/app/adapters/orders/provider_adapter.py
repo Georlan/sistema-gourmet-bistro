@@ -8,16 +8,23 @@ from __future__ import annotations
 
 import abc
 import datetime
-from typing import Any, Optional
 import uuid
+from typing import TYPE_CHECKING, Any, Optional
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...application.orders.commands import CreateOrderCommand
 from ...application.orders.dto import OrderDTO
 from ...application.orders.service import OrderApplicationService
-from ...domain.orders.types import OrderChannel
 from ...models import ExternalOrderReference
+
+if TYPE_CHECKING:
+    from ...application.orders.marketplace_ingress import (
+        MarketplaceIngressResult,
+        MarketplaceMerchantBinding,
+        MarketplaceOrderIntake,
+    )
 
 
 def resolve_external_reference(
@@ -70,45 +77,38 @@ def record_external_reference(
     return ref
 
 
-class MarketplaceProviderAdapter(abc.ABC):
+class MarketplaceIntakeAdapter(abc.ABC):
     """Contrato base obrigatório para adapters de parceiros e marketplaces externos."""
 
     @property
     @abc.abstractmethod
     def provider_name(self) -> str:
         """Nome do provedor externo (ex: 'ifood', '99food', 'keeta')."""
-        pass
 
     @abc.abstractmethod
-    def translate_to_command(
-        self,
-        restaurant_id: int,
-        raw_payload: dict[str, Any],
-    ) -> tuple[str, CreateOrderCommand]:
-        """Converte o payload bruto do provedor em (external_order_id, CreateOrderCommand)."""
-        pass
-
     def translate_to_intake(
         self,
         restaurant_id: int,
         merchant_id: str,
         raw_payload: dict[str, Any],
-    ) -> Any:
+    ) -> MarketplaceOrderIntake:
         """Converte payload bruto no contrato canônico MarketplaceOrderIntake."""
-        raise NotImplementedError("Este adapter deve implementar translate_to_intake ou translate_to_command.")
 
     def handle_external_intake(
         self,
         db: Session,
         *,
-        binding: Any,
+        binding: MarketplaceMerchantBinding,
         raw_payload: dict[str, Any],
         commit: bool = True,
         broadcast: bool = False,
-    ) -> Any:
+    ) -> MarketplaceIngressResult:
         """Processa um payload externo usando a fronteira canônica MarketplaceIngressService."""
         from ...application.orders.marketplace_ingress import MarketplaceIngressService
 
+        binding = MarketplaceIngressService.require_binding(
+            binding, provider=self.provider_name, merchant_id=binding.merchant_id if binding else "",
+        )
         intake = self.translate_to_intake(
             binding.restaurant_id,
             binding.merchant_id,
@@ -121,6 +121,27 @@ class MarketplaceProviderAdapter(abc.ABC):
             commit=commit,
             broadcast=broadcast,
         )
+
+
+class MarketplaceProviderAdapter(MarketplaceIntakeAdapter):
+    """Compatibilidade com provedores anteriores à entrada normalizada."""
+
+    @abc.abstractmethod
+    def translate_to_command(
+        self,
+        restaurant_id: int,
+        raw_payload: dict[str, Any],
+    ) -> tuple[str, CreateOrderCommand]:
+        """Converte o payload bruto do provedor em (external_order_id, CreateOrderCommand)."""
+
+    def translate_to_intake(
+        self,
+        restaurant_id: int,
+        merchant_id: str,
+        raw_payload: dict[str, Any],
+    ) -> MarketplaceOrderIntake:
+        """Converte payload bruto no contrato canônico MarketplaceOrderIntake."""
+        raise NotImplementedError("Este adapter deve implementar translate_to_intake ou translate_to_command.")
 
     def handle_external_order(
         self,
