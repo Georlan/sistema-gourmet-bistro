@@ -25,7 +25,7 @@ from app.services.marketplace_inbox_consumer import run_inbox_cycle
 
 @app.post("/_e2e/marketplace-inbox/{kind}")
 def simulate_marketplace_inbox(kind: Literal["retirada", "entrega"]):
-    tenant = 1  # Loja criada do zero pelo spec no banco descartável.
+    tenant = 992281  # Loja criada do zero pelo spec no banco descartável.
     merchant_id = str(uuid5(NAMESPACE_URL, "koma-e2e-inbox-merchant"))
     order_id = str(uuid5(NAMESPACE_URL, f"koma-e2e-inbox-{kind}"))
     event = IfoodOrderEvent(f"placed-{kind}", merchant_id, order_id, "PLC", "PLACED",

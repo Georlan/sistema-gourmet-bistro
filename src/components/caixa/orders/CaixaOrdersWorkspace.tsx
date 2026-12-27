@@ -3,7 +3,7 @@ import { shouldShowSalon } from '../../../domain/cashierSalonVisibility';
 import { CashierPrintGlyph } from './CashierPrintGlyph';
 import { CheckoutPaymentArt } from '../checkout/CheckoutPaymentArt';
 import { CashierOrderMark } from './CashierOrderMark';
-import { CashierCardEdge } from './CashierCardEdge';
+import { CashierCardEdge, cashierPartnerOptions } from './CashierCardEdge';
 import { CashierColumnHeader } from './CashierColumnHeader';
 import { sortNewestFirst } from './cashierOrderSorting';
 import { KomaCompactEmptyState } from '../../shared/KomaCompactEmptyState';
@@ -308,17 +308,31 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
   const orderTypes = props.restaurantConfig?.tipos_pedido_ativos;
   const hasLocalServiceWork = Boolean(props.hasLocalServiceWork)
     || props.pendingCashPayments.some(payment => Number(payment.mesaNum) > 0);
+  const [partner, setPartner] = useState('');
+  const origins = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const order of [...columns.digitalProduction, ...columns.digitalFinalization]) {
+      if (order.partner) counts.set(order.partner, (counts.get(order.partner) ?? 0) + 1);
+    }
+    return counts;
+  }, [columns.digitalProduction, columns.digitalFinalization]);
+  const visibleColumns = useMemo(() => partner ? {
+    tableProduction: [],
+    tableClosing: [],
+    digitalProduction: columns.digitalProduction.filter(order => order.partner === partner),
+    digitalFinalization: columns.digitalFinalization.filter(order => order.partner === partner),
+  } : columns, [partner, columns]);
   const [scheduledOnly, setScheduledOnly] = useState(false);
   const scheduledActiveCount = useMemo(
-    () => [...columns.digitalProduction, ...columns.digitalFinalization].filter(
+    () => [...visibleColumns.digitalProduction, ...visibleColumns.digitalFinalization].filter(
       (order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt),
     ).length,
-    [columns.digitalProduction, columns.digitalFinalization],
+    [visibleColumns.digitalProduction, visibleColumns.digitalFinalization],
   );
   const effectiveScheduledOnly = scheduledOnly && scheduledActiveCount > 0;
   const orderLanes = useMemo(
-    () => buildOrderLanes(columns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly),
-    [columns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly],
+    () => buildOrderLanes(visibleColumns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly),
+    [visibleColumns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly],
   );
   const previousStages = useRef<{ digital: Set<string>; items: Set<string> } | null>(null);
   const [arrivals, setArrivals] = useState<Set<string>>(new Set());
@@ -346,6 +360,28 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
   }, [columns.digitalProduction, columns.digitalFinalization, columns.tableProduction, columns.tableClosing, search.query, isLoading]);
   return <CaixaOrdersWorkspaceView
     {...props}
+    originFilter={(origins.size > 0 || partner) && (
+      <label className="flex items-center gap-2 py-1 text-sm font-semibold text-koma-foreground">
+        Origem
+        <select className="min-h-11 rounded-lg border border-koma-border bg-koma-panel px-3 text-koma-foreground focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
+          value={partner}
+          onChange={event => {
+            const next = event.target.value;
+            setPartner(next);
+            setScheduledOnly(false);
+            props.navigation.onFilterChange?.(null);
+            const first = [...columns.digitalProduction, ...columns.digitalFinalization].find(order => order.partner === next);
+            if (first) props.navigation.onStageChange(first.modalidade === 'delivery' ? 'delivery' : first.modalidade === 'dine_in' ? 'salon' : 'digital');
+          }}>
+          <option value="">Todas as origens</option>
+          {cashierPartnerOptions.map(({value: channel, label}) => (origins.has(channel) || partner === channel) && (
+            <option key={channel} value={channel}>
+              {label} ({origins.get(channel) ?? 0})
+            </option>
+          ))}
+        </select>
+      </label>
+    )}
     arrivals={arrivals}
     orderLanes={orderLanes}
     scheduledActiveCount={scheduledActiveCount}
@@ -359,8 +395,9 @@ export function CaixaOrdersWorkspaceView({
   pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes,
   search, acceptance, navigation, couriers, actions, isLoading, blocked, now: nowTimestamp,
   hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
-  scheduledActiveCount: injectedScheduledCount, scheduledOnly = false, onToggleScheduledOnly,
+  originFilter, scheduledActiveCount: injectedScheduledCount, scheduledOnly = false, onToggleScheduledOnly,
 }: CaixaOrdersWorkspaceProps & {
+  originFilter?: React.ReactNode;
   arrivals?: ReadonlySet<string>;
   orderLanes?: ReturnType<typeof buildOrderLanes>;
   scheduledActiveCount?: number;
@@ -1180,6 +1217,7 @@ export function CaixaOrdersWorkspaceView({
           </button>
         </div>
       </div>
+      {originFilter}
       {scheduledCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-warning-border bg-koma-warning-bg px-3.5 py-2 text-xs text-koma-warning-text">
           <div className="flex items-center gap-2 font-semibold" style={{ fontVariantNumeric: 'tabular-nums' }}>
