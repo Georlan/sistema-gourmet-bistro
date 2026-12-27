@@ -343,6 +343,10 @@ test('Pix aprovado pelo servidor quita a cobrança mantendo a entrega em preparo
   const approved = projectApiComandaToDeliveryView({ ...input, online_payment_status: 'approved' });
   assert.equal(approved?.pago, true);
   assert.equal(approved?.amountDue, 0);
+  assert.equal(approved?.approvalWithoutPayment, true);
+  assert.equal(projectApiComandaToDeliveryView({
+    ...input, online_payment_status: 'approved', valor_pago: 25,
+  })?.approvalWithoutPayment, false);
   assert.equal(approved?.status, 'producao');
   const partial = projectApiComandaToDeliveryView({ ...input, valor_pago: 20 });
   assert.equal(partial?.pago, false);

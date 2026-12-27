@@ -13,6 +13,7 @@ export interface DeliveryOrderView {
   prepaidPlatformFee?: number;
   discountAmount?: number;
   amountPaid?: number;
+  approvalWithoutPayment?: boolean;
   amountDue?: number;
   canal: 'ifood' | 'site' | 'whats' | 'smartpos';
   /** Only canonical partner metadata may drive an official logo. */

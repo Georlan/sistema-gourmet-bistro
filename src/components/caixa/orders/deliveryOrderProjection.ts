@@ -68,7 +68,9 @@ function digitalPaymentBalance(total: number, recorded: unknown, onlineStatus: u
   const rawDue = Math.max(0, Math.round((total - amountPaid) * 100) / 100);
   const amountDue = rawDue <= 0.01 ? 0 : rawDue;
   const pago = onlineFullyPaid || settledByItems || (amountDue === 0 && (finalized || recordedAmount > 0));
-  return { amountPaid, amountDue, pago };
+  // Keep the operational no-recharge rule separate from proof of a local payment.
+  const approvalWithoutPayment = onlineFullyPaid && recordedAmount === 0 && !itemsPaid;
+  return { amountPaid, amountDue, pago, approvalWithoutPayment };
 }
 
 /**
@@ -100,7 +102,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     (Number(c?.valor_desconto_cashback) || 0);
   const platformFee = Number(c?.prepaid_platform_fee) || 0;
   const total = Math.max(0, subtotal + (Number(c?.delivery_taxa) || 0) + platformFee - discounts);
-  const { amountPaid, amountDue, pago } = digitalPaymentBalance(total, c?.valor_pago, c?.online_payment_status,
+  const { amountPaid, amountDue, pago, approvalWithoutPayment } = digitalPaymentBalance(total, c?.valor_pago, c?.online_payment_status,
     status === 'finalizado', activeItems.length > 0 && activeItems.every((item: any) => Boolean(item?.pago)));
 
   const origins = (Array.isArray(c?.lancamentos) ? c.lancamentos : []).map((launch: any) =>
@@ -148,6 +150,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     prepaidPlatformFee: c?.prepaid_platform_fee ?? undefined,
     discountAmount: discounts,
     amountPaid,
+    approvalWithoutPayment,
     amountDue,
     canal,
     ...(['ifood', '99food', 'keeta'].includes(c?.source?.channel) ? { partner: c.source.channel } : {}),
@@ -254,6 +257,7 @@ export function reconcileDeliveryOrderAfterStatus(
     deliveryFee: previous.deliveryFee,
     discountAmount: previous.discountAmount,
     amountPaid,
+    approvalWithoutPayment: paymentReported ? incoming.approvalWithoutPayment : previous.approvalWithoutPayment,
     amountDue: Math.max(0, previous.total - (amountPaid ?? 0)),
     quantidadeItens: previous.quantidadeItens,
     pago: previous.pago,
@@ -370,7 +374,7 @@ export function projectDeliveryOrdersFromSharedSnapshot(
         ? canonicalPayableTotal
         : subtotal + (Number(order.deliveryTax) || 0) - (Number(order.discountTotal) || 0),
     );
-    const { amountPaid, amountDue, pago } = digitalPaymentBalance(total, order.valorPago, order.onlinePaymentStatus,
+    const { amountPaid, amountDue, pago, approvalWithoutPayment } = digitalPaymentBalance(total, order.valorPago, order.onlinePaymentStatus,
       status === 'finalizado', activeItems.length > 0 && activeItems.every(item => Boolean(item.pago)));
     const rawAddress = String(order.deliveryAddress || '').trim();
     const modalidade = readDigitalOrderFulfillment(order.tipo, rawAddress);
@@ -402,6 +406,7 @@ export function projectDeliveryOrdersFromSharedSnapshot(
       deliveryFee: Number(order.deliveryTax) || 0,
       discountAmount: Number(order.discountTotal) || 0,
       amountPaid,
+      approvalWithoutPayment,
       amountDue,
       canal,
       origemOperacional,

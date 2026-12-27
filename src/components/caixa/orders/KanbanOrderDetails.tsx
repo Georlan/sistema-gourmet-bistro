@@ -65,6 +65,7 @@ export interface KanbanDetailOrder {
   readonly prepaidPlatformFee?: number;
   readonly discountAmount?: number;
   readonly amountPaid?: number;
+  readonly approvalWithoutPayment?: boolean;
   readonly amountDue?: number;
   readonly deliveryStatus?: string;
   readonly onlinePaymentStatus?: string | null;
@@ -483,6 +484,14 @@ export function KanbanOrderDetails({
               // Online approval is not proof of a settled balance when the values are missing or disagree.
               const fullyPaid = ifoodPayment !== 'check' && selectedOrderTotal > 0 && paid + 0.01 >= selectedOrderTotal && due <= 0.01;
               const needsVerification = ifoodPayment === 'check' || (onlineApproved && !fullyPaid && paid <= 0);
+              if (selectedKanbanOrder.approvalWithoutPayment && !selectedKanbanOrder.partner
+                && selectedKanbanOrder.onlinePaymentStatus === 'approved') {
+                return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
+                  <div className="kd-payment__copy"><strong>Conferir pagamento</strong>
+                    <span>Aprovação online sem valor pago registrado. Não cobrar novamente.</span>
+                  </div>
+                </div>;
+              }
               if (fullyPaid) {
                 const paidByPix = selectedKanbanOrder.confirmedPaymentMethod === 'pix'
                   || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && paymentLabel === 'Pix');
