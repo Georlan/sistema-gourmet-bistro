@@ -14,3 +14,6 @@ b482ae73cd1503d687656cd023e8bbc4ca6eb87f:backend/tests/test_super_admin_koma_cen
 # Synthetic keys from the original isolated marketplace Playwright fixture.
 1caeba8232b3413944395c3e99af58427e2f7f89:e2e/marketplace-pdv-kanban.spec.ts:generic-api-key:20
 1caeba8232b3413944395c3e99af58427e2f7f89:e2e/marketplace-pdv-kanban.spec.ts:generic-api-key:21
+# Historical Playwright fixture: synthetic UUID of the unselected Tapioca item.
+# Replaced by randomUUID() in the follow-up, no credential or authorization use.
+9d29f2c62a8ebc1073b48bb1a47f0e823d381663:e2e/ifood-channel-settings.spec.ts:generic-api-key:242

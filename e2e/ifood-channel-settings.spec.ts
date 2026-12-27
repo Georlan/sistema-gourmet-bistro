@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -216,7 +217,8 @@ test('exibe a fila local de produção autorizada sem Catalog e sem ativar o pil
 test('importa apenas novos selecionados após prévia do catálogo de teste e recusa prévia vencida', async ({ page }, info) => {
   await mockCashierBackend(page);
   const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
-  const item = '4ce31006-88ba-4ba6-aed3-9230eb7dc990';
+  const item = randomUUID();
+  const secondItem = randomUUID();
   const scope = { catalog_id: 'c1', preview_id: 'v1' };
   const path = '**/api/integracoes/canais/ifood';
   let writes = 0;
@@ -239,7 +241,7 @@ test('importa apenas novos selecionados após prévia do catálogo de teste e re
     return route.fulfill({ json: {
       ...scope,
       new: [{ external_path_key: item, name: 'Suco de caju', price: 8.5, category_name: 'Bebidas' },
-        { external_path_key: 'd9df4435-022a-411c-b8f6-52018a31cd58', name: 'Tapioca', price: 12, category_name: 'Lanches' }],
+        { external_path_key: secondItem, name: 'Tapioca', price: 12, category_name: 'Lanches' }],
       updates: [{ name: 'Pão de queijo', changes: { price: { local: 5, external: 7 } } }],
       unavailable: [], existing: [], unlinked: [], conflicts: [{ name: 'Água', reason: 'invalid_price' }],
     } });

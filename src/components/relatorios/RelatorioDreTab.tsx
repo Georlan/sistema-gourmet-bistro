@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
-import { receiptLabels } from '../caixa/hoje/CashierHojeDistribuicao';
 import type { B8DreResponse } from '../../contracts/b8Contracts';
 import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestGuard';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
 interface RelatorioDreTabProps {
+  receiptLabels: Readonly<Record<string, string>>;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
 }
@@ -18,7 +18,7 @@ function isoTodayMinus(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export default function RelatorioDreTab({ apiBaseUrl, authHeaders }: RelatorioDreTabProps) {
+export default function RelatorioDreTab({ apiBaseUrl, authHeaders, receiptLabels }: RelatorioDreTabProps) {
   const [dataInicio, setDataInicio] = useState(() => isoTodayMinus(29));
   const [dataFim, setDataFim] = useState(() => isoTodayMinus(0));
   const [data, setData] = useState<B8DreResponse | null>(null);
