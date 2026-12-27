@@ -108,11 +108,12 @@ function pendingUnit(connection: IfoodSettingsPayload['connection'] | undefined)
     ? connection.merchant_id : null;
 }
 
-function hasTestCatalogQueue(
+function hasCatalogQueue(
   connection: IfoodSettingsPayload['connection'] | undefined,
 ): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
   return !!connection?.merchant_id
-    && connection.environment === 'test'
+    && (connection.environment === 'test' || connection.environment === 'production')
+    && connection.auto_accept === false
     && connection.authorization_status === 'authorized'
     && connection.authorized_modules?.events === true
     && connection.authorized_modules?.order === true;
@@ -247,7 +248,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setStale(false);
       setLoading(false);
 
-      if (!hasTestCatalogQueue(payload.connection)) {
+      if (!hasCatalogQueue(payload.connection)) {
         setCatalogPending([]);
         setCatalogLinks([]);
         setCatalogProducts([]);
@@ -460,7 +461,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   };
 
   const conn = data?.connection;
-  const showTestCatalogQueue = hasTestCatalogQueue(conn);
+  const showCatalogQueue = hasCatalogQueue(conn);
   const productionReleased = isProductionEffectivelyReleased(conn);
 
   const bucketRows = data?.payment_mappings[activeBucket] || [];
@@ -508,7 +509,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       });
     }
 
-    if (showTestCatalogQueue && !catalogLoading && !catalogError) {
+    if (showCatalogQueue && !catalogLoading && !catalogError) {
       items.push({
         id: 'catalog-state',
         title: 'De-para de catálogo na bancada',
@@ -541,7 +542,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     }
 
     return items;
-  }, [data, conn, showTestCatalogQueue, catalogLoading, catalogError, catalogPending.length, catalogLinks.length]);
+  }, [data, conn, showCatalogQueue, catalogLoading, catalogError, catalogPending.length, catalogLinks.length]);
 
   const status = onboarding?.status;
   const pending = status && status !== 'not_started' && !isIfoodOnboardingTerminal(status);
@@ -590,7 +591,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       <nav aria-label="Configurações do iFood" className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
         {CHANNEL_SECTIONS.map(({ id, label }) => {
           const badgeCount =
-            id === 'catalog' && showTestCatalogQueue && !catalogLoading && !catalogError && catalogPending.length > 0
+            id === 'catalog' && showCatalogQueue && !catalogLoading && !catalogError && catalogPending.length > 0
               ? catalogPending.length
               : id === 'payments' && reviewPaymentsCount > 0
                 ? reviewPaymentsCount
@@ -1002,7 +1003,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </h3>
             </div>
             <p className="text-xs leading-relaxed text-koma-muted">
-              Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Na bancada de teste, um item sem vínculo pausa a entrada do pedido sem baixar estoque nem emitir nota.
+              Confira o produto e os complementos antes de confirmar. O vínculo pode retomar pedidos pendentes desta unidade.
             </p>
           </div>
 
@@ -1019,9 +1020,9 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </div>
           )}
 
-          {!showTestCatalogQueue ? (
+          {!showCatalogQueue ? (
             <p className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs text-koma-muted">
-              A fila está disponível apenas para uma loja de teste autorizada.
+              A fila exige autorização da unidade para Eventos e Pedidos e aceite manual.
             </p>
           ) : catalogLoading ? (
             <p role="status" className="text-sm text-koma-muted">Consultando pendências…</p>

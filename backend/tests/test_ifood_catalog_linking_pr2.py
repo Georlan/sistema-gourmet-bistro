@@ -248,7 +248,7 @@ def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(c
     headers_a = catalog_env["headers_a"]
 
     import_items = [
-        {"external_path_key": str(uuid.uuid4()), "name": "Refrigerante Lata", "price": 8.0},
+        {"external_path_key": str(uuid.uuid4()), "name": "Refrigerante Lata", "price": 8.0, "category_name": "Bebidas"},
         {"external_path_key": str(uuid.uuid4()), "name": "X-Burger Especial", "price": 32.0},  # conflito por nome
     ]
 
@@ -324,3 +324,42 @@ def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(c
     assert r_imp2.status_code == 200
     assert r_imp2.json()["created"] == 0
     assert r_imp2.json()["skipped_existing"] == 1
+
+
+def test_import_preview_protects_price_identity_and_local_menu(catalog_env):
+    client = TestClient(app)
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    with SessionLocal() as db:
+        binding = db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=rid).one()
+        binding.authorized_modules = {"catalog": True}
+        db.commit()
+
+    def post(action, *items):
+        return client.post(
+            f"/api/integracoes/canais/ifood/catalogo/importar/{action}",
+            json={"merchant_id": mid, "items": list(items)}, headers=catalog_env["headers_a"],
+        )
+
+    key = str(uuid.uuid4())
+    row = {"external_path_key": key, "item_id": key, "product_id": str(uuid.uuid4()),
+           "name": "Suco da casa", "price": "8.50", "category_name": "Bebidas", "description": "Sem açúcar"}
+    for price in (None, 0, -1, "NaN", "Infinity", "0.001", "invalido", True, "1000000000000"):
+        invalid = dict(row, price=price)
+        assert post("previa", invalid).json()["conflicts"][0]["reason"] == "invalid_price"
+        assert post("aplicar", invalid).status_code == 422
+    assert post("aplicar", dict(row, external_path_key=row["product_id"])).status_code == 422
+    assert post("aplicar", dict(row, option_groups=[{"name": "Escolhas"}])).status_code == 422
+    assert post("aplicar", dict(row, available=False)).status_code == 422
+    assert post("aplicar", row, dict(row, item_id=None, external_path_key=str(uuid.uuid4()))).status_code == 422
+    assert post("aplicar", row).json()["created"] == 1
+    assert post("aplicar", row).json()["skipped_existing"] == 1
+    updated = dict(row, price="9.75")
+    assert post("previa", updated).json()["updates"][0]["changes"]["price"] == {"local": 8.5, "external": 9.75}
+    assert post("aplicar", updated).status_code == 422
+    with SessionLocal() as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, nome=row["name"]).one()
+        assert product.preco == 8.5 and not product.ativo and product.descricao == row["description"]
+        assert product.categoria.nome == "Bebidas"
+        assert not db.query(Categoria).filter_by(restaurante_id=rid, nome="Importados iFood").count()
+        queue = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=mid)
+        assert [link["external_path_key"] for link in queue["links"]] == [key]

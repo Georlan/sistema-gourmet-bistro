@@ -136,7 +136,7 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   await expect(page.getByText('Não conectado', { exact: true })).toBeVisible();
   expect(disconnects).toBe(1);
   await nav.getByRole('button', { name: 'Produtos' }).click();
-  await expect(page.getByText(/A fila está disponível apenas para uma loja de teste autorizada/)).toBeVisible();
+  await expect(page.getByText(/A fila exige autorização da unidade para Eventos e Pedidos/)).toBeVisible();
   await expect(page.getByText('Nenhum produto ou complemento pendente', { exact: false })).toHaveCount(0);
   expect(pendingQueries).toBe(pendingQueriesBeforeDisconnect);
 });
@@ -176,4 +176,39 @@ test('separa produção não liberada de produção efetivamente liberada sem CT
   await expect(page.getByText('Produção NÃO liberada')).toBeVisible();
   await expect(page.getByText(/Confira as permissões de Eventos e Pedidos/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Ativar produção/i })).toHaveCount(0);
+});
+
+test('exibe a fila local de produção autorizada sem Catalog e sem ativar o piloto', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route =>
+    route.fulfill({ json: {
+      provider: 'ifood',
+      connection: {
+        state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant,
+        merchant_name: 'Loja QA', environment: 'production', authorization_status: 'authorized',
+        authorized_modules: { events: true, order: true, catalog: false }, module_limitations: [],
+        last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+      },
+      payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+    } }));
+  await page.route('**/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=' + merchant, route =>
+    route.fulfill({ json: {
+      pending_items: [], local_products: [{ id: '11', nome: 'Suco' }], local_modifiers: [],
+      links: [{ id: 'lk', merchant_id: merchant, external_path_key: '22222222-2222-2222-2222-222222222222',
+        item_kind: 'product', local_id: '11', external_name: 'Suco da casa' }],
+    } }));
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/canais/ifood') && request.method() !== 'GET') writes.push(request.method());
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  await expect(page.getByText('Suco da casa')).toBeVisible();
+  expect(writes).toEqual([]);
+  if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') await page.screenshot({ path: info.outputPath('fila.png') });
 });

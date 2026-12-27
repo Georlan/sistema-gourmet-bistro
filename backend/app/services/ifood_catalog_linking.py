@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from typing import Any, Optional
 import uuid
@@ -17,6 +18,7 @@ from ..adapters.orders.ifood_catalog_mapping import (
     resolve_ifood_catalog,
 )
 from ..adapters.orders.ifood_order_payload import IfoodOrder
+from ..catalog_addons import normalize_catalog_name
 from ..models import (
     Categoria,
     IfoodInboxEvent,
@@ -535,6 +537,7 @@ def _require_authorized_catalog_binding(
             MarketplaceMerchantBinding.merchant_id == clean_merchant,
             MarketplaceMerchantBinding.active.is_(True),
         )
+        .populate_existing().with_for_update()
         .first()
     )
     if binding is None or binding.authorization_status != "authorized":
@@ -566,57 +569,97 @@ def preview_authorized_catalog_import(
             MarketplaceCatalogLink.merchant_id == clean_merchant,
         ).all()
     }
-    products_by_name = {
-        " ".join(str(p.nome or "").strip().casefold().split()): p
-        for p in db.query(Produto).filter(Produto.restaurante_id == restaurant_id).all()
+    products = {
+        str(p.id): p for p in db.query(Produto).filter_by(restaurante_id=restaurant_id).all()
     }
+    product_names = {normalize_catalog_name(p.nome) for p in products.values()}
+    categories: dict[str, list[Categoria]] = {}
+    for cat in db.query(Categoria).filter_by(restaurante_id=restaurant_id).all():
+        categories.setdefault(normalize_catalog_name(cat.nome), []).append(cat)
 
-    new_items: list[dict[str, Any]] = []
-    existing_items: list[dict[str, Any]] = []
-    conflicts: list[dict[str, Any]] = []
-
+    result: dict[str, list[dict[str, Any]]] = {
+        "new": [], "existing": [], "updates": [], "conflicts": [], "unavailable": [], "unlinked": [],
+    }
     seen_paths: set[str] = set()
     for raw in items:
         path_key = _normalize_path_key(raw.get("external_path_key", ""))
+
+        def flag(reason: str, bucket: str = "conflicts") -> None:
+            result[bucket].append({"external_path_key": path_key, "reason": reason})
+
         if path_key in seen_paths:
-            conflicts.append({"external_path_key": path_key, "reason": "duplicate_in_batch"})
+            flag("duplicate_in_batch")
             continue
         seen_paths.add(path_key)
         if _infer_kind(path_key) != "product":
-            conflicts.append({"external_path_key": path_key, "reason": "modifier_path_requires_manual_link"})
+            flag("modifier_path_requires_manual_link")
             continue
-        name = " ".join(str(raw.get("name") or "").strip().split())
-        price = float(raw.get("price") or 0.0)
-        if not name:
-            conflicts.append({"external_path_key": path_key, "reason": "missing_name"})
+        # The order adapter resolves items[].id, never productId or externalCode.
+        if ("item_id" in raw and _normalize_path_key(raw.get("item_id")) != path_key) or (
+            ("product_id" in raw or "productId" in raw) and "item_id" not in raw
+        ):
+            flag("item_id_mismatch")
             continue
-
+        if raw.get("available", True) is not True or raw.get("status", "AVAILABLE") != "AVAILABLE":
+            flag("unavailable", "unavailable")
+            continue
+        if any(raw.get(k) for k in (
+            "options", "option_groups", "optionGroups", "combos", "contexts", "contextModifiers",
+        )) or raw.get("type", "DEFAULT") != "DEFAULT":
+            flag("structure_requires_review", "unlinked")
+            continue
+        name = " ".join(raw["name"].split()) if isinstance(raw.get("name"), str) else ""
+        norm_name = normalize_catalog_name(name)
+        if not norm_name or len(name) > 200:
+            flag("invalid_name")
+            continue
+        try:
+            amount = Decimal(str(raw.get("price")))
+            if not amount.is_finite() or not 0 < amount < 10**12 or amount.quantize(Decimal("0.01")) != amount:
+                raise InvalidOperation
+        except InvalidOperation:
+            flag("invalid_price")
+            continue
+        price = float(amount)
+        code = raw.get("external_code")
+        description = raw.get("description", "")
+        if (code is not None and (not isinstance(code, str) or len(code) > 128)) or not isinstance(description, str):
+            flag("invalid_metadata")
+            continue
+        item = {"external_path_key": path_key, "name": name, "price": price}
         if path_key in existing_links:
-            existing_items.append({
-                "external_path_key": path_key,
-                "name": name,
-                "local_id": existing_links[path_key].local_id,
+            local = products.get(existing_links[path_key].local_id)
+            if local is None:
+                flag("missing_local_product", "unlinked")
+                continue
+            changes = {}
+            for field, current, incoming in (
+                ("name", local.nome, name), ("price", local.preco, price),
+                ("description", local.descricao or "", description),
+            ):
+                if field in raw and current != incoming:
+                    changes[field] = {"local": current, "external": incoming}
+            result["updates" if changes else "existing"].append({
+                **item, "local_id": local.id, "changes": changes,
             })
             continue
-
-        norm_name = name.casefold()
-        if norm_name in products_by_name:
-            conflicts.append({
-                "external_path_key": path_key,
-                "name": name,
-                "existing_local_id": str(products_by_name[norm_name].id),
-                "reason": "local_product_same_name_exists",
-            })
+        if norm_name in product_names:
+            flag("local_product_same_name_exists")
             continue
-
-        new_items.append({
-            "external_path_key": path_key,
-            "name": name,
-            "price": price,
-            "external_code": raw.get("external_code"),
+        category = raw.get("category_name", "")
+        category = " ".join(category.split()) if isinstance(category, str) else ""
+        category_key = normalize_catalog_name(category)
+        matching = categories.get(category_key, [])
+        if not category_key or len(category) > 120 or len(matching) > 1 or (matching and matching[0].marmitaria_tamanho):
+            flag("category_requires_review", "unlinked")
+            continue
+        product_names.add(norm_name)
+        result["new"].append({
+            **item, "external_code": code, "description": description.strip(),
+            "category_name": matching[0].nome if matching else category,
+            "category_id": matching[0].id if matching else None,
         })
-
-    return {"new": new_items, "existing": existing_items, "conflicts": conflicts}
+    return result
 
 
 def apply_authorized_catalog_import(
@@ -635,7 +678,7 @@ def apply_authorized_catalog_import(
         items=items,
         provider=provider,
     )
-    if preview["conflicts"]:
+    if any(preview[key] for key in ("conflicts", "unavailable", "unlinked", "updates")):
         raise ValueError("Importação bloqueada: existem conflitos na prévia que exigem decisão manual.")
 
     if not preview["new"]:
@@ -643,23 +686,26 @@ def apply_authorized_catalog_import(
 
     clean_merchant = str(merchant_id).strip()
     now = _utc_now()
-    cat = db.query(Categoria).filter(Categoria.restaurante_id == restaurant_id).first()
-    if cat is None:
-        cat = Categoria(id=f"cat-{uuid.uuid4().hex[:8]}", restaurante_id=restaurant_id, nome="Importados iFood")
-        db.add(cat)
-        db.flush()
-
+    created_categories: dict[str, str] = {}
     created_count = 0
     for item in preview["new"]:
+        key = normalize_catalog_name(item["category_name"])
+        category_id = item["category_id"] or created_categories.get(key)
+        if not category_id:
+            category_id = f"cat-{uuid.uuid4().hex}"
+            db.add(Categoria(id=category_id, restaurante_id=restaurant_id, nome=item["category_name"]))
+            db.flush()
+            created_categories[key] = category_id
         prod_id = f"prod-{uuid.uuid4().hex[:10]}"
         db.add(
             Produto(
                 id=prod_id,
                 restaurante_id=restaurant_id,
-                categoria_id=cat.id,
+                categoria_id=category_id,
                 nome=item["name"],
                 preco=item["price"],
-                ativo=True,
+                descricao=item["description"],
+                ativo=False,
             )
         )
         db.add(
