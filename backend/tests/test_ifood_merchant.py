@@ -289,3 +289,34 @@ def test_upstream_400_opening_hours_409_pause_401_403_429_and_transient():
         adapter(lambda _req: httpx.Response(503)).status()
     assert exc503.value.status == 503
     assert exc503.value.reason == "upstream_error"
+
+
+def test_official_readback_without_offset_and_numeric_message_priority():
+    def handler(req):
+        if req.url.path.endswith("interruptions"):
+            return httpx.Response(200, json=[dict(id="qa", start="2026-12-28T13:56:00", end="2026-12-28T14:06:00")])
+        return httpx.Response(200, json=[dict(state="CLOSED", available=False, operation="DELIVERY",
+                                             salesChannel="IFOOD", message={"priority": 0},
+                                             validations=[{"state": "ERROR", "message": {"priority": 27}}])])
+
+    store = adapter(handler)
+    op, = store.status()
+    assert not op.available and op.message.priority == "0" and op.validations[0].message.priority == "27"
+    pause, = store.pauses(datetime(2026, 12, 27, tzinfo=timezone.utc))
+    assert pause.start == datetime(2026, 12, 28, 13, 56, tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        Pause(description="QA", start="2026-12-28T13:56:00", end="2026-12-28T14:06:00")
+
+
+def test_same_id_with_different_interval_is_not_a_confirmation():
+    created = dict(id="qa", start="2026-12-28T12:00:00Z", end="2026-12-28T13:00:00Z", description="QA")
+    rows = []
+
+    def handler(req):
+        if req.method == "POST":
+            rows.append({**created, "end": "2026-12-28T14:00:00Z"})
+            return httpx.Response(201, json=created)
+        return httpx.Response(200, json=rows)
+
+    with pytest.raises(IfoodAPIError, match="readback_mismatch"):
+        adapter(handler).pause(Pause(**created), datetime(2026, 12, 27, tzinfo=timezone.utc))

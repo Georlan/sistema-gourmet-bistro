@@ -61,7 +61,9 @@ test('fila de aceite usa status confirmado e bloqueia ações durante a transiç
   };
   const pendingMarkup = renderToStaticMarkup(createElement(CaixaOrdersWorkspace, props));
   assert.match(pendingMarkup, /orders-pending-card/);
-  assert.equal(button(CaixaOrdersWorkspace(props), 'Aceitar').props.disabled, true);
+  assert.equal(button(CaixaOrdersWorkspace(props), 'Aguarde…').props.disabled, true);
+  const ready = { ...props, acceptance: { ...props.acceptance, pendingOrderIds: new Set<string>() } };
+  assert.equal(Boolean(button(CaixaOrdersWorkspace(ready), 'Aceitar').props.disabled), false);
   assert.equal(button(CaixaOrdersWorkspace(props), 'Recusar').props.disabled, true);
 
   const acceptedMarkup = renderToStaticMarkup(createElement(CaixaOrdersWorkspace, {

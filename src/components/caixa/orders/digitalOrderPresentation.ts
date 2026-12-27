@@ -136,6 +136,7 @@ export function getDigitalOrderPaymentSummary(
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);
   const paid = Math.max(0, Number(order.amountPaid) || 0);
+  if (order.partner === 'ifood' && !order.pago && due <= 0.01) return 'Conferir saldo';
   if (due <= 0.01) {
     if (order.pago && order.confirmedPaymentMethod === 'pix') return 'Pago no Pix';
     if (method === 'Pix') {

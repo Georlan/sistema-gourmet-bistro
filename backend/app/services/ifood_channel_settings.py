@@ -204,6 +204,29 @@ def _editable_connection(db: Session, restaurant_id: int):
     return current
 
 
+def _order_test_ready(db: Session, restaurant_id: int, binding: MarketplaceMerchantBinding) -> bool:
+    """Local prerequisites only. Never call iFood or activate the importer from settings."""
+    from ..models import CaixaTurno
+    from .ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, _require_only_binding
+    from .ifood_readiness import _TEST_APP, _operation_blocker, pilot_credentials
+
+    if binding.environment != "test":
+        return False
+    try:
+        cfg = IfoodPilotConfig.from_environment()
+        if not cfg or cfg.environment != "test" or cfg.restaurant_id != restaurant_id:
+            return False
+        if str(cfg.merchant_id) != binding.merchant_id or pilot_credentials(cfg).client_id != str(_TEST_APP):
+            return False
+        _require_only_binding(db, cfg)
+    except IfoodPilotBlocked:
+        return False
+    return (
+        db.query(CaixaTurno.id).filter_by(restaurante_id=restaurant_id, status="aberto").first() is not None
+        and _operation_blocker(db, cfg) is None
+    )
+
+
 def get_ifood_channel_settings(
     db: Session,
     *,
@@ -223,7 +246,12 @@ def get_ifood_channel_settings(
         .limit(1)
         .scalar()
     )
-    effective_last_event = (binding.last_event_at or latest_inbox_at) if binding and binding.active else None
+    effective_last_event = None
+    if binding and binding.active:
+        effective_last_event = max(
+            (_utc_now(stamp) for stamp in (binding.last_event_at, latest_inbox_at) if stamp is not None),
+            default=None,
+        )
     conn_state, activity_state, sync_error = _derive_connection_and_activity_state(
         binding,
         last_event_at=effective_last_event,
@@ -242,6 +270,7 @@ def get_ifood_channel_settings(
         "provider": "ifood",
         "connection": {
             "state": conn_state,
+            "order_test_ready": conn_state == "conectado" and _order_test_ready(db, restaurant_id, binding),
             "activity_state": activity_state,
             "merchant_id": binding.merchant_id if binding and (binding.active or binding.authorization_status == "pending") else None,
             "merchant_name": binding.merchant_name if binding and (binding.active or binding.authorization_status == "pending") else None,

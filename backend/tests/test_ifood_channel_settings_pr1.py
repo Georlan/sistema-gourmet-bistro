@@ -410,3 +410,54 @@ def test_merchant_only_authorized_test_scope(channel_env, monkeypatch):
     limited_res = client.get(path, headers=headers)
     assert limited_res.status_code == 429
     assert limited_res.headers.get("retry-after") == "45"
+
+
+def test_recent_inbox_wins_over_old_binding_and_is_scoped(channel_env):
+    rid, mid = channel_env["rid_a"], str(uuid.uuid4())
+    now = datetime.now(timezone.utc)
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(BindingRow(restaurante_id=rid, provider="ifood", merchant_id=mid, active=True,
+                          authorization_status="authorized", authorized_modules={"events": True, "order": True},
+                          auto_accept=False, environment="test", last_event_at=now - timedelta(hours=1)))
+        for unit, when in [(mid, now - timedelta(minutes=2)), (str(uuid.uuid4()), now)]:
+            db.add(IfoodInboxEvent(restaurante_id=rid, merchant_id=unit, event_id=str(uuid.uuid4()),
+                                   order_id=str(uuid.uuid4()), code="PLC", full_code="PLACED",
+                                   occurred_at=when, received_at=when))
+        db.commit()
+    connection = TestClient(app).get("/api/integracoes/canais/ifood", headers=channel_env["headers_a"]).json()["connection"]
+    assert connection["activity_state"] == "active_recent"
+    assert datetime.fromisoformat(connection["last_event_at"]).replace(tzinfo=timezone.utc) == now - timedelta(minutes=2)
+    assert connection["order_test_ready"] is False
+
+
+def test_ready_for_sandbox_requires_exact_scope_and_open_shift_without_extra_modules(channel_env, monkeypatch):
+    from app.models import MarketplaceCatalogLink
+    from app.services.ifood_readiness import _TEST_APP
+
+    rid, mid = channel_env["rid_a"], str(uuid.uuid4())
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(BindingRow(restaurante_id=rid, provider="ifood", merchant_id=mid, active=True,
+                          authorization_status="authorized", authorized_modules={"events": True, "order": True},
+                          auto_accept=False, environment="test"))
+        db.add(MarketplaceCatalogLink(restaurante_id=rid, provider="ifood", merchant_id=mid,
+                                      external_path_key=str(uuid.uuid4()), local_id=channel_env["prod_a"]))
+        db.commit()
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENVIRONMENT", "test")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", str(_TEST_APP))
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "fixture")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", str(uuid.uuid4()))
+    client = TestClient(app)
+
+    def ready():
+        response = client.get("/api/integracoes/canais/ifood", headers=channel_env["headers_a"])
+        return response.json()["connection"]["order_test_ready"]
+
+    assert ready() is False
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", mid)
+    assert ready() is True
+    with SessionLocal(restaurante_id=rid) as db:
+        db.query(CaixaTurno).filter_by(restaurante_id=rid).one().status = "fechado"
+        db.commit()
+    assert ready() is False

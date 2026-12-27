@@ -425,6 +425,7 @@ with SessionLocal() as db:
     await expect(drawer).toContainText('Bruno Entrega Keeta');
     await expect(drawer).toContainText('Carla Loja B iFood');
     await expect(drawer.getByText('PAGO ONLINE / NÃO COBRAR', { exact: true })).toHaveCount(2);
+    await page.screenshot({ path: test.info().outputPath('entrada.png') });
 
     // Accept all 3 orders in the UI and wait for each backend transition to finish
     for (let i = 0; i < 3; i += 1) {
@@ -527,6 +528,8 @@ with SessionLocal(restaurante_id=992281) as db:
     recordSync('confirm', 'needs_reconciliation');
     recordSync('start_preparation', 'pending_external_confirm');
     await refreshDigitalOrders();
+    await expect(pickupCard).toContainText('Conferir no iFood');
+    await page.screenshot({ path: test.info().outputPath('divergencia.png') });
     await pickupCard.click();
     await expect(page.getByLabel('Pagamento do pedido')).toContainText('Não cobrar');
     await expect(page.getByLabel('Pagamento do pedido')).toContainText('Pago online no iFood');
@@ -537,9 +540,11 @@ with SessionLocal(restaurante_id=992281) as db:
     await refreshDigitalOrders();
     await expect(divergence).toHaveCount(0);
     await expect(pending).toHaveText('Confirmação externa pendente');
+    await expect(pickupCard).toContainText('Aguardando confirmação do iFood');
     recordSync('start_preparation', 'confirmed');
     await refreshDigitalOrders();
     await expect(pending).toHaveCount(0);
+    await expect(pickupCard).not.toContainText('Aguardando confirmação do iFood');
     await page.getByRole('button', { name: 'Fechar detalhes' }).click();
     await pickupCard.getByRole('button', { name: 'Pronto para retirada', exact: true }).click();
     const pickupFinishBtn = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' }).getByRole('button', { name: 'Confirmar retirada', exact: true });
