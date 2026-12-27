@@ -1,16 +1,32 @@
-"""Opt-in expiry runner and independent local freshness check; no iFood HTTP."""
+"""Opt-in expiry runner, local freshness check and external alert webhook; no iFood HTTP."""
 
 import argparse
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
+import hashlib
+import hmac
 from io import StringIO
 import fcntl
 import json
 import os
 from pathlib import Path
+import socket
 from tempfile import NamedTemporaryFile
+import time
 from typing import NamedTuple, Protocol
+from urllib import error as urllib_error, parse as urllib_parse, request as urllib_request
 from uuid import UUID
+
+EXIT_OK = 0
+EXIT_ALERT_OR_ERROR = 1
+EXIT_DELIVERY_FAILED = 2
+
+_WEBHOOK_URL_ENV = 'KOMA_IFOOD_ALERT_WEBHOOK_URL'
+_WEBHOOK_SECRET_ENV = 'KOMA_IFOOD_ALERT_WEBHOOK_SECRET'
+_WEBHOOK_TIMEOUT_ENV = 'KOMA_IFOOD_ALERT_TIMEOUT_SECONDS'
+_WEBHOOK_ATTEMPTS_ENV = 'KOMA_IFOOD_ALERT_MAX_ATTEMPTS'
+_WEBHOOK_BACKOFF_ENV = 'KOMA_IFOOD_ALERT_RETRY_BACKOFF_SECONDS'
+_WEBHOOK_HEARTBEAT_ENV = 'KOMA_IFOOD_ALERT_HEARTBEAT'
 
 
 class _Scope(Protocol):
@@ -24,6 +40,19 @@ class _Scope(Protocol):
 class _CommandScope(NamedTuple):
     restaurant_id: int
     merchant_id: UUID
+
+
+class _WebhookConfig(NamedTuple):
+    url: str
+    secret: str | None
+    timeout_seconds: float
+    max_attempts: int
+    retry_backoff_seconds: float
+
+
+class _NoRedirectHandler(urllib_request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def _now() -> datetime:
@@ -167,6 +196,157 @@ def watchdog(path: Path, heartbeat: Path, cfg: _Scope, *, max_age_seconds: int) 
     return {'status': 'watchdog_alert' if alerts else 'watchdog_current', 'alerts': alerts}
 
 
+def sign_alert_payload(body: bytes, *, secret: str, timestamp: int) -> str:
+    if not secret or not isinstance(body, (bytes, bytearray)) or type(timestamp) is not int or timestamp <= 0:
+        raise ValueError('invalid_alert_signature_input')
+    digest = hmac.new(
+        secret.encode('utf-8'),
+        f'{timestamp}.'.encode('utf-8') + bytes(body),
+        hashlib.sha256,
+    ).hexdigest()
+    return f'sha256={digest}'
+
+
+def verify_alert_signature(body: bytes, *, secret: str, timestamp: str | int, signature: str) -> bool:
+    try:
+        ts = int(timestamp)
+        if ts <= 0 or not isinstance(signature, str):
+            return False
+        expected = sign_alert_payload(body, secret=secret, timestamp=ts)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(expected, signature)
+
+
+def _load_webhook_config(env: dict[str, str] | os._Environ[str] | None = None) -> _WebhookConfig | None:
+    source = os.environ if env is None else env
+    raw_url = (source.get(_WEBHOOK_URL_ENV) or '').strip()
+    if not raw_url:
+        return None
+    parsed = urllib_parse.urlsplit(raw_url)
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError('invalid_webhook_url')
+    secret = (source.get(_WEBHOOK_SECRET_ENV) or '').strip() or None
+    try:
+        timeout = float(source.get(_WEBHOOK_TIMEOUT_ENV, '5.0'))
+        max_attempts = int(source.get(_WEBHOOK_ATTEMPTS_ENV, '3'))
+        backoff = float(source.get(_WEBHOOK_BACKOFF_ENV, '0.5'))
+    except ValueError:
+        raise ValueError('invalid_webhook_configuration') from None
+    if not (0.5 <= timeout <= 30.0) or not (1 <= max_attempts <= 5) or not (0.0 <= backoff <= 5.0):
+        raise ValueError('invalid_webhook_configuration')
+    return _WebhookConfig(
+        url=raw_url,
+        secret=secret,
+        timeout_seconds=timeout,
+        max_attempts=max_attempts,
+        retry_backoff_seconds=backoff,
+    )
+
+
+def build_alert_payload(
+    cfg: _Scope,
+    result: dict,
+    *,
+    max_age_seconds: int,
+    event: str,
+    checked_at: datetime | None = None,
+    collector_id: str | None = None,
+) -> dict:
+    if event not in {'ifood_recovery_watchdog_alert', 'ifood_recovery_watchdog_heartbeat'}:
+        raise ValueError('invalid_alert_event')
+    raw_collector = (collector_id or socket.gethostname() or 'koma-watchdog').strip()
+    safe_collector = ''.join(ch for ch in raw_collector if ch.isalnum() or ch in '._-')[:64] or 'koma-watchdog'
+    return {
+        'version': 1,
+        'event': event,
+        'status': str(result['status']),
+        'alerts': [str(item) for item in result.get('alerts', ())],
+        'scope': {'restaurant_id': int(cfg.restaurant_id), 'merchant_id': str(cfg.merchant_id)},
+        'max_age_seconds': int(max_age_seconds),
+        'checked_at': (checked_at or _now()).isoformat(),
+        'collector_id': safe_collector,
+    }
+
+
+def deliver_alert_webhook(
+    webhook: _WebhookConfig,
+    payload: dict,
+    *,
+    sleep=time.sleep,
+) -> dict:
+    body = json.dumps(payload, separators=(',', ':'), sort_keys=True).encode('utf-8')
+    opener = urllib_request.build_opener(_NoRedirectHandler())
+    last_status: int | None = None
+    last_error = 'delivery_failed'
+
+    for attempt in range(1, webhook.max_attempts + 1):
+        headers = {
+            'Content-Type': 'application/json',
+            'User-Agent': 'koma-ifood-recovery-watchdog/1',
+            'X-Koma-Alert-Event': str(payload['event']),
+        }
+        if webhook.secret is not None:
+            timestamp = int(_now().timestamp())
+            headers['X-Koma-Alert-Timestamp'] = str(timestamp)
+            headers['X-Koma-Alert-Signature'] = sign_alert_payload(
+                body, secret=webhook.secret, timestamp=timestamp,
+            )
+        req = urllib_request.Request(webhook.url, data=body, headers=headers, method='POST')
+        try:
+            with opener.open(req, timeout=webhook.timeout_seconds) as response:
+                status = int(response.getcode())
+            if 200 <= status < 300:
+                return {
+                    'delivered': True,
+                    'attempts': attempt,
+                    'status_code': status,
+                    'signed': webhook.secret is not None,
+                    'event': str(payload['event']),
+                }
+            last_status = status
+            last_error = f'http_{status}'
+            retryable = status == 429 or status >= 500
+        except urllib_error.HTTPError as exc:
+            last_status = int(exc.code)
+            last_error = f'http_{last_status}'
+            retryable = last_status == 429 or last_status >= 500
+        except (TimeoutError, socket.timeout):
+            last_status = None
+            last_error = 'timeout'
+            retryable = True
+        except urllib_error.URLError as exc:
+            last_status = None
+            last_error = 'timeout' if isinstance(exc.reason, (TimeoutError, socket.timeout)) else 'connection_error'
+            retryable = True
+        except OSError:
+            last_status = None
+            last_error = 'connection_error'
+            retryable = True
+
+        if not retryable or attempt >= webhook.max_attempts:
+            return {
+                'delivered': False,
+                'attempts': attempt,
+                'status_code': last_status,
+                'error': last_error,
+                'signed': webhook.secret is not None,
+                'event': str(payload['event']),
+            }
+        delay = webhook.retry_backoff_seconds * (2 ** (attempt - 1))
+        if delay > 0:
+            sleep(delay)
+
+    return {
+        'delivered': False,
+        'attempts': webhook.max_attempts,
+        'status_code': last_status,
+        'error': last_error,
+        'signed': webhook.secret is not None,
+        'event': str(payload['event']),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('run', 'check', 'watchdog'))
@@ -176,12 +356,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--max-age-seconds', type=int, default=180)
     parser.add_argument('--heartbeat-file', type=Path)
     parser.add_argument('--enable-purge', action='store_true')
+    parser.add_argument('--send-heartbeat', action='store_true')
     args = parser.parse_args(argv)
     try:
         # A verificação é um CLI só de arquivo: não importa a aplicação ou
         # seu ambiente. O expurgador ainda valida o par no contrato canônico.
         if args.restaurant_id <= 0 or args.restaurant_id in {1, 6} or not args.merchant_id.int:
             raise ValueError('invalid_maintenance_scope')
+        if args.send_heartbeat and args.action != 'watchdog':
+            raise ValueError('invalid_heartbeat_option')
         cfg = _CommandScope(args.restaurant_id, args.merchant_id)
         if args.heartbeat_file is not None:
             if args.action == 'run' or args.heartbeat_file.resolve() in {
@@ -191,7 +374,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == 'watchdog':
             if args.heartbeat_file is None:
                 raise ValueError('missing_heartbeat_path')
+            webhook = _load_webhook_config()
             result = watchdog(args.state_file, args.heartbeat_file, cfg, max_age_seconds=args.max_age_seconds)
+            if webhook is not None:
+                send_heartbeat = args.send_heartbeat or os.environ.get(_WEBHOOK_HEARTBEAT_ENV) == '1'
+                if result['status'] == 'watchdog_alert':
+                    payload = build_alert_payload(
+                        cfg, result, max_age_seconds=args.max_age_seconds,
+                        event='ifood_recovery_watchdog_alert',
+                    )
+                    result['alert_delivery'] = deliver_alert_webhook(webhook, payload)
+                elif send_heartbeat:
+                    payload = build_alert_payload(
+                        cfg, result, max_age_seconds=args.max_age_seconds,
+                        event='ifood_recovery_watchdog_heartbeat',
+                    )
+                    result['alert_delivery'] = deliver_alert_webhook(webhook, payload)
         elif args.action == 'run':
             if not args.enable_purge:
                 raise ValueError('purge_opt_in_required')
@@ -203,7 +401,12 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, TypeError, KeyError, OSError):
         result = {'status': 'maintenance_configuration_invalid'}
     print(json.dumps(result))
-    return 0 if result['status'] in {'execution_completed', 'execution_running', 'execution_already_running', 'watchdog_current'} else 1
+    delivery = result.get('alert_delivery')
+    if isinstance(delivery, dict) and delivery.get('delivered') is False:
+        return EXIT_DELIVERY_FAILED
+    if result['status'] in {'execution_completed', 'execution_running', 'execution_already_running', 'watchdog_current'}:
+        return EXIT_OK
+    return EXIT_ALERT_OR_ERROR
 
 
 if __name__ == '__main__':
