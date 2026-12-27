@@ -61,6 +61,10 @@ PERMISSION_ROLES = MappingProxyType({
     "estoque:administrar": frozenset({"admin", "gerente", "caixa"}),
     # A consulta operacional inclui caixa. A extração em massa exige gestão.
     "financeiro:exportar_pix": frozenset({"admin", "gerente"}),
+    "financeiro:consultar_pix": frozenset({"admin", "gerente", "caixa"}),
+    "financeiro:confirmar_pix": frozenset({"admin", "gerente", "caixa"}),
+    "financeiro:estornar_pix": frozenset({"admin", "gerente", "caixa"}),
+    "financeiro:referencia_pix": frozenset({"admin", "gerente"}),
     "financeiro:consultar": frozenset({"admin", "gerente", "caixa"}),
     "financeiro:administrar": frozenset({"admin", "gerente", "caixa"}),
     "relatorios:consultar": frozenset({"admin", "gerente", "caixa"}),
@@ -469,12 +473,12 @@ def ensure_permission(current_user: Optional[Usuario], permission: str) -> Usuar
 
     if getattr(current_user, "qa_access_expires_at", None) is not None and permission in {
         "equipe:administrar", "financeiro:administrar", "privacidade:administrar",
-        "financeiro:exportar_pix",
+        "financeiro:exportar_pix", "financeiro:referencia_pix",
     }:
         raise HTTPException(403, "Permissão reservada ao proprietário definitivo.")
 
-    if permission == "financeiro:exportar_pix" and getattr(current_user, "is_support_mode", False):
-        raise HTTPException(403, "O diagnóstico de suporte não permite exportar recebimentos.")
+    if permission in {"financeiro:exportar_pix", "financeiro:referencia_pix"} and getattr(current_user, "is_support_mode", False):
+        raise HTTPException(403, "O suporte não permite exportar ou revelar referências de recebimentos.")
 
     user_role = (current_user.role or current_user.cargo or "garcom").lower().strip()
     if user_role in ("admin", "superadmin"):

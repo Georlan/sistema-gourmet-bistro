@@ -33,6 +33,9 @@ async function setup(page: Page, theme: 'light' | 'dark', manager = false) {
   };
   const rows = Array.from({length: 23}, (_, i) => ({
     id: 'pix-' + (704 - i), comanda_id: 'cmd-e2e-' + (5 - i), order_number: 704 - i,
+    shift_id: i === 2 ? 500 : 501, channel: 'Cardápio online',
+    fee_amount: i === 0 ? '0.11' : null, net_amount: i === 0 ? '18.39' : null,
+    released_at: null,
     amount: '18.50', provider: i === 2 ? 'direct_pix' : i % 3 === 0 ? 'mercado_pago' : 'pagbank',
     status: i === 1 || i === 2 ? 'pending' : i === 3 ? 'cancelled' : 'approved',
     created_at: i === 2 ? manual.created_at : ago(4 + i * 2),
@@ -42,10 +45,11 @@ async function setup(page: Page, theme: 'light' | 'dark', manager = false) {
     refunds: i === 0 || i === 6 ? [{amount: i === 0 ? '3.20' : '18.50', confirmed_at: ago(1)}] : [],
   }));
   const state = { resolved: false, cancelled: false, confirmations: 0, queries: [] as URLSearchParams[], queues: [] as URLSearchParams[],
-    connection: 'active', fail: false, csv: '' };
+    connection: 'active', fail: false, csv: '', details: 0, audits: 0, closed: false };
   await page.route('**/relatorios/hoje', route => route.fulfill({json: {
     financeiro_disponivel: true, corte_local: ago(0), fuso: 'America/Fortaleza',
     hoje: { recebido: 440, pedidos: 10, ticket_medio: 44 },
+    pix_connection: {provider: 'pagbank', state: 'active', last_confirmation_at: ago(11)},
     pix_review: state.resolved ? undefined : {count: 1, current_count: 0, previous_count: 1, oldest_at: manual.created_at},
   }}));
   await page.route('**/relatorios/inicio-panorama*', route => {
@@ -76,8 +80,10 @@ async function setup(page: Page, theme: 'light' | 'dark', manager = false) {
   await page.route('**/payments/pix-receipts?*', route => {
     const q = new URL(route.request().url()).searchParams;
     state.queries.push(q);
+    if (state.closed && q.get('period') === 'shift') return route.fulfill({status: 409, json: {}});
     if (state.fail) return route.fulfill({status: 503, json: {}});
     const filtered = rows.filter(row => (!q.has('order_number') || q.get('order_number') === String(row.order_number))
+      && (!q.has('comanda_id') || q.get('comanda_id') === row.comanda_id)
       && (!q.has('provider') || q.get('provider') === row.provider)
       && (!q.has('status') || q.get('status') === row.status));
     const current = Number(q.get('page'));
@@ -87,10 +93,37 @@ async function setup(page: Page, theme: 'light' | 'dark', manager = false) {
       timezone: 'America/Fortaleza', can_export: manager, page: current, page_size: 20, total: filtered.length,
       items: filtered.slice((current - 1) * 20, current * 20).map(row =>
         state.cancelled && row.id === manual.id ? { ...row, status: 'cancelled' } : row),
-      summary: { confirmed: state.confirmations ? {count: 21, amount: '388.50'} : {count: 20, amount: '370.00'},
+      summary: {
+        by_provider: [
+          {provider: 'mercado_pago', count: 7, amount: '129.50'},
+          {provider: 'pagbank', count: 13, amount: '240.50'},
+          ...(state.confirmations ? [{provider: 'direct_pix', count: 1, amount: '18.50'}] : []),
+        ],
+        fee_count: 1, fee_amount: '0.11', net_amount: '18.39',
+        confirmed: state.confirmations ? {count: 21, amount: '388.50'} : {count: 20, amount: '370.00'},
         awaiting: state.resolved ? {count: 1, amount: '18.50'} : {count: 2, amount: '37.00'},
         refunded: {count: 2, amount: '21.70'}, cancelled: state.cancelled ? {count: 2, amount: '37.00'} : {count: 1, amount: '18.50'} },
     }});
+  });
+  await page.route('**/payments/pix-receipts/*/detail', route => {
+    state.details++;
+    const row = rows.find(item => route.request().url().endsWith('/' + item.id + '/detail'));
+    if (!row) return route.fulfill({status: 404, json: {}});
+    return route.fulfill({json: {
+      ...row, timezone: 'America/Fortaleza', customer: manager ? 'Cliente de teste' : null,
+      items: [{name: 'Prato do dia', quantity: 2}],
+      terminal_at: row.status === 'cancelled' ? ago(1) : null,
+      reason: row.status === 'cancelled' ? 'Extrato conferido sem recebimento' : null,
+      external_id: manager && row.external_ref ? 'ref-teste-6200' : null,
+      events: [{label: 'Provedor consultado pelo operador', at: ago(1), actor: 'Equipe de teste'}],
+    }});
+  });
+  await page.route('**/payments/pix-receipts/connection', route => route.fulfill({json: {
+    provider: 'pagbank', state: 'active', last_confirmation_at: ago(11),
+  }}));
+  await page.route('**/payments/pix-receipts/audit', route => {
+    state.audits++;
+    return route.fulfill({json: {items: [{at: ago(3), actor: 'Gerente de teste', rows: 23}]}});
   });
   await page.route('**/payments/pix-receipts.csv?*', route => {
     state.csv = new URL(route.request().url()).search;
@@ -176,15 +209,29 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
 
     const open = pix.getByRole('button', {name: /Abrir recebimento do pedido #704/});
-    await open.scrollIntoViewIfNeeded();
+    expect(state.details).toBe(0);
+    expect(state.audits).toBe(0);
+    await open.evaluate(node => node.scrollIntoView({block: 'center'}));
     await shot(page, 'historico-' + theme);
     await open.focus();
     await page.keyboard.press('Enter');
-    const detail = page.getByRole('dialog').filter({hasText: 'Estorno confirmado'});
+    const detail = page.getByRole('dialog', {name: 'Pedido #704'});
+    await expect(detail).toContainText('Estorno confirmado');
     await expect(detail).toContainText('Mercado Pago');
     await expect(detail).toContainText('3,20');
+    await expect(detail).toContainText('Equipe de teste');
+    await expect(detail).toContainText('Confirmação em 1 min');
+    await expect(detail).toContainText('18,39');
+    await expect(detail).not.toContainText('Cliente de teste');
+    await expect(detail.getByRole('button', {name:'Copiar referência'})).toHaveCount(0);
+    expect(state.details).toBe(1);
     await shot(page, 'detalhe-' + theme);
     await assertContrast(detail);
+    await detail.getByRole('button', {name:'Ver pedido'}).click();
+    await expect(detail).toContainText('2 × Prato do dia');
+    await shot(page, 'pedido-historico-' + theme);
+    await detail.getByRole('button', {name:'Voltar ao recebimento'}).click();
+    await expect(detail).toContainText('Estorno confirmado');
     await page.keyboard.press('Escape');
     await expect(open).toBeFocused();
     await item.getByRole('button', {name: /extrato/i}).click();
@@ -202,6 +249,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByText('Início',{exact:true}).filter({visible:true}).first().click();
     await expect(page.locator('.koma-hoje')).toBeVisible();
     await expect(alert).toHaveCount(0);
+    const connection = page.locator('.koma-hoje').getByRole('button', {name: /Recebimentos Pix.*PagBank/});
+    await expect(connection).toContainText('Confirmação automática');
+    await connection.scrollIntoViewIfNeeded();
     await shot(page, 'inicio-resolvido-' + theme);
   });
 }
@@ -241,8 +291,19 @@ test('Falha sem falso zero, recuperação, histórico após desconexão, filtros
     period: '7d', provider: 'mercado_pago', status: 'approved', order_number: '704',
   });
   expect(state.queues).toHaveLength(1);
+  expect(state.audits).toBe(0);
+  await pix.getByRole('button', {name: 'Exportações recentes'}).click();
+  await expect(pix).toContainText('Gerente de teste · 23 registros');
+  expect(state.audits).toBe(1);
   await pix.getByRole('button', {name: 'Gerenciar conexão'}).click();
-  await expect(page.getByRole('tabpanel', {name: 'Integrações de pagamento'})).toBeVisible();
+  const payments = page.getByRole('tabpanel', {name: 'Integrações de pagamento'});
+  await expect(payments).toBeVisible();
+  await expect(payments).toContainText('PagBank · Confirmação automática');
+  await payments.getByRole('button', {name: 'Recebimentos Pix', exact: true}).click();
+  await expect(pix.getByLabel('Número do pedido')).toHaveValue('704');
+  await expect(pix.getByRole('button', {name:'7 dias'})).toHaveAttribute('aria-pressed', 'true');
+  await expect(pix.locator('tbody tr')).toHaveCount(1);
+  expect(state.queries.at(-1)?.get('provider')).toBe('mercado_pago');
 });
 
 test('Pix Direto exige declaração para cancelar e estorno indisponível não abre outra venda', async ({ page }) => {
@@ -276,4 +337,60 @@ test('Pix Direto exige declaração para cancelar e estorno indisponível não a
   await page.getByRole('button', {name:'Abrir estorno'}).click();
   await expect(page.getByRole('dialog', {name:'Devolver um pagamento'})).toContainText('Não foi possível validar');
   expect(lists).toBe(0);
+});
+
+test('Resumo, escopo, privacidade, evidência do provedor e orientação de turno fechado', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const state = await setup(page, 'light', true);
+  await page.getByRole('button', {name: alertName}).click({timeout: 20000});
+  const root = page.locator('.pix-receipts');
+  await expect(root).toContainText('370,00', {timeout: 15000});
+  await root.locator('.pix-breakdown summary').click();
+  const breakdown = root.locator('.pix-breakdown');
+  await expect(breakdown).toContainText('1 de 20 confirmações');
+  await expect(breakdown).toContainText('18,39');
+  await breakdown.evaluate(node => node.scrollIntoView({block: 'center'}));
+  await shot(page, 'taxas');
+  await root.getByRole('button', {name:'Ocultar valores'}).click();
+  await expect(root).not.toContainText('R$');
+  await expect(root.getByRole('button', {name:'Exportar CSV'})).toBeDisabled();
+  await expect(root.getByRole('button', {name:/Confirmar recebimento no extrato/})).toHaveCount(0);
+  await shot(page, 'privacidade');
+  const open = root.getByRole('button', {name:/Abrir recebimento do pedido #704/});
+  await open.click();
+  const detail = root.locator('.pix-detail');
+  await expect(detail).toContainText('Equipe de teste');
+  await expect(detail).not.toContainText('R$');
+  await expect(detail.getByRole('button', {name:'Abrir estorno'})).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await root.getByRole('button', {name:'Mostrar valores'}).click();
+  await open.click();
+  await expect(detail.getByRole('button', {name:'Copiar referência'})).toBeVisible();
+  await expect(detail).not.toContainText('ref-teste-6200');
+  await page.keyboard.press('Escape');
+  await root.getByRole('button', {name:/Abrir recebimento do pedido #701/}).click();
+  await expect(detail).toContainText('Encerramento', {ignoreCase:true});
+  await expect(detail).toContainText('Extrato conferido sem recebimento');
+  await shot(page, 'cancelada');
+  await page.keyboard.press('Escape');
+  state.closed = true;
+  await root.getByRole('button', {name:'Turno', exact:true}).click();
+  await expect(root).toContainText('Não há turno aberto');
+  await expect(root).toContainText('Conectado');
+  await expect(root.locator('.pix-summary')).toContainText('370,00');
+  await root.getByRole('button', {name:'Personalizado'}).click();
+  await root.getByLabel('De', {exact:true}).fill('2026-10-11');
+  await root.getByLabel('Até', {exact:true}).fill('2026-10-20');
+  await root.getByRole('button', {name:'Aplicar período'}).click();
+  await expect.poll(() => state.queries.at(-1)?.get('start')).toBe('2026-10-11');
+  await root.getByLabel('Número do pedido').fill('404');
+  await root.getByLabel('Número do pedido').press('Enter');
+  await expect(root).toContainText('Nenhum recebimento com esses filtros');
+  await expect(root).toContainText('sem filtros do histórico');
+  await expect(root.getByRole('button', {name:'Exportar CSV'})).toBeDisabled();
+  await root.getByRole('button', {name:'Limpar filtros'}).click();
+  await expect(root.locator('tbody tr')).toHaveCount(20);
+  await root.getByLabel('Status', {exact:true}).selectOption('review');
+  await expect(root.locator('.pix-queue')).toBeFocused();
+  expect(state.queues).toHaveLength(1);
 });

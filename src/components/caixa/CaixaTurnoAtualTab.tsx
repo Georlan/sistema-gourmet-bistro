@@ -1,3 +1,5 @@
+import { openPixReceipts } from './payments/pixNavigation';
+import { PixReceiptsLink } from './payments/PixReceiptsLink';
 import React, { useState } from 'react';
 import {
   AlertCircle,
@@ -30,7 +32,6 @@ interface CaixaTurnoAtualTabProps {
   onOpenSangriaModal: () => void;
   onOpenSuprimentoModal: () => void;
   onOpenNovoTurnoModal?: () => void;
-  onNavigateToPaymentIntegrations?: () => void;
   onRefundSuccess?: () => Promise<void> | void;
   hasError?: boolean;
   onRetry?: () => void | Promise<unknown>;
@@ -140,7 +141,6 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
   onOpenSangriaModal,
   onOpenSuprimentoModal,
   onOpenNovoTurnoModal,
-  onNavigateToPaymentIntegrations,
   onRefundSuccess,
   hasError = false,
   onRetry,
@@ -186,6 +186,9 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">
             <DollarSign size={14} aria-hidden="true" /> Abrir caixa
           </button>} />
+        <p className="flex flex-wrap items-center justify-center gap-x-3 px-4 text-sm text-koma-secondary">
+          Consulte o histórico e as pendências de outros turnos. <PixReceiptsLink />
+        </p>
       </section>
     );
   }
@@ -214,7 +217,6 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
 
   const currentShiftPixPendingCount = turnoResumo?.pendencias_financeiras_turno_atual_count ?? 0;
   const previousShiftPixPendingCount = turnoResumo?.pendencias_financeiras_anteriores_count ?? 0;
-  const totalPixPendingAmount = Number(turnoResumo?.pendencias_financeiras_total ?? 0);
 
   const notices = [
     ...(isTurnoEsquecido
@@ -237,23 +239,23 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           },
         ]
       : []),
-    ...(currentShiftPixPendingCount > 0 && onNavigateToPaymentIntegrations
+    ...(currentShiftPixPendingCount > 0
       ? [
           {
             title: 'Pendências de Pix do turno',
-            description: `${currentShiftPixPendingCount} tentativa(s) fora da cozinha · ${formatCurrency(Number(turnoResumo?.pendencias_financeiras_turno_atual_total ?? 0))} em revisão (não soma no recebido).`,
-            action: 'Ver em Integrações',
-            onClick: onNavigateToPaymentIntegrations,
+            description: `${currentShiftPixPendingCount} em aberto · ${formatCurrency(Number(turnoResumo?.pendencias_financeiras_turno_atual_total ?? 0))} em conferência. O fechamento pode exigir confirmação ou cancelamento.`,
+            action: 'Ver em Recebimentos Pix',
+            onClick: () => openPixReceipts({ period: 'shift' }),
           },
         ]
       : []),
-    ...(previousShiftPixPendingCount > 0 && onNavigateToPaymentIntegrations
+    ...(previousShiftPixPendingCount > 0
       ? [
           {
             title: 'Pendências de Pix de turnos anteriores',
-            description: `${previousShiftPixPendingCount} registro(s) histórico(s) em revisão (${formatCurrency(totalPixPendingAmount)} no total geral) bloqueando troca de método.`,
-            action: 'Ver em Integrações',
-            onClick: onNavigateToPaymentIntegrations,
+            description: `${previousShiftPixPendingCount} em revisão. A troca de recebedor pode ficar bloqueada.`,
+            action: 'Ver em Recebimentos Pix',
+            onClick: () => openPixReceipts(),
           },
         ]
       : []),
@@ -295,6 +297,11 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
           </article>
         ))}
       </section>
+
+      <p className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-koma-secondary">
+        O Pix do turno inclui pagamentos no caixa e online, após devoluções. Só o dinheiro entra na gaveta.
+        <PixReceiptsLink shift label="Recebimentos Pix do turno" />
+      </p>
 
       <section className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[repeat(12,minmax(0,1fr))]">
         <article className="overflow-hidden rounded-lg border border-koma-border bg-koma-panel xl:col-span-8">

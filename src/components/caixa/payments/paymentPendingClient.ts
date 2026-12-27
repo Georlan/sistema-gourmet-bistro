@@ -34,6 +34,7 @@ export interface FinancialPendingItem {
   provider_label: string;
   status: string;
   comanda_open: boolean;
+  channel?: string | null;
   turno_id: number | null;
   shift_scope: 'current_shift' | 'previous_shift' | 'no_open_shift';
   situation: FinancialPendingSituation;

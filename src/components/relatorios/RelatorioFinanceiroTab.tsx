@@ -1,3 +1,4 @@
+import { ReportPixSources } from './ReportPixSources';
 import { PriorReceipts } from './ReportComparisons';
 import { ReportPeriodButton } from './ReportPeriodButton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -123,7 +124,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
           <div>
             <strong className="block text-koma-foreground">Esta tela: Conciliação por período</strong>
             <p className="mt-0.5 leading-relaxed text-koma-muted">
-              Soma pagamentos aprovados e devoluções pela data de liquidação/evento no intervalo escolhido, para conferência com Pix, adquirente e banco.
+              Pagamentos aprovados menos devoluções, cada um no dia do registro financeiro. O resultado não comprova depósito em conta.
             </p>
           </div>
         </div>
@@ -165,7 +166,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
             <h3 id="payment-methods-heading" tabIndex={-1} className="flex items-center gap-2 font-serif text-sm font-bold text-koma-foreground">
               <WalletCards size={16} className="text-emerald-700 dark:text-emerald-300" aria-hidden="true" /> Conciliação por meio de pagamento
             </h3>
-            <p className="mt-1 text-[11px] text-koma-muted">Participação no líquido do período com conferência direta de bruto e estornos.</p>
+            <p className="mt-1 text-[11px] text-koma-muted">Participação no valor após estornos, antes das tarifas.</p>
           </div>
           <strong className="font-mono tabular-nums text-sm text-emerald-700 dark:text-emerald-300">{formatMoney(net)}</strong>
         </div>
@@ -183,15 +184,17 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
                   <div className="h-2 overflow-hidden rounded-full bg-koma-input">
                     <div className="h-full rounded-full bg-emerald-600 transition-all duration-500" style={{ width: `${share}%` }} />
                   </div>
-                  <span className="hidden font-mono tabular-nums text-[10px] text-koma-muted sm:block">{share.toFixed(0)}% da receita líquida</span>
+                  <span className="hidden font-mono tabular-nums text-[10px] text-koma-muted sm:block">{share.toFixed(0)}% do total após estornos</span>
                 </div>
                 <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Bruto</span><strong className="block font-mono tabular-nums text-xs text-koma-foreground">{formatMoney(method.gross)}</strong></div>
                 <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Estornos</span><strong className="block font-mono tabular-nums text-xs text-rose-700 dark:text-rose-300">− {formatMoney(method.refunds)}</strong></div>
-                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Líquido</span><strong className="block font-mono tabular-nums text-xs text-emerald-700 dark:text-emerald-300">{formatMoney(method.net)}</strong></div>
+                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Após estornos</span><strong className="block font-mono tabular-nums text-xs text-emerald-700 dark:text-emerald-300">{formatMoney(method.net)}</strong></div>
               </article>
             );
           })}
         </div>
+
+        <ReportPixSources sources={stats.pix_por_provedor} start={dataInicio} end={dataFim} />
 
         <div className="flex flex-col gap-1 border-t border-koma-border bg-koma-raised px-4 py-3 text-xs font-bold text-koma-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <span>Conferência do período ({operationalRange})</span>
@@ -209,7 +212,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
                 <strong className="text-sm text-koma-foreground">{receiptLabels[row.id] ?? 'Outros'}</strong>
                 <span className="text-xs text-koma-secondary">Bruto <strong className="block text-sm text-koma-foreground">{formatMoney(row.bruto)}</strong></span>
                 <span className="text-xs text-koma-secondary">Estornos <strong className="block text-sm text-koma-foreground">{formatMoney(row.estornos)}</strong></span>
-                <span className="text-xs text-koma-secondary">Líquido <strong className="block text-sm text-koma-foreground">{formatMoney(row.liquido)}</strong></span>
+                <span className="text-xs text-koma-secondary">Após estornos <strong className="block text-sm text-koma-foreground">{formatMoney(row.liquido)}</strong></span>
               </article>))}
             {!stats.origens_detalhe.length && <p className="px-4 py-3 text-sm text-koma-muted">Nenhuma origem de recebimento neste período.</p>}
           </div>
@@ -218,7 +221,7 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
 
       <div className="flex items-start gap-2 rounded-2xl border border-koma-border bg-koma-panel p-3.5 text-[11px] leading-relaxed text-koma-muted">
         <AlertCircle size={14} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-        <span><strong className="text-koma-foreground">Sobre o valor exibido:</strong> taxas da maquininha, antecipação e delivery ainda não são descontadas automaticamente. O total reflete pagamentos aprovados menos devoluções registradas no período.</span>
+        <span>As tarifas informadas pelo provedor servem para conferência. Os totais do relatório não descontam tarifas da transação, antecipação ou entrega.</span>
       </div>
 
       </>}

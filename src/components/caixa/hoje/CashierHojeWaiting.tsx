@@ -109,7 +109,7 @@ export function CashierHojeWaiting({
     const age = oldest && nowTimestamp != null
       ? formatShiftDuration((nowTimestamp - Date.parse(oldest)) / 60000)
       : undefined;
-    items.push({
+    items.unshift({
       id: 'pix-review',
       icon: ReceiptText,
       label: `Recebimentos Pix · ${pixReview.count} para conferir`,

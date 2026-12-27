@@ -1,3 +1,4 @@
+import { OrderPixLink } from './OrderPixLink';
 import { getDigitalOrderPaymentMethodLabel, isCashPayment, ifoodOnlinePayment } from './digitalOrderPresentation';
 import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
@@ -91,6 +92,7 @@ export interface KanbanDetailOrder {
 
 export interface KanbanOrderDetailsProps {
   readonly order: KanbanDetailOrder;
+  readonly pixContext?: { apiBaseUrl: string; authorization: string };
   readonly nextAction?: {
     readonly label: string;
     readonly disabled?: boolean;
@@ -216,6 +218,7 @@ function groupKanbanDetailItems(items: readonly KanbanDetailSourceItem[]): Kanba
 /** Modal UI only; owner callbacks preserve failure handling and close-on-success behavior. */
 export function KanbanOrderDetails({
   order: selectedKanbanOrder,
+  pixContext,
   nextAction,
   transfer,
   actions,
@@ -512,6 +515,10 @@ export function KanbanOrderDetails({
                 {selectedIsDelivery && selectedKanbanOrder.paymentMethod && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) && <CourierPaymentArtwork method={selectedKanbanOrder.paymentMethod === 'dinheiro' ? 'cash' : 'card'} />}
               </div>;
             })()}
+            {pixContext && selectedKanbanOrder.onlinePaymentStatus && !ifoodPayment && (
+              <OrderPixLink {...pixContext} key={selectedKanbanOrder.id}
+                comandaId={String(selectedKanbanOrder.comandaId || selectedKanbanOrder.id)} close={actions.close} />
+            )}
             {selectedKanbanOrder.paymentNeedsReview && (
               <p className="text-sm text-koma-muted">
                 {selectedKanbanOrder.paymentReviewReason === 'inactive_internal_method'

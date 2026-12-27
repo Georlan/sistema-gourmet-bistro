@@ -1,3 +1,4 @@
+import { openPixReceipts } from './pixNavigation';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -47,6 +48,8 @@ interface FinancialPendingCenterProps {
   initialProviderFilter?: 'all' | FinancialPendingProvider;
   onResolved?: () => void;
   pixOnly?: boolean;
+  hideAmounts?: boolean;
+  onOpenReceipt?: (id: string) => void;
   onReviewChange?: (summary: FinancialPendingSummary | null) => void;
   onOpenOrder?: (comandaId: string) => void;
   canOpenOrder?: (comandaId: string) => boolean;
@@ -116,7 +119,7 @@ export function FinancialPendingCenter({
   mode = 'dialog',
   initialShiftFilter = 'all',
   initialProviderFilter = 'all',
-  onResolved, pixOnly = false, onReviewChange, onOpenOrder, canOpenOrder,
+  onResolved, pixOnly = false, hideAmounts = false, onOpenReceipt, onReviewChange, onOpenOrder, canOpenOrder,
 }: FinancialPendingCenterProps) {
   const [data, setData] = useState<FinancialPendingReviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -139,6 +142,17 @@ export function FinancialPendingCenter({
   const [directBankRef, setDirectBankRef] = useState('');
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [directChecked, setDirectChecked] = useState(false);
+
+  useEffect(() => {
+    if (!hideAmounts) return;
+    setDirectConfirmId(null);
+    setDirectChecked(false);
+    setDirectBankRef('');
+    setClosingIntentId(null);
+    setCloseReason('');
+    setCloseConfirmed(false);
+    setCancelId(null);
+  }, [hideAmounts]);
 
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
 
@@ -210,7 +224,8 @@ export function FinancialPendingCenter({
     return true;
   });
   const historyItems = (data?.history_items ?? []).filter(
-    item => providerFilter === 'all' || item.provider === providerFilter,
+    item => (item.review_history.length > 0 || item.can_direct_pix_confirm)
+      && (providerFilter === 'all' || item.provider === providerFilter),
   );
   const displayedItems = activeTab === 'active' ? activeItems : historyItems;
 
@@ -319,10 +334,15 @@ export function FinancialPendingCenter({
   }
 
   const blocked = loading || Boolean(busyId);
+  const refreshQueue = () => {
+    void loadQueue();
+    if (pixOnly) onResolved?.();
+  };
   if (pixOnly && data && !data.items.length && !error && !feedback) {
     return <div role="status" className="flex items-center justify-between gap-2 border-y border-koma-border text-sm text-koma-secondary">
       Nenhuma pendência para conferir.
-      <button type="button" className="min-h-11 px-2 font-semibold" disabled={blocked} onClick={() => void loadQueue()}>Atualizar</button>
+      <button type="button" className="min-h-11 px-2 font-semibold" disabled={blocked} onClick={refreshQueue}
+        title="Relê os dados do KÔMA sem consultar o banco">{loading ? 'Atualizando…' : 'Atualizar dados'}</button>
     </div>;
   }
   const content = (
@@ -338,19 +358,23 @@ export function FinancialPendingCenter({
               {pixOnly ? 'Para conferir' : 'Central de pendências financeiras'}
             </h2>
           </div>
+          {pixOnly && <p className="text-xs text-koma-secondary">Todos os turnos · Atualizar relê o KÔMA sem consultar o banco.</p>}
           {!pixOnly && <p className="mt-1 text-sm text-koma-muted">
-            Pedidos com cobrança Pix pendente ou que falharam antes de entrar na cozinha. Valores em revisão não entram como dinheiro recebido.
+            Esta lista inclui as cobranças que impedem trocar de recebedor, mesmo quando ainda estão no prazo.
+            {' '}<button type="button" className="font-bold underline" onClick={() => { onClose?.(); openPixReceipts({}); }}>
+              Abrir fila Para conferir em Recebimentos Pix
+            </button>
           </p>}
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadQueue()}
+            onClick={refreshQueue}
             disabled={blocked}
             className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Atualizar
+            {pixOnly ? 'Atualizar dados' : 'Atualizar'}
           </button>
           {mode === 'dialog' && onClose && (
             <button
@@ -435,7 +459,7 @@ export function FinancialPendingCenter({
                   : 'border-koma-border bg-koma-card text-koma-muted hover:text-koma-foreground'
               }`}
             >
-              Pendências ativas ({data?.summary.blocking_count ?? 0})
+              Pendências ativas ({data?.summary.blocking_count ?? "…"})
             </button>
             <button
               type="button"
@@ -537,7 +561,7 @@ export function FinancialPendingCenter({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-bold text-koma-foreground">{orderLabel}</span>
                       <span className="text-base font-bold tabular-nums text-koma-foreground">
-                        {formatCurrency(Number(item.amount))}
+                        {hideAmounts ? '••••' : formatCurrency(Number(item.amount))}
                       </span>
                       <span className="rounded-lg border border-koma-border bg-koma-panel px-2 py-0.5 text-xs font-medium text-koma-secondary">
                         {item.provider_label}
@@ -547,7 +571,9 @@ export function FinancialPendingCenter({
                           ? 'Turno atual'
                           : item.shift_scope === 'previous_shift'
                             ? 'Turno anterior'
-                            : 'Sem turno aberto'}
+                            : 'Turno de origem'}
+                        {item.turno_id != null && ` #${item.turno_id}`}
+                        {item.channel && ` · ${item.channel}`}
                       </span>
                     </div>
                     <p className="text-xs text-koma-muted">
@@ -567,6 +593,12 @@ export function FinancialPendingCenter({
                 <div className={pixOnly ? 'mt-1' : 'mt-3 space-y-1'}>
                   <p className="text-sm font-semibold text-koma-foreground">{item.reason_title}</p>
                   <p className="text-sm text-koma-secondary">{item.reason_detail}</p>
+                  {pixOnly && <p className="text-sm font-medium text-koma-secondary">
+                    {item.requires_manual_escalation && !item.can_reconcile ? 'Gestão · revisar divergência com o banco' :
+                      item.can_reconcile ? 'Caixa · consultar a cobrança no provedor' :
+                      item.can_close_creation_failure ? 'Caixa · verificar a evidência antes de encerrar' :
+                      item.can_direct_pix_confirm ? 'Caixa · conferir o crédito no extrato' : 'Gestão · acompanhar a cobrança'}
+                  </p>}
                   {!pixOnly && (item.provider_code || item.provider_request_id || item.external_payment_id_ref) && (
                     <p className="pt-1 font-mono text-xs text-koma-muted">
                       {item.http_status ? `HTTP ${item.http_status}` : null}
@@ -585,10 +617,14 @@ export function FinancialPendingCenter({
                 )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {onOpenOrder && canOpenOrder?.(item.comanda_id) && (
+                  {onOpenReceipt && !hideAmounts && (
+                    <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" disabled={blocked} onClick={() => onOpenReceipt(item.id)}>Ver recebimento</button>
+                  )}
+                  {hideAmounts && <span className="text-sm text-koma-secondary">Mostre os valores para conferir e agir.</span>}
+                  {!hideAmounts && onOpenOrder && canOpenOrder?.(item.comanda_id) && (
                     <button type="button" className="min-h-11 px-2 text-sm font-semibold" disabled={blocked} onClick={() => onOpenOrder(item.comanda_id)}>Ver pedido</button>
                   )}
-                  {item.can_reconcile && (
+                  {!hideAmounts && item.can_reconcile && (
                     <button
                       type="button"
                       disabled={blocked}
@@ -600,7 +636,7 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.can_close_creation_failure && !isClosing && (
+                  {!hideAmounts && item.can_close_creation_failure && !isClosing && (
                     <button
                       type="button"
                       disabled={blocked}
@@ -611,7 +647,7 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.can_direct_pix_confirm && !isDirectConfirm && cancelId !== item.id && (
+                  {!hideAmounts && item.can_direct_pix_confirm && !isDirectConfirm && cancelId !== item.id && (
                     <button
                       type="button"
                       disabled={blocked}
@@ -627,7 +663,7 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.can_direct_pix_cancel && !isDirectConfirm && cancelId !== item.id && (
+                  {!hideAmounts && item.can_direct_pix_cancel && !isDirectConfirm && cancelId !== item.id && (
                     <button
                       type="button"
                       disabled={blocked}
@@ -638,7 +674,7 @@ export function FinancialPendingCenter({
                     </button>
                   )}
 
-                  {item.review_history.length > 0 && (
+                  {!hideAmounts && item.review_history.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
@@ -657,7 +693,7 @@ export function FinancialPendingCenter({
                   )}
                 </div>
 
-                {isClosing && item.can_close_creation_failure && (
+                {!hideAmounts && isClosing && item.can_close_creation_failure && (
                   <div className="mt-3 space-y-3 rounded-xl border border-koma-warning-border bg-koma-panel p-3.5">
                     <p className="text-xs font-semibold text-koma-foreground">
                       Evidência verificada: {item.evidence_summary}
@@ -685,7 +721,7 @@ export function FinancialPendingCenter({
                       <button
                         type="button"
                         disabled={
-                          busyId === item.id || !closeConfirmed || closeReason.trim().length < 5
+                          blocked || !closeConfirmed || closeReason.trim().length < 5
                         }
                         onClick={() => void handleConfirmCloseFailure(item)}
                         className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white disabled:opacity-50"
@@ -707,7 +743,7 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                {cancelId === item.id && item.can_direct_pix_cancel && (
+                {!hideAmounts && cancelId === item.id && item.can_direct_pix_cancel && (
                   <div className="mt-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-sm text-koma-danger-text">
                     <p>Confira o extrato bancário antes de cancelar a tentativa de {formatCurrency(Number(item.amount))}.</p>
                     <div className="flex flex-wrap gap-2">
@@ -719,7 +755,7 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                {isDirectConfirm && item.can_direct_pix_confirm && (
+                {!hideAmounts && isDirectConfirm && item.can_direct_pix_confirm && (
                   <div className="mt-3 space-y-3 rounded-xl border border-koma-success-border bg-koma-panel p-3.5">
                     <label className="block text-xs font-semibold text-koma-foreground">
                       Identificador no extrato bancário (opcional)
@@ -762,7 +798,7 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                {isHistoryOpen && item.review_history.length > 0 && (
+                {!hideAmounts && isHistoryOpen && item.review_history.length > 0 && (
                   <div className="mt-3 space-y-2 rounded-xl border border-koma-border bg-koma-panel p-3">
                     {item.review_history.map(entry => (
                       <div

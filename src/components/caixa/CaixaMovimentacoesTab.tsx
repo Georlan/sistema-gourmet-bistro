@@ -1,3 +1,4 @@
+import { PixReceiptsLink } from './payments/PixReceiptsLink';
 import React, { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import {
@@ -41,7 +42,6 @@ const escapeCsv = (value: unknown) => {
 
 export const CaixaMovimentacoesTab: React.FC<CaixaMovimentacoesTabProps> = ({
   movimentacoes,
-  turnoResumo,
   isLoading,
   hasError = false,
   onRetry,
@@ -142,9 +142,13 @@ export const CaixaMovimentacoesTab: React.FC<CaixaMovimentacoesTabProps> = ({
   return (
     <div className="cash-register orders-workspace space-y-4 text-left animate-fade-in" aria-busy={isLoading}>
       <header className="cash-register__heading">
-        <div><h2 className="cash-register__title">Entradas e retiradas</h2><p className="text-sm text-koma-muted">{turnoResumo?.operador_nome || 'Turno atual'} · Dinheiro movimentado fora das vendas</p></div>
+        <div><h2 className="cash-register__title">Entradas e retiradas</h2><p className="text-sm text-koma-muted">Histórico da gaveta · Dinheiro movimentado fora das vendas</p></div>
         <dl className="cash-register__totals"><div><dt>Adicionado</dt><dd>{formatCurrency(totals.suprimentos)}</dd></div><div><dt>Retirado</dt><dd>{formatCurrency(totals.sangrias)}</dd></div><div><dt>Última operação</dt><dd>{latestMovementTime}</dd></div></dl>
       </header>
+      <p className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-koma-secondary">
+        O Pix não passa pela gaveta. Confira as cobranças online por pedido.
+        <PixReceiptsLink start={filterDataInicio} end={filterDataFim} />
+      </p>
 
       <section className="rounded-[20px] border border-koma-border bg-koma-panel p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

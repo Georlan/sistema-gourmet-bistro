@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  money, receiptEvents, receiptsQuery, receiptStatus, type Receipt,
+  confirmationDuration, money, receiptEvents, receiptsQuery, receiptStatus, type Receipt, type ReceiptDetail,
 } from '../src/components/caixa/payments/pixReceiptsClient';
 
 const receipt: Receipt = {
@@ -54,4 +54,42 @@ test('Apenas o zero comprovado aparece como R$ 0,00', () => {
   for (const missing of [undefined, null, '', ' ', 'abc']) assert.equal(money(missing), '—');
   assert.match(money('0.00'), /R\$\s0,00/);
   assert.match(money('45.90'), /R\$\s45,90/);
+});
+
+test('Consulta pelo pedido usa somente o ID solicitado, mesmo com um número antigo em tela', () => {
+  for (const csv of [true, false]) {
+    const query = new URLSearchParams(receiptsQuery({
+      period: 'today', page: 1, comanda_id: 'c1', order_number: '99',
+    }, csv));
+    assert.equal(query.get('comanda_id'), 'c1');
+    assert.equal(query.has('order_number'), false);
+  }
+});
+
+test('Duração de confirmação respeita datas completas e recusa eventos invertidos ou ausentes', () => {
+  assert.equal(confirmationDuration(receipt), '10 min');
+  assert.equal(confirmationDuration({ ...receipt, confirmed_at: '2026-10-02T03:58:12Z' }), '1 h 3 min 12 s');
+  assert.equal(confirmationDuration({ ...receipt, confirmed_at: null }), null);
+  assert.equal(confirmationDuration({ ...receipt, confirmed_at: '2026-09-30T11:01Z' }), null);
+  assert.equal(confirmationDuration({ ...receipt, confirmed_at: 'inválido' }), null);
+});
+
+test('Privacidade substitui inclusive as tarifas e o valor zero por máscara sem moeda', () => {
+  for (const amount of ['0.00', '1.42', '1000000.99']) assert.equal(money(amount, true), '••••');
+});
+
+test('Linha do tempo usa apenas datas documentadas e preserva quem tomou cada decisão', () => {
+  const detail: ReceiptDetail = {
+    ...receipt, timezone: 'America/Fortaleza', items: [], customer: null, terminal_at: null, reason: null, external_id: null,
+    refunds: [{ ...receipt.refunds[0], actor: 'Gerente' }],
+    events: [{ at: '2026-10-02T00:01:00-03:00', label: 'Consulta ao provedor', actor: 'Caixa' }],
+  };
+  assert.deepEqual(receiptEvents(detail, detail).map(e => [e.title, e.actor]), [
+    ['Cobrança criada', undefined], ['Consulta ao provedor', 'Caixa'],
+    ['Pagamento confirmado', undefined], ['Estorno confirmado', 'Gerente'],
+  ]);
+  const cancelled = { ...detail, status: 'cancelled' as const, confirmed_at: null, refunds: [], events: [] };
+  assert.equal(receiptEvents(cancelled, cancelled).length, 1);
+  assert.equal(receiptEvents(cancelled, { ...cancelled, terminal_at: '2026-10-02T04:02:03Z' })[1].title,
+    'Cancelada · encerramento no KÔMA');
 });
