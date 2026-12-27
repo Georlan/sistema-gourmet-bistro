@@ -25,6 +25,11 @@ test('Canais web mantÃªm estado confirmado durante rede lenta e rejeitam alteraÃ
   await seedCashierSession(page);
   await page.addInitScript(() => {sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
   await page.goto('/?view=caixa');
+  const canais=page.locator('.koma-inicio__channels');
+  await expect(canais).toBeVisible();
+  if (!(await canais.evaluate(el => (el as HTMLDetailsElement).open))) {
+    await canais.getByText('Gerenciar canais',{exact:true}).click();
+  }
   const channel=page.locator('[data-channel="retirada"]');
   await expect(channel.getByText('Ativo',{exact:true})).toBeVisible();
   await channel.getByRole('button',{name:'Desligar'}).click();
