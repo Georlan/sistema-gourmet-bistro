@@ -114,6 +114,7 @@ function hasCatalogQueue(
   connection: IfoodSettingsPayload['connection'] | undefined,
 ): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
   return !!connection?.merchant_id
+    && isValidMerchantId(connection.merchant_id)
     && (connection.environment === 'test' || connection.environment === 'production')
     && connection.auto_accept === false
     && connection.authorization_status === 'authorized'

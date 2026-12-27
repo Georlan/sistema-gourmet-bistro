@@ -274,3 +274,27 @@ test('importa apenas novos selecionados após prévia do catálogo de teste e re
   await expect(region.getByRole('status')).toContainText('1 produto criado e pausado');
   expect(writes).toBe(2);
 });
+
+test('não consulta a fila com identificador de unidade vazio', async ({ page }) => {
+  await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: '  ', merchant_name: 'Loja QA',
+      environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, catalog: false },
+      module_limitations: [], last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  let reads = 0;
+  page.on('request', req => { if (req.url().includes('/catalogo/pendencias')) reads++; });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  await expect(page.getByText(/A fila exige autorização da unidade/)).toBeVisible();
+  expect(reads).toBe(0);
+});

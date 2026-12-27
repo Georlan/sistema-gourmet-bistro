@@ -250,6 +250,28 @@ def record_pending_catalog_item(
     return row
 
 
+def _require_link_scope(db: Session, restaurant_id: int, provider: str, clean_merchant: str) -> None:
+    # Recheck even when the operator already previewed the batch. A local
+    # link can resume a pending order, but it does not import a catalog.
+    if provider == "ifood":
+        bindings = db.query(MarketplaceMerchantBinding).filter_by(
+            restaurante_id=restaurant_id, provider=provider, active=True,
+        ).populate_existing().with_for_update(read=True).limit(2).all()
+        if not clean_merchant or len(bindings) != 1 or bindings[0].merchant_id != clean_merchant:
+            raise ValueError("Confirme a loja iFood vinculada a este restaurante antes de mapear os itens.")
+        binding = bindings[0]
+        modules = binding.authorized_modules
+        if (
+            binding.environment not in ("test", "production")
+            or binding.auto_accept is not False
+            or binding.authorization_status != "authorized"
+            or not isinstance(modules, dict)
+            or modules.get("events") is not True
+            or modules.get("order") is not True
+        ):
+            raise ValueError("Para vincular itens, confirme o aceite manual e as autorizações Order e Events.")
+
+
 def list_catalog_linking_state(
     db: Session,
     *,
@@ -257,6 +279,7 @@ def list_catalog_linking_state(
     merchant_id: Optional[str] = None,
     provider: str = "ifood",
 ) -> dict[str, Any]:
+    _require_link_scope(db, restaurant_id, provider, str(merchant_id or "").strip())
     products = (
         db.query(Produto)
         .filter(Produto.restaurante_id == restaurant_id, Produto.ativo.is_(True))
@@ -344,25 +367,7 @@ def preview_batch_catalog_links(
     if not clean_merchant:
         raise ValueError("merchant_id é obrigatório para prévia de vínculos.")
 
-    # Recheck even when the operator already previewed the batch. A local
-    # link can resume a pending order, but it does not import a catalog.
-    if provider == "ifood":
-        bindings = db.query(MarketplaceMerchantBinding).filter_by(
-            restaurante_id=restaurant_id, provider=provider, active=True,
-        ).populate_existing().with_for_update(read=True).all()
-        if len(bindings) != 1 or bindings[0].merchant_id != clean_merchant:
-            raise ValueError("Confirme a loja iFood vinculada a este restaurante antes de mapear os itens.")
-        binding = bindings[0]
-        modules = binding.authorized_modules
-        if (
-            binding.environment not in ("test", "production")
-            or binding.auto_accept is not False
-            or binding.authorization_status != "authorized"
-            or not isinstance(modules, dict)
-            or modules.get("events") is not True
-            or modules.get("order") is not True
-        ):
-            raise ValueError("Para vincular itens, confirme o aceite manual e as autorizações Order e Events.")
+    _require_link_scope(db, restaurant_id, provider, clean_merchant)
 
     existing_links = {
         row.external_path_key: row

@@ -154,6 +154,38 @@ def _sample_ifood_order_json(*, merchant_id: str, order_id: str, item_id: str, o
     }
 
 
+def test_queue_requires_one_current_binding_and_exact_merchant(catalog_env):
+    client = TestClient(app, headers=catalog_env["headers_a"])
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    path = "/api/integracoes/canais/ifood/catalogo/pendencias"
+
+    def queue(merchant=mid):
+        return client.get(path, params={"merchant_id": merchant})
+
+    assert client.get(path).status_code == 422
+    assert queue("").status_code == 422
+    assert queue("   ").status_code == 403
+    assert queue(catalog_env["merchant_b"]).status_code == 403
+    assert queue().status_code == 200
+    for changes in (
+        {"active": False}, {"authorization_status": "pending"}, {"auto_accept": True},
+        {"authorized_modules": {"events": True, "order": False}},
+        {"authorized_modules": {"events": "true", "order": True}}, {"environment": "other"},
+        {},
+    ):
+        with SessionLocal(restaurante_id=rid) as db:
+            db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).update({
+                "active": True, "authorization_status": "authorized", "auto_accept": False,
+                "environment": "production", "authorized_modules": {"events": True, "order": True}, **changes,
+            })
+            db.commit()
+        assert queue().status_code == (403 if changes else 200)
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(MarketplaceMerchantBinding(restaurante_id=rid, provider="ifood", merchant_id=str(uuid.uuid4()), active=True))
+        db.commit()
+    assert queue().status_code == 403
+
+
 def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_resolves(catalog_env):
     client = TestClient(app)
     rid_a = catalog_env["rid_a"]
@@ -187,7 +219,7 @@ def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_reso
         assert db.query(PrintJob).filter(PrintJob.restaurante_id == rid_a).count() == 0
 
     # 2. Fila de pendências visível no tenant A (com sugestão por nome, auto_confirmed=False) e isolada do tenant B
-    r_queue_a = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_a)
+    r_queue_a = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", params={"merchant_id": merchant_a}, headers=headers_a)
     assert r_queue_a.status_code == 200
     pending = r_queue_a.json()["pending_items"]
     assert len(pending) == 1
@@ -195,7 +227,7 @@ def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_reso
     assert pending[0]["suggested_local_id"] == catalog_env["prod_a"]
     assert pending[0]["auto_confirmed"] is False
 
-    r_queue_b = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_b)
+    r_queue_b = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", params={"merchant_id": catalog_env["merchant_b"]}, headers=headers_b)
     assert r_queue_b.status_code == 200
     assert r_queue_b.json()["pending_items"] == []
 
@@ -331,7 +363,7 @@ def test_import_preview_protects_price_identity_and_local_menu(catalog_env):
     rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
     with SessionLocal() as db:
         binding = db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=rid).one()
-        binding.authorized_modules = {"catalog": True}
+        binding.authorized_modules = {"catalog": True, "order": True, "events": True}
         db.commit()
 
     def post(action, *items):

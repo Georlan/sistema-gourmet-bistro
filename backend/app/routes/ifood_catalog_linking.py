@@ -41,12 +41,15 @@ class CatalogImportPayload(BaseModel):
 
 @router.get("/pendencias")
 def get_catalog_linking_queue(
-    merchant_id: Optional[str] = Query(default=None),
+    merchant_id: str = Query(min_length=1, max_length=128),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
     rid = require_tenant_id()
-    return service.list_catalog_linking_state(db, restaurant_id=rid, merchant_id=merchant_id)
+    try:
+        return service.list_catalog_linking_state(db, restaurant_id=rid, merchant_id=merchant_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Confira a autorização da unidade iFood.") from exc
 
 
 @router.post("/vinculos/previa")
