@@ -27,6 +27,8 @@ interface Row {
   category_name?: string;
   price?: number;
   reason?: string;
+  groups?: Array<{ id: string; name: string; min: number; max: number;
+    options: Array<{ id: string; name: string; price: number }> }>;
   changes?: Record<string, { local: string | number; external: string | number }>;
 }
 type Preview = Record<Group, Row[]> & { preview_id: string; catalog_id: string };
@@ -129,6 +131,13 @@ export default function IfoodCatalogImport({ apiBaseUrl, authHeaders, merchantId
                   <span>{row.name || row.external_path_key}{row.category_name && ' · ' + row.category_name}
                     {g === 'new' && row.price && ' · ' + currency.format(row.price)}</span>
                 </label>
+                {row.groups?.map(group => (
+                  <div key={group.id} className="mb-2 ml-6 text-koma-muted">
+                    <strong>{group.name} · {group.min === group.max ? `Escolha ${group.min}`
+                      : group.min ? `Escolha de ${group.min} a ${group.max}` : `Opcional, até ${group.max}`}</strong>
+                    <p>{group.options.map(o => o.name + (o.price ? ' +' + currency.format(o.price) : '')).join(' · ')}</p>
+                  </div>
+                ))}
                 {row.reason && <p className="text-koma-muted">{reasons[row.reason] || 'Revisão necessária'}</p>}
                 {Object.entries(row.changes || {}).map(([key, change]) => (
                   <p key={key} className="text-koma-muted">{fields[key] || key} · KÔMA {value(change.local)} · iFood {value(change.external)}</p>

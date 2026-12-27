@@ -453,3 +453,75 @@ def test_remote_catalog_selection_rechecks_source_and_local_revision(catalog_env
     with SessionLocal(restaurante_id=rid) as db:
         product = db.query(Produto).filter_by(restaurante_id=rid, nome="Novo").one()
         assert not product.ativo and product.preco == 7
+
+
+def _choice_group(name):
+    return dict(id=str(uuid.uuid4()), name=name, min=1, max=1, status="AVAILABLE", options=[
+        dict(id=str(uuid.uuid4()), name=f"{name} {i}", price={"value": 0}, status="AVAILABLE") for i in range(2)
+    ])
+
+
+def test_pizza_single_selection_requires_exact_price_grid():
+    from app.services.ifood_catalog_groups import normalize_groups
+
+    sizes, flavors = _choice_group("Tamanho"), _choice_group("Sabor")
+    grid = [dict(parentCustomizationOptionId=size["id"], customizationOptionId=flavor["id"],
+                 price=10 + 10 * s + 2 * f, status="AVAILABLE")
+            for s, size in enumerate(sizes["options"]) for f, flavor in enumerate(flavors["options"])]
+    item = dict(price={"value": 0}, optionGroups=[sizes, flavors], customizationModifiers=grid)
+    base, groups = normalize_groups(item, "PIZZA")
+    assert base == 10
+    assert [[o["price"] for o in g["options"]] for g in groups] == [[0, 10], [0, 2]]
+    assert normalize_groups(dict(item, customizationModifiers=grid[:-1]), "PIZZA") is None
+    assert normalize_groups(dict(item, shifts=[{"startTime": "07:00"}]), "PIZZA") is None
+    grid[0]["price"] += 1
+    assert normalize_groups(item, "PIZZA") is None
+    grid[0]["price"] -= 1
+    flavors["max"] = 2
+    assert normalize_groups(item, "PIZZA") is None
+
+
+def test_remote_groups_create_paused_with_option_paths(catalog_env, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.models import MarketplaceCatalogLink, ProdutoGrupoModificador
+    from app.services import ifood_catalog_remote as remote
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    cid, key = str(uuid.uuid4()), str(uuid.uuid4())
+    group = dict(_choice_group("Extras do almoço"), max=5)
+    option = group["options"][0]
+    option.update(externalCode="extra-1", price={"value": 1.25})
+    days = "monday tuesday wednesday thursday friday saturday sunday".split()
+    shifts = [dict(startTime="00:00", endTime="23:59", **dict.fromkeys(days, True))]
+    item = dict(id=key, name="Almoço", price={"value": 15}, status="AVAILABLE", shifts=shifts, optionGroups=[group])
+    categories = [dict(template="DEFAULT", name="Pratos", status="AVAILABLE", items=[item])]
+    catalogs = [dict(context=["DEFAULT"], status="AVAILABLE", catalogId=cid)]
+    api = SimpleNamespace(
+        _get_response=lambda path, *a, **k: categories if path.endswith("categories") else catalogs,
+        _json=lambda obj, *_: obj,
+    )
+    monkeypatch.setattr(remote, "read_scoped", lambda db, r, m, fn, expected: fn(api, mid))
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).one()
+        row.authorized_modules = dict(row.authorized_modules, catalog=True)
+        db.flush()
+        preview = remote.import_food(db, rid, mid)
+        assert preview["new"][0]["groups"][0]["max"] == 5
+        selection = SimpleNamespace(catalog_id=cid, preview_id=preview["preview_id"], external_path_keys=[key])
+        option["status"] = "UNAVAILABLE"
+        with pytest.raises(remote.StalePreview):
+            remote.import_food(db, rid, mid, selection=selection)
+        option["status"] = "AVAILABLE"
+        assert remote.import_food(db, rid, mid, selection=selection, operator_id=77)["created"] == 1
+        product = db.query(Produto).filter_by(restaurante_id=rid, nome="Almoço").one()
+        assert not product.ativo
+        rule = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=product.id).one()
+        assert (rule.min_selecoes, rule.max_selecoes, rule.modo_selecao) == (1, 5, "porcoes")
+        link = db.query(MarketplaceCatalogLink).filter_by(
+            restaurante_id=rid, merchant_id=mid, external_path_key=key + "/" + option["id"]).one()
+        assert link.external_code == "extra-1" and link.confirmed_by_operator_id == "77"
+        assert db.get(OpcaoModificador, link.local_id).preco_adicional == 1.25
+        assert len(remote.import_food(db, rid, mid)["existing"]) == 1
+        with pytest.raises(remote.StalePreview):
+            remote.import_food(db, rid, mid, selection=selection)
