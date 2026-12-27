@@ -69,3 +69,223 @@ def test_pause_overlap_expiry_and_delete():
     with pytest.raises(ValueError):
         store.remove("old", now)
     assert store.remove("new", now) == []
+
+
+def test_list_units_paginated_and_details():
+    mid = uuid4()
+    seen = []
+
+    def handler(req):
+        seen.append((req.method, req.url.path, dict(req.url.params)))
+        if req.url.path == "/merchant/v1.0/merchants":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": str(mid), "name": "Loja Sandbox KOMA", "corporateName": "KOMA LTDA"},
+                    {"id": str(uuid4()), "name": "Filial 2", "corporateName": "KOMA FILIAL LTDA"},
+                ],
+            )
+        if req.url.path == f"/merchant/v1.0/merchants/{mid}":
+            return httpx.Response(
+                200,
+                json={
+                    "id": str(mid),
+                    "name": "Loja Sandbox KOMA",
+                    "corporateName": "KOMA LTDA",
+                    "status": "AVAILABLE",
+                    "type": "RESTAURANT",
+                    "test": True,
+                    "address": {
+                        "streetName": "Av. Paulista",
+                        "streetNumber": "1000",
+                        "district": "Bela Vista",
+                        "city": "São Paulo",
+                        "state": "SP",
+                        "postalCode": "01310-100",
+                    },
+                    "operations": [{"name": "delivery", "salesChannels": [{"name": "ifood-app"}]}],
+                },
+            )
+        return httpx.Response(404)
+
+    api = IfoodAPI(
+        httpx.Client(transport=httpx.MockTransport(lambda req: (
+            httpx.Response(200, json=dict(accessToken="fixture", type="bearer", expiresIn=3600))
+            if req.url.path.endswith("/token") else handler(req)
+        ))),
+        IfoodApplicationCredentials("fixture", "fixture"),
+    )
+    units = Merchant.list_units(api, page=2, size=10)
+    assert len(units) == 2
+    assert units[0].id == str(mid)
+    assert units[0].corporateName == "KOMA LTDA"
+    assert seen[0] == ("GET", "/merchant/v1.0/merchants", {"page": "2", "size": "10"})
+
+    with pytest.raises(ValueError):
+        Merchant.list_units(api, page=0, size=10)
+    with pytest.raises(ValueError):
+        Merchant.list_units(api, page=1, size=101)
+
+    store = Merchant(api, mid)
+    details = store.details()
+    assert details.name == "Loja Sandbox KOMA"
+    assert details.address is not None and details.address.city == "São Paulo"
+    assert details.operations[0].name == "delivery"
+
+
+def test_status_operations_modalities_and_validation_reasons():
+    def handler(req):
+        assert req.url.path.endswith("/status")
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "operation": "delivery",
+                    "salesChannel": "ifood-app",
+                    "state": "OK",
+                    "available": True,
+                    "validations": [],
+                },
+                {
+                    "operation": "takeout",
+                    "salesChannel": "ifood-app",
+                    "state": "WARNING",
+                    "available": False,
+                    "validations": [
+                        {
+                            "id": "is-connected",
+                            "code": "POLLING_OFFLINE",
+                            "state": "ERROR",
+                            "message": {
+                                "title": "Loja desconectada",
+                                "subtitle": "Sem sinal de polling nos últimos 30s",
+                                "description": "Verifique a conexão do integrador.",
+                            },
+                        }
+                    ],
+                },
+                {
+                    "operation": "indoor",
+                    "salesChannel": "ifood-app",
+                    "state": "CLOSED",
+                    "available": False,
+                    "validations": [],
+                },
+            ],
+        )
+
+    store = adapter(handler)
+    ops = store.status()
+    assert [op.operation for op in ops] == ["delivery", "takeout", "indoor"]
+    assert ops[0].available is True
+    assert ops[1].validations[0].code == "POLLING_OFFLINE"
+    assert ops[1].validations[0].message.subtitle == "Sem sinal de polling nos últimos 30s"
+
+
+def test_pause_201_normalizes_utc_seconds_and_matches_by_returned_id():
+    now = datetime(2026, 12, 27, 12, 0, 0, 500000, tzinfo=timezone.utc)
+    rows = []
+    sent_payloads = []
+
+    def handler(req):
+        if req.method == "POST":
+            body = json.loads(req.content)
+            sent_payloads.append(body)
+            # iFood trunca microssegundos e pode devolver offset -03:00 + id gerado no 201
+            created = {
+                "id": "int-201-abc",
+                "description": body["description"],
+                "start": "2026-12-27T11:00:00-03:00",
+                "end": "2026-12-27T12:00:00-03:00",
+            }
+            rows.append(created)
+            return httpx.Response(201, json=created)
+        return httpx.Response(200, json=rows)
+
+    store = adapter(handler)
+    proposed = Pause(
+        description="  Manutenção cozinha  ",
+        start="2026-12-27T14:00:00.654321+00:00",
+        end="2026-12-27T15:00:00.987654+00:00",
+    )
+    result = store.pause(proposed, now)
+    assert len(result) == 1
+    assert result[0].id == "int-201-abc"
+    # Payload enviado ao iFood é UTC limpo sem microssegundos e com description sem espaços extras
+    assert sent_payloads == [{
+        "description": "Manutenção cozinha",
+        "start": "2026-12-27T14:00:00Z",
+        "end": "2026-12-27T15:00:00Z",
+    }]
+
+
+def test_pause_201_without_readback_raises_without_retry():
+    now = datetime(2026, 12, 27, 12, 0, 0, tzinfo=timezone.utc)
+    posts = 0
+
+    def handler(req):
+        nonlocal posts
+        if req.method == "POST":
+            posts += 1
+            return httpx.Response(201, json={
+                "id": "ghost-201",
+                "description": "Pausa futura",
+                "start": "2026-12-27T14:00:00Z",
+                "end": "2026-12-27T15:00:00Z",
+            })
+        return httpx.Response(200, json=[])
+
+    store = adapter(handler)
+    proposed = Pause(description="Pausa futura", start="2026-12-27T14:00:00Z", end="2026-12-27T15:00:00Z")
+    with pytest.raises(IfoodAPIError, match="readback_mismatch"):
+        store.pause(proposed, now)
+    assert posts == 1
+
+
+def test_upstream_400_opening_hours_409_pause_401_403_429_and_transient():
+    now = datetime(2026, 12, 27, 12, 0, 0, tzinfo=timezone.utc)
+
+    # 400 conflict on PUT /opening-hours
+    def h400(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"shifts": []})
+        return httpx.Response(400, json={"message": "Overlapping shifts"})
+
+    with pytest.raises(IfoodAPIError) as exc400:
+        adapter(h400).update_day([], "MONDAY", [Shift(dayOfWeek="MONDAY", start="09:00", duration=60)])
+    assert exc400.value.status == 400
+    assert exc400.value.reason == "bad_request"
+
+    # 409 overlap on POST /interruptions
+    def h409(req):
+        if req.method == "POST":
+            return httpx.Response(409, json={"message": "InterruptionOverlap"})
+        return httpx.Response(200, json=[])
+
+    with pytest.raises(IfoodAPIError) as exc409:
+        adapter(h409).pause(Pause(description="Overlap", start="2026-12-27T14:00:00Z", end="2026-12-27T15:00:00Z"), now)
+    assert exc409.value.status == 409
+    assert exc409.value.reason == "conflict"
+
+    # 429 with Retry-After
+    def h429(_req):
+        return httpx.Response(429, headers={"Retry-After": "45"})
+
+    with pytest.raises(IfoodAPIError) as exc429:
+        adapter(h429).status()
+    assert exc429.value.status == 429
+    assert exc429.value.retry_after == "45"
+
+    # 401 and 403
+    with pytest.raises(IfoodAPIError) as exc401:
+        adapter(lambda _req: httpx.Response(401)).status()
+    assert exc401.value.status == 401
+    with pytest.raises(IfoodAPIError) as exc403:
+        adapter(lambda _req: httpx.Response(403)).status()
+    assert exc403.value.status == 403
+
+    # Transient 503
+    with pytest.raises(IfoodAPIError) as exc503:
+        adapter(lambda _req: httpx.Response(503)).status()
+    assert exc503.value.status == 503
+    assert exc503.value.reason == "upstream_error"

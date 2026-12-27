@@ -1,13 +1,62 @@
 """Food Merchant v1.0. Entire-week writes need a fresh comparison and readback."""
-from datetime import datetime, timedelta
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
 
 from .ifood_api import IfoodAPI, IfoodAPIError
 
 DAYS = "MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY SUNDAY".split()
+MIN_STATUS_POLL_INTERVAL_SECONDS = 30
+
+
+def _utc_seconds(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc).replace(microsecond=0)
+
+
+def _iso_utc(value: datetime) -> str:
+    return _utc_seconds(value).isoformat().replace("+00:00", "Z")
+
+
+class MerchantSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(min_length=1, max_length=128)
+    name: str = ""
+    corporateName: str = ""
+
+
+class MerchantAddress(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    country: str = ""
+    state: str = ""
+    city: str = ""
+    postalCode: str = ""
+    district: str = ""
+    streetName: str = ""
+    streetNumber: str = ""
+    complement: str = ""
+    reference: str = ""
+    latitude: float | None = None
+    longitude: float | None = None
+
+
+class MerchantOperationSummary(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    name: str = ""
+    salesChannels: list[Any] = []
+
+
+class MerchantDetails(MerchantSummary):
+    description: str = ""
+    averageTicket: float | None = None
+    exclusive: bool | None = None
+    type: str = ""
+    status: str = ""
+    createdAt: str | None = None
+    test: bool | None = None
+    address: MerchantAddress | None = None
+    operations: list[MerchantOperationSummary] = []
 
 
 class Shift(BaseModel):
@@ -15,6 +64,13 @@ class Shift(BaseModel):
     dayOfWeek: str
     start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d(:00)?$")
     duration: int = Field(strict=True, ge=1, le=1440)
+
+    @field_validator("dayOfWeek")
+    @classmethod
+    def valid_day(cls, value: str):
+        if value not in DAYS:
+            raise ValueError("Dia da semana inválido.")
+        return value
 
     @field_validator("start")
     @classmethod
@@ -52,15 +108,37 @@ class Pause(BaseModel):
         return self
 
 
-class ExistingPause(Pause):
+class ExistingPause(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")
+    description: str = Field(default="", max_length=255)
+    start: AwareDatetime
+    end: AwareDatetime
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def normalize_description(cls, value):
+        return "" if value is None else str(value)
+
+    @model_validator(mode="after")
+    def validate_interval(self):
+        if self.end <= self.start:
+            raise ValueError("Intervalo inválido.")
+        return self
 
 
 class Message(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     title: str = ""
+    subtitle: str = ""
+    description: str = ""
+    priority: str = ""
 
 
 class Validation(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = ""
+    code: str = ""
     state: str
     message: Message | None = None
 
@@ -70,6 +148,7 @@ class Operation(Validation):
     salesChannel: str
     available: bool = Field(strict=True)
     validations: list[Validation] = []
+    reopenable: dict[str, Any] | None = None
 
 
 class Merchant:
@@ -77,6 +156,18 @@ class Merchant:
         self.api = api
         self.mid = merchant_id
         self.root = f"/merchant/v1.0/merchants/{merchant_id}/"
+
+    @staticmethod
+    def list_units(api: IfoodAPI, *, page: int = 1, size: int = 100) -> list[MerchantSummary]:
+        rows = api.list_merchants(page=page, size=size)
+        return TypeAdapter(list[MerchantSummary]).validate_python(rows)
+
+    def details(self, payload: dict[str, Any] | None = None) -> MerchantDetails:
+        raw = payload if isinstance(payload, dict) and payload.get("id") == str(self.mid) else self.api.get_merchant_details(self.mid)
+        parsed = MerchantDetails.model_validate(raw)
+        if parsed.id != str(self.mid):
+            raise IfoodAPIError("merchant", "merchant_mismatch")
+        return parsed
 
     def read(self, resource: Literal["opening-hours", "interruptions", "status"]):
         return self.api._json(self.api._get_response(self.root + resource, resource), resource)
@@ -98,6 +189,21 @@ class Merchant:
     def status(self):
         return TypeAdapter(list[Operation]).validate_python(self.read("status"))
 
+    def update_week(self, expected: list[Shift], target_shifts: list[Shift]):
+        current = self.hours()
+        if current != week(expected):
+            raise ValueError("Semana alterada. Confira a nova prévia.")
+        target = week(target_shifts)
+        if target != current:
+            response = self.api._authorized_request(
+                "PUT", self.root + "opening-hours", "opening-hours",
+                json={"storeId": str(self.mid), "shifts": [s.model_dump() for s in target]},
+            )
+            self.api._require_status(response, "opening-hours", expected=201)
+            if self.hours() != target:
+                raise IfoodAPIError("opening-hours", "readback_mismatch")
+        return target
+
     def update_day(self, expected: list[Shift], day: str, shifts: list[Shift]):
         current = self.hours()
         if current != week(expected):
@@ -114,15 +220,38 @@ class Merchant:
         return target
 
     def pause(self, proposed: Pause, now: datetime):
-        if (proposed.start < now or not proposed.description.strip()
+        description = proposed.description.strip()
+        if (proposed.start < now or not description
                 or not timedelta(minutes=1) <= proposed.end - proposed.start <= timedelta(days=7)):
             raise ValueError("Confira o motivo e a duração da pausa.")
         if any(p.start < proposed.end and proposed.start < p.end for p in self.pauses(now)):
             raise ValueError("Já existe pausa neste intervalo.")
-        self.api._post(self.root + "interruptions", "interruptions",
-                       json=proposed.model_dump(mode="json", exclude={"id"}), expected_status=201)
+        payload = {
+            "description": description,
+            "start": _iso_utc(proposed.start),
+            "end": _iso_utc(proposed.end),
+        }
+        response = self.api._post(
+            self.root + "interruptions",
+            "interruptions",
+            json=payload,
+            expected_status=201,
+        )
+        created_id: str | None = None
+        if response.content:
+            try:
+                created = ExistingPause.model_validate(response.json())
+                created_id = created.id
+            except (ValueError, ValidationError):
+                created_id = None
+        start_norm = _utc_seconds(proposed.start)
+        end_norm = _utc_seconds(proposed.end)
         rows = self.pauses(now)
-        if not any((p.start, p.end, p.description) == (proposed.start, proposed.end, proposed.description) for p in rows):
+        matched = (created_id is not None and any(p.id == created_id for p in rows)) or any(
+            (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip()) == (start_norm, end_norm, description)
+            for p in rows
+        )
+        if not matched:
             raise IfoodAPIError("interruptions", "readback_mismatch")
         return rows
 
