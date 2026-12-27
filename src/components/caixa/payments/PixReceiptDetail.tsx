@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Copy, X } from 'lucide-react';
+import { ArrowLeft, Copy, X } from 'lucide-react';
 import {
-  confirmationDuration, fetchReceiptDetail, money, providers, receiptEvents, receiptStatus,
+  confirmationDuration, fetchReceiptDetail, money, providers, receiptEvents,
   type Receipt, type ReceiptDetail,
 } from './pixReceiptsClient';
+import { ProviderBadge, ReceiptStatusBadge } from './PixVisualMarks';
 
 export type ReceiptTarget = { id: string; item?: Receipt; origin: number };
 type Props = ReceiptTarget & {
@@ -13,14 +14,14 @@ type Props = ReceiptTarget & {
 };
 
 function OrderSnapshot({ detail }: { detail: ReceiptDetail }) {
-  return <>
-    <p>{detail.channel || 'Canal não registrado'} · {detail.shift_id == null ? 'Sem turno vinculado' : `Turno #${detail.shift_id}`}</p>
-    {detail.customer && <p>Cliente · {detail.customer}</p>}
+  return <div className="pix-detail-card">
+    <p className="pix-detail-meta">{detail.channel || 'Canal não registrado'} · {detail.shift_id == null ? 'Sem turno vinculado' : `Turno #${detail.shift_id}`}</p>
+    {detail.customer && <p className="pix-detail-meta">Cliente · {detail.customer}</p>}
     <h4>Itens do pedido</h4>
     {detail.items.length ? <ul>
       {detail.items.map((line, index) => <li key={index}><b>{line.quantity} × {line.name}</b></li>)}
-    </ul> : <p>Não há itens disponíveis para consulta.</p>}
-  </>;
+    </ul> : <p className="pix-detail-meta">Não há itens disponíveis para consulta.</p>}
+  </div>;
 }
 
 function ProviderEvidence({ item, date, hidden }: { item: Receipt; date: Props['date']; hidden: boolean }) {
@@ -45,10 +46,10 @@ function Reference({ id }: { id: string }) {
       setFeedback('O navegador não autorizou a cópia.');
     }
   }
-  return <>
+  return <div className="pix-detail-ref-action">
     <button type="button" onClick={copy}><Copy size={15} aria-hidden /> Copiar referência</button>
     {feedback && <p role="status">{feedback}</p>}
-  </>;
+  </div>;
 }
 
 export function PixReceiptDetail({
@@ -99,37 +100,54 @@ export function PixReceiptDetail({
     onClick={event => {
       if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onDismiss();
     }}>
-    <header className="pix-toolbar">
+    <header className="pix-toolbar pix-detail-head">
       <h3 id="pix-detail-title">{item ? `Pedido ${item.order_number == null ? 'sem número' : '#' + item.order_number}` : 'Recebimento Pix'}</h3>
-      <button type="button" aria-label="Fechar detalhes" onClick={onDismiss}><X size={20} /></button>
+      <button type="button" className="pix-icon-btn" aria-label="Fechar detalhes" onClick={onDismiss}><X size={18} aria-hidden /></button>
     </header>
-    {error ? <div role="alert">
+    {error ? <div role="alert" className="pix-detail-alert">
       <p>Não foi possível consultar os detalhes do pedido.</p>
       <button type="button" onClick={() => { setError(false); setRetry(value => value + 1); }}>Tentar novamente</button>
-    </div> : !detail && <p role="status">Consultando detalhes do pedido…</p>}
+    </div> : !detail && <p role="status" className="pix-detail-status">Consultando detalhes do pedido…</p>}
     {showOrder && detail ? <>
-      <button type="button" ref={backButton} onClick={() => toggleOrder(false)}>Voltar ao recebimento</button>
+      <button type="button" ref={backButton} className="pix-detail-back" onClick={() => toggleOrder(false)}>
+        <ArrowLeft size={15} aria-hidden /> Voltar ao recebimento
+      </button>
       <h4>Pedido · somente leitura</h4>
       <OrderSnapshot detail={detail} />
     </> : item && <>
-      <strong>{money(item.amount, hidden)}</strong>
-      <p>{receiptStatus(item)} · {providers[item.provider]}</p>
-      <p>{item.channel || 'Canal não registrado'} · {item.shift_id == null ? 'Sem turno vinculado' : `Turno #${item.shift_id}`}</p>
-      {detail?.customer && <p>Cliente · {detail.customer}</p>}
-      {item.external_ref && <p>Referência externa {item.external_ref}</p>}
-      {detail?.external_id && !hidden && <Reference id={detail.external_id} />}
-      {(active || detail) && <button className="pix-primary" type="button" ref={orderButton} onClick={() => {
-        if (active) { dialog.current?.close(); onDismiss(); onOpenOrder(item.comanda_id); }
-        else toggleOrder(true);
-      }}>Ver pedido</button>}
+      <div className="pix-detail-hero">
+        <div className="pix-detail-hero-top">
+          <strong>{money(item.amount, hidden)}</strong>
+          <ReceiptStatusBadge item={item} />
+        </div>
+        <div className="pix-detail-provider">
+          <ProviderBadge provider={item.provider} size="sm" />
+          <span>{providers[item.provider]}</span>
+          <span className="pix-dot-sep" aria-hidden="true">·</span>
+          <span>{item.channel || 'Canal não registrado'}</span>
+          <span className="pix-dot-sep" aria-hidden="true">·</span>
+          <span>{item.shift_id == null ? 'Sem turno vinculado' : `Turno #${item.shift_id}`}</span>
+        </div>
+        {detail?.customer && <p className="pix-detail-meta">Cliente · {detail.customer}</p>}
+        {item.external_ref && <p className="pix-detail-meta">Referência externa · <code>{item.external_ref}</code></p>}
+      </div>
+      <div className="pix-detail-actions">
+        {detail?.external_id && !hidden && <Reference id={detail.external_id} />}
+        {(active || detail) && <button className="pix-primary" type="button" ref={orderButton} onClick={() => {
+          if (active) { dialog.current?.close(); onDismiss(); onOpenOrder(item.comanda_id); }
+          else toggleOrder(true);
+        }}>Ver pedido</button>}
+      </div>
       {detail?.reason && <p className="pix-reason">Motivo · {detail.reason}</p>}
       {detail && !detail.reason && ['cancelled', 'rejected', 'expired'].includes(item.status)
         && <p className="pix-reason">Motivo não registrado.</p>}
       {['cancelled', 'expired', 'rejected'].includes(item.status) && <p className="pix-reason">
         Esta tentativa terminou sem confirmação aplicada. Confira as outras tentativas do pedido antes de cobrar de novo.
       </p>}
-      <h4>Movimentações</h4>
-      {duration && <p>Confirmação em {duration}</p>}
+      <div className="pix-detail-section-head">
+        <h4>Movimentações</h4>
+        {duration && <span className="pix-meta-pill">Confirmação em {duration}</span>}
+      </div>
       <ol>
         {receiptEvents(item, detail).map((event, i) => <li key={i}>
           <b>{event.title}</b>{event.amount != null && <span>{money(event.amount, hidden)}</span>}

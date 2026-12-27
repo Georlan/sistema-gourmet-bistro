@@ -1,4 +1,5 @@
 import { openPixReceipts } from './pixNavigation';
+import { ProviderBadge } from './PixVisualMarks';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -338,27 +339,53 @@ export function FinancialPendingCenter({
     void loadQueue();
     if (pixOnly) onResolved?.();
   };
+  const hasOpenInlineForm = Boolean(closingIntentId || directConfirmId || cancelId);
   if (pixOnly && data && !data.items.length && !error && !feedback) {
-    return <div role="status" className="flex items-center justify-between gap-2 border-y border-koma-border text-sm text-koma-secondary">
-      Nenhuma pendência para conferir.
-      <button type="button" className="min-h-11 px-2 font-semibold" disabled={blocked} onClick={refreshQueue}
-        title="Relê os dados do KÔMA sem consultar o banco">{loading ? 'Atualizando…' : 'Atualizar dados'}</button>
-    </div>;
+    return (
+      <div role="status" className="pix-queue-empty">
+        <div className="pix-queue-empty-lead">
+          <span className="pix-queue-empty-icon" aria-hidden="true">
+            <ShieldCheck className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-sm font-semibold text-koma-foreground">Nenhuma pendência para conferir.</p>
+            <p className="text-xs text-koma-muted">Todos os turnos em dia</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
+          disabled={blocked}
+          onClick={refreshQueue}
+          title="Relê os dados do KÔMA sem consultar o banco"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {loading ? 'Atualizando…' : 'Atualizar dados'}
+        </button>
+      </div>
+    );
   }
   const content = (
-    <div className={pixOnly ? 'min-w-0 text-koma-foreground' : 'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-koma-border bg-koma-dialog text-koma-foreground shadow-2xl'}>
-      <header className={pixOnly ? 'flex flex-wrap items-center justify-between gap-2 py-1' : 'flex flex-wrap items-start justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-4 sm:px-6'}>
+    <div className={pixOnly ? 'pix-queue-inner min-w-0 text-koma-foreground' : 'flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border border-koma-border bg-koma-dialog text-koma-foreground shadow-2xl'}>
+      <header className={pixOnly ? 'flex flex-wrap items-center justify-between gap-2 pb-2' : 'flex flex-wrap items-start justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-4 sm:px-6'}>
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!pixOnly && <Wallet className="h-5 w-5 shrink-0 text-koma-accent" aria-hidden="true" />}
             <h2
               id="financial-pending-center-title"
-              className="text-lg font-bold text-koma-foreground"
+              className={pixOnly ? 'font-display text-base font-semibold text-koma-foreground' : 'text-lg font-bold text-koma-foreground'}
             >
               {pixOnly ? 'Para conferir' : 'Central de pendências financeiras'}
             </h2>
+            {pixOnly && displayedItems.length > 0 && (
+              <span className="inline-flex items-center rounded-full border border-koma-warning-border bg-koma-warning-bg px-2 py-0.5 text-xs font-bold tabular-nums text-koma-warning-text">
+                {displayedItems.length}
+              </span>
+            )}
+            {pixOnly && (
+              <span className="pix-meta-pill">Todos os turnos</span>
+            )}
           </div>
-          {pixOnly && <p className="text-xs text-koma-secondary">Todos os turnos · Atualizar relê o KÔMA sem consultar o banco.</p>}
           {!pixOnly && <p className="mt-1 text-sm text-koma-muted">
             Esta lista inclui as cobranças que impedem trocar de recebedor, mesmo quando ainda estão no prazo.
             {' '}<button type="button" className="font-bold underline" onClick={() => { onClose?.(); openPixReceipts({}); }}>
@@ -371,9 +398,12 @@ export function FinancialPendingCenter({
             type="button"
             onClick={refreshQueue}
             disabled={blocked}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
+            title={pixOnly ? 'Relê os dados do KÔMA sem consultar o banco' : undefined}
+            className={pixOnly
+              ? 'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50'
+              : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50'}
           >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             {pixOnly ? 'Atualizar dados' : 'Atualizar'}
           </button>
           {mode === 'dialog' && onClose && (
@@ -389,7 +419,7 @@ export function FinancialPendingCenter({
         </div>
       </header>
 
-      <div className={pixOnly ? `space-y-2 [overflow-wrap:anywhere] ${displayedItems.length > 1 ? 'max-h-[55vh] overflow-y-auto' : ''}` : 'flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6'}>
+      <div className={pixOnly ? `space-y-2 [overflow-wrap:anywhere] ${displayedItems.length > 1 && !hasOpenInlineForm ? 'pix-queue-scroll' : ''}` : 'flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6'}>
         {!pixOnly && summary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
@@ -540,7 +570,7 @@ export function FinancialPendingCenter({
           </div>
         )}
 
-        <div className={pixOnly ? 'divide-y divide-koma-border' : 'space-y-3'} inert={loading || Boolean(error)}>
+        <div className={pixOnly ? 'space-y-2' : 'space-y-3'} inert={loading || Boolean(error)}>
           {displayedItems.map(item => {
             const tone = situationTone(item.situation);
             const StatusIcon = tone.icon;
@@ -549,24 +579,26 @@ export function FinancialPendingCenter({
             const isClosing = closingIntentId === item.id;
             const isDirectConfirm = directConfirmId === item.id;
             const isHistoryOpen = Boolean(expandedHistory[item.id]);
+            const compactGuidance = item.reason_detail?.trim() || item.reason_title;
 
             return (
               <article
                 key={item.id}
                 data-testid={`pending-review-item-${item.order_number ?? item.id}`}
-                className={pixOnly ? 'bg-koma-panel px-3 py-2' : 'rounded-xl border border-koma-border bg-koma-card p-4'}
+                className={pixOnly ? 'pix-queue-item rounded-xl border border-koma-border-subtle bg-koma-card px-3 py-2.5' : 'rounded-xl border border-koma-border bg-koma-card p-4'}
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-bold text-koma-foreground">{orderLabel}</span>
-                      <span className="text-base font-bold tabular-nums text-koma-foreground">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={pixOnly ? 'text-sm font-bold text-koma-foreground' : 'text-base font-bold text-koma-foreground'}>{orderLabel}</span>
+                      <span className={pixOnly ? 'text-sm font-bold tabular-nums text-koma-foreground' : 'text-base font-bold tabular-nums text-koma-foreground'}>
                         {hideAmounts ? '••••' : formatCurrency(Number(item.amount))}
                       </span>
-                      <span className="rounded-lg border border-koma-border bg-koma-panel px-2 py-0.5 text-xs font-medium text-koma-secondary">
+                      <span className="inline-flex items-center gap-1 rounded-md border border-koma-border-subtle bg-koma-raised px-1.5 py-0.5 text-xs font-medium text-koma-secondary">
+                        {pixOnly && <ProviderBadge provider={item.provider} size="sm" />}
                         {item.provider_label}
                       </span>
-                      <span className="rounded-lg border border-koma-border bg-koma-panel px-2 py-0.5 text-xs font-medium text-koma-muted">
+                      {!pixOnly && <span className="rounded-lg border border-koma-border bg-koma-panel px-2 py-0.5 text-xs font-medium text-koma-muted">
                         {item.shift_scope === 'current_shift'
                           ? 'Turno atual'
                           : item.shift_scope === 'previous_shift'
@@ -574,40 +606,49 @@ export function FinancialPendingCenter({
                             : 'Turno de origem'}
                         {item.turno_id != null && ` #${item.turno_id}`}
                         {item.channel && ` · ${item.channel}`}
-                      </span>
+                      </span>}
                     </div>
                     <p className="text-xs text-koma-muted">
-                      {ageLabel(item.created_at)}{formatLocalDateTime(item.created_at_local || item.created_at)}
-                      {item.comanda_open ? ' · Comanda aberta' : ' · Comanda encerrada'}
+                      {pixOnly && (
+                        <>
+                          {item.shift_scope === 'current_shift'
+                            ? 'Turno atual'
+                            : item.shift_scope === 'previous_shift'
+                              ? 'Turno anterior'
+                              : 'Turno de origem'}
+                          {item.turno_id != null && ` #${item.turno_id}`}
+                          {' · '}
+                        </>
+                      )}
+                      {ageLabel(item.created_at)}{!pixOnly && formatLocalDateTime(item.created_at_local || item.created_at)}
+                      {pixOnly ? (item.comanda_open ? 'Comanda aberta' : 'Comanda encerrada') : (item.comanda_open ? ' · Comanda aberta' : ' · Comanda encerrada')}
                     </p>
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${tone.badgeClass}`}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${tone.badgeClass}`}
                   >
-                    <StatusIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <StatusIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
                     {item.situation_label}
                   </span>
                 </div>
 
-                <div className={pixOnly ? 'mt-1' : 'mt-3 space-y-1'}>
-                  <p className="text-sm font-semibold text-koma-foreground">{item.reason_title}</p>
-                  <p className="text-sm text-koma-secondary">{item.reason_detail}</p>
-                  {pixOnly && <p className="text-sm font-medium text-koma-secondary">
-                    {item.requires_manual_escalation && !item.can_reconcile ? 'Gestão · revisar divergência com o banco' :
-                      item.can_reconcile ? 'Caixa · consultar a cobrança no provedor' :
-                      item.can_close_creation_failure ? 'Caixa · verificar a evidência antes de encerrar' :
-                      item.can_direct_pix_confirm ? 'Caixa · conferir o crédito no extrato' : 'Gestão · acompanhar a cobrança'}
-                  </p>}
-                  {!pixOnly && (item.provider_code || item.provider_request_id || item.external_payment_id_ref) && (
-                    <p className="pt-1 font-mono text-xs text-koma-muted">
-                      {item.http_status ? `HTTP ${item.http_status}` : null}
-                      {item.provider_code ? ` · Código ${item.provider_code}` : null}
-                      {item.provider_request_id ? ` · Ref. ${item.provider_request_id}` : null}
-                      {item.external_payment_id_ref ? ` · Cobrança ${item.external_payment_id_ref}` : null}
-                    </p>
-                  )}
-                </div>
+                {pixOnly ? (
+                  <p className="mt-1.5 text-xs leading-relaxed text-koma-secondary">{compactGuidance}</p>
+                ) : (
+                  <div className="mt-3 space-y-1">
+                    <p className="text-sm font-semibold text-koma-foreground">{item.reason_title}</p>
+                    <p className="text-sm text-koma-secondary">{item.reason_detail}</p>
+                    {(item.provider_code || item.provider_request_id || item.external_payment_id_ref) && (
+                      <p className="pt-1 font-mono text-xs text-koma-muted">
+                        {item.http_status ? `HTTP ${item.http_status}` : null}
+                        {item.provider_code ? ` · Código ${item.provider_code}` : null}
+                        {item.provider_request_id ? ` · Ref. ${item.provider_request_id}` : null}
+                        {item.external_payment_id_ref ? ` · Cobrança ${item.external_payment_id_ref}` : null}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {item.requires_manual_escalation && item.escalation_guidance && (
                   <div className="mt-3 rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3.5 py-2.5 text-xs text-koma-danger-text">
@@ -616,37 +657,7 @@ export function FinancialPendingCenter({
                   </div>
                 )}
 
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {onOpenReceipt && !hideAmounts && (
-                    <button type="button" className="min-h-11 px-2 text-sm font-semibold underline" disabled={blocked} onClick={() => onOpenReceipt(item.id)}>Ver recebimento</button>
-                  )}
-                  {hideAmounts && <span className="text-sm text-koma-secondary">Mostre os valores para conferir e agir.</span>}
-                  {!hideAmounts && onOpenOrder && canOpenOrder?.(item.comanda_id) && (
-                    <button type="button" className="min-h-11 px-2 text-sm font-semibold" disabled={blocked} onClick={() => onOpenOrder(item.comanda_id)}>Ver pedido</button>
-                  )}
-                  {!hideAmounts && item.can_reconcile && (
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      onClick={() => void handleReconcile(item)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-4 w-4 ${busyId === item.id ? 'animate-spin' : ''}`} aria-hidden="true" />
-                      Consultar no banco
-                    </button>
-                  )}
-
-                  {!hideAmounts && item.can_close_creation_failure && !isClosing && (
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      onClick={() => beginCloseFailure(item)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3.5 text-sm font-semibold text-koma-warning-text disabled:opacity-50"
-                    >
-                      Encerrar falha de criação
-                    </button>
-                  )}
-
+                <div className={pixOnly ? 'mt-2 flex flex-wrap items-center gap-1.5' : 'mt-2 flex flex-wrap items-center gap-2'}>
                   {!hideAmounts && item.can_direct_pix_confirm && !isDirectConfirm && cancelId !== item.id && (
                     <button
                       type="button"
@@ -657,7 +668,9 @@ export function FinancialPendingCenter({
                         setDirectChecked(false);
                         setDirectBankRef('');
                       }}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-emerald-700 px-3.5 text-sm font-semibold text-white disabled:opacity-50"
+                      className={pixOnly
+                        ? 'inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[var(--koma-action-bg)] px-3 text-xs font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50'
+                        : 'inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-3.5 text-sm font-semibold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50'}
                     >
                       Confirmar recebimento no extrato
                     </button>
@@ -668,10 +681,47 @@ export function FinancialPendingCenter({
                       type="button"
                       disabled={blocked}
                       onClick={() => setCancelId(item.id)}
-                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-3.5 text-sm font-semibold text-koma-foreground disabled:opacity-50"
+                      className={pixOnly
+                        ? 'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50'
+                        : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-3.5 text-sm font-semibold text-koma-foreground disabled:opacity-50'}
                     >
                       Cancelar tentativa sem recebimento
                     </button>
+                  )}
+
+                  {!hideAmounts && item.can_reconcile && (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => void handleReconcile(item)}
+                      className={pixOnly
+                        ? 'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-raised px-2.5 text-xs font-semibold text-koma-foreground hover:border-koma-border-strong disabled:opacity-50'
+                        : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong disabled:opacity-50'}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${busyId === item.id ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      Consultar no banco
+                    </button>
+                  )}
+
+                  {!hideAmounts && item.can_close_creation_failure && !isClosing && (
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => beginCloseFailure(item)}
+                      className={pixOnly
+                        ? 'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-koma-warning-border bg-koma-warning-bg px-2.5 text-xs font-semibold text-koma-warning-text disabled:opacity-50'
+                        : 'inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3.5 text-sm font-semibold text-koma-warning-text disabled:opacity-50'}
+                    >
+                      Encerrar falha de criação
+                    </button>
+                  )}
+
+                  {onOpenReceipt && !hideAmounts && (
+                    <button type="button" className={pixOnly ? 'min-h-9 px-2 text-xs font-semibold text-[var(--koma-accent-text)] underline underline-offset-2' : 'min-h-11 px-2 text-sm font-semibold underline'} disabled={blocked} onClick={() => onOpenReceipt(item.id)}>Ver recebimento</button>
+                  )}
+                  {hideAmounts && <span className="text-xs text-koma-secondary">Mostre os valores para conferir e agir.</span>}
+                  {!hideAmounts && onOpenOrder && canOpenOrder?.(item.comanda_id) && (
+                    <button type="button" className={pixOnly ? 'min-h-9 px-2 text-xs font-semibold text-koma-secondary hover:text-koma-foreground' : 'min-h-11 px-2 text-sm font-semibold'} disabled={blocked} onClick={() => onOpenOrder(item.comanda_id)}>Ver pedido</button>
                   )}
 
                   {!hideAmounts && item.review_history.length > 0 && (
@@ -680,14 +730,16 @@ export function FinancialPendingCenter({
                       onClick={() =>
                         setExpandedHistory(current => ({ ...current, [item.id]: !current[item.id] }))
                       }
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border px-3 text-xs font-semibold text-koma-muted hover:text-koma-foreground"
+                      className={pixOnly
+                        ? 'inline-flex min-h-9 items-center gap-1 rounded-lg border border-koma-border px-2.5 text-xs font-semibold text-koma-muted hover:text-koma-foreground'
+                        : 'inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border px-3 text-xs font-semibold text-koma-muted hover:text-koma-foreground'}
                     >
-                      <History className="h-4 w-4" aria-hidden="true" />
+                      <History className="h-3.5 w-3.5" aria-hidden="true" />
                       Histórico ({item.review_history.length})
                       {isHistoryOpen ? (
-                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                       ) : (
-                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </button>
                   )}
@@ -724,7 +776,7 @@ export function FinancialPendingCenter({
                           blocked || !closeConfirmed || closeReason.trim().length < 5
                         }
                         onClick={() => void handleConfirmCloseFailure(item)}
-                        className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white disabled:opacity-50"
+                        className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50"
                       >
                         {busyId === item.id ? 'Encerrando…' : 'Confirmar encerramento'}
                       </button>
@@ -782,7 +834,7 @@ export function FinancialPendingCenter({
                         type="button"
                         disabled={blocked || !directChecked || (directBankRef.trim().length > 0 && directBankRef.trim().length < 6)}
                         onClick={() => void handleConfirmDirectPix(item)}
-                        className="min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white disabled:opacity-50"
+                        className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50"
                       >
                         {busyId === item.id ? 'Confirmando…' : 'Aprovar recebimento'}
                       </button>
