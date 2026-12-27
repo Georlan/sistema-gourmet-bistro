@@ -27,7 +27,7 @@ import { canMarkTableReady } from './cashierWorkspaceTypes';
 import type { CashierTableCard, DeliveryOrderView, OrdersStage, PendingCashPayment, PendingCashPaymentCard } from './cashierWorkspaceTypes';
 import { DigitalReceiptAction } from '../digital-receipt/DigitalReceiptAction';
 import { getCardDestination, getCardUrgency, getOrderLaneWeight } from './cashierCardPresentation';
-import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind, isCashPayment, ifoodOnlinePayment } from './digitalOrderPresentation';
+import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind, isCashPayment } from './digitalOrderPresentation';
 
 export interface CaixaOrdersWorkspaceProps {
   readonly pixConferenceTrigger?: React.ReactNode;
@@ -99,6 +99,15 @@ const digitalOrderMark = (order: DeliveryOrderView, number: string, associatedTa
     label={order.isQuickSale ? 'Balcão' : order.modalidade === 'delivery' ? 'Entrega' : getDigitalOrderFulfillmentLabel(order)}
     tableLabel={associatedTable ? `Mesa ${String(order.mesaId).padStart(2, '0')}` : undefined} />
 );
+
+function renderIfoodSync(order: DeliveryOrderView) {
+  if (order.partner !== 'ifood' || !(order.hasSyncDivergence || order.pendingExternalConfirm)) return null;
+  return (
+    <span className="orders-card__chip" role="status">
+      {order.hasSyncDivergence ? 'Conferir no iFood' : 'Aguardando confirmação do iFood'}
+    </span>
+  );
+}
 
 const digitalOrderEdge = (order: DeliveryOrderView) => <CashierCardEdge partner={order.partner} />;
 
@@ -768,6 +777,7 @@ export function CaixaOrdersWorkspaceView({
           )}
           <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
+        {renderIfoodSync(order)}
         {renderScheduleWindow(order)}
         {destination && (
           <div className="orders-card__destination">
@@ -1011,6 +1021,7 @@ export function CaixaOrdersWorkspaceView({
           )}
           <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
+        {renderIfoodSync(order)}
         {renderScheduleWindow(order)}
         {destination && (
           <div className="orders-card__destination">
@@ -1319,7 +1330,7 @@ export function CaixaOrdersWorkspaceView({
                         <span>{order.endereco}</span>
                       </span>
                     )}
-                    {(order.paymentMethod || ifoodOnlinePayment(order)) && (
+                    {(order.paymentMethod || order.partner === 'ifood') && (
                       <div className="orders-pending-payment" aria-label="Pagamento do pedido">
                         {order.paymentMethod && <CheckoutPaymentArt method={isCashPayment(order.paymentMethod) ? 'dinheiro' : order.paymentMethod.toLowerCase().includes('pix') ? 'pix' : 'cartao_credito'} />}
                         <span>{getDigitalOrderPaymentSummary(order)}</span>
@@ -1332,7 +1343,8 @@ export function CaixaOrdersWorkspaceView({
                         disabled={acceptance.stale || pendingOrderIds.has(String(order.id))}
                         className="orders-pending-card__accept"
                       >
-                        <Check size={16} aria-hidden="true" /> Aceitar
+                        <Check size={16} aria-hidden="true" />
+                        {pendingOrderIds.has(String(order.id)) ? 'Aguarde…' : 'Aceitar'}
                       </button>
                       <button
                         type="button"

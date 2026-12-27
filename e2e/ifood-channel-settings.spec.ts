@@ -2,6 +2,52 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
+test('autorização inativa preserva o vínculo sem oferecer novo pedido de conexão', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'nao_conectado', activity_state: 'idle_no_orders', merchant_id: null,
+      merchant_name: null, environment: 'production', authorization_status: 'authorized',
+      authorized_modules: {}, module_limitations: [], last_event_at: null, last_error: null,
+      auto_accept: false, server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await expect(page.getByText('Autorizado · inativo', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Peça ao suporte KÔMA para conferir/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Solicitar conexão iFood|Desconectar/ })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('inativo.png') });
+});
+
+test('prontidão local de teste orienta o aceite manual sem exigir Merchant e Catalog', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: randomUUID(),
+      merchant_name: 'Loja QA', environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { order: true, events: true }, order_test_ready: true,
+      module_limitations: [], last_event_at: null, last_error: null, auto_accept: false,
+      server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await expect(page.getByText('Pronto para teste', { exact: true })).toBeVisible();
+  await expect(page.getByText(/O aceite é manual/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath('pronto.png') });
+});
+
 test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desconexão', async ({ page }, testInfo) => {
   await mockCashierBackend(page);
   await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
@@ -69,7 +115,7 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   });
   await page.route('**/api/integracoes/canais/ifood/desconectar', route => {
     disconnects++;
-    return route.fulfill({ json: { ...data, connection: { ...data.connection, state: 'nao_conectado', merchant_id: null } } });
+    return route.fulfill({ json: { ...data, connection: { ...data.connection, state: 'nao_conectado', authorization_status: 'not_connected', authorized_modules: {}, merchant_id: null, merchant_name: null } } });
   });
   await page.route('**/api/integracoes/canais/ifood/recebimentos', route => {
     selectedRule = route.request().postDataJSON();

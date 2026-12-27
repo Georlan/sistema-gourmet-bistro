@@ -92,6 +92,7 @@ interface IfoodSettingsPayload {
     environment: 'test' | 'production';
     authorization_status: string;
     authorized_modules: Record<string, boolean>;
+    order_test_ready?: boolean;
     catalog_query_enabled?: boolean;
     module_limitations: string[];
     last_event_at: string | null;
@@ -557,19 +558,26 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const legacyPendingId = pendingUnit(conn);
   const ambiguous = (conn?.state === 'acao_necessaria' && !conn.merchant_id)
     || Boolean(legacyPendingId && pending && onboarding?.merchant_id && legacyPendingId !== onboarding.merchant_id);
+  const inactive = conn?.state === 'nao_conectado' && conn.authorization_status === 'authorized';
+  const testReady = conn?.order_test_ready === true && conn.environment === 'test'
+    && conn.state === 'conectado' && hasCatalogQueue(conn);
   const hasLegacy = Boolean(conn?.merchant_id && conn.state !== 'nao_conectado' && !legacyPendingId);
   const fromFiscalProfile = status === 'not_started' && Boolean(onboarding?.cnpj);
-  const canRequest = status && !ambiguous && !hasLegacy && (!pending || status === 'received');
+  const canRequest = status && !inactive && !ambiguous && !hasLegacy && (!pending || status === 'received');
   const blocked = stale || loading || saving || onboardingSaving;
   const channelStatus = stale ? 'Situação não confirmada'
     : !data ? 'Consultando situação…'
     : ambiguous ? 'Unidade não confirmada'
+    : inactive ? 'Autorizado · inativo'
+    : testReady ? 'Pronto para teste'
     : hasLegacy && conn?.environment === 'test' ? 'Ambiente de teste'
     : hasLegacy && productionReleased ? 'Vínculo autorizado em produção'
     : hasLegacy ? 'Produção NÃO liberada'
     : pending ? IFOOD_ONBOARDING_STATUS_LABELS[status]
     : legacyPendingId ? 'Unidade salva no KÔMA' : 'Não conectado';
   const nextStep = stale ? 'Atualize a situação para continuar.'
+    : inactive ? 'Peça ao suporte KÔMA para conferir o pareamento desta unidade. Os pedidos ainda não chegam ao Caixa.'
+    : testReady ? 'Gere um pedido na loja de teste e confira Novos pedidos no Caixa. O aceite é manual.'
     : hasLegacy
       ? conn?.state === 'acao_necessaria' || conn?.state === 'aguardando_autorizacao'
         ? 'Confira as permissões de Eventos e Pedidos no Portal do Parceiro e atualize a situação.'
@@ -668,7 +676,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           <div className="grid items-start gap-4 cashier-ifood-grid cashier-ifood-gap">
             <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
               <h3 className="font-display text-base font-bold text-koma-foreground">
-                {hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
+                {inactive ? 'Concluir pareamento' : hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
               </h3>
               <p className="max-w-prose text-sm text-koma-secondary">{nextStep}</p>
               {onboarding?.merchant_id && pending && !canRequest && (
@@ -700,10 +708,12 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               )}
             </div>
             <aside className="space-y-2 border-t border-koma-border pt-3 text-sm leading-relaxed text-koma-secondary cashier-ifood-border-top cashier-ifood-border-left cashier-ifood-padding-top cashier-ifood-padding-left">
-              {!hasLegacy && (
+              {!hasLegacy && !inactive && (
                 <p>O responsável aprova no Portal do Parceiro. Nunca informe sua senha do iFood. A solicitação não ativa pedidos.</p>
               )}
-              <p>A verificação automática da loja e a importação do cardápio estão bloqueadas até a homologação dos módulos Merchant e Catalog.</p>
+              <p>O recebimento usa Pedidos e Eventos. {conn?.environment === 'test' && hasLegacy
+                ? 'A consulta da loja e a importação do cardápio dependem de permissões separadas.'
+                : 'Consulta da loja e importação do cardápio bloqueadas até a homologação dos módulos Merchant e Catalog.'}</p>
             </aside>
           </div>
 
@@ -716,7 +726,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </p>
           )}
 
-          {(!pending || hasLegacy) && <details open={hasLegacy} className="border-t border-koma-border">
+          {!inactive && (!pending || hasLegacy) && <details open={hasLegacy} className="border-t border-koma-border">
           <summary className="list-item min-h-11 cursor-pointer py-3 text-sm font-semibold text-koma-foreground">Configuração manual da unidade</summary>
           <form onSubmit={handleSaveConnection} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="space-y-1 text-xs">

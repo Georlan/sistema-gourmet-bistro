@@ -115,6 +115,14 @@ class ExistingPause(BaseModel):
     start: AwareDatetime
     end: AwareDatetime
 
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def normalize_readback(cls, value):
+        # Sandbox echoes UTC wall time without the Z. Keep operator input strict.
+        if isinstance(value, str) and len(value) == 19 and value[10] == "T":
+            return value + "Z"
+        return value
+
     @field_validator("description", mode="before")
     @classmethod
     def normalize_description(cls, value):
@@ -133,6 +141,11 @@ class Message(BaseModel):
     subtitle: str = ""
     description: str = ""
     priority: str = ""
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def normalize_priority(cls, value):
+        return str(value) if type(value) is int else value
 
 
 class Validation(BaseModel):
@@ -247,8 +260,9 @@ class Merchant:
         start_norm = _utc_seconds(proposed.start)
         end_norm = _utc_seconds(proposed.end)
         rows = self.pauses(now)
-        matched = (created_id is not None and any(p.id == created_id for p in rows)) or any(
-            (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip()) == (start_norm, end_norm, description)
+        matched = any(
+            (created_id is None or p.id == created_id)
+            and (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip()) == (start_norm, end_norm, description)
             for p in rows
         )
         if not matched:

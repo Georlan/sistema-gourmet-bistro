@@ -173,3 +173,10 @@ test('iFood em dinheiro informa o saldo e o troco em português no cartão e no 
   assert.match(detail, /Cobrar na entrega.*49,00.*Dinheiro.*Troco para R\$\s*100,00/);
   assert.doesNotMatch(detail, /Não cobrar|Pago online/);
 });
+
+test('saldo não confirmado do iFood nunca aparece como pago, mesmo com zero projetado', () => {
+  const pending = { partner: 'ifood' as const, amountDue: 0, pago: false, total: 49, paymentMethod: 'cash' };
+  assert.equal(getDigitalOrderPaymentSummary(pending), 'Conferir saldo');
+  assert.equal(getDigitalOrderPaymentSummary({ ...pending, amountDue: -5 }), 'Conferir saldo');
+  assert.equal(getDigitalOrderPaymentSummary({ ...pending, amountDue: 49, paymentMethod: 'pix' }).includes('A cobrar'), true);
+});
