@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { receiptLabels } from '../caixa/hoje/CashierHojeDistribuicao';
 import type { B8DreResponse } from '../../contracts/b8Contracts';
 import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestGuard';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
@@ -205,6 +206,24 @@ export default function RelatorioDreTab({ apiBaseUrl, authHeaders }: RelatorioDr
               ))}
             </div>
           </section>
+
+          {Boolean(data.vendas_por_origem?.length) && (
+            <details className="border-y border-koma-border text-sm text-koma-foreground">
+              <summary className="cursor-pointer py-3 font-bold">Vendas por origem</summary>
+              <p className="pb-2 text-xs text-koma-muted">Valores por competência. O bruto inclui entrega. Repasses e estornos são apurados separadamente.</p>
+              {data.vendas_por_origem?.map(row => (
+                <div key={row.id} className="border-t border-koma-border py-3 tabular-nums">
+                  <div className="flex flex-wrap justify-between gap-2 font-semibold">
+                    <span>{receiptLabels[row.id] ?? receiptLabels.desconhecida}</span>
+                    <span>Bruto {currency.format(row.bruto)}</span>
+                  </div>
+                  <p className="text-xs text-koma-muted">
+                    Itens {currency.format(row.itens)} · Entrega {currency.format(row.taxas_entrega)} · Descontos {currency.format(row.descontos)}
+                  </p>
+                </div>
+              ))}
+            </details>
+          )}
 
           {data.despesas_por_categoria.length > 0 && (
             <section className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel">

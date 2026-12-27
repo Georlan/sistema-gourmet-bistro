@@ -32,6 +32,9 @@ INTERNAL_PAYMENT_METHODS: tuple[dict[str, Any], ...] = (
 _DEFAULT_AUTHORIZED_MODULES = {
     "events": False,
     "merchant": False,
+    "review": False,
+    "analytics": False,
+    "logistics": False,
     "order": False,
     "catalog": False,
     "financial": False,
@@ -247,6 +250,8 @@ def get_ifood_channel_settings(
             "authorized_modules": modules,
             "merchant_query_enabled": can_query("merchant", restaurant_id, binding),
             "catalog_query_enabled": can_query("catalog", restaurant_id, binding),
+            "analytics_query_enabled": can_query("analytics", restaurant_id, binding),
+            "review_query_enabled": can_query("review", restaurant_id, binding),
             "module_limitations": [
                 f"Módulo {mod} ainda não autorizado para esta loja."
                 for mod, allowed in modules.items()

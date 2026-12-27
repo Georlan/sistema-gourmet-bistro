@@ -92,6 +92,7 @@ export interface B8Movimentacao {
 }
 
 export interface B8DreResponse {
+  vendas_por_origem?: Array<{ id: string; itens: number; taxas_entrega: number; bruto: number; descontos: number }>;
   regime: string;
   periodo: { data_inicio: string; data_fim: string };
   status_completude: 'completo' | 'parcial';

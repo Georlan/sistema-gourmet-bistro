@@ -27,6 +27,8 @@ import {
   type IfoodOnboardingTenantView,
 } from '../../../domain/ifoodOnboarding';
 
+import { IfoodInsights } from './IfoodInsights';
+
 interface Props {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
@@ -96,6 +98,8 @@ interface IfoodSettingsPayload {
     last_error: string | null;
     auto_accept: boolean;
     server_managed_credentials: boolean;
+    review_query_enabled?: boolean;
+    analytics_query_enabled?: boolean;
   };
   payment_mappings: {
     prepaid: PaymentMappingEntry[];
@@ -147,6 +151,7 @@ const MODULE_LABELS: Record<string, string> = {
   financial: 'Financeiro',
   review: 'Avaliações',
   logistics: 'Logística',
+  analytics: "Indicadores",
 };
 
 const METHOD_LABELS: Record<string, string> = {
@@ -1270,6 +1275,17 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </ul>
             )}
           </div>
+          {!blocked && !ambiguous && conn?.environment === 'test' && conn.merchant_id &&
+            conn.authorization_status === 'authorized' && (
+              <>
+                {conn.review_query_enabled === true && (
+                  <IfoodInsights key={`reviews-${conn.merchant_id}`} module="reviews" apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+                )}
+                {conn.analytics_query_enabled === true && (
+                  <IfoodInsights key={`analytics-${conn.merchant_id}`} module="analytics" apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+                )}
+              </>
+            )}
         </section>
       )}
       </fieldset>}

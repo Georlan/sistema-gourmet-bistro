@@ -298,3 +298,48 @@ test('não consulta a fila com identificador de unidade vazio', async ({ page })
   await expect(page.getByText(/A fila exige autorização da unidade/)).toBeVisible();
   expect(reads).toBe(0);
 });
+
+test('busca a integração e consulta avaliações e vendas D-1 apenas sob demanda', async ({ page }) => {
+  await mockCashierBackend(page);
+  const base = '**/api/integracoes/canais/ifood';
+  const checked_at = '2026-12-27T13:30:00Z';
+  await page.route(base + '/onboarding', route => route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', environment: 'test',
+      merchant_id: '6cf96ed2-08fd-4d90-9e06-53966897f2af', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, merchant: true, review: true, analytics: true },
+      review_query_enabled: true, analytics_query_enabled: true, auto_accept: false,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  const reads: string[] = [];
+  await page.route(base + '/reviews?*', route => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: {
+      environment: 'test', checked_at, page: 1, pages: 1,
+      rows: [{id: 'qa', score: 5, status: 'NOT_REPLIED', visibility: 'PUBLIC', comment: 'Gostei!', suggested_reply: 'Obrigado!'}],
+    } });
+  });
+  await page.route(base + '/analytics?*', route => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: {
+      environment: 'test', checked_at, page: 1, pages: 1, reference_date: '2026-12-26', period: 'D-1',
+      rows: [{sales_channel: 'IFOOD', order_status: 'CONCLUDED', orders: 4, gmv: null}],
+    } });
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('searchbox', { name: 'Buscar integração' }).fill('avaliacoes');
+  await page.getByRole('button', { name: 'Abrir Canais iFood' }).press('Enter');
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Sincronização' }).click();
+  expect(reads).toEqual([]);
+  await page.getByText('Consultar avaliações').click();
+  await page.getByText('Ver sugestão de resposta').click();
+  await expect(page.getByText('Obrigado!', { exact: true })).toBeVisible();
+  await page.getByText('Consultar vendas').click();
+  await expect(page.getByText(/Dia consultado 26\/12\/2026/)).toBeVisible();
+  await expect(page.getByText(/4 pedidos · GMV indisponível/)).toBeVisible();
+  expect(reads).toEqual(['GET', 'GET']);
+});
