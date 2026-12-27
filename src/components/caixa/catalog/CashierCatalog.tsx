@@ -59,9 +59,6 @@ interface Props {
   cardapioAtivoNome?: string | null;
   catalogHeaderRef?: RefObject<HTMLDivElement | null>;
   hasCatalogHeader?: boolean;
-  shiftState?: 'open' | 'closed' | 'loading' | 'error';
-  onOpenShift?: () => void;
-  onNavigateToShift?: () => void;
 }
 
 interface ProductCustomizationGroup {
@@ -121,9 +118,6 @@ export default function CashierCatalog({
   cardapioAtivoNome,
   catalogHeaderRef,
   hasCatalogHeader,
-  shiftState,
-  onOpenShift,
-  onNavigateToShift,
 }: Props) {
   // O catálogo é carregado sob demanda. Só o atalho do Cardápio online solicita foco.
   useEffect(() => {
@@ -803,9 +797,6 @@ export default function CashierCatalog({
             pausedCount={pausedCount}
             liveMenuNames={liveMenuNames}
             hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
-            shiftState={shiftState}
-            onOpenShift={onOpenShift}
-            onNavigateToShift={onNavigateToShift}
           />
           {catalogHeaderTarget && cardapios && cardapios.length > 0 && createPortal(
               <CatalogMenuSwitcher
@@ -1008,9 +999,6 @@ export default function CashierCatalog({
             variant="global"
             liveMenuNames={liveMenuNames}
             hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
-            shiftState={shiftState}
-            onOpenShift={onOpenShift}
-            onNavigateToShift={onNavigateToShift}
           />
           <OperationalBanner
             id="menu-categories-heading"
@@ -1054,9 +1042,6 @@ export default function CashierCatalog({
             variant="global"
             liveMenuNames={liveMenuNames}
             hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
-            shiftState={shiftState}
-            onOpenShift={onOpenShift}
-            onNavigateToShift={onNavigateToShift}
           />
           <ComplementosTab
             apiBaseUrl={apiBaseUrl}
@@ -1081,9 +1066,6 @@ export default function CashierCatalog({
             variant="global"
             liveMenuNames={liveMenuNames}
             hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
-            shiftState={shiftState}
-            onOpenShift={onOpenShift}
-            onNavigateToShift={onNavigateToShift}
           />
           <CashierPromotionsHub
             apiBaseUrl={apiBaseUrl}

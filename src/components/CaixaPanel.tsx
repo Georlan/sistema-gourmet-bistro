@@ -1529,12 +1529,6 @@ export function CaixaPanel({
                 cardapioAtivoNome: catalog.cardapio_ativo_nome,
                 catalogHeaderRef,
                 hasCatalogHeader,
-                shiftState: cashShiftUiState,
-                onOpenShift: cashShiftUiState === 'closed' ? () => setShowAbrirModal(true) : undefined,
-                onNavigateToShift: () => {
-                  setActiveTab('financeiro');
-                  setActiveSubTab('turno_atual');
-                },
               }}
             />
 

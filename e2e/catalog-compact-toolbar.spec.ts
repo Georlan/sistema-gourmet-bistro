@@ -44,6 +44,9 @@ for (const theme of ['dark', 'light'] as const) {
         console.log(`catalog-toolbar ${phase} ${info.project.name} ${theme}: primeiro produto inicia em ${result?.y}px`);
       }
       await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeInViewport();
+      await expect(page.getByRole('button', { name: 'Exibir em grade' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('region', { name: 'Lista de produtos' }).locator('.koma-catalog-grid')).toHaveCount(1);
+      await expect(page.locator('.koma-catalog-scope-bar')).not.toContainText(/caixa/i);
       const create = page.getByRole('button', { name: 'Novo produto', exact: true });
       await expect(create).toBeInViewport();
       expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);

@@ -116,9 +116,9 @@ const sortLabels: Record<CatalogSortOption, string> = {
 function readStoredViewMode(): ViewMode {
   try {
     const raw = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-    return raw === 'cards' ? 'cards' : 'list';
+    return raw === 'list' ? 'list' : 'cards';
   } catch {
-    return 'list';
+    return 'cards';
   }
 }
 
@@ -1026,44 +1026,25 @@ export function CardapioProdutosTab({
       return null;
     }
 
+    const tags: Array<{ key: string; label: string; icon?: typeof Star; promo?: boolean; title?: string }> = [];
+    if (hasActiveOffer && product.oferta_preco != null) tags.push({ key: 'offer', label: `Em oferta · ${formatBRL(Number(product.oferta_preco))}${offerDateLabel ? ` até ${offerDateLabel}` : ''}`, promo: true });
+    else if (priceInfo.hasDiscount && priceInfo.discountPercent != null) tags.push({ key: 'discount', label: `-${priceInfo.discountPercent}%`, promo: true });
+    if (product.somente_promocao) tags.push({ key: 'promotion-only', label: 'Só em promoções' });
+    if (isShared) tags.push({ key: 'shared', label: `Compartilhado: ${productMenus.map((menu) => menu.nome).join(', ')}`, icon: Layers, title: `Item compartilhado em ${productMenus.map((menu) => menu.nome).join(', ')}` });
+    if (product.destaque) tags.push({ key: 'featured', label: 'Destaque', icon: Star });
+    if (badgeLabel) tags.push({ key: 'badge', label: badgeLabel, icon: Tag });
+    const visibleTags = tags.length > 3 ? tags.slice(0, 2) : tags;
+    const hiddenTags = tags.slice(visibleTags.length);
     return (
       <div className="koma-catalog-item-tags">
-        {isShared && (
-          <span
-            className="koma-catalog-exception-tag"
-            title={`Item compartilhado em ${productMenus.map((menu) => menu.nome).join(', ')}`}
-          >
-            <Layers size={11} aria-hidden="true" />
-            <span>Compartilhado: {productMenus.map((menu) => menu.nome).join(', ')}</span>
+        {visibleTags.map(({ key, label, icon: Icon, promo, title }) => (
+          <span key={key} title={title} className={clsx('koma-catalog-exception-tag', promo && 'koma-catalog-exception-tag--promo', 'min-w-0')}>
+            {Icon && <Icon size={11} aria-hidden="true" className="shrink-0" />}
+            <span className="truncate">{label}</span>
           </span>
-        )}
-        {product.somente_promocao && (
-          <span className="koma-catalog-exception-tag">
-            Só em promoções
-          </span>
-        )}
-        {product.destaque && (
-          <span className="koma-catalog-exception-tag">
-            <Star size={11} fill="currentColor" aria-hidden="true" />
-            <span>Destaque</span>
-          </span>
-        )}
-        {badgeLabel && (
-          <span className="koma-catalog-exception-tag">
-            <Tag size={11} aria-hidden="true" />
-            <span>{badgeLabel}</span>
-          </span>
-        )}
-        {hasActiveOffer && product.oferta_preco != null && (
-          <span className="koma-catalog-exception-tag koma-catalog-exception-tag--promo tabular-nums">
-            Em oferta · {formatBRL(Number(product.oferta_preco))}
-            {offerDateLabel ? ` até ${offerDateLabel}` : ''}
-          </span>
-        )}
-        {!hasActiveOffer && priceInfo.hasDiscount && priceInfo.discountPercent != null && (
-          <span className="koma-catalog-exception-tag koma-catalog-exception-tag--promo tabular-nums">
-            -{priceInfo.discountPercent}%
-          </span>
+        ))}
+        {hiddenTags.length > 0 && (
+          <span className="koma-catalog-exception-tag" title={hiddenTags.map((tag) => tag.title ?? tag.label).join(' · ')} aria-label={hiddenTags.map((tag) => tag.title ?? tag.label).join(' · ')}>+{hiddenTags.length}</span>
         )}
       </div>
     );

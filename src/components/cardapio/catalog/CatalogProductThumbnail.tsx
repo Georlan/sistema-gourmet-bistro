@@ -12,7 +12,7 @@ interface CatalogProductThumbnailProps {
 export function CatalogProductThumbnail({ src, name, size, paused = false }: CatalogProductThumbnailProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const hasPhoto = Boolean(src && src !== failedSrc);
-  const pixelSize = size === 'grid' ? 64 : 56;
+  const pixelSize = size === 'grid' ? 80 : 56;
 
   return (
     <div

@@ -1,4 +1,4 @@
-import { Globe, Loader2, Lock } from 'lucide-react';
+import { Globe } from 'lucide-react';
 
 interface CatalogScopeHeaderProps {
   id?: string;
@@ -11,9 +11,7 @@ interface CatalogScopeHeaderProps {
   liveMenuNames?: string[];
   hasMultipleMenus?: boolean;
   catalogReady?: boolean;
-  shiftState?: 'open' | 'closed' | 'loading' | 'error';
-  onOpenShift?: () => void;
-  onNavigateToShift?: () => void;
+
 }
 
 export function CatalogScopeHeader({
@@ -27,68 +25,9 @@ export function CatalogScopeHeader({
   liveMenuNames = [],
   hasMultipleMenus = false,
   catalogReady = true,
-  shiftState,
-  onOpenShift,
-  onNavigateToShift,
 }: CatalogScopeHeaderProps) {
   const liveSummary = liveMenuNames.length > 0 ? liveMenuNames.join(', ') : null;
   const showStoreTotal = hasMultipleMenus && totalInStore != null && totalInStore !== totalInMenu;
-
-  const renderShiftStatus = () => {
-    if (!shiftState) return null;
-    if (shiftState === 'loading') {
-      return (
-        <span className="koma-catalog-scope-shift koma-catalog-scope-shift--loading" role="status">
-          <Loader2 size={14} className="animate-spin shrink-0" aria-hidden="true" />
-          <span>Sincronizando caixa…</span>
-        </span>
-      );
-    }
-    if (shiftState === 'open') {
-      return (
-        <button
-          type="button"
-          onClick={onNavigateToShift}
-          disabled={!onNavigateToShift}
-          className="koma-catalog-button koma-catalog-scope-shift koma-catalog-scope-shift--open"
-          title="Ver turno atual do caixa"
-        >
-          <span className="koma-catalog-scope-dot koma-catalog-scope-dot--live" aria-hidden="true" />
-          <span>Caixa aberto</span>
-        </button>
-      );
-    }
-    if (shiftState === 'closed') {
-      return (
-        <div className="koma-catalog-scope-shift-group">
-          <span className="koma-catalog-scope-shift koma-catalog-scope-shift--closed">
-            <Lock size={13} aria-hidden="true" className="shrink-0" />
-            <span>Caixa fechado</span>
-          </span>
-          {onOpenShift && (
-            <button
-              type="button"
-              onClick={onOpenShift}
-              className="koma-catalog-button koma-catalog-scope-shift-cta"
-            >
-              Abrir caixa
-            </button>
-          )}
-        </div>
-      );
-    }
-    return (
-      <button
-        type="button"
-        onClick={onNavigateToShift}
-        disabled={!onNavigateToShift}
-        className="koma-catalog-button koma-catalog-scope-shift koma-catalog-scope-shift--attention"
-      >
-        <Lock size={13} aria-hidden="true" className="shrink-0" />
-        <span>Conferir caixa</span>
-      </button>
-    );
-  };
 
   if (variant === 'global') {
     return (
@@ -109,7 +48,6 @@ export function CatalogScopeHeader({
             </span>
           )}
         </div>
-        <div className="koma-catalog-scope-bar__aside">{renderShiftStatus()}</div>
       </header>
     );
   }
@@ -163,7 +101,6 @@ export function CatalogScopeHeader({
           </p>
         )}
       </div>
-      <div className="koma-catalog-scope-bar__aside">{renderShiftStatus()}</div>
     </header>
   );
 }

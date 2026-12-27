@@ -8,7 +8,7 @@ const products = [
   { id: 'burger-b', nome: 'Hambúrguer Especial de Alho Assado', preco: 39.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: false, descricao: 'Creme de alho assado na casa.', preco_promocional: 34.9 },
   { id: 'burger-c', nome: 'Hambúrguer Simples', preco: 0, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: false, descricao: '' },
   { id: 'burger-d', nome: 'Hambúrguer de Frango', preco: 19.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: 'Filé de frango.' },
-  { id: 'burger-e', nome: 'Hambúrguer Vegetal', preco: 29.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: 'Grão-de-bico.' },
+  { id: 'burger-e', nome: 'Hambúrguer Vegetal', preco: 29.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: 'Grão-de-bico.', destaque: true, selo: 'novidade', somente_promocao: true, preco_promocional: 25 },
 ];
 
 async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
@@ -57,6 +57,14 @@ async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
   const card = (name: string) => list.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
   return { list, card, mutations, catalogReads: () => catalogReads, nextResponse: (fn: (route: Route) => Promise<void>) => { response = fn; } };
 }
+
+test('grade limita a três chips e preserva o resumo das exceções restantes', async ({ page }) => {
+  const { card } = await prepare(page);
+  const tags = card('Hambúrguer Vegetal').locator('.koma-catalog-exception-tag');
+  await expect(tags).toHaveCount(3);
+  await expect(tags.last()).toHaveText('+2');
+  await expect(tags.last()).toHaveAttribute('title', /Destaque.*Novidade/);
+});
 
 test('a área do cartão abre uma vez; o foco volta ao botão nativo', async ({ page }, info) => {
   const { card } = await prepare(page);

@@ -670,7 +670,7 @@
   min-width: 0;
 }
 
-/* --- Thumbnail (56px list / 64px grid) + Typographic Initial Fallback --- */
+/* --- Thumbnail (56px list / 80px grid) + Typographic Initial Fallback --- */
 .koma-catalog-item-thumb {
   display: grid;
   place-items: center;
@@ -689,8 +689,8 @@
 }
 
 .koma-catalog-item-thumb--grid {
-  width: 4rem;
-  height: 4rem;
+  width: 5rem;
+  height: 5rem;
 }
 
 .koma-catalog-item-thumb img {
@@ -848,7 +848,7 @@
   z-index: 10;
 }
 
-/* --- Optional Grid View Cards --- */
+/* --- Default Grid View Cards --- */
 .koma-catalog-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
 }
@@ -1146,7 +1146,7 @@
 
   .koma-catalog-scope-bar:not(.koma-catalog-scope-bar--global) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
   }
 

@@ -99,7 +99,7 @@ test('formatLiveMenuNames returns active menu names in order', () => {
   assert.deepEqual(formatLiveMenuNames(menus, ['m2', 'm1']), ['Noite', 'Meio-Dia']);
 });
 
-test('CatalogScopeHeader renders products scope with store total referent and truthful shift state', () => {
+test('CatalogScopeHeader renders products scope with store total referent and compact scope without cashier actions', () => {
   const html = renderToStaticMarkup(
     createElement(CatalogScopeHeader, {
       id: 'menu-products-heading',
@@ -111,8 +111,6 @@ test('CatalogScopeHeader renders products scope with store total referent and tr
       pausedCount: 3,
       liveMenuNames: ['Meio-Dia'],
       hasMultipleMenus: true,
-      shiftState: 'closed',
-      onOpenShift: () => {},
     }),
   );
 
@@ -122,8 +120,8 @@ test('CatalogScopeHeader renders products scope with store total referent and tr
   assert.match(html, /\(59 na loja\)/);
   assert.match(html, /15<\/strong> ativos/);
   assert.match(html, /3<\/strong> pausados/);
-  assert.match(html, /Caixa fechado/);
-  assert.match(html, /Abrir caixa/);
+  assert.doesNotMatch(html, /Caixa fechado/);
+  assert.doesNotMatch(html, /Abrir caixa/);
 });
 
 test('CatalogScopeHeader global variant explicitly communicates all-menus scope', () => {
@@ -131,14 +129,12 @@ test('CatalogScopeHeader global variant explicitly communicates all-menus scope'
     createElement(CatalogScopeHeader, {
       variant: 'global',
       liveMenuNames: ['Meio-Dia'],
-      shiftState: 'open',
-      onNavigateToShift: () => {},
     }),
   );
 
   assert.match(html, /Vale para todos os cardápios/);
   assert.match(html, /No ar: <strong>Meio-Dia<\/strong>/);
-  assert.match(html, /Caixa aberto/);
+  assert.doesNotMatch(html, /Caixa aberto/);
 });
 
 test('CatalogProductThumbnail renders typographic initials fallback without cloche SVG', () => {
@@ -180,7 +176,7 @@ test('CatalogInlineUndoBar renders accessible status message and Desfazer action
 
 test('CatalogScopeHeader hides unknown counters before the initial catalog result', () => {
   const html = renderToStaticMarkup(createElement(CatalogScopeHeader, {
-    variant: 'products', catalogReady: false, shiftState: 'loading',
+    variant: 'products', catalogReady: false,
   }));
   assert.match(html, /Carregando produtos/);
   assert.doesNotMatch(html, /0<\/strong>/);
