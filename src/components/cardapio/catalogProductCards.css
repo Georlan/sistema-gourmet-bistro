@@ -112,14 +112,6 @@
   color: var(--koma-text-primary);
 }
 
-.koma-catalog-scope-bar__aside {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem;
-  flex-shrink: 0;
-}
-
 .koma-catalog-scope-dot {
   display: inline-block;
   width: .5rem;
@@ -130,72 +122,6 @@
 
 .koma-catalog-scope-dot--live {
   background: var(--koma-success-text);
-}
-
-.koma-catalog-scope-shift-group {
-  display: inline-flex;
-  align-items: center;
-  gap: .375rem;
-  flex-wrap: wrap;
-}
-
-.koma-catalog-scope-shift {
-  display: inline-flex;
-  align-items: center;
-  gap: .375rem;
-  min-height: 2.75rem;
-  padding: 0 .75rem;
-  border-radius: .625rem;
-  border: 1px solid var(--koma-border-default);
-  font-size: .75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.koma-catalog-scope-shift--open {
-  background: var(--koma-success-bg);
-  border-color: var(--koma-success-border);
-  color: var(--koma-success-text);
-}
-
-.koma-catalog-scope-shift--open:hover {
-  border-color: var(--koma-success-text);
-}
-
-.koma-catalog-scope-shift--closed {
-  background: var(--koma-danger-bg);
-  border-color: var(--koma-danger-border);
-  color: var(--koma-danger-text);
-}
-
-.koma-catalog-scope-shift--attention {
-  background: var(--koma-warning-bg);
-  border-color: var(--koma-warning-border);
-  color: var(--koma-warning-text);
-}
-
-.koma-catalog-scope-shift--loading {
-  background: var(--koma-surface-raised);
-  color: var(--koma-text-muted);
-}
-
-.koma-catalog-scope-shift-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 .875rem;
-  border: 1px solid var(--koma-border-strong);
-  border-radius: .625rem;
-  background: var(--koma-surface-card);
-  color: var(--koma-text-primary);
-  font-size: .75rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.koma-catalog-scope-shift-cta:hover {
-  background: var(--koma-surface-raised);
 }
 
 /* --- Shared catalog buttons & controls --- */
@@ -243,7 +169,7 @@
 .koma-catalog-primary-bar {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: .375rem;
 }
 
@@ -397,44 +323,6 @@
   outline-offset: -2px;
 }
 
-.koma-catalog-view-toggle {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border: 1px solid var(--koma-border-default);
-  border-radius: .625rem;
-  background: var(--koma-surface-panel);
-  gap: 2px;
-}
-
-.koma-catalog-view-toggle__btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .3125rem;
-  min-height: 40px;
-  min-width: 40px;
-  padding-inline: .5rem;
-  border-radius: .5rem;
-  font-size: .75rem;
-  font-weight: 600;
-  color: var(--koma-text-secondary);
-}
-
-.cardapio-products-mobile .koma-catalog-view-toggle__btn {
-  min-height: 40px;
-}
-
-.koma-catalog-view-toggle__btn:hover {
-  color: var(--koma-text-primary);
-  background: var(--koma-surface-raised);
-}
-
-.koma-catalog-view-toggle__btn[aria-pressed='true'] {
-  background: var(--kc-chrome-selected, var(--koma-action-bg));
-  color: var(--kc-chrome-on-selected, var(--koma-action-text));
-}
-
 /* --- Always-Visible Diagnostic Filter Chips --- */
 .koma-catalog-diagnostic-strip {
   display: flex;
@@ -530,17 +418,6 @@
 .koma-catalog-category[data-empty='true'] {
   border-style: dashed;
   color: var(--koma-text-muted);
-}
-
-.koma-catalog-category--empty-toggle {
-  border-style: dashed;
-  background: transparent;
-  color: var(--koma-text-muted);
-  font-weight: 500;
-}
-
-.koma-catalog-category--empty-toggle:hover {
-  color: var(--koma-text-primary);
 }
 
 .koma-catalog-category-count {
@@ -733,7 +610,7 @@
   min-width: 0;
 }
 
-/* --- Thumbnail (56px list / 80px grid) + Typographic Initial Fallback --- */
+/* --- Thumbnail (56px list / grid) + Typographic Initial Fallback --- */
 .koma-catalog-item-thumb {
   display: grid;
   place-items: center;
@@ -752,8 +629,8 @@
 }
 
 .koma-catalog-item-thumb--grid {
-  width: 5rem;
-  height: 5rem;
+  width: 3.5rem;
+  height: 3.5rem;
 }
 
 .koma-catalog-item-thumb img {
@@ -913,7 +790,8 @@
 
 /* --- Default Grid View Cards --- */
 .koma-catalog-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: .625rem;
 }
 
 .koma-catalog-product-card {
@@ -1224,28 +1102,6 @@
     overflow-wrap: anywhere;
   }
 
-  .koma-catalog-scope-bar:not(.koma-catalog-scope-bar--global) .koma-catalog-scope-bar__aside {
-    grid-column: 2;
-    grid-row: 1;
-    justify-content: flex-end;
-    min-width: 0;
-  }
-
-  .koma-catalog-scope-shift-group {
-    justify-content: flex-end;
-    max-width: 11rem;
-  }
-
-  .koma-catalog-scope-shift--closed:not(button) {
-    min-height: 1.5rem;
-    padding-inline: .375rem;
-  }
-
-  .koma-catalog-scope-shift-cta,
-  .koma-catalog-scope-shift:is(button) {
-    min-height: 44px;
-  }
-
   .koma-catalog-scope-bar:not(.koma-catalog-scope-bar--global) .koma-catalog-scope-bar__metrics {
     grid-column: 1 / -1;
     grid-row: 2;
@@ -1355,23 +1211,12 @@
 }
 
 /* Produtos: compact grid retains identity, price and direct, independent commands. */
-.koma-catalog-primary-bar {
-  align-items: start;
-}
 .koma-catalog-primary-bar .koma-catalog-category-strip {
   padding-block-start: 0;
-}
-.koma-catalog-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: .625rem;
 }
 .koma-catalog-compact-card {
   padding: .625rem;
   gap: .25rem;
-}
-.koma-catalog-item-thumb--grid {
-  width: 3.5rem;
-  height: 3.5rem;
 }
 .koma-catalog-card-summary {
   display: grid;
