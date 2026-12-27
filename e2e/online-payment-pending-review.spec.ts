@@ -621,9 +621,21 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByText('Pendências de turnos anteriores')).toBeVisible();
     await expect(page.getByText(/não contabilizado como recebido/)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Ver em Integrações' }).first().click();
+    await page.route('**/payments/pix-receipts?*', route => {
+      expect(new URL(route.request().url()).searchParams.get('period')).toBe('shift');
+      const none = {count: 0, amount: '0.00'};
+      return route.fulfill({json: {
+        timezone: 'America/Fortaleza', can_export: false,
+        connection: {state:'active', provider:'pagbank', account:null, last_confirmation_at:null},
+        summary: {confirmed: none, awaiting: none, refunded: none, cancelled: none, by_provider: [], fee_count: 0},
+        page:1, page_size:20, total:0, items:[],
+      }});
+    });
+    await page.getByRole('button', { name: 'Conferir Pix do turno' }).click();
+    await expect(page.locator('.pix-receipts').getByTestId('pending-review-item-102')).toBeVisible();
+    await page.getByRole('button', {name:'Gerenciar conexão'}).click();
     await expect(page.getByRole('heading', { name: 'Pagamentos online' })).toBeVisible();
-    // A revisão acontece exclusivamente em Integrações, não em um modal do Caixa.
+    // A conexão mantém acesso à revisão sem abrir outro modal automaticamente.
     await expect(page.getByRole('dialog', { name: 'Central de pendências financeiras' })).toHaveCount(0);
     await page.getByRole('button', { name: /Central de pendências/ }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Central de pendências financeiras' });

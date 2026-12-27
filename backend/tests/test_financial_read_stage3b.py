@@ -758,3 +758,45 @@ def test_hoje_exposes_only_actionable_pix_work_without_recounting_receipts(monke
     quiet = client.get("/relatorios/hoje", headers=headers)
     assert quiet.status_code == 200
     assert "pix_review" not in quiet.json()
+
+
+def test_report_partitions_gross_pix_by_applied_source_and_verified_provider_fee_only():
+    from app.models import OnlinePaymentIntent
+    from app.online_order_control_models import OnlineOrderOperationalAudit as Audit
+    from app.services.online_payments.provider_evidence import AMOUNTS
+
+    paid = datetime.datetime(2026, 8, 17, 3, 1)
+    with TestingSessionLocal() as db:
+        add_turn(db, 1, paid - datetime.timedelta(hours=2))
+        for number, provider in enumerate(("mercado_pago", "mercado_pago", "pagbank", "direct_pix", None), 1):
+            order = f"order-{number}"
+            add_account(db, f"att-{number}", number, [order])
+            payment = add_payment(db, f"payment-{number}", 1, order, 10.01, paid)
+            if provider:
+                db.add(OnlinePaymentIntent(
+                    id=f"intent-{number}", restaurante_id=TENANT, comanda_id=order, turno_id=1,
+                    pagamento_id=payment.id, provider=provider, method="pix", status="approved",
+                    amount=payment.valor, approved_at=paid - datetime.timedelta(minutes=2),
+                    idempotency_key=order, marketplace_fee=0.48,
+                ))
+        for rid, identity, net in ((TENANT, 1, "9.70"), (TENANT + 1, 2, "9.70"), (TENANT, 2, "9.69")):
+            db.add(Audit(
+                restaurante_id=rid, action=AMOUNTS, reason="Tarifa comprovada na fixture",
+                after_data=dict(intent_id=f"intent-{identity}", comanda_id=f"order-{identity}",
+                                provider="mercado_pago", fee_amount="0.31", net_amount=net),
+            ))
+        db.commit()
+
+    client = TestClient(app)
+    headers = auth_headers(client)
+    url = "/comandas/estatisticas/geral?data_inicio=2026-08-17&data_fim=2026-08-17"
+    assert "pix_por_provedor" not in client.get(url, headers=headers).json()
+    report = client.get(url + "&incluir_origens=true", headers=headers).json()
+    rows = {row["provider"]: row for row in report["pix_por_provedor"]}
+    assert report["breakdown_bruto"]["pix"] == 50.05
+    assert report["vendas_liquidas"] == 50.05
+    assert rows["mercado_pago"] == dict(
+        provider="mercado_pago", amount=20.02, count=2, fee_count=1, fee_amount=0.31, net_amount=9.70,
+    )
+    for key in ("pagbank", "direct_pix", None):
+        assert rows[key] == dict(provider=key, amount=10.01, count=1, fee_count=0, fee_amount=None, net_amount=None)

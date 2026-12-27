@@ -1,3 +1,4 @@
+import type { Receipts } from '../payments/pixReceiptsClient';
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { todayMoney } from './todayPresentation';
@@ -10,6 +11,7 @@ export type TodayOperation = {
   financeiro_disponivel?: boolean;
   ativacao?: Activation | null;
   alertas?: OperationAlert[];
+  pix_connection?: Omit<Receipts['connection'], 'account'>;
   pix_review?: {
     count: number;
     current_count: number;

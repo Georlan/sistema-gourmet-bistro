@@ -46,6 +46,7 @@ import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
+import { usePixNavigation } from './caixa/payments/pixNavigation';
 import { getCashierSidebarGroupsForPlan } from './caixa/navigation/cashierNavigation';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
 import { useFulfillmentConversion } from './caixa/orders/useFulfillmentConversion';
@@ -876,6 +877,12 @@ export function CaixaPanel({
     order.id === payment.comanda_id && Number(order.mesaId) > 0,
   ));
   const showSalon = shouldShowSalon(rawOrderTypes, hasLocalServiceWork || hasLocalPendingPayment);
+  const canAccessSection = (id: string) => !setupMode && getCashierSidebarGroupsForPlan(
+    currentPlanId, planEntitlements, showSalon, presencialEnabled,
+  ).some(group => group.items.some(item => item.id === id || item.children?.some(child => child.id === id)));
+  const { pixSelection, rememberPixFilters } = usePixNavigation(
+    billingIdentity, activeTab, activeSubTab, canAccessSection('caixa_pix_online'), handleSidebarNavigation,
+  );
   useCashierPhysicalNavigation({ showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab });
 
   return (
@@ -1191,7 +1198,12 @@ export function CaixaPanel({
               <FeatureErrorBoundary label="Recebimentos Pix">
                 <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando informações…</div>}>
                   <PixReceipts
-                    key={billingIdentity}
+                    key={billingIdentity + ':' + (pixSelection?.revision ?? 0)}
+                    initialFilters={pixSelection?.scope === billingIdentity ? pixSelection.filters : undefined}
+                    onFiltersChange={rememberPixFilters}
+                    shiftOpen={cashShiftUiState === 'loading' || cashShiftUiState === 'error' ? undefined : cashShiftUiState === 'open'}
+                    onOpenShift={cashShiftUiState === 'closed' ? () => setShowAbrirModal(true) : undefined}
+                    onReports={hasAdvancedReports && canAccessSection('relatorios_financeiro') ? () => handleSidebarNavigation('relatorios_financeiro') : undefined}
                     apiBaseUrl={apiBaseUrl}
                     authHeaders={authHeaders}
                     canOpenOrder={id => deliveryOrdersLoadState === 'loaded' && deliveryOrders.some(order => String(order.id) === id)}
@@ -1588,7 +1600,6 @@ export function CaixaPanel({
                   onOpenSangriaModal: () => setShowSangriaModal(true),
                   onOpenSuprimentoModal: () => setShowSuprimentoModal(true),
                   onOpenNovoTurnoModal: () => setShowAbrirModal(true),
-                  onNavigateToPaymentIntegrations: () => handleSidebarNavigation('config_integracoes'),
                 }}
               />
             </div>
@@ -1673,7 +1684,6 @@ export function CaixaPanel({
                     setActiveTab('operacao');
                     setActiveSubTab('pedidos');
                   },
-                  onNavigateToPaymentIntegrations: () => handleSidebarNavigation('config_integracoes'),
                 }}
               />
             </div>
@@ -1774,6 +1784,7 @@ export function CaixaPanel({
           <React.Suspense fallback={null}>
             <KanbanOrderDetails
             order={selectedKanbanOrder}
+            pixContext={canAccessSection('caixa_pix_online') ? { apiBaseUrl, authorization: authHeaders.Authorization } : undefined}
             nextAction={detailAction ?? null}
             saveObservation={saveItemObservation}
           removeItem={removeOrderItem}

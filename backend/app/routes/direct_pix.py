@@ -236,7 +236,7 @@ def pending_receipts(db: Session = Depends(get_db), user: Usuario = Depends(requ
 
 
 @router.post('/{intent_id}/confirm')
-def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = Depends(get_db), user: Usuario = Depends(require_permission('caixa:operar'))):
+def confirm_receipt(intent_id: str, payload: ReceiptConfirmation, db: Session = Depends(get_db), user: Usuario = Depends(require_permission('financeiro:confirmar_pix'))):
     # Resolving existing intents remains possible even when the rollout flag is disabled.
     rest_id = require_tenant_id()
     intent = db.query(OnlinePaymentIntent).filter(OnlinePaymentIntent.restaurante_id == rest_id,

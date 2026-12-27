@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -15,6 +15,8 @@ from ..models import (
     Pagamento,
     Usuario,
 )
+from ..online_order_control_models import OnlineOrderOperationalAudit
+from ..timezone_utils import to_operational_local_time
 from ..security import require_permission
 from ..services.online_payments import OnlinePaymentService
 from ..services.online_payments.pending_review import (
@@ -48,6 +50,28 @@ def _current_shift_id(db: Session, restaurant_id: int) -> int | None:
     return int(row[0]) if row is not None else None
 
 
+@router.get("/pix-receipts/audit")
+def recent_pix_exports(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("financeiro:exportar_pix")),
+):
+    rid = require_tenant_id()
+    response.headers["Cache-Control"] = "private, no-store"
+    audit = OnlineOrderOperationalAudit
+    records = (
+        db.query(audit.created_at, audit.after_data, Usuario.nome)
+        .outerjoin(Usuario, (Usuario.id == audit.actor_user_id) & (Usuario.restaurante_id == rid))
+        .filter(audit.restaurante_id == rid, audit.action == "pix_receipts_csv")
+        .order_by(audit.created_at.desc(), audit.id.desc()).limit(3).all()
+    )
+    return {"items": [
+        {"at": to_operational_local_time(at).isoformat(), "actor": name or "Operador não identificado",
+         "rows": data.get("rows") if isinstance(data, dict) else None}
+        for at, data, name in records
+    ]}
+
+
 @router.get("/pending-review")
 def list_pending_review(
     provider: str | None = Query(default=None),
@@ -55,7 +79,7 @@ def list_pending_review(
     include_resolved: bool = Query(default=True),
     actionable_only: bool = False,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_permission("caixa:operar")),
+    current_user: Usuario = Depends(require_permission("financeiro:consultar_pix")),
 ):
     """Unified Financial Pending Center queue scoped strictly to the caller tenant."""
     rid = require_tenant_id()
@@ -195,10 +219,15 @@ def reconcile_pending_intent(
             detail="Consulta ao provedor indisponível no momento; a pendência foi mantida para nova tentativa ou conferência manual.",
         ) from exc
 
+    db.add(OnlineOrderOperationalAudit(
+        restaurante_id=rid, actor_user_id=current_user.id, action="pix_receipt_reconciled",
+        reason="Consulta ao provedor pelo operador.",
+        after_data={"intent_id": intent_id, "intent_status": result.status if result else intent.status},
+    ))
     if approved:
         manager.queue_committed_broadcast(db, {"event": "tables_updated"}, int(rid))
         manager.queue_committed_broadcast(db, {"event": "new_delivery_order"}, int(rid))
-        db.commit()
+    db.commit()
 
     refreshed = (
         db.query(OnlinePaymentIntent)

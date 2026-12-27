@@ -416,14 +416,14 @@ def _build_reason_copy(
     if evidence_code == "unapplied_payment":
         return (
             "Pagamento aprovado sem baixa vinculada",
-            "A intenção foi aprovada, mas falta o vínculo com o pagamento do pedido.",
+            "A aprovação não corresponde a uma baixa integral verificável neste pedido e turno.",
             "Confira o pedido e encaminhe a divergência para revisão. Não cobre novamente.",
         )
 
     if situation == "approved":
         return (
             "Pagamento confirmado",
-            f"Recebimento via {provider_label} confirmado e liberado para a operação.",
+            f"Recebimento via {provider_label} confirmado. A liquidação depende do extrato bancário.",
             None,
         )
 
@@ -499,6 +499,8 @@ def classify_intent(
     late_receipt: bool,
     unapplied: bool = False,
 ) -> dict[str, Any]:
+    from .receipts import _mask
+
     parsed = parse_intent_error(intent.last_error)
     evidence_code = "none"
     evidence_summary = parsed["clean_message"] or ""
@@ -641,11 +643,8 @@ def classify_intent(
         "provider_request_id": parsed["provider_request_id"],
         "http_status": parsed["http_status"],
         "has_external_id": bool(intent.external_payment_id),
-        "external_payment_id_ref": (
-            intent.external_payment_id
-            if intent.external_payment_id and len(intent.external_payment_id) <= 48
-            else (f"...{intent.external_payment_id[-12:]}" if intent.external_payment_id else None)
-        ),
+        "external_payment_id_ref": None if intent.provider == "direct_pix" else _mask(intent.external_payment_id),
+        "channel": comanda.tipo if comanda else None,
         "reconciliation_attempted_at": _iso_utc(intent.reconciliation_attempted_at),
         "expires_at": _iso_utc(intent.expires_at),
         "can_reconcile": can_reconcile,
@@ -724,7 +723,10 @@ def _classify_intents_batch(
 
     audits = (
         db.query(OnlineOrderOperationalAudit)
-        .filter(OnlineOrderOperationalAudit.restaurante_id == restaurant_id)
+        .filter(
+            OnlineOrderOperationalAudit.restaurante_id == restaurant_id,
+            OnlineOrderOperationalAudit.action.notin_(("online_pix_provider_amounts", "online_pix_provider_release", "pix_receipts_csv")),
+        )
         .order_by(OnlineOrderOperationalAudit.created_at.desc(), OnlineOrderOperationalAudit.id.desc())
         .limit(300)
         .all()

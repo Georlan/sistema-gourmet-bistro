@@ -6,13 +6,14 @@ import csv
 import io
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from ..database import get_db, require_tenant_id
 from ..models import Usuario
 from ..online_order_control_models import OnlineOrderOperationalAudit
-from ..security import ensure_permission, require_permission
+from ..security import require_permission
+from ..services.online_payments.receipt_detail import permitted, receipt_detail
 from ..services.online_payments.receipts import (
     EXPORT_LIMIT,
     ReceiptFilter,
@@ -29,21 +30,20 @@ def list_receipts(
     response: Response,
     filters: Annotated[ReceiptFilter, Depends()],
     db: Annotated[Session, Depends(get_db)],
-    user: Annotated[Usuario, Depends(require_permission("caixa:operar"))],
+    user: Annotated[Usuario, Depends(require_permission("financeiro:consultar_pix"))],
     page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     rid = require_tenant_id()
-    try:
-        ensure_permission(user, EXPORT_PERMISSION)
-        can_export = True
-    except HTTPException as exc:
-        if exc.status_code != 403:
-            raise
-        can_export = False
+    can_export = permitted(user, EXPORT_PERMISSION)
     data = read_receipts(
-        db, rid, filters, offset=(page - 1) * page_size, limit=page_size, include_refund_link=can_export
+        db,
+        rid,
+        filters,
+        offset=(page - 1) * page_size,
+        limit=page_size,
+        include_refund_link=can_export and permitted(user, "financeiro:estornar_pix"),
     )
     return dict(**data, connection=connection(db, rid), can_export=can_export, page=page, page_size=page_size)
 
@@ -77,6 +77,11 @@ def export_receipts(
             "Confirmação",
             "Total estornado confirmado (R$)",
             "Referência mascarada",
+            "Turno",
+            "Canal",
+            "Tarifa informada (R$)",
+            "Líquido informado (R$)",
+            "Liberação informada",
         ]
     )
     for item in data["items"]:
@@ -92,6 +97,11 @@ def export_receipts(
                     item["confirmed_at"],
                     item["refunded_amount"].replace(".", ","),
                     item["external_ref"],
+                    item["shift_id"],
+                    item["channel"],
+                    (item["fee_amount"] or "").replace(".", ","),
+                    (item["net_amount"] or "").replace(".", ","),
+                    item["released_at"],
                 ],
             )
         )
@@ -118,3 +128,24 @@ def export_receipts(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/pix-receipts/connection")
+def get_connection(
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[Usuario, Depends(require_permission("financeiro:consultar_pix"))],
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return connection(db, require_tenant_id())
+
+
+@router.get("/pix-receipts/{intent_id}/detail")
+def get_detail(
+    response: Response,
+    intent_id: Annotated[str, Path(min_length=1, max_length=36)],
+    db: Annotated[Session, Depends(get_db)],
+    user: Annotated[Usuario, Depends(require_permission("financeiro:consultar_pix"))],
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return receipt_detail(db, require_tenant_id(), intent_id, user)

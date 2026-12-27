@@ -3,7 +3,10 @@ from __future__ import annotations
 import datetime
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from .provider_evidence import ProviderEvidence
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,7 @@ class ProviderPayment:
     qr_code_base64: str | None = None
     ticket_url: str | None = None
     expires_at: datetime.datetime | None = None
+    evidence: ProviderEvidence | None = None
 
 
 @dataclass(frozen=True)

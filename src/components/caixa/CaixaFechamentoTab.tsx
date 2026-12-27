@@ -1,3 +1,4 @@
+import { PixReceiptsLink } from './payments/PixReceiptsLink';
 import React, { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import {
@@ -36,7 +37,6 @@ interface CaixaFechamentoTabProps {
   onOpenNovoTurnoModal?: () => void;
   onNavigateToPendingPayments?: () => void;
   onNavigateToOpenComandas?: () => void;
-  onNavigateToPaymentIntegrations?: () => void;
   hasPrinting?: boolean;
   restaurantName?: string;
 }
@@ -135,7 +135,6 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   onOpenNovoTurnoModal,
   onNavigateToPendingPayments,
   onNavigateToOpenComandas,
-  onNavigateToPaymentIntegrations,
   hasPrinting = true,
   restaurantName = 'KÔMA',
 }) => {
@@ -155,7 +154,6 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   const currentShiftPixPendingCount = turnoResumo?.pendencias_financeiras_turno_atual_count ?? 0;
   const currentShiftPixPendingTotal = Number(turnoResumo?.pendencias_financeiras_turno_atual_total ?? 0);
   const previousShiftPixPendingCount = turnoResumo?.pendencias_financeiras_anteriores_count ?? 0;
-  const totalPixPendingAmount = Number(turnoResumo?.pendencias_financeiras_total ?? 0);
   const hasBlockingPending = pendingPaymentsCount > 0 || openAccountsCount > 0 || currentShiftPixPendingCount > 0;
   const expectedCash = Number(turnoResumo?.saldo_esperado_dinheiro || 0);
   const expectedCard = Number(turnoResumo?.total_cartao || 0);
@@ -392,6 +390,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">Próximo turno</p>
             <h3 className="mt-2 text-lg font-bold text-koma-foreground">Caixa pronto para recomeçar</h3>
             <p className="mt-2 text-sm leading-relaxed text-koma-muted">Guarde ou compartilhe o comprovante deste turno.</p>
+            <PixReceiptsLink />
           </div>
           {onOpenNovoTurnoModal && (
             <button type="button" onClick={onOpenNovoTurnoModal} className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 hover:bg-emerald-500 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-emerald-600 hover:bg-emerald-500">
@@ -426,6 +425,9 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
           action={onOpenNovoTurnoModal && <button type="button" onClick={onOpenNovoTurnoModal} className="koma-workspace-primary mt-2">
             <DollarSign size={14} aria-hidden="true" /> Abrir caixa
           </button>} />
+        <p className="flex flex-wrap items-center justify-center gap-x-3 px-4 text-sm text-koma-secondary">
+          Você pode conferir pendências Pix mesmo com o caixa fechado. <PixReceiptsLink />
+        </p>
       </section>
     );
   }
@@ -553,6 +555,10 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
         <div className="border-b border-koma-border pb-4">
           <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">Antes de fechar</p>
           <h2 className="mt-1 text-base font-bold text-koma-foreground">Pendências do turno</h2>
+          <p className="mt-2 text-xs leading-relaxed text-koma-secondary">
+            O Pix inclui os registros do caixa e os pagamentos online deste turno, após devoluções. A confirmação não comprova depósito bancário.
+          </p>
+          {!currentShiftPixPendingCount && <PixReceiptsLink shift label="Recebimentos Pix do turno" />}
         </div>
 
         <div className="mt-4 space-y-3">
@@ -586,10 +592,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               <strong className="text-xl tabular-nums text-koma-foreground">{currentShiftPixPendingCount}</strong>
             </div>
             <h3 className="mt-3 text-sm font-bold text-koma-foreground">Pendências de Pix do turno</h3>
-            <p className="mt-1 text-xs text-koma-secondary">{formatMoney(currentShiftPixPendingTotal)} em revisão (não contabilizado como recebido). Pedidos não aprovados ficam fora da cozinha até revisão.</p>
-            {onNavigateToPaymentIntegrations && (
-              <button type="button" onClick={onNavigateToPaymentIntegrations} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-koma-warning-text hover:text-koma-foreground">Ver em Integrações <ArrowRight size={13} /></button>
-            )}
+            <p className="mt-1 text-xs text-koma-secondary">{closingMode === 'rapida' && `${formatMoney(currentShiftPixPendingTotal)} em revisão. `}Pix sem confirmação fica pendente, não contabilizado como recebido. Confira cada cobrança antes de fechar.</p>
+            <PixReceiptsLink shift label="Conferir Pix do turno" />
           </div>}
 
           {previousShiftPixPendingCount > 0 && <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
@@ -598,10 +602,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               <strong className="text-xl tabular-nums text-koma-foreground">{previousShiftPixPendingCount}</strong>
             </div>
             <h3 className="mt-3 text-sm font-bold text-koma-foreground">Pendências de turnos anteriores</h3>
-            <p className="mt-1 text-xs text-koma-muted">{formatMoney(totalPixPendingAmount)} em revisão histórica (não pertence às contas deste turno, mas bloqueia troca de Pix).</p>
-            {onNavigateToPaymentIntegrations && (
-              <button type="button" onClick={onNavigateToPaymentIntegrations} className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:text-koma-foreground">Ver em Integrações <ArrowRight size={13} /></button>
-            )}
+            <p className="mt-1 text-xs text-koma-muted">Essas tentativas pertencem aos turnos de origem e podem bloquear a troca de recebedor.</p>
+            <PixReceiptsLink label="Conferir Pix anterior" />
           </div>}
         </div>
 

@@ -1,3 +1,4 @@
+import { OrderPixLink } from './OrderPixLink';
 import { getDigitalOrderPaymentMethodLabel, isCashPayment, ifoodOnlinePayment } from './digitalOrderPresentation';
 import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
@@ -64,6 +65,7 @@ export interface KanbanDetailOrder {
   readonly prepaidPlatformFee?: number;
   readonly discountAmount?: number;
   readonly amountPaid?: number;
+  readonly approvalWithoutPayment?: boolean;
   readonly amountDue?: number;
   readonly deliveryStatus?: string;
   readonly onlinePaymentStatus?: string | null;
@@ -91,6 +93,7 @@ export interface KanbanDetailOrder {
 
 export interface KanbanOrderDetailsProps {
   readonly order: KanbanDetailOrder;
+  readonly pixContext?: { apiBaseUrl: string; authorization: string };
   readonly nextAction?: {
     readonly label: string;
     readonly disabled?: boolean;
@@ -216,6 +219,7 @@ function groupKanbanDetailItems(items: readonly KanbanDetailSourceItem[]): Kanba
 /** Modal UI only; owner callbacks preserve failure handling and close-on-success behavior. */
 export function KanbanOrderDetails({
   order: selectedKanbanOrder,
+  pixContext,
   nextAction,
   transfer,
   actions,
@@ -480,6 +484,14 @@ export function KanbanOrderDetails({
               // Online approval is not proof of a settled balance when the values are missing or disagree.
               const fullyPaid = ifoodPayment !== 'check' && selectedOrderTotal > 0 && paid + 0.01 >= selectedOrderTotal && due <= 0.01;
               const needsVerification = ifoodPayment === 'check' || (onlineApproved && !fullyPaid && paid <= 0);
+              if (selectedKanbanOrder.approvalWithoutPayment && !selectedKanbanOrder.partner
+                && selectedKanbanOrder.onlinePaymentStatus === 'approved') {
+                return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
+                  <div className="kd-payment__copy"><strong>Conferir pagamento</strong>
+                    <span>Aprovação online sem valor pago registrado. Não cobrar novamente.</span>
+                  </div>
+                </div>;
+              }
               if (fullyPaid) {
                 const paidByPix = selectedKanbanOrder.confirmedPaymentMethod === 'pix'
                   || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && paymentLabel === 'Pix');
@@ -512,6 +524,10 @@ export function KanbanOrderDetails({
                 {selectedIsDelivery && selectedKanbanOrder.paymentMethod && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) && <CourierPaymentArtwork method={selectedKanbanOrder.paymentMethod === 'dinheiro' ? 'cash' : 'card'} />}
               </div>;
             })()}
+            {pixContext && selectedKanbanOrder.onlinePaymentStatus && !ifoodPayment && (
+              <OrderPixLink {...pixContext} key={selectedKanbanOrder.id}
+                comandaId={String(selectedKanbanOrder.comandaId || selectedKanbanOrder.id)} close={actions.close} />
+            )}
             {selectedKanbanOrder.paymentNeedsReview && (
               <p className="text-sm text-koma-muted">
                 {selectedKanbanOrder.paymentReviewReason === 'inactive_internal_method'
