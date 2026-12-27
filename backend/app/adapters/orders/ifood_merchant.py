@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from .ifood_api import IfoodAPI, IfoodAPIError
 
@@ -15,6 +15,11 @@ class Shift(BaseModel):
     dayOfWeek: str
     start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d(:00)?$")
     duration: int = Field(strict=True, ge=1, le=1440)
+
+    @field_validator("start")
+    @classmethod
+    def seconds(cls, value):
+        return value[:5] + ":00"
 
     def offset(self):
         return DAYS.index(self.dayOfWeek) * 1440 + int(self.start[:2]) * 60 + int(self.start[3:5])
