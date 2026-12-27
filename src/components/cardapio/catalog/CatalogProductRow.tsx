@@ -3,6 +3,7 @@ import { Edit3 } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { Product } from '../../../types';
 import { CatalogProductThumbnail } from './CatalogProductThumbnail';
+import { CatalogProductDescription } from '../CatalogProductDescription';
 
 interface CatalogProductRowProps {
   product: Product;
@@ -35,7 +36,7 @@ export function CatalogProductRow({
       data-product-id={product.id}
       onClick={(event) => {
         if (selectionMode || event.defaultPrevented || !(event.target instanceof Element)) return;
-        if (event.target.closest('button, input, select, textarea, a, label, [role="button"], [role="switch"]')) return;
+        if (event.target.closest('button, input, select, textarea, a, label, [role="button"], [role="switch"], .koma-catalog-description')) return;
         editRef.current?.focus({ preventScroll: true });
         onEdit(product);
       }}
@@ -69,6 +70,7 @@ export function CatalogProductRow({
           >
             {product.nome}
           </h3>
+          {!selectionMode && <CatalogProductDescription name={product.nome} description={product.descricao || ''} />}
           {metaLine && <div className="koma-catalog-row__meta">{metaLine}</div>}
         </div>
       </div>

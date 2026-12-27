@@ -4,7 +4,6 @@ import {
   Ban,
   Check,
   ChefHat,
-  ChevronDown,
   Copy,
   Edit3,
   Ellipsis,
@@ -72,7 +71,7 @@ interface CardapioProdutosTabProps {
   onQuickCreateCategory?: (nome: string, destino: 'COZINHA' | 'BAR' | 'NENHUM') => Promise<CatalogCategory | null>;
   onOpenImportModal?: () => void;
   onEditProduct: (product: Product) => void;
-  onDuplicateProduct: (product: Product) => void;
+  onDuplicateProduct: (product: Product) => void | Promise<void>;
   onRemoveProduct: (product: Product) => Promise<void>;
   onToggleProduct: (product: Product, ativo: boolean) => Promise<boolean | void>;
   onToggleHighlight?: (product: Product, destaque: boolean) => Promise<void>;
@@ -156,7 +155,6 @@ export function CardapioProdutosTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODOS');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('TODAS');
   const [sortBy, setSortBy] = useState<CatalogSortOption>('padrao');
-  const [showEmptyCategories, setShowEmptyCategories] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
@@ -178,6 +176,8 @@ export function CardapioProdutosTab({
   const [pendingCategoryAction, setPendingCategoryAction] = useState(false);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
   const [pendingHighlightId, setPendingHighlightId] = useState<string | null>(null);
+  const [pendingDuplicateId, setPendingDuplicateId] = useState<string | null>(null);
+  const duplicatePending = useRef(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
@@ -411,7 +411,7 @@ export function CardapioProdutosTab({
     return stats;
   }, [categorias, produtos]);
 
-  const { populated: populatedCategories, empty: emptyCategories } = useMemo(
+  const { populated: populatedCategories } = useMemo(
     () => partitionCategoriesByPopulation(categorias, categoryStats),
     [categorias, categoryStats],
   );
@@ -939,7 +939,19 @@ export function CardapioProdutosTab({
     );
   };
 
-  const renderProductActions = (product: Product) => {
+  const handleDuplicateProduct = async (product: Product) => {
+    if (duplicatePending.current) return;
+    duplicatePending.current = true;
+    setPendingDuplicateId(product.id);
+    try {
+      await onDuplicateProduct(product);
+    } finally {
+      duplicatePending.current = false;
+      setPendingDuplicateId(null);
+    }
+  };
+
+  const renderProductActions = (product: Product, direct = false) => {
     const isOpen = openProductActionsId === product.id;
     const productActionsId = `${productActionsPrefix}-${product.id}`;
     const actionClass = 'inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold transition hover:bg-koma-raised';
@@ -980,7 +992,7 @@ export function CardapioProdutosTab({
           hidden={!isOpen}
           className={clsx('absolute right-0 top-full z-20 mt-1 w-44 rounded-xl border border-koma-border-strong bg-koma-panel p-1 shadow-lg', isOpen && 'grid')}
         >
-          {onToggleHighlight && (
+          {!direct && onToggleHighlight && (
             <button
               type="button"
               aria-label={product.destaque ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
@@ -991,14 +1003,15 @@ export function CardapioProdutosTab({
               <Star size={15} aria-hidden="true" /> {product.destaque ? 'Tirar destaque' : 'Destacar'}
             </button>
           )}
-          <button
+          {!direct && <button
             type="button"
             aria-label={`Duplicar ${product.nome}`}
-            onClick={(event) => runAction(event.currentTarget, () => onDuplicateProduct(product))}
+            disabled={pendingDuplicateId !== null}
+            onClick={(event) => runAction(event.currentTarget, () => { void handleDuplicateProduct(product); })}
             className={`${actionClass} text-koma-foreground`}
           >
             <Copy size={15} aria-hidden="true" /> Duplicar
-          </button>
+          </button>}
           <button
             type="button"
             aria-label={`Excluir ${product.nome}`}
@@ -1012,6 +1025,35 @@ export function CardapioProdutosTab({
       </div>
     );
   };
+
+  const renderQuickActions = (product: Product) => (
+    <>
+      {onToggleHighlight && (
+        <button
+          type="button"
+          aria-label={product.destaque ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
+          title={product.destaque ? 'Tirar destaque' : 'Destacar'}
+          aria-pressed={product.destaque === true}
+          disabled={pendingHighlightId === product.id}
+          onClick={() => void handleProductHighlight(product)}
+          className="koma-catalog-button koma-product-quick-action border border-koma-border bg-koma-panel text-koma-secondary hover:text-koma-foreground"
+        >
+          <Star size={15} fill={product.destaque ? 'currentColor' : 'none'} aria-hidden="true" />
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={`Duplicar ${product.nome}`}
+        title="Duplicar produto"
+        disabled={pendingDuplicateId !== null}
+        aria-busy={pendingDuplicateId === product.id || undefined}
+        onClick={() => { void handleDuplicateProduct(product); }}
+        className="koma-catalog-button koma-product-quick-action border border-koma-border bg-koma-panel text-koma-secondary hover:text-koma-foreground"
+      >
+        <Copy size={15} aria-hidden="true" />
+      </button>
+    </>
+  );
 
   // Max 1 compact metadata line, strictly for real exceptions (never repeat current menu name).
   const renderProductMetaLine = (product: Product) => {
@@ -1175,7 +1217,8 @@ export function CardapioProdutosTab({
         metaLine={renderProductMetaLine(product)}
         priceControl={renderInlinePrice(product)}
         availabilitySwitch={renderAvailabilitySwitch(product)}
-        overflowActions={renderProductActions(product)}
+        quickActions={renderQuickActions(product)}
+        overflowActions={renderProductActions(product, true)}
       />
     );
   };
@@ -1269,27 +1312,9 @@ export function CardapioProdutosTab({
 
                 {populatedCategories.map(renderCategoryChip)}
 
-                {selectedEmptyCategory && !showEmptyCategories && renderCategoryChip(selectedEmptyCategory)}
+                {/* Keep an explicitly selected new category; all other empty categories belong to the other cardápios/preparo. */}
+                {selectedEmptyCategory && renderCategoryChip(selectedEmptyCategory)}
 
-                {emptyCategories.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowEmptyCategories((open) => !open)}
-                    aria-expanded={showEmptyCategories}
-                    className="koma-catalog-button koma-catalog-category koma-catalog-category--empty-toggle"
-                  >
-                    <span>
-                      {emptyCategories.length} sem itens neste cardápio
-                    </span>
-                    <ChevronDown
-                      size={14}
-                      aria-hidden="true"
-                      className={clsx('shrink-0 transition-transform', showEmptyCategories && 'rotate-180')}
-                    />
-                  </button>
-                )}
-
-                {showEmptyCategories && emptyCategories.map(renderCategoryChip)}
               </div>
             </aside>
           )}
