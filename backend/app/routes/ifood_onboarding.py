@@ -16,7 +16,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import UUID4, BaseModel, ConfigDict, Field, SecretStr
+from pydantic import UUID4, BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -104,12 +104,19 @@ class TenantRequestPayload(BaseModel):
 class AssistedExistingPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    restaurante_id: int = Field(gt=0)
+    restaurante_id: int = Field(gt=0, strict=True)
     cnpj: str = Field(min_length=14, max_length=32)
     merchant_id: str = Field(min_length=36, max_length=36)
     merchant_name: Optional[str] = Field(default=None, max_length=160)
     owner_authorized: Literal[True]
     evidence: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("owner_authorized", mode="before")
+    @classmethod
+    def require_explicit_authorization(cls, value):
+        if value is not True:
+            raise ValueError("Confirme a autorização do responsável.")
+        return value
 
 
 class TransitionPayload(BaseModel):

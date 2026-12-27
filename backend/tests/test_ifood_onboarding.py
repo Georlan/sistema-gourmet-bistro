@@ -924,6 +924,8 @@ def test_operador_prepara_restaurante_existente_sem_ativar_ou_duplicar(client):
     assert repeated.json()["evidence"] == body["evidence"]
     assert client.post(path, json={**payload, "merchant_id": str(uuid.uuid4())}).status_code == 409
     assert client.post(path, json={**payload, "owner_authorized": False}).status_code == 422
+    assert client.post(path, json={**payload, "owner_authorized": 1}).status_code == 422
+    assert client.post(path, json={**payload, "restaurante_id": True}).status_code == 422
     assert client.post(path, json={**payload, "restaurante_id": 6}).status_code == 409
     with SessionLocal() as db:
         assert db.query(Restaurante).count() == restaurants_before
