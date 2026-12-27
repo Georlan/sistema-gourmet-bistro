@@ -46,8 +46,7 @@ import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
-import { PIX_NAVIGATION } from './caixa/payments/pixNavigation';
-import type { Filters as PixFilters } from './caixa/payments/pixReceiptsClient';
+import { usePixNavigation } from './caixa/payments/pixNavigation';
 import { getCashierSidebarGroupsForPlan } from './caixa/navigation/cashierNavigation';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
 import { useFulfillmentConversion } from './caixa/orders/useFulfillmentConversion';
@@ -877,32 +876,13 @@ export function CaixaPanel({
   const hasLocalPendingPayment = pagamentosPendentes.some(payment => orders.some(order =>
     order.id === payment.comanda_id && Number(order.mesaId) > 0,
   ));
-  const [pixSelection, setPixSelection] = useState<{ scope: string; filters?: Partial<PixFilters>; revision: number }>();
-  const lastPixFilters = useRef<{ scope: string; filters: PixFilters } | null>(null);
-  const rememberPixFilters = useCallback((filters: PixFilters) => {
-    lastPixFilters.current = { scope: billingIdentity, filters };
-  }, [billingIdentity]);
   const showSalon = shouldShowSalon(rawOrderTypes, hasLocalServiceWork || hasLocalPendingPayment);
   const canAccessSection = (id: string) => !setupMode && getCashierSidebarGroupsForPlan(
     currentPlanId, planEntitlements, showSalon, presencialEnabled,
   ).some(group => group.items.some(item => item.id === id || item.children?.some(child => child.id === id)));
-  useEffect(() => {
-    const navigate = (event: Event) => {
-      if (!canAccessSection('caixa_pix_online')) return;
-      const requested = (event as CustomEvent<Partial<PixFilters>>).detail;
-      const returning = activeTab === 'impressao_salao' && activeSubTab === 'integracoes';
-      const previous = lastPixFilters.current;
-      const filters = requested ?? (returning && previous?.scope === billingIdentity ? previous.filters : undefined);
-      setPixSelection(old => ({ scope: billingIdentity, filters, revision: (old?.revision ?? 0) + 1 }));
-      handleSidebarNavigation('caixa_pix_online', true);
-    };
-    window.addEventListener(PIX_NAVIGATION, navigate);
-    return () => window.removeEventListener(PIX_NAVIGATION, navigate);
-  });
-  useEffect(() => {
-    if (activeTab !== 'financeiro' || activeSubTab !== 'pix_online') setPixSelection(undefined);
-    if (activeTab !== 'financeiro' && activeTab !== 'impressao_salao') lastPixFilters.current = null;
-  }, [activeTab, activeSubTab]);
+  const { pixSelection, rememberPixFilters } = usePixNavigation(
+    billingIdentity, activeTab, activeSubTab, canAccessSection('caixa_pix_online'), handleSidebarNavigation,
+  );
   useCashierPhysicalNavigation({ showSalon, presencialEnabled, activeTab, activeSubTab, setActiveSubTab });
 
   return (
