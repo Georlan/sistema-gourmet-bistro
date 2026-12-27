@@ -1,4 +1,5 @@
 import './cashierIfoodChannel.css';
+import IfoodCatalogImport from './IfoodCatalogImport';
 import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -25,6 +26,8 @@ import {
   normalizeCnpjDigits,
   type IfoodOnboardingTenantView,
 } from '../../../domain/ifoodOnboarding';
+
+import { IfoodInsights } from './IfoodInsights';
 
 interface Props {
   apiBaseUrl: string;
@@ -89,11 +92,14 @@ interface IfoodSettingsPayload {
     environment: 'test' | 'production';
     authorization_status: string;
     authorized_modules: Record<string, boolean>;
+    catalog_query_enabled?: boolean;
     module_limitations: string[];
     last_event_at: string | null;
     last_error: string | null;
     auto_accept: boolean;
     server_managed_credentials: boolean;
+    review_query_enabled?: boolean;
+    analytics_query_enabled?: boolean;
   };
   payment_mappings: {
     prepaid: PaymentMappingEntry[];
@@ -108,11 +114,13 @@ function pendingUnit(connection: IfoodSettingsPayload['connection'] | undefined)
     ? connection.merchant_id : null;
 }
 
-function hasTestCatalogQueue(
+function hasCatalogQueue(
   connection: IfoodSettingsPayload['connection'] | undefined,
 ): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
   return !!connection?.merchant_id
-    && connection.environment === 'test'
+    && isValidMerchantId(connection.merchant_id)
+    && (connection.environment === 'test' || connection.environment === 'production')
+    && connection.auto_accept === false
     && connection.authorization_status === 'authorized'
     && connection.authorized_modules?.events === true
     && connection.authorized_modules?.order === true;
@@ -143,6 +151,7 @@ const MODULE_LABELS: Record<string, string> = {
   financial: 'Financeiro',
   review: 'Avaliações',
   logistics: 'Logística',
+  analytics: "Indicadores",
 };
 
 const METHOD_LABELS: Record<string, string> = {
@@ -247,7 +256,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setStale(false);
       setLoading(false);
 
-      if (!hasTestCatalogQueue(payload.connection)) {
+      if (!hasCatalogQueue(payload.connection)) {
         setCatalogPending([]);
         setCatalogLinks([]);
         setCatalogProducts([]);
@@ -460,7 +469,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   };
 
   const conn = data?.connection;
-  const showTestCatalogQueue = hasTestCatalogQueue(conn);
+  const showCatalogQueue = hasCatalogQueue(conn);
   const productionReleased = isProductionEffectivelyReleased(conn);
 
   const bucketRows = data?.payment_mappings[activeBucket] || [];
@@ -508,7 +517,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       });
     }
 
-    if (showTestCatalogQueue && !catalogLoading && !catalogError) {
+    if (showCatalogQueue && !catalogLoading && !catalogError) {
       items.push({
         id: 'catalog-state',
         title: 'De-para de catálogo na bancada',
@@ -541,7 +550,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     }
 
     return items;
-  }, [data, conn, showTestCatalogQueue, catalogLoading, catalogError, catalogPending.length, catalogLinks.length]);
+  }, [data, conn, showCatalogQueue, catalogLoading, catalogError, catalogPending.length, catalogLinks.length]);
 
   const status = onboarding?.status;
   const pending = status && status !== 'not_started' && !isIfoodOnboardingTerminal(status);
@@ -590,7 +599,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       <nav aria-label="Configurações do iFood" className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap">
         {CHANNEL_SECTIONS.map(({ id, label }) => {
           const badgeCount =
-            id === 'catalog' && showTestCatalogQueue && !catalogLoading && !catalogError && catalogPending.length > 0
+            id === 'catalog' && showCatalogQueue && !catalogLoading && !catalogError && catalogPending.length > 0
               ? catalogPending.length
               : id === 'payments' && reviewPaymentsCount > 0
                 ? reviewPaymentsCount
@@ -991,6 +1000,15 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
 
       {section === 'catalog' && (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
+          {conn?.catalog_query_enabled === true && conn.environment === 'test' && conn.merchant_id &&
+            conn.authorization_status === 'authorized' && conn.authorized_modules?.catalog === true ? (
+              <IfoodCatalogImport key={conn.merchant_id} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
+                merchantId={conn.merchant_id} onApplied={loadSettings} />
+            ) : (
+              <p className="text-sm text-koma-muted">
+                A importação exige uma unidade de teste autorizada para o módulo Catalog.
+              </p>
+            )}
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Link2 size={18} className="text-koma-foreground" aria-hidden="true" />
@@ -1002,26 +1020,13 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </h3>
             </div>
             <p className="text-xs leading-relaxed text-koma-muted">
-              Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Na bancada de teste, um item sem vínculo pausa a entrada do pedido sem baixar estoque nem emitir nota.
+              Confira o produto e os complementos antes de confirmar. O vínculo pode retomar pedidos pendentes desta unidade.
             </p>
           </div>
 
-          {(
-            <div
-              className="rounded-xl border px-3 py-2.5 text-xs"
-              style={{
-                background: 'var(--koma-warning-bg)',
-                borderColor: 'var(--koma-warning-border)',
-                color: 'var(--koma-warning-text)',
-              }}
-            >
-              Importação automática bloqueada até a homologação do módulo Catalog.
-            </div>
-          )}
-
-          {!showTestCatalogQueue ? (
+          {!showCatalogQueue ? (
             <p className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs text-koma-muted">
-              A fila está disponível apenas para uma loja de teste autorizada.
+              A fila exige autorização da unidade para Eventos e Pedidos e aceite manual.
             </p>
           ) : catalogLoading ? (
             <p role="status" className="text-sm text-koma-muted">Consultando pendências…</p>
@@ -1270,6 +1275,17 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </ul>
             )}
           </div>
+          {!blocked && !ambiguous && conn?.environment === 'test' && conn.merchant_id &&
+            conn.authorization_status === 'authorized' && (
+              <>
+                {conn.review_query_enabled === true && (
+                  <IfoodInsights key={`reviews-${conn.merchant_id}`} module="reviews" apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+                )}
+                {conn.analytics_query_enabled === true && (
+                  <IfoodInsights key={`analytics-${conn.merchant_id}`} module="analytics" apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+                )}
+              </>
+            )}
         </section>
       )}
       </fieldset>}

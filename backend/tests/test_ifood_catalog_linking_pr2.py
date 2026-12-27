@@ -154,6 +154,38 @@ def _sample_ifood_order_json(*, merchant_id: str, order_id: str, item_id: str, o
     }
 
 
+def test_queue_requires_one_current_binding_and_exact_merchant(catalog_env):
+    client = TestClient(app, headers=catalog_env["headers_a"])
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    path = "/api/integracoes/canais/ifood/catalogo/pendencias"
+
+    def queue(merchant=mid):
+        return client.get(path, params={"merchant_id": merchant})
+
+    assert client.get(path).status_code == 422
+    assert queue("").status_code == 422
+    assert queue("   ").status_code == 403
+    assert queue(catalog_env["merchant_b"]).status_code == 403
+    assert queue().status_code == 200
+    for changes in (
+        {"active": False}, {"authorization_status": "pending"}, {"auto_accept": True},
+        {"authorized_modules": {"events": True, "order": False}},
+        {"authorized_modules": {"events": "true", "order": True}}, {"environment": "other"},
+        {},
+    ):
+        with SessionLocal(restaurante_id=rid) as db:
+            db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).update({
+                "active": True, "authorization_status": "authorized", "auto_accept": False,
+                "environment": "production", "authorized_modules": {"events": True, "order": True}, **changes,
+            })
+            db.commit()
+        assert queue().status_code == (403 if changes else 200)
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(MarketplaceMerchantBinding(restaurante_id=rid, provider="ifood", merchant_id=str(uuid.uuid4()), active=True))
+        db.commit()
+    assert queue().status_code == 403
+
+
 def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_resolves(catalog_env):
     client = TestClient(app)
     rid_a = catalog_env["rid_a"]
@@ -187,7 +219,7 @@ def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_reso
         assert db.query(PrintJob).filter(PrintJob.restaurante_id == rid_a).count() == 0
 
     # 2. Fila de pendências visível no tenant A (com sugestão por nome, auto_confirmed=False) e isolada do tenant B
-    r_queue_a = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_a)
+    r_queue_a = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", params={"merchant_id": merchant_a}, headers=headers_a)
     assert r_queue_a.status_code == 200
     pending = r_queue_a.json()["pending_items"]
     assert len(pending) == 1
@@ -195,7 +227,7 @@ def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_reso
     assert pending[0]["suggested_local_id"] == catalog_env["prod_a"]
     assert pending[0]["auto_confirmed"] is False
 
-    r_queue_b = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_b)
+    r_queue_b = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", params={"merchant_id": catalog_env["merchant_b"]}, headers=headers_b)
     assert r_queue_b.status_code == 200
     assert r_queue_b.json()["pending_items"] == []
 
@@ -248,7 +280,7 @@ def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(c
     headers_a = catalog_env["headers_a"]
 
     import_items = [
-        {"external_path_key": str(uuid.uuid4()), "name": "Refrigerante Lata", "price": 8.0},
+        {"external_path_key": str(uuid.uuid4()), "name": "Refrigerante Lata", "price": 8.0, "category_name": "Bebidas"},
         {"external_path_key": str(uuid.uuid4()), "name": "X-Burger Especial", "price": 32.0},  # conflito por nome
     ]
 
@@ -324,3 +356,100 @@ def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(c
     assert r_imp2.status_code == 200
     assert r_imp2.json()["created"] == 0
     assert r_imp2.json()["skipped_existing"] == 1
+
+
+def test_import_preview_protects_price_identity_and_local_menu(catalog_env):
+    client = TestClient(app)
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    with SessionLocal() as db:
+        binding = db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=rid).one()
+        binding.authorized_modules = {"catalog": True, "order": True, "events": True}
+        db.commit()
+
+    def post(action, *items):
+        return client.post(
+            f"/api/integracoes/canais/ifood/catalogo/importar/{action}",
+            json={"merchant_id": mid, "items": list(items)}, headers=catalog_env["headers_a"],
+        )
+
+    key = str(uuid.uuid4())
+    row = {"external_path_key": key, "item_id": key, "product_id": str(uuid.uuid4()),
+           "name": "Suco da casa", "price": "8.50", "category_name": "Bebidas", "description": "Sem açúcar"}
+    for price in (None, 0, -1, "NaN", "Infinity", "0.001", "invalido", True, "1000000000000"):
+        invalid = dict(row, price=price)
+        assert post("previa", invalid).json()["conflicts"][0]["reason"] == "invalid_price"
+        assert post("aplicar", invalid).status_code == 422
+    assert post("aplicar", dict(row, external_path_key=row["product_id"])).status_code == 422
+    assert post("aplicar", dict(row, option_groups=[{"name": "Escolhas"}])).status_code == 422
+    assert post("aplicar", dict(row, available=False)).status_code == 422
+    assert post("aplicar", row, dict(row, item_id=None, external_path_key=str(uuid.uuid4()))).status_code == 422
+    assert post("aplicar", row).json()["created"] == 1
+    assert post("aplicar", row).json()["skipped_existing"] == 1
+    updated = dict(row, price="9.75")
+    assert post("previa", updated).json()["updates"][0]["changes"]["price"] == {"local": 8.5, "external": 9.75}
+    assert post("aplicar", updated).status_code == 422
+    with SessionLocal() as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, nome=row["name"]).one()
+        assert product.preco == 8.5 and not product.ativo and product.descricao == row["description"]
+        assert product.categoria.nome == "Bebidas"
+        assert not db.query(Categoria).filter_by(restaurante_id=rid, nome="Importados iFood").count()
+        queue = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=mid)
+        assert [link["external_path_key"] for link in queue["links"]] == [key]
+        assert product.categoria.destino_impressao == "NENHUM"
+        assert product.cardapio_id is None
+        # Uma linha sem opções é resolvida pelo ID de item, mesmo com outro productId.
+        oid = str(uuid.uuid4())
+        raw = _sample_ifood_order_json(merchant_id=mid, order_id=oid, item_id=key, option_id=str(uuid.uuid4()))
+        raw["items"][0].update(options=[], optionsPrice=0, unitPrice=38, price=38)
+        order = parse_ifood_order(raw, expected_merchant_id=mid, expected_order_id=oid)
+        resolved = resolve_order_or_queue_pending(db, order=order, restaurant_id=rid)
+        assert resolved.items[0].product_id == product.id
+        raw["items"][0]["id"] = row["product_id"]
+        other = parse_ifood_order(raw, expected_merchant_id=mid, expected_order_id=oid)
+        with pytest.raises(IfoodCatalogMappingError, match="missing_link"):
+            resolve_order_or_queue_pending(db, order=other, restaurant_id=rid)
+
+
+def test_remote_catalog_selection_rechecks_source_and_local_revision(catalog_env, monkeypatch):
+    from app.services import ifood_catalog_remote as remote
+    from app.services.ifood_pilot import IfoodPilotBlocked
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    cid, key, other = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    rows = [{"external_path_key": key, "name": "Novo", "category_name": "Bebidas", "price": 7},
+            {"external_path_key": other, "name": "Combo", "category_name": "Bebidas", "options": True}]
+
+    def read(db, tenant, module, fn, *, expected):
+        if (tenant, expected, module) != (rid, mid, "catalog"):
+            raise IfoodPilotBlocked("mismatch")
+        return cid, rows
+
+    monkeypatch.setattr(remote, "read_scoped", read)
+    client = TestClient(app)
+    path = "/api/integracoes/canais/ifood/catalogo/importacao/ifood"
+    payload = {"merchant_id": mid}
+    headers = catalog_env["headers_a"]
+    assert client.post(path, headers=catalog_env["headers_b"], json=payload).status_code == 403
+    assert client.post(path, headers=headers, json=payload).status_code == 403
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).one()
+        row.authorized_modules = dict(row.authorized_modules, catalog=True)
+        db.commit()
+    preview = client.post(path, headers=headers, json=payload).json()
+    assert len(preview["new"]) == len(preview["unlinked"]) == 1
+    selection = dict(**payload, catalog_id=cid, preview_id=preview["preview_id"], external_path_keys=[key])
+
+    def apply(**kwargs):
+        return client.post(path + "/aplicar", headers=headers, json={**selection, **kwargs})
+
+    assert apply(external_path_keys=[other]).status_code == 409
+    assert apply(external_path_keys=[key, key]).status_code == 409
+    rows[0]["price"] = 9
+    assert apply().status_code == 409
+    rows[0]["price"] = 7
+    assert apply().json()["created"] == 1
+    assert apply().status_code == 409
+    assert len(client.post(path, headers=headers, json=payload).json()["existing"]) == 1
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, nome="Novo").one()
+        assert not product.ativo and product.preco == 7

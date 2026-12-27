@@ -18,7 +18,7 @@ UNKNOWN = "desconhecida"
 EXTERNAL = {"ifood", "99food", "keeta", "whatsapp", "api"}
 
 
-def _channels(db: Session, tenant: int, ids: set[str]) -> dict[str, str]:
+def channels_by_check(db: Session, tenant: int, ids: set[str]) -> dict[str, str]:
     if not ids:
         return {}
     commands = dict(db.query(Comanda.id, Comanda.mesa_id).filter(
@@ -89,7 +89,7 @@ def monthly_receipt_breakdown(db: Session, tenant: int, snapshot: "FinancialSnap
     ids.update(cid for rows in refund_alloc.values() for cid, _ in rows)
     ids.update(cid for rows in original_alloc.values() for cid, _ in rows)
     ids.update(cid for cid, _ in original_payments.values())
-    channels = _channels(db, tenant, ids)
+    channels = channels_by_check(db, tenant, ids)
     def channel(cid: str) -> str:
         return channels.get(cid, UNKNOWN)
 

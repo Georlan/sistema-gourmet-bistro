@@ -243,27 +243,30 @@ def _compact_external_metadata(
 class MarketplaceIngressService:
     """Orquestrador único de entrada de pedidos de marketplaces no núcleo KÔMA."""
 
+    @staticmethod
+    def require_binding(
+        binding: Optional[MarketplaceMerchantBinding],
+        *,
+        provider: str,
+        merchant_id: str,
+    ) -> MarketplaceMerchantBinding:
+        """Valida a origem antes da tradução, da entrada e das transições."""
+        if binding is None or not binding.active or binding.restaurant_id <= 0:
+            raise UnauthorizedMarketplaceMerchantError("Vínculo inativo, ausente ou inválido.")
+        if not _normalize_slug(provider) or _normalize_slug(binding.provider) != _normalize_slug(provider):
+            raise UnauthorizedMarketplaceMerchantError("Provedor do vínculo não corresponde ao pedido recebido.")
+        merchant = str(merchant_id or "").strip()
+        if not merchant or str(binding.merchant_id or "").strip() != merchant:
+            raise UnauthorizedMarketplaceMerchantError("Merchant do pedido não autorizado para este restaurante.")
+        return binding
+
     @classmethod
     def validate_binding(
         cls,
         intake: MarketplaceOrderIntake,
         binding: Optional[MarketplaceMerchantBinding],
     ) -> MarketplaceMerchantBinding:
-        if binding is None or not binding.active:
-            raise UnauthorizedMarketplaceMerchantError(
-                f"Vínculo inativo ou ausente para {intake.provider}:{intake.merchant_id}."
-            )
-        if _normalize_slug(binding.provider) != _normalize_slug(intake.provider):
-            raise UnauthorizedMarketplaceMerchantError(
-                "Provedor do vínculo não corresponde ao pedido recebido."
-            )
-        if str(binding.merchant_id).strip() != str(intake.merchant_id).strip():
-            raise UnauthorizedMarketplaceMerchantError(
-                "Merchant do pedido não autorizado para este restaurante."
-            )
-        if binding.restaurant_id <= 0:
-            raise UnauthorizedMarketplaceMerchantError("restaurant_id inválido no vínculo.")
-        return binding
+        return cls.require_binding(binding, provider=intake.provider, merchant_id=intake.merchant_id)
 
     @classmethod
     def ingest_order(
@@ -406,7 +409,7 @@ class MarketplaceIngressService:
         # 4. Executa criação + referência externa na mesma transação
         payment_classification: Optional[dict[str, Any]] = None
         if provider_clean == "ifood" or intake.payment.methods:
-            from ...services.ifood_channel_settings import classify_ifood_payment_for_display
+            from ...services.marketplace_payments import classify_marketplace_payment_for_display
 
             raw_methods = list(intake.payment.methods) if intake.payment.methods else [
                 {
@@ -416,8 +419,9 @@ class MarketplaceIngressService:
                     "value": float(to_money_decimal(intake.payment.customer_total)),
                 }
             ]
-            payment_classification = classify_ifood_payment_for_display(
+            payment_classification = classify_marketplace_payment_for_display(
                 db,
+                provider=provider_clean,
                 restaurant_id=verified_binding.restaurant_id,
                 methods=raw_methods,
             )
@@ -495,10 +499,7 @@ class MarketplaceIngressService:
         commit: bool = False,
     ) -> dict[str, Any]:
         """Aplica evento externo de status com proteção contra eventos atrasados ou terminais."""
-        if binding is None or not binding.active:
-            raise UnauthorizedMarketplaceMerchantError("Vínculo inativo ou ausente.")
-        if _normalize_slug(binding.provider) != _normalize_slug(provider) or str(binding.merchant_id).strip() != str(merchant_id).strip():
-            raise UnauthorizedMarketplaceMerchantError("Merchant não autorizado para este restaurante.")
+        binding = cls.require_binding(binding, provider=provider, merchant_id=merchant_id)
 
         ref = resolve_external_reference(
             db=db,

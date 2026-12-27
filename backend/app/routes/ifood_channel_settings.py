@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..adapters.orders.ifood_api import IfoodAPIError
+from ..services.ifood_merchant import snapshot
+from ..services.ifood_pilot import IfoodPilotBlocked
 from ..database import get_db, require_tenant_id
 from ..models import Usuario
 from ..security import require_permission
@@ -40,6 +43,27 @@ def get_ifood_settings(
 ):
     rid = require_tenant_id()
     return service.get_ifood_channel_settings(db, restaurant_id=rid)
+
+
+@router.get("/merchant")
+def get_ifood_merchant(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Manual, read-only Merchant check. No merchant or tenant supplied by the browser."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return snapshot(db, require_tenant_id())
+    except IfoodPilotBlocked:
+        raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
+    except IfoodAPIError as exc:
+        if exc.status == 429:
+            raise HTTPException(429, "Aguarde antes de consultar novamente.",
+                                headers={"Retry-After": exc.retry_after or "30"}) from None
+        if exc.status in (401, 403):
+            raise HTTPException(403, "Revalide o acesso aos dados da loja no iFood.") from None
+        raise HTTPException(502, "O iFood não confirmou a situação da unidade.") from None
 
 
 @router.put("/conexao")

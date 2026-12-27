@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -136,7 +137,7 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   await expect(page.getByText('Não conectado', { exact: true })).toBeVisible();
   expect(disconnects).toBe(1);
   await nav.getByRole('button', { name: 'Produtos' }).click();
-  await expect(page.getByText(/A fila está disponível apenas para uma loja de teste autorizada/)).toBeVisible();
+  await expect(page.getByText(/A fila exige autorização da unidade para Eventos e Pedidos/)).toBeVisible();
   await expect(page.getByText('Nenhum produto ou complemento pendente', { exact: false })).toHaveCount(0);
   expect(pendingQueries).toBe(pendingQueriesBeforeDisconnect);
 });
@@ -176,4 +177,171 @@ test('separa produção não liberada de produção efetivamente liberada sem CT
   await expect(page.getByText('Produção NÃO liberada')).toBeVisible();
   await expect(page.getByText(/Confira as permissões de Eventos e Pedidos/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Ativar produção/i })).toHaveCount(0);
+});
+
+test('exibe a fila local de produção autorizada sem Catalog e sem ativar o piloto', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route =>
+    route.fulfill({ json: {
+      provider: 'ifood',
+      connection: {
+        state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant,
+        merchant_name: 'Loja QA', environment: 'production', authorization_status: 'authorized',
+        authorized_modules: { events: true, order: true, catalog: false }, module_limitations: [],
+        last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+      },
+      payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+    } }));
+  await page.route('**/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=' + merchant, route =>
+    route.fulfill({ json: {
+      pending_items: [], local_products: [{ id: '11', nome: 'Suco' }], local_modifiers: [],
+      links: [{ id: 'lk', merchant_id: merchant, external_path_key: '22222222-2222-2222-2222-222222222222',
+        item_kind: 'product', local_id: '11', external_name: 'Suco da casa' }],
+    } }));
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/canais/ifood') && request.method() !== 'GET') writes.push(request.method());
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  await expect(page.getByText('Suco da casa')).toBeVisible();
+  expect(writes).toEqual([]);
+  if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') await page.screenshot({ path: info.outputPath('fila.png') });
+});
+
+test('importa apenas novos selecionados após prévia do catálogo de teste e recusa prévia vencida', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
+  const item = randomUUID();
+  const secondItem = randomUUID();
+  const scope = { catalog_id: 'c1', preview_id: 'v1' };
+  const path = '**/api/integracoes/canais/ifood';
+  let writes = 0;
+  await page.route(path + '/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(path, route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant,
+      merchant_name: 'Loja QA', environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, catalog: true }, catalog_query_enabled: true,
+      module_limitations: [], last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route(path + '/catalogo/pendencias?merchant_id=' + merchant, route =>
+    route.fulfill({ json: { pending_items: [], links: [], local_products: [], local_modifiers: [] } }));
+  await page.route(path + '/catalogo/importacao/ifood', route => {
+    expect(route.request().postDataJSON()).toEqual({ merchant_id: merchant });
+    return route.fulfill({ json: {
+      ...scope,
+      new: [{ external_path_key: item, name: 'Suco de caju', price: 8.5, category_name: 'Bebidas' },
+        { external_path_key: secondItem, name: 'Tapioca', price: 12, category_name: 'Lanches' }],
+      updates: [{ name: 'Pão de queijo', changes: { price: { local: 5, external: 7 } } }],
+      unavailable: [], existing: [], unlinked: [], conflicts: [{ name: 'Água', reason: 'invalid_price' }],
+    } });
+  });
+  await page.route(path + '/catalogo/importacao/ifood/aplicar', route => {
+    expect(route.request().postDataJSON()).toEqual({ merchant_id: merchant, ...scope, external_path_keys: [item] });
+    writes++;
+    return writes === 1 ? route.fulfill({ status: 409, json: {} }) : route.fulfill({ json: { created: 1, skipped_existing: 0 } });
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  const region = page.getByRole('region', { name: 'Importar do iFood' });
+  for (let i = 0; i < 2; i++) {
+    await region.getByRole('button', { name: 'Consultar cardápio' }).press('Enter');
+    const submit = region.getByRole('button', { name: /Importar selecionados/ });
+    await expect(submit).toBeDisabled();
+    await region.getByText('Divergências (1)').click();
+    await expect(region.getByText(/KÔMA R.*5,00.*iFood R.*7,00/)).toBeVisible();
+    await region.getByRole('checkbox', { name: /Suco de caju/ }).check();
+    await expect(submit).toHaveText('Importar selecionados (1)');
+    expect(writes).toEqual(i);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (i === 0 && process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') {
+      await region.getByRole('checkbox', { name: /Suco de caju/ }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath('previa.png') });
+    }
+    await submit.click();
+    if (i === 0) await expect(region.getByRole('alert')).toContainText('O catálogo mudou');
+  }
+  await expect(region.getByRole('status')).toContainText('1 produto criado e pausado');
+  expect(writes).toBe(2);
+});
+
+test('não consulta a fila com identificador de unidade vazio', async ({ page }) => {
+  await mockCashierBackend(page);
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: '  ', merchant_name: 'Loja QA',
+      environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, catalog: false },
+      module_limitations: [], last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  let reads = 0;
+  page.on('request', req => { if (req.url().includes('/catalogo/pendencias')) reads++; });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  await expect(page.getByText(/A fila exige autorização da unidade/)).toBeVisible();
+  expect(reads).toBe(0);
+});
+
+test('busca a integração e consulta avaliações e vendas D-1 apenas sob demanda', async ({ page }) => {
+  await mockCashierBackend(page);
+  const base = '**/api/integracoes/canais/ifood';
+  const checked_at = '2026-12-27T13:30:00Z';
+  await page.route(base + '/onboarding', route => route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', environment: 'test',
+      merchant_id: '6cf96ed2-08fd-4d90-9e06-53966897f2af', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, merchant: true, review: true, analytics: true },
+      review_query_enabled: true, analytics_query_enabled: true, auto_accept: false,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  const reads: string[] = [];
+  await page.route(base + '/reviews?*', route => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: {
+      environment: 'test', checked_at, page: 1, pages: 1,
+      rows: [{id: 'qa', score: 5, status: 'NOT_REPLIED', visibility: 'PUBLIC', comment: 'Gostei!', suggested_reply: 'Obrigado!'}],
+    } });
+  });
+  await page.route(base + '/analytics?*', route => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: {
+      environment: 'test', checked_at, page: 1, pages: 1, reference_date: '2026-12-26', period: 'D-1',
+      rows: [{sales_channel: 'IFOOD', order_status: 'CONCLUDED', orders: 4, gmv: null}],
+    } });
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('searchbox', { name: 'Buscar integração' }).fill('avaliacoes');
+  await page.getByRole('button', { name: 'Abrir Canais iFood' }).press('Enter');
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Sincronização' }).click();
+  expect(reads).toEqual([]);
+  await page.getByText('Consultar avaliações').click();
+  await page.getByText('Ver sugestão de resposta').click();
+  await expect(page.getByText('Obrigado!', { exact: true })).toBeVisible();
+  await page.getByText('Consultar vendas').click();
+  await expect(page.getByText(/Dia consultado 26\/12\/2026/)).toBeVisible();
+  await expect(page.getByText(/4 pedidos · GMV indisponível/)).toBeVisible();
+  expect(reads).toEqual(['GET', 'GET']);
 });

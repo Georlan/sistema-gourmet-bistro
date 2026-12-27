@@ -4,6 +4,7 @@ const keeta = new URL('../../../assets/brand/delivery/keeta.png', import.meta.ur
 
 export type CashierPartner = 'ifood' | '99food' | 'keeta';
 const partners = { ifood: { src: ifood, label: 'iFood' }, '99food': { src: food99, label: '99Food' }, keeta: { src: keeta, label: 'Keeta' } };
+export const cashierPartnerOptions = (Object.keys(partners) as CashierPartner[]).map(value => ({ value, label: partners[value].label }));
 export function CashierCardEdge({ partner }: { partner?: CashierPartner }) {
   const origin = partner ? partners[partner] : null;
   if (!origin) return null;

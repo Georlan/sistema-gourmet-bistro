@@ -1,3 +1,4 @@
+import { receiptLabels } from '../hoje/CashierHojeDistribuicao';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { ArrowUpRight } from 'lucide-react';
@@ -462,7 +463,7 @@ export default function CashierReports({
       {(activeTab === 'relatorios' || activeTab === 'dashboard') &&
         ['demonstrativo_dre', 'dre'].includes(activeSubTab) && (
           <Suspense fallback={<div className="p-6 text-xs text-koma-muted">Carregando DRE Gerencial...</div>}>
-            <RelatorioDreTab apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+            <RelatorioDreTab receiptLabels={receiptLabels} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
           </Suspense>
         )}
       {(activeTab === 'relatorios' || activeTab === 'dashboard') &&

@@ -5,6 +5,7 @@ import { createAsyncRequestGuard, isAbortError } from '../../utils/asyncRequestG
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
 interface RelatorioDreTabProps {
+  receiptLabels: Readonly<Record<string, string>>;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
 }
@@ -17,7 +18,7 @@ function isoTodayMinus(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export default function RelatorioDreTab({ apiBaseUrl, authHeaders }: RelatorioDreTabProps) {
+export default function RelatorioDreTab({ apiBaseUrl, authHeaders, receiptLabels }: RelatorioDreTabProps) {
   const [dataInicio, setDataInicio] = useState(() => isoTodayMinus(29));
   const [dataFim, setDataFim] = useState(() => isoTodayMinus(0));
   const [data, setData] = useState<B8DreResponse | null>(null);
@@ -205,6 +206,24 @@ export default function RelatorioDreTab({ apiBaseUrl, authHeaders }: RelatorioDr
               ))}
             </div>
           </section>
+
+          {Boolean(data.vendas_por_origem?.length) && (
+            <details className="border-y border-koma-border text-sm text-koma-foreground">
+              <summary className="cursor-pointer py-3 font-bold">Vendas por origem</summary>
+              <p className="pb-2 text-xs text-koma-muted">Valores por competência. O bruto inclui entrega. Repasses e estornos são apurados separadamente.</p>
+              {data.vendas_por_origem?.map(row => (
+                <div key={row.id} className="border-t border-koma-border py-3 tabular-nums">
+                  <div className="flex flex-wrap justify-between gap-2 font-semibold">
+                    <span>{receiptLabels[row.id] ?? receiptLabels.desconhecida}</span>
+                    <span>Bruto {currency.format(row.bruto)}</span>
+                  </div>
+                  <p className="text-xs text-koma-muted">
+                    Itens {currency.format(row.itens)} · Entrega {currency.format(row.taxas_entrega)} · Descontos {currency.format(row.descontos)}
+                  </p>
+                </div>
+              ))}
+            </details>
+          )}
 
           {data.despesas_por_categoria.length > 0 && (
             <section className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel">

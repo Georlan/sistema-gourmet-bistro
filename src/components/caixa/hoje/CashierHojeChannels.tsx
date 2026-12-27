@@ -1,3 +1,4 @@
+import { IfoodMerchantStatus } from './IfoodMerchantStatus';
 import { PresencialControlRow } from '../settings/PresencialControlRow';
 import type { PresencialControl } from '../settings/usePresencialControl';
 import React, { useEffect, useRef, useState } from 'react';
@@ -55,6 +56,8 @@ export function buildChannelUndoMutation(undo: ChannelUndoState): {
 }
 
 export interface IfoodChannelStatus {
+  environment?: string;
+  merchant_query_enabled?: boolean;
   state: string;
   activity_state?: string;
   merchant_name?: string | null;
@@ -81,7 +84,7 @@ interface Props {
 
 const IFOOD_LABEL_MAP: Record<string, { label: string; tone: 'open' | 'warning' | 'wine' | 'neutral' }> = {
   conectado: { label: 'Conectado', tone: 'open' },
-  ativo: { label: 'Ativo', tone: 'open' },
+  ativo: { label: 'Conectado', tone: 'open' },
   aguardando_autorizacao: { label: 'Pendente', tone: 'warning' },
   pendente: { label: 'Pendente', tone: 'warning' },
   acao_necessaria: { label: 'Ação necessária', tone: 'wine' },
@@ -114,7 +117,8 @@ export function CashierHojeChannels({
   onNavigate,
   canNavigate,
 }: Props) {
-  const [ifood, setIfood] = useState<IfoodChannelStatus | null>(null);
+  const [channel, setChannel] = useState<{ apiBaseUrl: string; authorization: string; value: IfoodChannelStatus } | null>(null);
+  const ifood = channel?.apiBaseUrl === apiBaseUrl && channel.authorization === authorization ? channel.value : null;
   const [channelError, setChannelError] = useState<string | null>(null);
   const [optimisticTypes, setOptimisticTypes] = useState<OrderChannelType[] | null>(null);
   const [channelUndo, setChannelUndo] = useState<ChannelUndoState | null>(null);
@@ -163,13 +167,13 @@ export function CashierHojeChannels({
         if (controller.signal.aborted || !data?.connection) return;
         const conn = data.connection as IfoodChannelStatus;
         if (conn.state && conn.state !== 'nao_conectado' && conn.state !== 'not_connected') {
-          setIfood(conn);
+          setChannel({ apiBaseUrl, authorization, value: conn });
         } else {
-          setIfood(null);
+          setChannel(null);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setIfood(null);
+        if (!controller.signal.aborted) setChannel(null);
       });
     return () => controller.abort();
   }, [apiBaseUrl, authorization]);
@@ -429,6 +433,12 @@ export function CashierHojeChannels({
           </div>
           <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />
         </button>
+      )}
+      {showIfood && ifood?.environment === 'test' && ifood.merchant_query_enabled && (
+        <IfoodMerchantStatus apiBaseUrl={apiBaseUrl} authorization={authorization} />
+      )}
+      {showIfood && ifood?.state === 'conectado' && !(ifood.environment === 'test' && ifood.merchant_query_enabled) && (
+        <p className="px-3 pb-2 text-sm text-koma-muted">Disponibilidade no Portal do Parceiro. Pausar o cardápio próprio não pausa o iFood.</p>
       )}
     </section>
   );

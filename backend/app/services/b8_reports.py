@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from collections import defaultdict
 from decimal import Decimal
 
 from sqlalchemy import and_, func, or_
@@ -21,7 +22,31 @@ from ..b8_finance_models import (
 from ..b8_supply_models import ItemCustoSnapshot
 from ..models import Comanda, Item, ItemModificador, Lancamento
 from .financeiro import money
+from .today_breakdown import UNKNOWN, channels_by_check
 from .financial_read import current_operational_day, load_financial_snapshot, resolve_financial_period
+
+
+def _sales_by_origin(db, tenant, items, charges):
+    # Keep the DRE dates (launch for items, check for fees and discounts).
+    # Resolve references separately so repeated external IDs never multiply sales.
+    ids = sorted({row.comanda_id for row in items} | {row.id for row in charges})
+    channels = {}
+    for start in range(0, len(ids), 5000):
+        channels.update(channels_by_check(db, tenant, set(ids[start:start + 5000])))
+    sales = defaultdict(Decimal)
+    delivery = defaultdict(Decimal)
+    discounts = defaultdict(Decimal)
+    for row in items:
+        sales[channels.get(row.comanda_id, UNKNOWN)] += money(row.preco_unit)
+    for row in charges:
+        key = channels.get(row.id, UNKNOWN)
+        delivery[key] += money(row.delivery_taxa)
+        discounts[key] += money(row.valor_desconto_cupom) + money(row.valor_desconto_cashback)
+    return [
+        {"id": key, "itens": float(sales[key]), "taxas_entrega": float(delivery[key]),
+         "bruto": float(sales[key] + delivery[key]), "descontos": float(discounts[key])}
+        for key in sorted(sales.keys() | delivery.keys())
+    ]
 
 
 def build_dre_gerencial(
@@ -39,7 +64,7 @@ def build_dre_gerencial(
 
     # 1. Receita Bruta Operacional por Competência (itens ativos + modificadores + taxas das comandas do período)
     itens_competencia = (
-        db.query(Item.id, Item.preco_unit)
+        db.query(Item.id, Item.preco_unit, Lancamento.comanda_id)
         .join(Lancamento, and_(Lancamento.id == Item.lancamento_id, Lancamento.restaurante_id == Item.restaurante_id))
         .join(Comanda, and_(Comanda.id == Lancamento.comanda_id, Comanda.restaurante_id == Lancamento.restaurante_id))
         .filter(
@@ -53,31 +78,34 @@ def build_dre_gerencial(
         )
         .all()
     )
-    active_item_ids = [str(row[0]) for row in itens_competencia]
     # Item.preco_unit já representa o valor unitário consolidado (produto + modificadores aplicados).
     receita_itens = sum((money(row[1]) for row in itens_competencia), Decimal("0.00"))
 
-    taxas_comandas = (
+    # Window totals and their per-check detail share one read under READ COMMITTED.
+    charges = (
         db.query(
-            func.coalesce(func.sum(Comanda.delivery_taxa), 0),
+            Comanda.id, Comanda.delivery_taxa, Comanda.valor_desconto_cupom, Comanda.valor_desconto_cashback,
+            func.coalesce(func.sum(Comanda.delivery_taxa).over(), 0).label("taxas"),
             func.coalesce(
                 func.sum(
                     func.coalesce(Comanda.valor_desconto_cupom, 0)
                     + func.coalesce(Comanda.valor_desconto_cashback, 0)
-                ),
+                ).over(),
                 0,
-            ),
+            ).label("descontos"),
         )
         .filter(
             Comanda.restaurante_id == restaurante_id,
+            or_(Comanda.delivery_taxa != 0, Comanda.valor_desconto_cupom != 0, Comanda.valor_desconto_cashback != 0),
             Comanda.onboarding_test.is_(False),
             Comanda.criado_em >= period.start_utc,
             Comanda.criado_em < period.end_utc,
             or_(Comanda.delivery_status.is_(None), Comanda.delivery_status != "recusado"),
         )
-        .one()
+        .all()
     )
-    receita_taxas = money(taxas_comandas[0] or 0)
+    vendas_por_origem = _sales_by_origin(db, restaurante_id, itens_competencia, charges)
+    receita_taxas = money(charges[0].taxas if charges else 0)
     receita_competencia_pedidos = money(receita_itens + receita_taxas)
     receita_bruta_vendas = receita_competencia_pedidos
     # Estornos vinculados às comandas reconhecidas por competência no período (sem misturar caixas de outros períodos)
@@ -101,7 +129,7 @@ def build_dre_gerencial(
     deducoes_estornos = money(
         sum((money(r.valor) for r in snapshot.refunds if str(r.pagamento_id) in periodo_pag_ids), Decimal("0.00"))
     )
-    descontos_vendas = money(taxas_comandas[1] or 0)
+    descontos_vendas = money(charges[0].descontos if charges else 0)
 
     # Receitas extras lançadas em ContaReceber por competência (exclui vendas operacionais para não duplicar!)
     receitas_extras = money(
@@ -249,6 +277,7 @@ def build_dre_gerencial(
 
     return {
         "regime": "competencia",
+        "vendas_por_origem": vendas_por_origem,
         "periodo": {"data_inicio": start_day.isoformat(), "data_fim": end_day.isoformat()},
         "status_completude": "parcial" if lacunas else "completo",
         "lacunas": lacunas,
