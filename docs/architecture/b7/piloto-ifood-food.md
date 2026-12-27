@@ -74,8 +74,48 @@ Ensaio de 27/12/2026. Em homologação, mantenha presença e importador desligad
 4. Financial v3 exige chamado próprio. Na simulação com `x-request-homologation: true`, Sales e Financial Events divergiram no período, Settlements na unidade. Repetir com resposta que corresponda ao escopo antes de conciliar. Não alterar o escopo para aceitar a amostra. O serviço de cotação Shipping não contrata entrega. O teste distante retornou 400 e o destino próximo ao restaurante sintético retornou 200.
 5. Mantenha o integrador atual. A leitura do Portal do Parceiro não prova o vínculo local. Para interromper a bancada, encerre os processos, descarte apenas o banco sintético, remova a configuração efêmera e confira que não há trabalhador de pedidos ativo. Para reverter o código publicado futuramente, reverta a PR pela via protegida. Não reverta eventos já confirmados ou exclua produtos com histórico.
 
-### Dois sinais independentes
+### Dois sinais independentes e alerta em destino operacional externo
 
 No laboratório, execute `python -m scripts.ifood_recovery_maintenance` com `--restaurant-id`, `--merchant-id` e `--state-file` do mesmo par em todos os comandos. Agende `run --enable-purge` a cada 60 s, `check --heartbeat-file <monitor> --max-age-seconds 120` a cada 60 s e `watchdog --heartbeat-file <monitor> --max-age-seconds 120` a cada 10 s em processos independentes. Os caminhos do estado, da trava e do monitor devem ser distintos. Não renove a conclusão ao reler o arquivo. Só conte `execution_completed` com novo instante de conclusão. Os estados `execution_running` e `execution_already_running` podem retornar zero.
 
-Interrompa uma rotina por vez. Na prova em PG17 com importador desligado, dois ciclos de 60 s removeram uma fixture e depois zero. O receptor UDP local recebeu `completion_missing` em 119,375 s e `monitor_missing` em 124,017 s. No ambiente alvo confirme ambos em até 180 s e monitore o próprio coletor por outra via. Não anexar volume à API nem usar um cron de cinco minutos como substituto.
+Para entrega a um destino operacional externo independente (sem segredos em argumentos de CLI ou logs), configure no ambiente do `watchdog`:
+- `KOMA_IFOOD_ALERT_WEBHOOK_URL`: endpoint `http://` ou `https://` do receptor operacional independente (sem credenciais embutidas na URL).
+- `KOMA_IFOOD_ALERT_WEBHOOK_SECRET` (opcional, recomendado): segredo compartilhado para assinatura `HMAC-SHA256` nos headers `X-Koma-Alert-Timestamp` e `X-Koma-Alert-Signature` (`sha256=<hex>` sobre `<timestamp>.<body>`).
+- `KOMA_IFOOD_ALERT_TIMEOUT_SECONDS` (padrão `5.0`, faixa `0.5`–`30.0`), `KOMA_IFOOD_ALERT_MAX_ATTEMPTS` (padrão `3`, faixa `1`–`5`) e `KOMA_IFOOD_ALERT_RETRY_BACKOFF_SECONDS` (padrão `0.5`, faixa `0.0`–`5.0`).
+- `--send-heartbeat` ou `KOMA_IFOOD_ALERT_HEARTBEAT=1`: envia `event="ifood_recovery_watchdog_heartbeat"` quando `status="watchdog_current"` para que o destino externo detecte também a parada do próprio coletor.
+
+O payload enviado é estritamente sanitizado (`version`, `event`, `status`, `alerts`, `scope`, `max_age_seconds`, `checked_at`, `collector_id`), sem PII, sem payload de pedido e sem credenciais. Os códigos de saída do CLI são: `0` (saudável e entrega OK), `1` (alerta operacional ou configuração inválida com entrega OK/sem webhook) e `2` (falha na entrega ao destino externo após retries).
+
+Interrompa uma rotina por vez. Na prova em PG17 com importador desligado, dois ciclos de 60 s removeram uma fixture e depois zero. O receptor UDP local recebeu `completion_missing` em 119,375 s e `monitor_missing` em 124,017 s; em teste automatizado com receptor HTTP independente em processo separado, o webhook comprovou entrega assinada de `completion_missing`, `monitor_missing`, heartbeat do coletor, retry `503 -> 200` e falha segura com saída `2` quando o destino está indisponível. No ambiente alvo confirme ambos em até 180 s e monitore o próprio coletor pelo heartbeat externo. Não anexar volume à API nem usar um cron de cinco minutos como substituto.
+
+## Checklist de ativação controlada e coordenação com BeeFood
+
+> **Estado:** piloto preparado e **desligado**. Não executar pedido real, presença ou aceite comercial sem autorização explícita do responsável.
+
+### Pré-requisitos obrigatórios (todos verdes antes de ligar)
+1. **Credenciais no cofre:** `KOMA_IFOOD_CLIENT_ID` e `KOMA_IFOOD_CLIENT_SECRET` comerciais exclusivamente no gerenciador de segredos do backend (nunca segredo de teste).
+2. **SHA e checks:** commit publicado em produção verificado e CI verde; `KOMA_IFOOD_DETAIL_RECOVERY_VERIFIED=1` somente após evidência registrada da rotina de expurgo + alerta externo no ambiente alvo.
+3. **Vínculo e catálogo:** exatamente 1 `MarketplaceMerchantBinding` ativo de `production`, `auto_accept=False`, módulos `events=True` e `order=True`, tenant elegível (nunca IDs `1` ou `6`), e de-para de produtos/adicionais conferido sem pendências bloqueantes.
+4. **Pré-voo somente leitura:** `python -m scripts.check_ifood_pilot --restaurant-id <ID> --merchant-id <UUID>` retorna zero bloqueios.
+5. **Consumidor único:** confirmar que não existe outro poller ativo para o mesmo `merchant_id` e que a `IntegrationOutbox` opera no mesmo escopo autorizado.
+
+### Coordenação com BeeFood / integrador atual
+1. **Não desligar o integrador atual (BeeFood) para testar.** Manter a operação existente ativa durante toda a janela assistida.
+2. **Regra única de aceite:** combinar previamente com o responsável da loja quem confirma cada pedido (aceite manual no KÔMA vs BeeFood/Gestor de Pedidos). Em caso de confirmação externa no Gestor/BeeFood, o KÔMA reconcilia a comanda pelo evento oficial sem duplicar confirmação.
+3. **Critério de parada imediata:** qualquer duplicidade de comanda, falha de impressão após aceite, divergência de pagamento/troco, erro 401/403/429 recorrente ou falha no alerta externo de expurgo aciona o rollback imediatamente.
+
+### Ativação assistida (turno controlado)
+1. Subir primeiro o expurgo + monitor + watchdog com `KOMA_IFOOD_ALERT_WEBHOOK_URL` e confirmar recebimento do heartbeat no destino externo.
+2. Ativar somente o par autorizado (`KOMA_IFOOD_PILOT_ENABLED=1`, `KOMA_IFOOD_PILOT_RESTAURANT_ID`, `KOMA_IFOOD_PILOT_MERCHANT_ID`, `KOMA_IFOOD_PILOT_ENVIRONMENT=production`) sem presença até validar o primeiro ciclo de leitura; habilitar `KOMA_IFOOD_PILOT_PRESENCE=1` somente na janela acordada.
+3. Executar `python -m scripts.run_ifood_pilot --catalogo-do-piloto --lock-file <caminho-local-privado> --cycles <N>` (mínimo 30 s entre ciclos) acompanhando Caixa/Kanban, KDS, impressão (`PrintJob` apenas após aceite) e revisão de pagamentos (`payment_needs_review`).
+
+## Procedimento de rollback testável
+
+Executar na ordem exata sempre que houver critério de parada ou encerramento do turno assistido:
+
+1. **Parar ingestão e presença:** encerrar o processo `run_ifood_pilot`, remover `KOMA_IFOOD_PILOT_PRESENCE` e remover `KOMA_IFOOD_PILOT_ENABLED` do ambiente.
+2. **Confirmar ausência de consumidores:** verificar que nenhum processo `run_ifood_pilot` segura o lock local ou advisory lock PostgreSQL do `merchant_id`, e que o worker da `IntegrationOutbox` não possui comandos pendentes em voo para o par.
+3. **Desconectar vínculo da loja piloto:** em `Configurações → Integrações → iFood → Desconectar loja` (inativa apenas o `MarketplaceMerchantBinding` da loja piloto e invalida recuperações cifradas pendentes desse par). **Nunca** apagar `ifood_inbox_events`, `integration_outbox`, `external_order_references` ou `comandas`.
+4. **Conciliar pedidos em voo:** conferir no Portal do Parceiro / Gestor de Pedidos e no BeeFood qualquer pedido já recebido ou com comando em `needs_reconciliation`, concluindo o atendimento pelo fluxo anterior da loja.
+5. **Manter expurgo até zerar janela:** manter `ifood_recovery_maintenance run --enable-purge` rodando por pelo menos mais um ciclo após 8 minutos para confirmar `expired_projections=0` antes de desativar os agendamentos do piloto.
+6. **Validação pós-rollback:** rodar `python -m scripts.check_ifood_pilot --restaurant-id <ID> --merchant-id <UUID>` e confirmar `pilot_not_enabled` / vínculo inativo, sem impacto nos demais tenants.
