@@ -984,7 +984,7 @@ export default function SuperAdminPanel() {
               preloadedDevices={devicesSnapshot}
             />
           )}
-          {activeTab === "ifood-onboarding" && <SuperAdminIfoodOnboardingTab />}
+          {activeTab === "ifood-onboarding" && <SuperAdminIfoodOnboardingTab tenants={tenants} tenantsReady={tenantSnapshot.status === "ready"} />}
           {activeTab === "finance" && (
             <SuperAdminBillingTab
               tenants={tenants}

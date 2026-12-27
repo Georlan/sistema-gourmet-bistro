@@ -563,8 +563,14 @@ def create_or_reuse_existing_request(
     merchant_id: Any = None,
     merchant_name: Any = None,
     now: Optional[datetime] = None,
+    assisted_actor: Optional[str] = None,
+    assisted_evidence: Any = None,
 ) -> IfoodOnboardingRequest:
-    """Caminho do restaurante já cadastrado: reusa a solicitação viva do tenant."""
+    """Reusa a solicitação viva do tenant, inclusive preparação auditada pelo operador."""
+    if assisted_actor:
+        assisted_evidence = _require_evidence(assisted_evidence)
+        if not merchant_id:
+            raise OnboardingError("Confira o ID da unidade no Portal do Parceiro.")
     moment = _utc_now(now)
     if restaurante_id in _PROTECTED_TENANT_IDS:
         raise OnboardingError("Restaurante não elegível para vínculo iFood.", status_code=409)
@@ -591,6 +597,15 @@ def create_or_reuse_existing_request(
     if row is not None and row.status in TERMINAL_STATUSES:
         row = None
 
+    # A preparação assistida nunca substitui uma intenção anterior por outra
+    # unidade/CNPJ, mesmo antes de a solicitação seguir ao portal.
+    if assisted_actor and row is not None and (
+        row.cnpj != clean_cnpj or (row.merchant_id and row.merchant_id != clean_merchant)
+    ):
+        raise OnboardingError(
+            "Já existe uma solicitação para outra unidade ou CNPJ. Revise antes de continuar.",
+            status_code=409,
+        )
     if row is not None and row.status != STATUS_RECEIVED:
         if row.cnpj != clean_cnpj or (clean_merchant and row.merchant_id != clean_merchant):
             raise OnboardingError(
@@ -602,7 +617,8 @@ def create_or_reuse_existing_request(
     _pending_for_merchant(db, restaurante_id, clean_merchant or (row.merchant_id if row else None))
     # A solicitação registra a intenção. Apenas a verificação cria o
     # vínculo, para que expiração, conflito ou recusa não deixem órfãos.
-    if row is None:
+    is_new = row is None
+    if is_new:
         # Contato vem do usuário logado do tenant e pode estar incompleto
         # (telefone opcional). Não inventar contatos para a fila do operador.
         email = str(contact_email or "").strip().lower()
@@ -638,6 +654,19 @@ def create_or_reuse_existing_request(
             row.merchant_name = clean_name
         row.expires_at = moment + timedelta(days=RESUME_TOKEN_TTL_DAYS)
         row.updated_at = moment
+    if assisted_actor and not any(
+        entry.get("action") == "prepare_existing"
+        and entry.get("actor") == assisted_actor
+        and entry.get("evidence") == assisted_evidence
+        for entry in (row.evidence or [])
+    ):
+        row.operator_actor = assisted_actor
+        _append_evidence(
+            row, action="prepare_existing", actor=assisted_actor,
+            evidence=assisted_evidence, from_status=None if is_new else STATUS_RECEIVED,
+            to_status=STATUS_RECEIVED, now=moment,
+            note="Autorização do responsável declarada pelo operador; sem vínculo ativo nem pedidos.",
+        )
     db.flush()
     return row
 
