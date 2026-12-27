@@ -175,7 +175,7 @@ export function CatalogMenuSwitcher({
         aria-controls={pickerId}
         aria-expanded={pickerOpen}
         aria-disabled={saving || publishing}
-        title={selectedMenu ? `Editar ${selectedMenu.nome}` : 'Escolher cardápio para editar'}
+        title={selectedMenu ? `Ver outros cardápios — editando ${selectedMenu.nome}` : 'Escolher cardápio para editar'}
         className="koma-catalog-menu-header__trigger koma-catalog-menu-header__edit"
         onClick={(event) => {
           if (savingRef.current || publishing) return;
@@ -186,7 +186,7 @@ export function CatalogMenuSwitcher({
         }}
       >
         <span className="grid min-w-0 text-left">
-          <span className="text-[0.625rem] font-medium leading-none text-koma-secondary" aria-hidden="true">Editando</span>
+          <span className="text-[0.625rem] font-medium leading-none text-koma-secondary" aria-hidden="true">{menus.length > 1 ? 'Trocar cardápio' : 'Editando'}</span>
           <span className="truncate leading-tight">{selectedMenu?.nome ?? 'Escolher'}</span>
         </span>
         <ChevronDown size={14} aria-hidden="true" className="shrink-0" />

@@ -3,6 +3,7 @@ import { Edit3 } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { Product } from '../../../types';
 import { CatalogProductThumbnail } from './CatalogProductThumbnail';
+import { CatalogProductDescription } from '../CatalogProductDescription';
 
 interface CatalogProductCardProps {
   product: Product;
@@ -14,6 +15,7 @@ interface CatalogProductCardProps {
   metaLine?: ReactNode;
   priceControl: ReactNode;
   availabilitySwitch: ReactNode;
+  quickActions?: ReactNode;
   overflowActions: ReactNode;
 }
 
@@ -27,6 +29,7 @@ export function CatalogProductCard({
   metaLine,
   priceControl,
   availabilitySwitch,
+  quickActions,
   overflowActions,
 }: CatalogProductCardProps) {
   const isPaused = product.ativo === false;
@@ -37,18 +40,18 @@ export function CatalogProductCard({
       data-product-id={product.id}
       onClick={(event) => {
         if (selectionMode || event.defaultPrevented || !(event.target instanceof Element)) return;
-        if (event.target.closest('button, input, select, textarea, a, label, [role="button"], [role="switch"]')) return;
+        if (event.target.closest('button, input, select, textarea, a, label, [role="button"], [role="switch"], .koma-catalog-description')) return;
         editRef.current?.focus({ preventScroll: true });
         onEdit(product);
       }}
       data-paused={isPaused ? 'true' : undefined}
       className={clsx(
-        'koma-catalog-product-card koma-catalog-item koma-catalog-compact-card relative flex min-w-0 flex-col gap-2.5 border border-koma-border',
+        'koma-catalog-product-card koma-catalog-item koma-catalog-compact-card relative flex min-w-0 flex-col gap-1.5 border border-koma-border',
         !selectionMode && 'koma-catalog-interactive-card',
         isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
       )}
     >
-      <div className="koma-catalog-item-head flex min-w-0 items-start gap-3">
+      <div className="koma-catalog-item-head koma-catalog-card-summary">
         {selectionMode && (
           <input
             type="checkbox"
@@ -64,22 +67,23 @@ export function CatalogProductCard({
           size="grid"
           paused={isPaused}
         />
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="koma-catalog-card-identity min-w-0">
           <h3
             className="koma-catalog-item-title"
             style={{ fontFamily: 'var(--koma-font-display)' }}
           >
             {product.nome}
           </h3>
-          {categoryLabel && (
-            <p className="koma-catalog-item-meta truncate">{categoryLabel}</p>
-          )}
+          <div className="koma-catalog-card-caption">
+            {categoryLabel && <p className="koma-catalog-item-meta truncate">{categoryLabel}</p>}
+            {!selectionMode && <CatalogProductDescription name={product.nome} description={product.descricao || ''} />}
+          </div>
           {metaLine && <div className="koma-catalog-row__meta">{metaLine}</div>}
         </div>
+        <div className="koma-catalog-card-price">{priceControl}</div>
       </div>
 
-      <div className="koma-catalog-card-footer mt-auto border-t border-koma-border-subtle pt-2.5">
-        <div className="koma-catalog-card-price">{priceControl}</div>
+      <div className="koma-catalog-card-footer mt-auto border-t border-koma-border-subtle">
         {!selectionMode && (
           <div className="koma-catalog-card-footer__actions">
             {availabilitySwitch}
@@ -91,11 +95,13 @@ export function CatalogProductCard({
               }}
               ref={editRef}
               aria-label={`Editar ${product.nome}`}
-              className="koma-catalog-button relative z-[2] inline-flex min-h-11 items-center justify-center gap-1.5 border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
+              title="Editar produto"
+              className="koma-catalog-button koma-product-quick-action relative z-[2] inline-flex items-center justify-center border border-koma-border bg-koma-panel text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
             >
               <Edit3 size={14} aria-hidden="true" />
-              <span>Editar</span>
+              <span className="sr-only">Editar</span>
             </button>
+            {quickActions}
             {overflowActions}
           </div>
         )}

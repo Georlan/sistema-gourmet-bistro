@@ -91,13 +91,41 @@ test('descrição fica recolhida, abre por hover ou toque e por teclado; não ab
   const { card, mutations, catalogReads } = await prepare(page);
   const initialReads = catalogReads();
   const product = card('Hambúrguer da Casa');
-  await expect(product.getByRole('button', { name: /Descrição/ })).toHaveCount(0);
+  const trigger = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
+  await expect(trigger).toBeVisible();
+  await expect(product.getByText(description, { exact: true })).toBeHidden();
+  if (info.project.use.hasTouch) await trigger.tap();
+  else await trigger.hover();
+  await expect(product.getByText(description, { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
+  await trigger.focus();
+  await page.keyboard.press('Escape');
+  await expect(product.getByText(description, { exact: true })).toBeHidden();
+  await trigger.press('Enter');
+  await expect(product.getByText(description, { exact: true })).toBeVisible();
+  await trigger.press('Escape');
+  await expect(product.getByText(description, { exact: true })).toBeHidden();
   await expect(card('Hambúrguer Simples').getByRole('button', { name: /Descrição/ })).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
   await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
   await expect(product).toBeVisible();
   expect(catalogReads()).toBe(initialReads);
   expect(mutations).toEqual([]);
+});
+
+test('destacar diretamente registra uma ação confirmada sem abrir editor', async ({ page }) => {
+  const { card, mutations, nextResponse } = await prepare(page);
+  const product = card('Hambúrguer da Casa');
+  const highlight = product.getByRole('button', { name: 'Destacar Hambúrguer da Casa' });
+  nextResponse(route => route.fulfill({ status: 422, json: { detail: 'Indisponível' } }));
+  await highlight.click();
+  await expect(page.getByText('Não foi possível atualizar o destaque.', { exact: true })).toBeVisible();
+  await expect(highlight).toHaveAttribute('aria-pressed', 'false');
+  await highlight.click();
+  const removeHighlight = product.getByRole('button', { name: 'Remover destaque de Hambúrguer da Casa' });
+  await expect(removeHighlight).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
+  expect(mutations.map(mutation => mutation.patch)).toEqual([{ destaque: true }, { destaque: true }]);
 });
 
 test('preço, pausa e menu são controles independentes e conservam seus retornos', async ({ page }) => {
@@ -130,11 +158,13 @@ test('preço, pausa e menu são controles independentes e conservam seus retorno
   expect(mutations.map((call) => call.patch)).toEqual([{ preco: 29.9 }, { preco: 29.9 }, { ativo: false }, { ativo: false }, { ativo: true }]);
 
   const menu = product.getByRole('button', { name: 'Ações de Hambúrguer da Casa' });
+  await expect(product.getByRole('button', { name: 'Destacar Hambúrguer da Casa' })).toBeVisible();
+  await expect(product.getByRole('button', { name: 'Duplicar Hambúrguer da Casa' })).toBeVisible();
   await menu.click();
   const shortcuts = product.getByRole('group', { name: 'Atalhos de Hambúrguer da Casa' });
-  await expect(shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' })).toBeVisible();
-  await expect(shortcuts.getByRole('button', { name: 'Duplicar Hambúrguer da Casa' })).toBeVisible();
-  await shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' }).focus();
+  await expect(shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' })).toHaveCount(0);
+  await expect(shortcuts.getByRole('button', { name: 'Duplicar Hambúrguer da Casa' })).toHaveCount(0);
+  await shortcuts.getByRole('button', { name: 'Excluir Hambúrguer da Casa' }).focus();
   await page.keyboard.press('Escape');
   await expect(shortcuts).toBeHidden();
   await expect(menu).toBeFocused();
@@ -157,6 +187,8 @@ test('preço, estado e mais ações ficam no mesmo alinhamento e não se sobrep�
       product.getByRole('switch'),
       product.getByRole('button', { name: `Editar ${name}`, exact: true }),
       product.getByRole('button', { name: /Ações de / }),
+      product.getByRole('button', { name: `Duplicar ${name}`, exact: true }),
+      product.getByRole('button', { name: `Destacar ${name}`, exact: true }),
     ];
     const boxes = await Promise.all(controls.map(control => control.boundingBox()));
     for (const box of boxes) expect(box, 'controle presente').not.toBeNull();

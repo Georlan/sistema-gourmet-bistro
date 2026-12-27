@@ -68,7 +68,9 @@ for (const theme of ['dark', 'light'] as const) {
     const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
     await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
     await expect(manage).toContainText('1 cardápio no ar');
-    await expect(catalogMenuTrigger(page).getByText('Editando', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /sem itens neste cardápio/ })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Categorias do cardápio' }).getByRole('button', { name: /^Lanches:/ })).toHaveCount(0);
+    await expect(catalogMenuTrigger(page).getByText('Trocar cardápio', { exact: true })).toBeVisible();
     if (process.env.KOMA_MENU_CAPTURE) {
       const cardRegion = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
       const first = await list.locator('article').first().boundingBox();

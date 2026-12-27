@@ -35,6 +35,13 @@ for (const theme of ['dark','light'] as const) {
     const baseline = (await products.boundingBox())!.y;
     const railBounds = (await rail.boundingBox())!;
     const createBounds = (await create.boundingBox())!;
+    if (page.viewportSize()!.width >= 1366) {
+      const categoryBounds = (await rail.getByRole('button').first().boundingBox())!;
+      expect(Math.abs(categoryBounds.y - createBounds.y)).toBeLessThanOrEqual(2);
+      const cards = await products.locator('article').evaluateAll(nodes => nodes.map(node => { const r=node.getBoundingClientRect(); return {y:r.y,height:r.height}; }));
+      expect(cards[0].height).toBeLessThanOrEqual(160);
+      if (page.viewportSize()!.width >= 1920) expect(cards.filter(card => Math.abs(card.y-cards[0].y) < 2).length).toBeGreaterThanOrEqual(6);
+    }
     const phase = process.env.KOMA_TOOLBAR_LUPA_EVIDENCE;
     if (phase) {
       await page.screenshot({ path: `/tmp/koma-toolbar-lupa-evidence/${phase}-${info.project.name}-${theme}.png`, animations: 'disabled' });
