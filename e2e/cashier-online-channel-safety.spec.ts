@@ -9,6 +9,8 @@ test('Canais web mantÃªm estado confirmado durante rede lenta e rejeitam alteraÃ
   let configured = [...initial];
   let requests = 0;
   let reject = false;
+  let releaseFirst!: () => void;
+  const firstResponse = new Promise<void>(resolve => { releaseFirst = resolve; });
   const payload = () => ({ paused:false, pause_reason:null, pause_until:null, max_active_orders:null, auto_pause:false, auto_accept:false,
     counts:{analise:0,pendente:0,producao:0,pronto:0,active:0}, capacity_ratio:null, level:'normal', tipos_pedido_ativos:configured,
     effective_channels:Object.fromEntries(initial.map(id => [id,{configured:configured.includes(id),effective:configured.includes(id)?'active':'disabled',available_for_configuration:true}])) });
@@ -16,7 +18,7 @@ test('Canais web mantÃªm estado confirmado durante rede lenta e rejeitam alteraÃ
   await page.route('**/api/online-orders/order-types', async route => {
     requests++;
     expect(new Set(route.request().postDataJSON().expected_types)).toEqual(new Set(configured));
-    await new Promise(resolve => setTimeout(resolve, 280));
+    if (requests === 1) await firstResponse;
     if (reject) return route.fulfill({status:409,json:{detail:'Os canais mudaram.'}});
     configured=route.request().postDataJSON().tipos_pedido_ativos;
     await route.fulfill({json:payload()});
@@ -35,6 +37,7 @@ test('Canais web mantÃªm estado confirmado durante rede lenta e rejeitam alteraÃ
   await channel.getByRole('button',{name:'Desligar'}).click();
   await expect(channel.getByText('Ativo',{exact:true})).toBeVisible();
   await expect(channel.getByRole('button',{name:'Desligar'})).toBeDisabled();
+  releaseFirst();
   await expect(channel.getByText('Desligado',{exact:true})).toBeVisible();
   await expect(channel.getByRole('button',{name:'Ligar'})).toBeEnabled();
   expect(requests).toBe(1);
