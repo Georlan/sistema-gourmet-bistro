@@ -242,16 +242,79 @@
 
 .koma-catalog-primary-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: .5rem;
+  gap: .375rem;
+}
+
+.koma-catalog-primary-bar .cardapio-products-categories {
+  grid-column: 1 / -1;
+}
+
+.koma-catalog-primary-bar .koma-catalog-toolbar-tools {
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+
+/* Scope is already in the shell menu switcher; preserve the heading and metrics
+   for screen readers and keyboard navigation without another visual toolbar row. */
+.koma-catalog-scope-accessible:not(:focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  margin: 0;
+  padding: 0;
 }
 
 @container (min-width: 54rem) {
   .koma-catalog-primary-bar {
-    grid-template-columns: minmax(16rem, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(9rem, 12rem);
     gap: .625rem;
   }
+  .koma-catalog-primary-bar .cardapio-products-categories {
+    grid-column: 1;
+  }
+  .koma-catalog-primary-bar:not(:has(.cardapio-products-categories)) {
+    grid-template-columns: auto minmax(9rem, 12rem);
+    justify-content: end;
+  }
+}
+
+@container (max-width: 30rem) {
+  .koma-catalog-primary-bar .koma-catalog-toolbar-tools :is(.cardapio-products-create, .koma-catalog-filter-trigger, .cardapio-products-preview) {
+    min-inline-size: 44px;
+    padding-inline: .5rem;
+  }
+  .koma-catalog-primary-bar .cardapio-products-create span,
+  .koma-catalog-primary-bar .koma-catalog-filter-trigger > span:first-of-type {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .koma-catalog-search-field input {
+    padding-left: 2rem;
+    font-size: .75rem;
+  }
+  .koma-catalog-search-field:not(:has(button)) input {
+    padding-right: .375rem;
+  }
+}
+
+.koma-catalog-filters-inline[hidden] {
+  display: none;
+}
+
+.koma-catalog-filters-inline:not([hidden]) {
+  padding: .375rem .5rem;
+  border: 1px solid var(--koma-border-default);
+  border-radius: .625rem;
+  background: var(--koma-surface-panel);
 }
 
 .koma-catalog-search-wrap {

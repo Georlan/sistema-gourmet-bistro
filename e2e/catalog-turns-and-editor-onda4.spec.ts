@@ -80,6 +80,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     await expect(list.locator('article')).toHaveCount(4);
+    await page.getByRole('button', { name: /^Filtros/ }).click();
     const zeroPriceFilter = page.getByRole('button', { name: '2 sem preço em Manhã' });
     await expect(zeroPriceFilter).toBeVisible();
     await zeroPriceFilter.click();

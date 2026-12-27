@@ -283,7 +283,7 @@ test('Produtos mantém a busca curta e a vitrine na navegação do Cardápio', a
     sessionStorage.setItem('koma_active_subtab', 'produtos');
   });
   await page.goto('/?view=caixa');
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
+  await page.getByRole('searchbox', { name: 'Buscar produtos', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await expect(search).toHaveAttribute('placeholder', 'Buscar produto');
   expect(await search.evaluate((field: HTMLInputElement) => {
@@ -342,7 +342,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
     await page.screenshot({ path: info.outputPath(`Cardapios-${info.project.name}.png`), animations: 'disabled' });
   }
-  await expect(toolbar.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(toolbar.getByRole('searchbox', { name: 'Buscar produtos', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(toolbar.getByRole('button', { name: 'Novo produto', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(firstProduct).toBeInViewport({ ratio: 1 });
   await expect(list.getByRole('button', { name: /Editar preço de Risoto/ })).toBeInViewport({ ratio: 1 });
@@ -441,7 +441,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await more.click();
   const actions = page.getByRole('group', { name: 'Ações do catálogo' });
   await expect(actions.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeVisible();
-  await expect(actions.getByRole('button', { name: 'Lista', exact: true })).toBeVisible();
+  await expect(actions.getByRole('button', { name: 'Exibir em lista', exact: true })).toBeVisible();
   await more.click();
   await expect(actions).toBeHidden();
 });

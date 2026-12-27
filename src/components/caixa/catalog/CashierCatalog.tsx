@@ -786,6 +786,7 @@ export default function CashierCatalog({
       {actionDialog.dialog}
       {activeTab === 'cardapio' && activeSubTab === 'produtos' && (
         <div className="space-y-2 sm:space-y-3">
+          <div className="koma-catalog-scope-accessible">
           <CatalogScopeHeader
             id="menu-products-heading"
             variant="products"
@@ -798,6 +799,7 @@ export default function CashierCatalog({
             liveMenuNames={liveMenuNames}
             hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
           />
+          </div>
           {catalogHeaderTarget && cardapios && cardapios.length > 0 && createPortal(
               <CatalogMenuSwitcher
                 menus={cardapios}

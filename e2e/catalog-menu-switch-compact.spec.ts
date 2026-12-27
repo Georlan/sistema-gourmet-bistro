@@ -86,7 +86,10 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByRole('link', { name: 'Ver cardápio', exact: true })).toHaveAttribute('href', /\/c\/bistro-qa(?:[?#]|$)/);
     await expect(page.getByText('Publicado agora:', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Visualizando:', { exact: true })).toHaveCount(0);
+    const filters = page.getByRole('button', { name: /^Filtros/ });
+    await filters.click();
     await expect(page.getByRole('button', { name: /^2 sem preço/ })).toBeVisible();
+    await filters.click();
     const restingY = (await list.boundingBox())?.y;
     const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
     const selector = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
@@ -124,6 +127,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
     await expect(actions).toBeHidden();
     await expect(manage).toBeFocused();
+    await filters.click();
     const zeroPrice = page.getByRole('button', { name: '2 sem preço em Manhã' });
     await expect(zeroPrice).toBeVisible();
     if (process.env.KOMA_MENU_CAPTURE && info.project.name === 'mobile-390' && theme === 'dark') {

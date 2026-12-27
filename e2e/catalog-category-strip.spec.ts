@@ -25,6 +25,7 @@ test('uma faixa de categorias mantém a ordem e a grade com um único resultado'
   await expect(end).toHaveAttribute('aria-pressed','true');
   await expect(list.locator('article')).toHaveCount(1);
   await expect(list.getByRole('heading',{name:'Item de teste 24',exact:true})).toBeVisible();
+  await page.getByRole('button', { name: 'Mais ações', exact: true }).click();
   await page.getByRole('button', { name: 'Exibir em grade' }).click();
   expect((await list.locator('article').boundingBox())!.width).toBeLessThan(430);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -56,6 +57,7 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const originalRequests = catalogRequests;
   await categories.getByRole('button', { name: /^Lanches/ }).click();
 
+  await page.getByRole('button', { name: /^Filtros/ }).click();
   await page.getByRole('button', { name: /^Sem foto\s/ }).click();
   const availability = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
   await availability.getByRole('button', { name: /^Pausados/ }).click();

@@ -22,6 +22,7 @@ import {
   PlayCircle,
   Plus,
   Search,
+  SlidersHorizontal,
   Star,
   Tag,
   Trash2,
@@ -157,6 +158,9 @@ export function CardapioProdutosTab({
   const [sortBy, setSortBy] = useState<CatalogSortOption>('padrao');
   const [showEmptyCategories, setShowEmptyCategories] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
+  const filtersTrigger = useRef<HTMLButtonElement>(null);
 
   const searchInput = useRef<HTMLInputElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -200,6 +204,7 @@ export function CardapioProdutosTab({
   const pendingMenuZeroPriceIdRef = useRef<string | null>(null);
   const previousMenuIdRef = useRef<string | null>(selectedMenuId);
 
+  const activeFilterCount = Number(statusFilter !== 'TODOS') + Number(mediaFilter !== 'TODAS') + Number(sortBy !== 'padrao');
   const hasDiagnosticFilters = statusFilter !== 'TODOS' || mediaFilter !== 'TODAS';
   const hasSearchOrDiagnostic = Boolean(search.trim()) || hasDiagnosticFilters;
   const hasFilters = hasSearchOrDiagnostic || categoryFilter !== 'TODAS';
@@ -1209,10 +1214,6 @@ export function CardapioProdutosTab({
     );
   }
 
-  const searchPlaceholder = currentMenuName
-    ? `Buscar nos ${produtos.length} de ${currentMenuName}...`
-    : `Buscar nos ${produtos.length} produtos...`;
-
   const isEmptyCategoryOnly = Boolean(
     selectedCategory
     && selectedCategoryStats?.total === 0
@@ -1246,40 +1247,53 @@ export function CardapioProdutosTab({
         >
           {/* Primary bar: permanent visible search + primary CTA + separated view/sort/category controls */}
           <div className="koma-catalog-primary-bar">
-            <div className="koma-catalog-search-wrap" role="search" aria-label="Pesquisa de produtos do catálogo">
-              <div className="koma-catalog-search-field">
-                <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  ref={searchInput}
-                  type="search"
-                  autoComplete="off"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder={searchPlaceholder}
-                  aria-label="Buscar produtos"
-                />
-                {search && (
+          {/* Smart category bar: populated first, empty collapsed into a single toggle chip */}
+          {categorias.length > 0 && (
+            <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
+              <div
+                className="koma-catalog-category-strip flex min-w-0 items-center overflow-x-auto"
+                role="group"
+                aria-label="Categorias do cardápio"
+              >
+                <button
+                  type="button"
+                  ref={allCategoriesButton}
+                  onClick={() => setCategoryFilter('TODAS')}
+                  aria-pressed={categoryFilter === 'TODAS'}
+                  aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
+                  className="koma-catalog-button koma-catalog-category"
+                >
+                  <span>Todos</span>
+                  <span className="koma-catalog-category-count">{produtos.length}</span>
+                </button>
+
+                {populatedCategories.map(renderCategoryChip)}
+
+                {selectedEmptyCategory && !showEmptyCategories && renderCategoryChip(selectedEmptyCategory)}
+
+                {emptyCategories.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearch('');
-                      searchInput.current?.focus({ preventScroll: true });
-                    }}
-                    aria-label="Limpar busca"
-                    className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center"
+                    onClick={() => setShowEmptyCategories((open) => !open)}
+                    aria-expanded={showEmptyCategories}
+                    className="koma-catalog-button koma-catalog-category koma-catalog-category--empty-toggle"
                   >
-                    <X size={16} aria-hidden="true" />
+                    <span>
+                      {emptyCategories.length} sem itens neste cardápio
+                    </span>
+                    <ChevronDown
+                      size={14}
+                      aria-hidden="true"
+                      className={clsx('shrink-0 transition-transform', showEmptyCategories && 'rotate-180')}
+                    />
                   </button>
                 )}
+
+                {showEmptyCategories && emptyCategories.map(renderCategoryChip)}
               </div>
-              {(hasFilters || produtos.length > 0) && (
-                <span className="koma-catalog-search-count tabular-nums" aria-live="polite">
-                  {hasFilters
-                    ? `Mostrando ${filteredProducts.length} de ${produtos.length}`
-                    : `${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
-                </span>
-              )}
-            </div>
+            </aside>
+          )}
+
 
             <div className="koma-catalog-toolbar-tools flex min-w-0 flex-wrap items-center justify-end gap-1.5">
               <button
@@ -1307,80 +1321,80 @@ export function CardapioProdutosTab({
 
               <button
                 type="button"
+                ref={filtersTrigger}
+                aria-expanded={filtersOpen}
+                aria-controls={filtersId}
+                aria-label={activeFilterCount ? `Filtros (${activeFilterCount} ativos)` : 'Filtros'}
+                onClick={() => { setFiltersOpen((open) => !open); closeActionsMenu(); }}
+                className="koma-catalog-button koma-catalog-filter-trigger inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-secondary"
+              >
+                <SlidersHorizontal size={16} aria-hidden="true" />
+                <span>Filtros</span>
+                {activeFilterCount > 0 && <span title="Filtros ativos" className="tabular-nums">{activeFilterCount}</span>}
+              </button>
+
+              <button
+                type="button"
                 ref={actionsTrigger}
                 aria-label="Mais ações"
                 title="Mais ações"
                 aria-controls={actionsId}
                 aria-expanded={actionsMenuOpen}
-                onClick={() => setActionsMenuOpen((open) => !open)}
+                onClick={() => { setActionsMenuOpen((open) => !open); setFiltersOpen(false); }}
                 className="koma-catalog-button koma-catalog-more grid min-h-[44px] min-w-[44px] place-items-center border border-koma-border bg-koma-card text-koma-secondary"
               >
                 <Ellipsis size={19} aria-hidden="true" />
               </button>
 
-              {onCreateCategory && (
-                <button
-                  type="button"
-                  onClick={onCreateCategory}
-                  aria-label="Nova categoria"
-                  title="Nova categoria"
-                  className="koma-catalog-button koma-catalog-quiet inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground"
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  <span>Nova categoria</span>
-                </button>
-              )}
 
-              <div className="koma-catalog-sort-control">
-                <ArrowUpDown size={14} aria-hidden="true" className="pointer-events-none text-koma-muted shrink-0" />
-                <label htmlFor={sortSelectId} className="sr-only">Ordenar produtos</label>
-                <select
-                  id={sortSelectId}
-                  value={sortBy}
-                  onChange={(event) => setSortBy(event.target.value as CatalogSortOption)}
-                  aria-label="Ordenar produtos"
-                  className="koma-catalog-sort-select"
-                >
-                  {(Object.keys(sortLabels) as CatalogSortOption[]).map((option) => (
-                    <option key={option} value={option}>{sortLabels[option]}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div role="group" aria-label="Modo de visualização" className="koma-catalog-view-toggle">
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('list')}
-                  aria-pressed={viewMode === 'list'}
-                  aria-label="Exibir em lista"
-                  title="Exibir em lista"
-                  className="koma-catalog-button koma-catalog-view-toggle__btn"
-                >
-                  <List size={16} aria-hidden="true" />
-                  <span className="hidden xl:inline">Lista</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleViewModeChange('cards')}
-                  aria-pressed={viewMode === 'cards'}
-                  aria-label="Exibir em grade"
-                  title="Exibir em grade"
-                  className="koma-catalog-button koma-catalog-view-toggle__btn"
-                >
-                  <LayoutGrid size={16} aria-hidden="true" />
-                  <span className="hidden xl:inline">Grade</span>
-                </button>
-              </div>
 
 
             </div>
+            <div className="koma-catalog-search-wrap" role="search" aria-label="Pesquisa de produtos do catálogo">
+              <div className="koma-catalog-search-field">
+                <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInput}
+                  type="search"
+                  autoComplete="off"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Buscar produto"
+                  aria-label="Buscar produtos"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      searchInput.current?.focus({ preventScroll: true });
+                    }}
+                    aria-label="Limpar busca"
+                    className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {(hasFilters || produtos.length > 0) && (
+                <span className="sr-only" aria-live="polite">
+                  {hasFilters
+                    ? `Mostrando ${filteredProducts.length} de ${produtos.length}`
+                    : `${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
+                </span>
+              )}
+            </div>
+
           </div>
 
-          {/* Always-visible diagnostic filter chips */}
+          {/* On-demand diagnostic filters: collapsed at rest, controls remain in one panel. */}
           <div
+            id={filtersId}
+            hidden={!filtersOpen}
             role="group"
             aria-label="Filtros do catálogo"
-            className="koma-catalog-diagnostic-strip"
+            onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setFiltersOpen(false); filtersTrigger.current?.focus(); } }}
+            className="koma-catalog-diagnostic-strip koma-catalog-filters-inline"
           >
             <div role="group" aria-label="Filtrar por disponibilidade" className="koma-catalog-diagnostic-group">
               <button
@@ -1484,54 +1498,24 @@ export function CardapioProdutosTab({
                 ))}
               </div>
             )}
-          </div>
-
-          {/* Smart category bar: populated first, empty collapsed into a single toggle chip */}
-          {categorias.length > 0 && (
-            <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
-              <div
-                className="koma-catalog-category-strip flex min-w-0 items-center overflow-x-auto"
-                role="group"
-                aria-label="Categorias do cardápio"
-              >
-                <button
-                  type="button"
-                  ref={allCategoriesButton}
-                  onClick={() => setCategoryFilter('TODAS')}
-                  aria-pressed={categoryFilter === 'TODAS'}
-                  aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
-                  className="koma-catalog-button koma-catalog-category"
+              <div className="koma-catalog-sort-control">
+                <ArrowUpDown size={14} aria-hidden="true" className="pointer-events-none text-koma-muted shrink-0" />
+                <label htmlFor={sortSelectId} className="sr-only">Ordenar produtos</label>
+                <select
+                  id={sortSelectId}
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value as CatalogSortOption)}
+                  aria-label="Ordenar produtos"
+                  className="koma-catalog-sort-select"
                 >
-                  <span>Todos</span>
-                  <span className="koma-catalog-category-count">{produtos.length}</span>
-                </button>
-
-                {populatedCategories.map(renderCategoryChip)}
-
-                {selectedEmptyCategory && !showEmptyCategories && renderCategoryChip(selectedEmptyCategory)}
-
-                {emptyCategories.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowEmptyCategories((open) => !open)}
-                    aria-expanded={showEmptyCategories}
-                    className="koma-catalog-button koma-catalog-category koma-catalog-category--empty-toggle"
-                  >
-                    <span>
-                      {emptyCategories.length} sem itens neste cardápio
-                    </span>
-                    <ChevronDown
-                      size={14}
-                      aria-hidden="true"
-                      className={clsx('shrink-0 transition-transform', showEmptyCategories && 'rotate-180')}
-                    />
-                  </button>
-                )}
-
-                {showEmptyCategories && emptyCategories.map(renderCategoryChip)}
+                  {(Object.keys(sortLabels) as CatalogSortOption[]).map((option) => (
+                    <option key={option} value={option}>{sortLabels[option]}</option>
+                  ))}
+                </select>
               </div>
-            </aside>
-          )}
+
+
+          </div>
 
           {/* Overflow menu: strictly secondary / bulk actions */}
           {typeof document !== 'undefined' && createPortal(
@@ -1566,6 +1550,19 @@ export function CardapioProdutosTab({
                   <FileSpreadsheet size={16} aria-hidden="true" /> Importar em massa
                 </button>
               )}
+              {onCreateCategory && (
+                <button type="button" onClick={() => runToolbarAction(onCreateCategory)} className="koma-catalog-button koma-catalog-action-option">
+                  <Plus size={16} aria-hidden="true" /> Nova categoria
+                </button>
+              )}
+              <div role="group" aria-label="Modo de visualização" className="koma-catalog-actions-display">
+                {([{ value: 'cards', label: 'Grade', icon: LayoutGrid }, { value: 'list', label: 'Lista', icon: List }] as const).map(({ value, label, icon: Icon }) => (
+                  <button key={value} type="button" onClick={() => runToolbarAction(() => handleViewModeChange(value))} aria-pressed={viewMode === value} aria-label={`Exibir em ${label.toLowerCase()}`} className="koma-catalog-button koma-catalog-action-option">
+                    <Icon size={16} aria-hidden="true" /> {label}
+                    {viewMode === value && <Check size={16} className="ml-auto" aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
             </div>,
             document.body,
           )}

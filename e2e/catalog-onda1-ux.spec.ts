@@ -100,6 +100,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await expect(sucoCard).toContainText('Compartilhado: Manhã, Meio-Dia, Noite');
 
   // 2. Pendência de outro turno fica visível na faixa de filtros e leva ao item.
+  await page.getByRole('button', { name: /^Filtros/ }).click();
   const pendingOtherMenu = page.getByRole('button', { name: '1 sem preço em Manhã' });
   await expect(pendingOtherMenu).toBeVisible();
   await pendingOtherMenu.click();
