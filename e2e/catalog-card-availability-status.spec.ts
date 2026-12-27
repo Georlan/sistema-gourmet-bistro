@@ -79,13 +79,13 @@ test('ativar produto do turno em edição não muda o cardápio no ar', async ({
 
   await page.keyboard.press('Space');
   await expect(control).toHaveAttribute('aria-checked', 'true');
-  await expect(control).toContainText('Ativo');
+  await expect(control).toContainText('Vendendo');
   const capture = process.env.KOMA_CARD_STATUS_CAPTURE;
   if (capture) {
-    await expect(page.getByText(/Produto (publicado|ativado)\./, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('catalog-inline-undo')).toContainText('Sopa da noite ativado');
     await page.screenshot({ path: `${capture}-${info.project.name}.png`, animations: 'disabled' });
   }
-  await expect.soft(page.getByText('Produto ativado.', { exact: true })).toBeVisible({ timeout: 1000 });
+  await expect(page.getByTestId('catalog-inline-undo')).toContainText('Sopa da noite ativado');
   await expect(control).toBeFocused();
   expect(writes).toEqual(Array(2).fill({ path: '/produtos/102', method: 'PUT', payload: { ativo: true } }));
 

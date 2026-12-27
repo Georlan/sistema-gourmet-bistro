@@ -5,17 +5,17 @@ import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixture
 for (const theme of ['dark', 'light'] as const) {
   test(`seletor compacto mantém ações e pendências (${theme})`, async ({ page }, info) => {
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.addInitScript((selectedTheme: string) => {
       sessionStorage.setItem('koma_active_tab', 'cardapio');
       sessionStorage.setItem('koma_active_subtab', 'produtos');
-      localStorage.setItem('koma_theme', selectedTheme);
+      localStorage.setItem('@koma:theme:v2:caixa:99001', selectedTheme);
     }, theme);
 
     await page.route('**/caixa/configuracoes', route => route.fulfill({
       json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' },
     }));
-    await page.route('**/api/cardapio-digital/config?*', route => route.fulfill({ json: { id: 99001, slug: 'bistro-qa' } }));
+    await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, route => route.fulfill({ json: { id: 99001, slug: 'bistro-qa' } }));
     await page.route('**/produtos/catalogo', (route) => route.fulfill({
       json: {
         slug: 'bistro-qa',
@@ -59,18 +59,15 @@ for (const theme of ['dark', 'light'] as const) {
     }));
 
     await page.goto('/?view=caixa');
-    await page.evaluate((selectedTheme) => {
-      document.documentElement.setAttribute('data-koma-theme', selectedTheme);
-    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
 
     const picker = catalogMenuOptions(page);
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     const published = picker.getByRole('button', { name: /^Meio-Dia.*Publicado/ });
     const morning = picker.getByRole('button', { name: /^Manhã/ });
-    const filters = page.getByRole('button', { name: /^Filtros/ });
     const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
     await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
-    await expect(manage).toContainText('1 no ar');
+    await expect(manage).toContainText('1 cardápio no ar');
     await expect(catalogMenuTrigger(page).getByText('Editando', { exact: true })).toBeVisible();
     if (process.env.KOMA_MENU_CAPTURE) {
       const cardRegion = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
@@ -80,17 +77,19 @@ for (const theme of ['dark', 'light'] as const) {
       await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/${info.project.name}-${theme}.png`, animations: 'disabled' });
       if (process.env.KOMA_MENU_BASELINE) return;
       if (info.project.name === 'mobile-390' && theme === 'dark') {
-        const search = page.getByRole('button', { name: 'Abrir busca de produtos', exact: true });
-        await search.press('Enter');
-        await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeFocused();
+        const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
+        await search.focus();
+        await expect(search).toBeFocused();
         await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/busca-mobile-390-dark.png`, animations: 'disabled' });
-        await page.keyboard.press('Escape');
       }
     }
     await expect(page.getByRole('link', { name: 'Ver cardápio', exact: true })).toHaveAttribute('href', /\/c\/bistro-qa(?:[?#]|$)/);
     await expect(page.getByText('Publicado agora:', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Visualizando:', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^2 sem preço/ })).toBeHidden();
+    const filters = page.getByRole('button', { name: /^Filtros/ });
+    await filters.click();
+    await expect(page.getByRole('button', { name: /^2 sem preço/ })).toBeVisible();
+    await filters.click();
     const restingY = (await list.boundingBox())?.y;
     const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
     const selector = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
@@ -138,9 +137,8 @@ for (const theme of ['dark', 'light'] as const) {
     await zeroPrice.click();
     await expect(list.locator('article')).toHaveCount(2);
     await expect(zeroPrice).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Escape');
-    await expect(zeroPrice).toBeHidden();
-    await expect(filters).toBeFocused();
+    await zeroPrice.click();
+    await expect(list.locator('article')).toHaveCount(4);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }

@@ -99,17 +99,15 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   const sucoCard = page.locator('article', { hasText: 'Suco Natural 400ml' });
   await expect(sucoCard).toContainText('Compartilhado: Manhã, Meio-Dia, Noite');
 
-  // 2. Pendência de outro turno fica em Filtros, sem abrir nova linha, e leva ao item.
+  // 2. Pendência de outro turno fica visível na faixa de filtros e leva ao item.
   await page.getByRole('button', { name: /^Filtros/ }).click();
   const pendingOtherMenu = page.getByRole('button', { name: '1 sem preço em Manhã' });
   await expect(pendingOtherMenu).toBeVisible();
   await pendingOtherMenu.click();
-  await page.keyboard.press('Escape');
   await expect(page.locator('article', { hasText: 'Tapioca Doce' })).toContainText('Sem preço');
 
   // 3. Busca em outro cardápio permite localizar e reutilizar produto existente sem duplicar SKU.
   await selectCatalogMenu(page, /^Meio-Dia/);
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const searchBox = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await searchBox.fill('Café');
   await searchBox.press('Enter');
@@ -118,9 +116,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await expect(crossSection).toContainText('Manhã');
   await crossSection.getByRole('button', { name: 'Incluir Café Coado em Meio-Dia' }).click();
   await expect(page.locator('article', { hasText: 'Café Coado' })).toContainText('Compartilhado: Manhã, Meio-Dia');
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await searchBox.fill('');
-  await searchBox.press('Escape');
 
   // 4. Localizar item da Noite, abrir editor, validar Escape + retorno de foco.
   await selectCatalogMenu(page, /^Noite/);
@@ -162,7 +158,11 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect.poll(()=>linkWrites).toBe(2);
   await expect(editor).toHaveCount(0);
-  await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toContainText('queijo prato');
+  await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
+  await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toBeVisible();
+  await editTrigger.click();
+  await expect(editor.locator('#product-description')).toHaveValue('Pão brioche, blend 160g e queijo prato.');
+  await page.keyboard.press('Escape');
 
   // Zero overflow horizontal em 390px e 1366px.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

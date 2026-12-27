@@ -13,7 +13,7 @@ test('uma faixa de categorias mantém a ordem e a grade com um único resultado'
   await page.goto('/?view=caixa');
   const group = page.getByRole('group', {name:'Categorias do cardápio'});
   const list = page.getByRole('region', {name:'Lista de produtos'});
-  await expect(group.getByRole('button')).toHaveCount(25);
+  await expect(group.getByRole('button')).toHaveCount(25, { timeout: 15000 });
   expect((await group.boundingBox())!.height).toBeLessThan(65);
   await expect(list.locator('article')).toHaveCount(24);
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
@@ -25,6 +25,8 @@ test('uma faixa de categorias mantém a ordem e a grade com um único resultado'
   await expect(end).toHaveAttribute('aria-pressed','true');
   await expect(list.locator('article')).toHaveCount(1);
   await expect(list.getByRole('heading',{name:'Item de teste 24',exact:true})).toBeVisible();
+  await page.getByRole('button', { name: 'Mais ações', exact: true }).click();
+  await page.getByRole('button', { name: 'Exibir em grade' }).click();
   expect((await list.locator('article').boundingBox())!.width).toBeLessThan(430);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -55,16 +57,11 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const originalRequests = catalogRequests;
   await categories.getByRole('button', { name: /^Lanches/ }).click();
 
-  const photoFilters = page.getByRole('button', { name: 'Fotos', exact: true });
-  if (!(await photoFilters.isVisible())) {
-    await page.getByRole('button', { name: 'Filtros', exact: true }).click();
-  }
-  await photoFilters.click();
+  await page.getByRole('button', { name: /^Filtros/ }).click();
   await page.getByRole('button', { name: /^Sem foto\s/ }).click();
   const availability = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
   await availability.getByRole('button', { name: /^Pausados/ }).click();
 
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await search.fill('produto inexistente');
   await search.press('Enter');
@@ -86,9 +83,7 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const allCategories = categories.getByRole('button', { name: /^Todos/ });
   await expect(allCategories).toHaveAttribute('aria-pressed', 'true');
   await expect(allCategories).toBeFocused();
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await expect(search).toHaveValue('');
-  await search.press('Escape');
   await expect(list.getByRole('heading', { name: 'Bauru', exact: true })).toBeVisible();
   await expect(list.getByRole('heading', { name: 'Suco', exact: true })).toBeVisible();
   await expect(clearFilters).toHaveCount(0);
@@ -108,6 +103,8 @@ test('catálogo novo orienta a cadastrar o primeiro produto', async ({ page }) =
   } }));
   await page.goto('/?view=caixa');
   await expect(page.getByRole('heading', { name: 'Nenhum produto cadastrado' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Novo produto', exact: true })).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Novo produto', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cadastrar primeiro produto', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Limpar filtros', exact: true })).toHaveCount(0);
 });

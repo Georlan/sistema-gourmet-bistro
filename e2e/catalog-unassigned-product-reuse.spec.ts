@@ -122,7 +122,7 @@ for (const multiple of [false, true]) {
     await expect(pudimCard.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
     await expect(pudimCard).toContainText('8,50');
     await expect(outside).toHaveCount(0);
-    await expect(trigger).toBeFocused();
+    await expect(search).toBeFocused();
     await expect(page.getByTestId('cashier-status-notice')).toContainText('Pudim caseiro');
     if (capture) await page.screenshot({ path: `${capture}/${info.project.name}-incluído-${multiple ? 'vários' : 'único'}.png`, animations: 'disabled' });
     if (multiple) {

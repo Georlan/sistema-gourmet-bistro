@@ -52,7 +52,15 @@ export function CatalogMenuSwitcher({
   const picker = useRef<HTMLDivElement>(null);
   const savingRef = useRef(false);
   const selectedMenu = menus.find((menu) => menu.id === selectedId);
-  const publicationLabel = activeIds.length ? `${activeIds.length} no ar` : 'Fora do ar';
+  const activeMenuNames = activeIds
+    .map((id) => menus.find((menu) => menu.id === id)?.nome)
+    .filter((nome): nome is string => Boolean(nome));
+  const publicationLabel = activeIds.length
+    ? `${activeIds.length} ${activeIds.length === 1 ? 'cardápio no ar' : 'cardápios no ar'}`
+    : 'Fora do ar';
+  const publicationTitle = activeMenuNames.length
+    ? `No ar: ${activeMenuNames.join(', ')} — gerenciar publicação`
+    : 'Gerenciar publicação';
   const currentIds = draft?.ids ?? activeIds;
   const changed = draft !== null && !sameSelection(draft.original, draft.ids);
   const stale = draft !== null && (
@@ -186,7 +194,7 @@ export function CatalogMenuSwitcher({
       <button
         type="button"
         aria-label={`Gerenciar cardápio: ${publicationLabel}`}
-        title="Gerenciar publicação"
+        title={publicationTitle}
         aria-controls={panelId}
         aria-expanded={open}
         aria-haspopup="dialog"

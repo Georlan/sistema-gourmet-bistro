@@ -90,7 +90,6 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(list.getByRole('heading', { name: 'Cuscuz Recheado', exact: true })).toBeVisible();
     await zeroPriceFilter.click();
     await expect(list.locator('article')).toHaveCount(4);
-    await page.keyboard.press('Escape');
 
     // 3. Editor de produto no mobile (1ª dobra) e desktop (comparativo + footer sem sobreposição)
     await selectCatalogMenu(page, /^Meio-Dia/);

@@ -125,7 +125,16 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
           const locked = newSalesBlocked && item.id === 'vendas_novo_pedido';
           const pending = Boolean(item.pendingFeatureId && isFeaturePending(item.pendingFeatureId));
-          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} data-locked={locked ? 'true' : undefined} className={`cashier-subnav__button${selected ? ' is-active' : ''}${locked ? ' is-locked' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={item.label} onClick={() => onNavigate(item.id)}>
+          const count = counts[item.id];
+          const countTitle = isCatalog && count !== undefined
+            ? item.id === 'cardapio_produtos'
+              ? `${count} ${count === 1 ? 'produto cadastrado' : 'produtos cadastrados'} na loja`
+              : item.id === 'cardapio_preparo'
+                ? `${count} ${count === 1 ? 'categoria cadastrada' : 'categorias cadastradas'} na loja`
+                : undefined
+            : undefined;
+          const buttonAriaLabel = countTitle ? `${item.label}, ${countTitle}` : item.label;
+          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : countTitle} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} data-locked={locked ? 'true' : undefined} className={`cashier-subnav__button${selected ? ' is-active' : ''}${locked ? ' is-locked' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={buttonAriaLabel} onClick={() => onNavigate(item.id)}>
             {selected && <span className="cashier-marker" aria-hidden="true"/>}
             {isCatalog && catalogShortLabels[item.id] ? (
               <>
@@ -133,7 +142,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
                 <span className="koma-menu-tab-full">{item.label}</span>
               </>
             ) : <span className="cashier-subnav__label">{item.label}</span>}
-            {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 font-semibold' : 'ml-2 font-semibold'}>{counts[item.id]}</span>}
+            {count !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 font-semibold tabular-nums' : 'ml-2 font-semibold tabular-nums'} title={countTitle}>{count}</span>}
             {pending && <span className="ml-1.5 shrink-0 whitespace-nowrap rounded border border-koma-border bg-koma-raised px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-koma-muted">Pendente</span>}
           </button>;
         })}
