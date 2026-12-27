@@ -35,8 +35,9 @@ from ..services.financial_read import (
 
 from ..services.menu_intelligence import order_entry_hour_rows
 from ..services.online_payments.pending_review import pix_review_summary
+from ..services.online_payments.receipts import connection as pix_connection
 from ..services.today_operation import load_today_operation
-from ..services.today_breakdown import monthly_receipt_breakdown
+from ..services.today_breakdown import monthly_receipt_breakdown, report_pix_sources
 
 COMMERCIAL_ROLES = {"garcom", "caixa", "atendente", "operador_caixa"}
 
@@ -139,10 +140,15 @@ def get_hoje_financeiro(
     # reports-only role must still receive its dashboard without cashier data.
     try:
         ensure_permission(current_user, "caixa:operar")
+        ensure_permission(current_user, "financeiro:consultar_pix")
     except HTTPException as exc:
         if exc.status_code != 403:
             raise
     else:
+        receiver = pix_connection(db, rest_id)
+        operation["pix_connection"] = {
+            key: receiver[key] for key in ("provider", "state", "last_confirmation_at")
+        }
         review = pix_review_summary(db, rest_id)
         if review["count"]:
             operation["pix_review"] = review
@@ -477,7 +483,10 @@ def get_dashboard_financeiro(
         "pedidos_modalidade": modes,
         "top_itens": top_items,
         "top_itens_natureza": "consumo_operacional_nao_faturamento",
-        **({"origens_detalhe": monthly_receipt_breakdown(db, rest_id, snapshot, include_detail=True)["origens_detalhe"]} if incluir_origens else {}),
+        **({
+            "origens_detalhe": monthly_receipt_breakdown(db, rest_id, snapshot, include_detail=True)["origens_detalhe"],
+            "pix_por_provedor": report_pix_sources(db, rest_id, snapshot),
+        } if incluir_origens else {}),
         "breakdown_pagamentos": _method_dict(snapshot.totals.liquido_por_metodo),
         "breakdown_bruto": _method_dict(snapshot.totals.bruto_por_metodo),
         "breakdown_estornos": _method_dict(snapshot.totals.estornos_por_metodo),

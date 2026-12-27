@@ -9,6 +9,7 @@ import httpx
 
 from ...config import settings
 from .base import ProviderPayment, ProviderRefund
+from .provider_evidence import mercado_pago_evidence
 
 
 logger = logging.getLogger("koma.online_payments.mercado_pago")
@@ -178,6 +179,7 @@ class MercadoPagoProvider:
             qr_code_base64=transaction_data.get("qr_code_base64"),
             ticket_url=transaction_data.get("ticket_url"),
             expires_at=_parse_datetime(payload.get("date_of_expiration")),
+            evidence=mercado_pago_evidence(payload),
         )
 
     @staticmethod

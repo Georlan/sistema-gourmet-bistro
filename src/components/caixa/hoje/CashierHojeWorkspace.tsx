@@ -1,3 +1,4 @@
+import { connectionLabel } from '../payments/PixConnectionLink';
 import type { PresencialControl } from '../settings/usePresencialControl';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -324,6 +325,13 @@ export function CashierHojeWorkspace({
           </section>
         )}
 
+        {summary.state === 'loaded' && summary.data?.pix_connection && !summary.data.pix_review?.count && canNavigate('caixa_pix_online') && (
+          <button type="button" className="flex min-h-11 flex-wrap items-center gap-x-3 text-left text-sm text-koma-secondary"
+            onClick={() => onNavigate('caixa_pix_online')}>
+            <span className="font-bold text-koma-foreground underline underline-offset-4">Recebimentos Pix</span>
+            {connectionLabel(summary.data.pix_connection)}
+          </button>
+        )}
         <CashierHojeWaiting
           pendingAcceptanceCount={pendingCount}
           queueOldestMinutes={agora.queueOldestMinutes}

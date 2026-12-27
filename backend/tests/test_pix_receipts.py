@@ -161,6 +161,10 @@ def test_applied_gross_and_event_windows_are_independent_of_history_filters(isol
     data = _get(client, **CUSTOM)
     assert data["total"] == 9
     assert data["summary"] == {
+        "by_provider": [{"provider": "mercado_pago", "count": 1, "amount": "45.13"}],
+        "fee_amount": None,
+        "net_amount": None,
+        "fee_count": 0,
         "confirmed": {"amount": "45.13", "count": 1},
         "refunded": {"amount": "53.23", "count": 3},
         "awaiting": {"amount": "0.30", "count": 2},
@@ -172,6 +176,7 @@ def test_applied_gross_and_event_windows_are_independent_of_history_filters(isol
     assert filtered["items"][0]["refunded_amount"] == "8.10"
     assert len(filtered["items"][0]["refunds"]) == 2
     assert _get(client, status="awaiting", **CUSTOM)["total"] == 2
+    assert {r["order_number"] for r in _get(client, status="approved", **CUSTOM)["items"]} == {1, 2}
     assert _get(client, provider="pagbank", **CUSTOM)["items"] == []
     assert _get(client, page=2, page_size=1, **CUSTOM)["items"] == data["items"][1:2]
     assert _get(client, page=20, **CUSTOM)["total"] == 9
@@ -213,6 +218,12 @@ def test_export_is_tenant_scoped_masked_and_audited(isolated_env):
         assert len(audits) == 2
         assert {a.actor_user_id for a in audits} == {f"user-{RID_A}-admin", f"user-{RID_A}-gerente"}
         assert all(a.after_data["rows"] == 1 for a in audits)
+    assert client.get(PATH + "/audit", headers=_auth_headers(RID_A, "caixa")).status_code == 403
+    recent = client.get(PATH + "/audit", headers=_auth_headers(RID_A, "gerente"))
+    assert recent.headers["cache-control"] == "private, no-store"
+    assert [entry["rows"] for entry in recent.json()["items"]] == [1, 1]
+    assert client.get(PATH + "/audit", headers=_auth_headers(RID_B, "admin")).json()["items"] == []
+
     assert _get(client, rid=RID_B, **CUSTOM)["summary"]["confirmed"]["amount"] == "144.38"
 
 
@@ -318,6 +329,21 @@ def test_sql_budget_independent_of_page_size(isolated_env):
     assert all(sql.strip().startswith(("SELECT", "WITH")) for sql in statements)
 
 
+@pytest.mark.parametrize("role", ["admin", "gerente", "caixa", "garcom", "cozinha", "atendente"])
+def test_pix_permissions_by_action(role):
+    actor = Usuario(cargo=role, status="ativo", restaurante_id=RID_A)
+    for action in ("consultar_pix", "confirmar_pix", "estornar_pix", "exportar_pix", "referencia_pix"):
+        allowed = role in ("admin", "gerente") or (
+            role == "caixa" and action in ("consultar_pix", "confirmar_pix", "estornar_pix")
+        )
+        if allowed:
+            assert ensure_permission(actor, "financeiro:" + action) is actor
+        else:
+            with pytest.raises(HTTPException) as exc:
+                ensure_permission(actor, "financeiro:" + action)
+            assert exc.value.status_code == 403
+
+
 def test_support_and_temporary_access_cannot_export():
     support = SupportOperatorUser(operator="QA", restaurante_id=RID_A, session_id="testing", reason="QA")
     temporary = Usuario(cargo="admin", status="ativo", restaurante_id=RID_A, qa_access_expires_at=END)
@@ -334,7 +360,12 @@ def test_no_data_and_csv_limit_do_not_create_partial_exports(isolated_env, monke
     engine, client = isolated_env
     empty = _get(client)
     assert empty["items"] == [] and empty["total"] == 0
-    assert all(m == {"amount": "0.00", "count": 0} for m in empty["summary"].values())
+    assert all(
+        empty["summary"][key] == {"amount": "0.00", "count": 0}
+        for key in ("confirmed", "awaiting", "refunded", "cancelled")
+    )
+    assert empty["summary"]["by_provider"] == []
+    assert empty["summary"]["fee_amount"] is None and empty["summary"]["net_amount"] is None
     shift = _seed_shift(engine)
     _seed(engine, shift.id, 101)
     _seed(engine, shift.id, 102)
@@ -348,3 +379,153 @@ def test_no_data_and_csv_limit_do_not_create_partial_exports(isolated_env, monke
             .count()
             == 0
         )
+
+
+def test_historical_order_detail_roles_events_and_tenant(isolated_env):
+    from app.models import IntegrationOutbox
+
+    engine, client = isolated_env
+    shift = _seed_shift(engine, status="fechado")
+    _seed(engine, shift.id, 1234, at=START - timedelta(days=5), paid_at=START - timedelta(days=5))
+    _seed(engine, shift.id, 4321, at=START, paid_at=START)
+    cid = f"cmd-{RID_A}-1234"
+    iid = f"int-{RID_A}-1234"
+    path = f"{PATH}/{iid}/detail"
+    with SessionLocal(bind=engine) as db:
+        for rid in (RID_A, RID_B):
+            db.add(
+                OnlineOrderOperationalAudit(
+                    restaurante_id=rid,
+                    action="pix_receipt_reconciled",
+                    reason="Teste de consulta",
+                    actor_user_id=f"user-{rid}-gerente",
+                    after_data={"intent_id": iid},
+                )
+            )
+            for state in ("delivered", "pending"):
+                db.add(
+                    IntegrationOutbox(
+                        restaurante_id=rid,
+                        event_name="koma.whatsapp.customer_status",
+                        aggregate_type="customer_whatsapp",
+                        aggregate_id=cid,
+                        event_id=f"{rid}-{state}",
+                        status=state,
+                        response_status_code=201,
+                        processed_at=START,
+                        payload={},
+                    )
+                )
+        db.commit()
+    result = _get(client, comanda_id=cid, **CUSTOM)
+    assert result["total"] == 1 and result["items"][0]["id"] == iid
+    assert result["summary"]["confirmed"]["count"] == 1
+    assert result["items"][0]["shift_id"] == shift.id
+    assert result["items"][0]["channel"] == "Cardápio online"
+    assert not _get(client, rid=RID_B, comanda_id=cid, **CUSTOM)["items"]
+    assert client.get(path, headers=_auth_headers(RID_B)).status_code == 404
+    assert client.get(path, headers=_auth_headers(RID_A, "garcom")).status_code == 403
+    for role in ("caixa", "admin", "gerente"):
+        response = client.get(path, headers=_auth_headers(RID_A, role))
+        assert response.status_code == 200, response.text
+        detail = response.json()
+        assert detail["items"] == [{"name": "Prato Executivo", "quantity": 1}]
+        assert detail["customer"] == "Pedido Teste 1234"
+        assert detail["external_id"] == (None if role == "caixa" else f"sensitive-{RID_A}-1234")
+        assert detail["external_ref"] == "••••1234"
+        assert len(detail["events"]) == 2
+        assert {ev["actor"] for ev in detail["events"]} == {None, f"Gerente {RID_A}"}
+        assert any("aceito pelo conector" in ev["label"] for ev in detail["events"])
+        assert detail["net_amount"] is None
+    assert (
+        client.get(PATH + "/connection", headers=_auth_headers(RID_A, "caixa")).json() == result["connection"]
+    )
+
+
+def _mp_payload(**overrides):
+    return {
+        "id": 12345678,
+        "status": "approved",
+        "external_reference": f"int-{RID_A}-7890",
+        "currency_id": "BRL",
+        "payment_method_id": "pix",
+        "collector_id": 781,
+        "transaction_amount": "45.13",
+        "fee_details": [{"type": "mercadopago_fee", "fee_payer": "collector", "amount": "0.35"}],
+        "transaction_details": {"net_received_amount": "44.78"},
+        "money_release_status": "released",
+        "money_release_date": "2022-07-11T11:20:00-03:00",
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"fee_details": []},
+        {"fee_details": [{"type": "mercadopago_fee", "fee_payer": "payer", "amount": "0.35"}]},
+        {"fee_details": [{"type": "application_fee", "fee_payer": "collector", "amount": "0.35"}]},
+        {"transaction_details": {"net_received_amount": "44.79"}},
+        {"transaction_details": {"net_received_amount": "NaN"}},
+        {"transaction_details": {"net_received_amount": "44.784"}},
+        {"payment_method_id": "credit_card"},
+        {"currency_id": "USD"},
+        {"collector_id": None},
+        {"transaction_amount_refunded": 42},
+        {"status": "pending"},
+    ],
+)
+def test_mp_ignores_unverified_or_incomplete_fee_evidence(fields):
+    from app.services.online_payments.mercado_pago import MercadoPagoProvider
+
+    assert MercadoPagoProvider._map(_mp_payload(**fields)).evidence is None
+
+
+def test_mp_evidence_replay_seller_scope_and_verified_release(isolated_env):
+    from app.services.online_payments.mercado_pago import MercadoPagoProvider
+    from app.services.online_payments.provider_evidence import AMOUNTS, RELEASE
+    from app.services.online_payments.service import OnlinePaymentService
+
+    engine, client = isolated_env
+    shift = _seed_shift(engine)
+    _seed_bank_account(engine, provider="mercado_pago")
+    _seed(engine, shift.id, 7890, status="pending")
+    _seed(engine, shift.id, 7891, provider="pagbank")
+    token = current_restaurante_id.set(RID_A)
+    try:
+        with SessionLocal(bind=engine) as db:
+            acct = db.query(RestaurantPaymentAccount).filter_by(restaurante_id=RID_A).one()
+            acct.provider_user_id = "781"
+            intent = db.get(OnlinePaymentIntent, f"int-{RID_A}-7890")
+            intent.external_payment_id = "12345678"
+            db.commit()
+
+            def apply(**fields):
+                _result, applied = OnlinePaymentService.apply_provider_snapshot_in_session(
+                    db,
+                    account=acct,
+                    intent=intent,
+                    payment=MercadoPagoProvider._map(_mp_payload(**fields)),
+                )
+                db.commit()
+                return applied
+
+            assert apply(money_release_status="pending")
+            assert not apply(collector_id=777)
+            assert not apply(money_release_date="2099-01-02T12:00:00Z")
+            assert db.query(OnlineOrderOperationalAudit).filter_by(action=RELEASE).count() == 0
+            assert not apply()
+            assert not apply()
+            assert db.query(OnlineOrderOperationalAudit).filter_by(action=AMOUNTS).count() == 1
+            assert db.query(OnlineOrderOperationalAudit).filter_by(action=RELEASE).count() == 1
+            assert db.query(Pagamento).filter_by(comanda_id=intent.comanda_id).count() == 1
+    finally:
+        current_restaurante_id.reset(token)
+    data = _get(client, period="shift")
+    assert data["summary"]["confirmed"]["count"] == 2
+    assert data["summary"]["fee_count"] == 1
+    assert data["summary"]["fee_amount"] == "0.35"
+    assert data["summary"]["net_amount"] == "44.78"
+    rows = {item["provider"]: item for item in data["items"]}
+    assert rows["pagbank"]["fee_amount"] is None
+    assert rows["mercado_pago"]["released_at"] == "2022-07-11T14:20:00+00:00"

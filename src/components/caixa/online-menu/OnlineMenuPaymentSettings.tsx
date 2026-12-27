@@ -1,3 +1,4 @@
+import { PixConnectionLink } from '../payments/PixConnectionLink';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from './cardapioDigitalConfigClient';
 import {
@@ -231,9 +232,10 @@ export function OnlineMenuPaymentSettings({ apiBaseUrl, authHeaders, onManageInt
               </div>
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
                 {onlinePaymentEnabled
-                  ? 'O recebimento online (Pix Direto, Mercado Pago ou PagBank) está ativo. Confira o modo de confirmação e a conta recebedora em Integrações.'
-                  : 'Nenhum provedor de pagamento online (Pix Direto, Mercado Pago ou PagBank) está ativo para este restaurante.'}
+                  ? 'O cardápio aceita pagamento online. A troca de recebedor vale para novas cobranças.'
+                  : 'O pagamento online está desativado no cardápio.'}
               </p>
+              <PixConnectionLink apiBaseUrl={apiBaseUrl} authorization={authHeaders.Authorization || authHeaders.authorization || ''} />
             </div>
           </div>
           <button

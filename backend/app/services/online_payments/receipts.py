@@ -16,8 +16,10 @@ from ...financial_models import PagamentoEstorno as Estorno
 from ...models import (
     CaixaTurno,
     Comanda,
+    Lancamento,
     Pagamento,
     RestaurantDirectPixConfig,
+    Usuario,
 )
 from ...models import OnlinePaymentIntent as Intent
 from ...models import RestaurantPaymentAccount as Account
@@ -29,9 +31,12 @@ from ...timezone_utils import (
     to_database_utc,
     to_operational_local_time,
 )
+from .provider_evidence import provider_amounts
 from .service import OnlinePaymentService
 
 EXPORT_LIMIT = 10_000
+PROVIDERS = ("pagbank", "mercado_pago", "direct_pix")
+CHANNELS = {"cardapio": "Cardápio online", "caixa": "Caixa", "garcom": "Garçom", "smartpos": "SmartPOS"}
 MONEY = Numeric(20, 2, asdecimal=True)
 
 
@@ -54,6 +59,7 @@ class ReceiptFilter(BaseModel):
         ]
         | None
     ) = None
+    comanda_id: str | None = Field(default=None, min_length=1, max_length=128)
     order_number: int | None = Field(default=None, ge=1, le=2147483647)
 
 
@@ -171,6 +177,7 @@ def _refunds(rid, refunded):
             cast(Refund.amount, MONEY).label("amount"),
             Refund.updated_at,
             Estorno.criado_em,
+            Estorno.usuario_id,
             refunded.label("in_period"),
         )
         .outerjoin(
@@ -186,7 +193,7 @@ def _refunds(rid, refunded):
     )
 
 
-def _statement(db, rid, filters, offset, limit):
+def _statement(db, rid, filters, offset, limit, detail_only):
     created, approved, refunded = _period(db, rid, filters)
     events = _refunds(rid, refunded)
     # Uma linha por intenção antes do LIMIT e de qualquer soma de recebimentos.
@@ -203,10 +210,20 @@ def _statement(db, rid, filters, offset, limit):
         .cte("totals")
     )
     confirmed = and_(Pagamento.id.isnot(None), approved)
+    evidence = provider_amounts(rid)
+    in_period = or_(created, confirmed, refunds.c.refund_count > 0)
+    # Deep link por pedido inclui a intenção fora da janela, sem alterar os indicadores.
+    eligible = or_(in_period, Intent.comanda_id == filters.comanda_id) if filters.comanda_id else in_period
+    if detail_only:
+        eligible = Intent.comanda_id == filters.comanda_id
     rows = (
         select(
             Intent.id,
             Intent.comanda_id,
+            Intent.turno_id,
+            evidence.c.fee_amount,
+            evidence.c.net_amount,
+            evidence.c.released_at,
             Comanda.numero_pedido,
             Intent.provider,
             Intent.status,
@@ -232,6 +249,17 @@ def _statement(db, rid, filters, offset, limit):
         )
         .outerjoin(Pagamento, applied_pix_predicate())
         .outerjoin(
+            evidence,
+            and_(
+                Pagamento.id.isnot(None),
+                evidence.c.intent_id == Intent.id,
+                evidence.c.comanda_id == Intent.comanda_id,
+                evidence.c.provider == Intent.provider,
+                # A prova deve continuar correspondendo ao valor conciliado.
+                func.round(evidence.c.fee_amount + evidence.c.net_amount, 2) == Intent.amount,
+            ),
+        )
+        .outerjoin(
             refunds,
             and_(
                 refunds.c.intent_id == Intent.id,
@@ -242,19 +270,23 @@ def _statement(db, rid, filters, offset, limit):
         .where(
             Intent.restaurante_id == rid,
             Intent.method == "pix",
-            or_(created, confirmed, refunds.c.refund_count > 0),
+            eligible,
         )
         .cte("receipts")
     )
 
     c = rows.c
     match = true()
+    if filters.comanda_id:
+        match &= c.comanda_id == filters.comanda_id
     if filters.provider:
         match &= c.provider == filters.provider
     if filters.order_number:
         match &= c.numero_pedido == filters.order_number
     if filters.status == "refunded":
         match &= c.all_count > 0
+    elif filters.status == "approved":
+        match &= c.confirmed_at.isnot(None)
     elif filters.status:
         match &= (
             c.status.in_(("created", "pending"))
@@ -269,9 +301,20 @@ def _statement(db, rid, filters, offset, limit):
                 func.sum(c.amount).filter(c[key]).label(f"{key}_amount"),
             ]
         )
+    for provider in PROVIDERS:
+        included = and_(c.confirmed, c.provider == provider)
+        metrics.extend(
+            [
+                func.count().filter(included).label(f"{provider}_count"),
+                func.sum(c.amount).filter(included).label(f"{provider}_amount"),
+            ]
+        )
     summary = (
         select(
             *metrics,
+            func.count(c.fee_amount).filter(c.confirmed).label("fee_count"),
+            func.sum(c.fee_amount).filter(c.confirmed).label("fees"),
+            func.sum(c.net_amount).filter(c.confirmed).label("net"),
             func.sum(c.refund_count).label("refunded_count"),
             func.sum(c.refund_amount).label("refunded_amount"),
         )
@@ -286,11 +329,31 @@ def _statement(db, rid, filters, offset, limit):
         .limit(limit)
         .cte("page")
     )
+    # Busca as origens apenas da página, nunca uma consulta por pedido.
+    origins = (
+        select(Lancamento.comanda_id, func.min(Lancamento.origem).label("origin"))
+        .where(
+            Lancamento.restaurante_id == rid,
+            Lancamento.comanda_id.in_(select(page.c.comanda_id)),
+        )
+        .group_by(Lancamento.comanda_id)
+        .having(func.count(func.distinct(Lancamento.origem)) == 1)
+        .subquery()
+    )
     # Uma única leitura consistente para totais, página e histórico de estornos.
     return (
-        select(summary, page, events.c.amount.label("event_amount"), events.c.updated_at, events.c.criado_em)
+        select(
+            summary,
+            page,
+            origins.c.origin,
+            events.c.amount.label("event_amount"),
+            events.c.updated_at,
+            events.c.criado_em,
+            Usuario.nome.label("refund_actor"),
+        )
         .select_from(summary)
         .outerjoin(page, true())
+        .outerjoin(origins, origins.c.comanda_id == page.c.comanda_id)
         .outerjoin(
             events,
             and_(
@@ -299,6 +362,7 @@ def _statement(db, rid, filters, offset, limit):
                 events.c.provider == page.c.provider,
             ),
         )
+        .outerjoin(Usuario, and_(Usuario.restaurante_id == rid, Usuario.id == events.c.usuario_id))
         .order_by(page.c.created_at.desc(), page.c.id.desc(), events.c.updated_at)
     )
 
@@ -353,10 +417,21 @@ def _refund_links(db, rid, candidates):
     )
 
 
+def _optional_amount(amount):
+    return f"{amount:.2f}" if amount is not None else None
+
+
 def read_receipts(
-    db: Session, rid: int, filters: ReceiptFilter, *, offset: int, limit: int, include_refund_link=False
+    db: Session,
+    rid: int,
+    filters: ReceiptFilter,
+    *,
+    offset: int,
+    limit: int,
+    include_refund_link=False,
+    detail_only=False,
 ):
-    result = db.execute(_statement(db, rid, filters, offset, limit)).mappings()
+    result = db.execute(_statement(db, rid, filters, offset, limit, detail_only)).mappings()
     items = {}
     candidates = {}
     for row in result:
@@ -367,6 +442,11 @@ def read_receipts(
                 "id": row["id"],
                 "comanda_id": row["comanda_id"],
                 "order_number": row["numero_pedido"],
+                "shift_id": row["turno_id"],
+                "channel": CHANNELS.get(row["origin"]),
+                "fee_amount": _optional_amount(row["fee_amount"]),
+                "net_amount": _optional_amount(row["net_amount"]),
+                "released_at": row["released_at"],
                 "provider": row["provider"],
                 "status": row["status"],
                 "amount": f"{row['amount']:.2f}",
@@ -393,6 +473,7 @@ def read_receipts(
                 {
                     "amount": f"{row['event_amount']:.2f}",
                     "confirmed_at": _iso(row["criado_em"] or row["updated_at"]),
+                    "actor": row["refund_actor"] if detail_only else None,
                 }
             )
     if candidates:
@@ -405,6 +486,20 @@ def read_receipts(
         key: {"count": int(row[f"{key}_count"] or 0), "amount": f"{row[f'{key}_amount'] or 0:.2f}"}
         for key in ("confirmed", "awaiting", "cancelled", "refunded")
     }
+    summary.update(
+        by_provider=[
+            {
+                "provider": provider,
+                "count": row[f"{provider}_count"],
+                "amount": _optional_amount(row[f"{provider}_amount"]),
+            }
+            for provider in PROVIDERS
+            if row[f"{provider}_count"]
+        ],
+        fee_count=row["fee_count"],
+        fee_amount=_optional_amount(row["fees"]),
+        net_amount=_optional_amount(row["net"]),
+    )
     return {
         "timezone": OPERATIONAL_TIMEZONE.key,
         "items": list(items.values()),

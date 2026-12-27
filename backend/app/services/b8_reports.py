@@ -341,7 +341,7 @@ def build_fluxo_caixa(
         saldo_inicial_base += money(prev_snap.totals.liquido_por_metodo.get("dinheiro", 0))
         saldo_inicial_base += money(prev_snap.totals.liquido_por_metodo.get("pix", 0))
 
-    # Entradas operacionais realizadas no Caixa (somente liquidez imediata: dinheiro + pix; cartão não é dinheiro depositado)
+    # Composição operacional registrada no Caixa, sem inferir liquidação bancária.
     include_operational_pdv = conta_financeira_id is None or any(
         a.tipo == "caixa_operacional" for a in selected_accounts
     )
@@ -463,8 +463,8 @@ def build_fluxo_caixa(
         "entradas_operacionais_pdv": float(entradas_operacionais),
         "entradas_operacionais_por_meio": por_meio_operacional,
         "aviso_cartao": (
-            "Vendas em cartão registradas no PDV/Cardápio aparecem em entradas operacionais; "
-            "para controle de liquidação D+N, lance recebíveis/taxas em Contas a Receber."
+            "As vendas em cartão ficam fora das entradas do caixa operacional. "
+            "Para acompanhar os repasses, use Contas a Receber."
             if por_meio_operacional["cartao"] > 0
             else None
         ),

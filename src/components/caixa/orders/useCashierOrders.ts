@@ -953,6 +953,7 @@ export function useCashierOrders({
       deliveryFee: Number((fullComanda as any)?.delivery_taxa ?? fullComanda?.deliveryTax ?? order.deliveryFee ?? 0),
       discountAmount: order.discountAmount ?? fullComandaDiscounts,
       amountPaid: order.amountPaid,
+      approvalWithoutPayment: order.approvalWithoutPayment,
       amountDue: order.amountDue,
       onlinePaymentStatus: order.onlinePaymentStatus,
       confirmedPaymentMethod: order.confirmedPaymentMethod,

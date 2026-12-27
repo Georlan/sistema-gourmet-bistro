@@ -138,3 +138,55 @@ def monthly_receipt_breakdown(db: Session, tenant: int, snapshot: "FinancialSnap
             if value != 0 or gross_by_origin.get(key, 0) != 0
         ]
     return result
+
+
+def report_pix_sources(db: Session, tenant: int, snapshot: "FinancialSnapshot") -> list[dict]:
+    """Partition the report's existing gross Pix payments, never sum intents as extra receipts."""
+    from ..models import OnlinePaymentIntent as Intent
+    from .online_payments.provider_evidence import provider_amounts
+    from .online_payments.receipts import applied_pix_predicate
+
+    payments = {p.id: money(p.valor) for p in snapshot.payments if (p.metodo or "").strip().lower() == "pix"}
+    if not payments:
+        return []
+
+    evidence = provider_amounts(tenant)
+    # Use the exact reporting window, not a potentially different confirmation day.
+    rows = (
+        db.query(Pagamento.id, Intent.provider, evidence.c.fee_amount, evidence.c.net_amount)
+        .select_from(Pagamento)
+        .join(Intent, applied_pix_predicate())
+        .outerjoin(evidence, and_(
+            evidence.c.intent_id == Intent.id,
+            evidence.c.comanda_id == Intent.comanda_id,
+            evidence.c.provider == Intent.provider,
+        ))
+        .filter(
+            Pagamento.restaurante_id == tenant,
+            Intent.restaurante_id == tenant,
+            Intent.method == "pix",
+            Pagamento.criado_em >= snapshot.period.start_utc,
+            Pagamento.criado_em < snapshot.period.end_utc,
+        )
+    )
+    grouped = {}
+    for pid, provider, fee, net in rows:
+        # The canonical snapshot already excludes onboarding tests and handles payment identity.
+        gross = payments.pop(pid, None)
+        if gross is None:
+            continue
+        group = grouped.setdefault(provider, dict(
+            provider=provider, count=0, amount=Decimal("0.00"), fee_count=0,
+            fee_amount=None, net_amount=None,
+        ))
+        group["amount"] += gross
+        group["count"] += 1
+        if fee is not None and net is not None and fee >= 0 and net >= 0 and fee + net == gross:
+            group["fee_count"] += 1
+            group["fee_amount"] = money((group["fee_amount"] or 0) + money(fee))
+            group["net_amount"] = money((group["net_amount"] or 0) + money(net))
+    result = [grouped[key] for key in sorted(grouped)]
+    if payments:
+        result.append(dict(provider=None, count=len(payments), amount=money(sum(payments.values())),
+                           fee_count=0, fee_amount=None, net_amount=None))
+    return result

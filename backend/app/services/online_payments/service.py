@@ -24,6 +24,7 @@ from ...models import (
 )
 from ..outbox import enqueue_outbox_event_in_session
 from .base import ProviderPayment
+from .provider_evidence import record_provider_evidence
 from .late_receipts import closed_comanda_has_late_receipt, has_late_receipt, record_late_receipt
 from .mercado_pago import MercadoPagoError, MercadoPagoProvider
 from .provider_registry import UnsupportedPaymentProviderError, close_provider, provider_for_account
@@ -548,6 +549,9 @@ class OnlinePaymentService:
                     raise OnlinePaymentValidationError(
                         "Pagamento já registrado diverge da aprovação recebida do provedor."
                     )
+                record_provider_evidence(
+                    db, intent=locked_intent, account=account, payment=payment, replay=True,
+                )
                 # Replay idempotente de uma aprovação já conciliada nunca pode
                 # sobrescrever o estado posterior da comanda (ex: pedido já estornado).
                 return locked_intent, False
@@ -636,6 +640,7 @@ class OnlinePaymentService:
                 comanda.valor_pago = float(_money(locked_intent.amount))
 
         locked_intent.pagamento_id = pagamento.id
+        record_provider_evidence(db, intent=locked_intent, account=account, payment=payment)
         if locked_intent.approved_at is None:
             locked_intent.approved_at = datetime.datetime.now(datetime.timezone.utc)
         for item in comanda.itens:

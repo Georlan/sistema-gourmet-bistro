@@ -1,3 +1,4 @@
+import { PixConnectionLink } from '../payments/PixConnectionLink';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Wallet } from 'lucide-react';
 import { PagBankConnectionCard } from '../online-menu/PagBankConnectionCard';
@@ -142,6 +143,7 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
           </button>
         </div>
 
+        <PixConnectionLink apiBaseUrl={apiBaseUrl} authorization={authorization} refreshKey={refreshKeys} />
         {blockingCount > 0 && pendingSummary && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-4 py-3">
             <div className="flex items-start gap-2.5 text-sm text-koma-foreground">

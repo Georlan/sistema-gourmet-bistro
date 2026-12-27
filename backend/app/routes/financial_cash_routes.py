@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db, require_tenant_id
 from ..financial_models import PagamentoEstorno
 from ..models import CaixaTurno, OnlinePaymentIntent, Pagamento, Usuario
-from ..security import require_permission
+from ..security import ensure_permission, require_permission
 from ..services.cash_reconciliation import (
     RefundDomainError,
     cash_shift_totals,
@@ -126,6 +126,12 @@ def estornar_pagamento(
     current_user: Usuario = Depends(require_permission("caixa:operar")),
 ):
     rest_id = require_tenant_id()
+    if db.query(OnlinePaymentIntent.id).filter(
+        OnlinePaymentIntent.restaurante_id == rest_id,
+        OnlinePaymentIntent.pagamento_id == pagamento_id,
+        OnlinePaymentIntent.method == "pix",
+    ).first():
+        ensure_permission(current_user, "financeiro:estornar_pix")
     shift = _open_shift(db, rest_id)
     if shift is None:
         raise HTTPException(

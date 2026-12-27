@@ -1,3 +1,5 @@
+import { PixReceiptsLink } from '../caixa/payments/PixReceiptsLink';
+import { reportShortcut } from '../../domain/reportPeriod';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Info, RefreshCw, Wallet } from 'lucide-react';
 import type { B8FluxoCaixaResponse } from '../../contracts/b8Contracts';
@@ -11,17 +13,13 @@ interface RelatorioFluxoCaixaTabProps {
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function isoTodayMinus(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
 export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: RelatorioFluxoCaixaTabProps) {
-  const [dataInicio, setDataInicio] = useState(() => isoTodayMinus(29));
-  const [dataFim, setDataFim] = useState(() => isoTodayMinus(0));
+  const [dataInicio, setDataInicio] = useState(() => reportShortcut(30).inicio);
+  const [dataFim, setDataFim] = useState(() => reportShortcut(30).fim);
   const [contaId, setContaId] = useState('');
-  const [data, setData] = useState<B8FluxoCaixaResponse | null>(null);
+  const scope = JSON.stringify([apiBaseUrl, authHeaders.Authorization, dataInicio, dataFim, contaId]);
+  const [snapshot, setSnapshot] = useState<{scope: string; value: B8FluxoCaixaResponse} | null>(null);
+  const data = snapshot?.scope === scope ? snapshot.value : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestGuardRef = useRef(createAsyncRequestGuard());
@@ -44,7 +42,7 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
       }
       const payload = await res.json();
       if (!requestGuardRef.current.isCurrent(token)) return;
-      setData(payload);
+      setSnapshot({scope, value: payload});
     } catch (err) {
       if (isAbortError(err) || !requestGuardRef.current.isCurrent(token)) return;
       setError(err instanceof Error ? err.message : 'Erro ao carregar Fluxo de Caixa.');
@@ -53,7 +51,7 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
         setLoading(false);
       }
     }
-  }, [apiBaseUrl, authHeaders, contaId, dataFim, dataInicio]);
+  }, [apiBaseUrl, authHeaders, contaId, dataFim, dataInicio, scope]);
 
   useEffect(() => {
     void loadFluxo();
@@ -122,7 +120,7 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
             </article>
             <article className="rounded-2xl border border-koma-border bg-koma-panel p-4">
               <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                <ArrowDownLeft size={12} /> Entradas Realizadas
+                <ArrowDownLeft size={12} /> Entradas registradas
               </span>
               <strong className="mt-1 block font-mono text-lg text-koma-foreground">{currency.format(data.entradas_realizadas)}</strong>
               <span className="text-[11px] text-koma-muted">
@@ -131,14 +129,14 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
             </article>
             <article className="rounded-2xl border border-koma-border bg-koma-panel p-4">
               <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">
-                <ArrowUpRight size={12} /> Saídas Realizadas
+                <ArrowUpRight size={12} /> Saídas registradas
               </span>
               <strong className="mt-1 block font-mono text-lg text-koma-foreground">{currency.format(data.saidas_realizadas)}</strong>
               <span className="text-[11px] text-koma-muted">Baixas e despesas pagas</span>
             </article>
             <article className="rounded-2xl border border-koma-border bg-koma-panel p-4">
               <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-koma-muted">
-                <Wallet size={12} /> Saldo Realizado
+                <Wallet size={12} /> Saldo do fluxo
               </span>
               <strong className="mt-1 block font-mono text-lg text-koma-foreground">{currency.format(data.saldo_final_realizado)}</strong>
               <span className="text-[11px] text-koma-muted">
@@ -147,6 +145,15 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
             </article>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-x-4 border-y border-koma-border py-2 text-xs leading-relaxed text-koma-secondary">
+            <p className="min-w-0 flex-[1_1_26rem]">
+              {contaId && data.contas.find(c => c.id === contaId)?.tipo !== 'caixa_operacional'
+                ? 'Esta conta considera seus próprios lançamentos. Recebimentos Pix consulta a loja inteira no mesmo período.'
+                : 'O caixa operacional inclui dinheiro e todo Pix registrado após devoluções, uma vez nos totais. As vendas individuais não aparecem nos lançamentos abaixo.'}
+              {' '}O saldo do fluxo não representa o valor disponível no banco.
+            </p>
+            <PixReceiptsLink start={data.periodo.data_inicio} end={data.periodo.data_fim} />
+          </div>
           {data.aviso_cartao && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-koma-border bg-koma-raised/50 p-3.5 text-xs text-koma-muted">
               <Info size={16} className="mt-0.5 shrink-0 text-koma-foreground" />
@@ -194,10 +201,10 @@ export default function RelatorioFluxoCaixaTab({ apiBaseUrl, authHeaders }: Rela
 
           <section className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel">
             <header className="border-b border-koma-border bg-koma-raised/40 px-4 py-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-koma-foreground">Movimentações realizadas no período</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-koma-foreground">Lançamentos das contas financeiras</h4>
             </header>
             {data.movimentacoes.length === 0 ? (
-              <p className="p-6 text-center text-xs text-koma-muted">Nenhuma movimentação financeira registrada no período.</p>
+              <p className="p-6 text-center text-xs text-koma-muted">Sem lançamentos nas contas financeiras. Vendas do caixa aparecem nos totais acima.</p>
             ) : (
               <div className="divide-y divide-koma-border text-xs">
                 {data.movimentacoes.map((mov) => (
