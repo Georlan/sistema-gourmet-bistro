@@ -254,3 +254,53 @@ def test_legacy_form_cannot_overwrite_or_disconnect_onboarding(channel_env, scen
         assert merchant in {row.merchant_id for row in rows}
         assert all(row.active == (scenario == "ambiguous") for row in rows)
         assert all(row.authorization_status == "authorized" for row in rows)
+
+
+def test_merchant_only_authorized_test_scope(channel_env, monkeypatch):
+    import httpx
+    from app.services.ifood_readiness import _TEST_APP
+
+    client = TestClient(app)
+    path = "/api/integracoes/canais/ifood/merchant"
+    merchant = str(uuid.uuid4())
+    headers = channel_env["headers_a"]
+    rid = channel_env["rid_a"]
+    for key, val in dict(PILOT_ENVIRONMENT="test", PILOT_RESTAURANT_ID=str(rid), PILOT_MERCHANT_ID=merchant,
+                         CLIENT_ID=str(_TEST_APP), CLIENT_SECRET="fixture", PILOT_ENABLED="0").items():
+        monkeypatch.setenv("KOMA_IFOOD_" + key, val)
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    calls = []
+
+    original_send = httpx.Client._send_single_request
+
+    def send(self, request, **kwargs):
+        if self is client:
+            return original_send(self, request, **kwargs)
+        resource = request.url.path.split("/")[-1]
+        calls.append(resource)
+        return httpx.Response(200, json={
+            "token": dict(accessToken="fixture", type="bearer", expiresIn=3600),
+            merchant: {"id": merchant},
+            "status": [dict(operation="DELIVERY", salesChannel="MARKETPLACE", state="CLOSED", available=False)],
+            "opening-hours": {"shifts": []}, "interruptions": [],
+        }[resource])
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", send)
+    assert client.get(path, headers=channel_env["headers_b"]).status_code == 403
+    with SessionLocal(restaurante_id=rid) as db:
+        row = BindingRow(restaurante_id=rid, provider="ifood", merchant_id=merchant, environment="test",
+                         active=True, auto_accept=False, authorization_status="authorized",
+                         authorized_modules={"events": True, "order": True})
+        db.add(row)
+        db.commit()
+        assert client.get(path, headers=headers).status_code == 403
+        assert not calls
+        row.authorized_modules = dict(row.authorized_modules, merchant=True)
+        db.commit()
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200
+    assert result.json()["operations"][0]["available"] is False
+    assert calls == ["token", merchant, "status", "opening-hours", "interruptions"]
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert client.get(path, headers=headers).status_code == 403
+    assert len(calls) == 5

@@ -5,8 +5,13 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+
+from ..adapters.orders.ifood_api import IfoodAPIError
+from ..services.ifood_pilot import IfoodPilotBlocked
+from ..services.ifood_catalog_remote import import_food, StalePreview
 
 from ..database import get_db, require_tenant_id
 from ..models import Usuario
@@ -128,3 +133,56 @@ def apply_catalog_import(
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+class RemoteCatalog(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    merchant_id: str = Field(min_length=36, max_length=36)
+
+
+class RemoteSelection(RemoteCatalog):
+    catalog_id: str = Field(min_length=36, max_length=36)
+    preview_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    external_path_keys: list[str] = Field(min_length=1, max_length=1000)
+
+
+def _remote_import(db, payload, operator_id=None):
+    try:
+        applying = isinstance(payload, RemoteSelection)
+        result = import_food(db, require_tenant_id(), payload.merchant_id,
+                             selection=payload if applying else None, operator_id=operator_id)
+        if applying:
+            db.commit()
+        return result
+    except (IfoodPilotBlocked, PermissionError):
+        raise HTTPException(403, "Confira o vínculo da unidade de teste e a permissão Catalog.") from None
+    except IfoodAPIError as error:
+        if error.status in (401, 403):
+            raise HTTPException(403, "Revalide a permissão Catalog no portal.") from None
+        if error.status == 429:
+            raise HTTPException(429, "Aguarde antes de consultar novamente.",
+                                headers={"Retry-After": error.retry_after or "30"}) from None
+        raise HTTPException(502, "O iFood não confirmou o catálogo. Tente novamente.") from None
+    except StalePreview as error:
+        raise HTTPException(409, str(error)) from None
+    except (IntegrityError, ValueError):
+        db.rollback()
+        raise HTTPException(409, "Confira os vínculos e atualize a prévia.") from None
+
+
+@router.post("/importacao/ifood")
+def read_remote_catalog(
+    payload: RemoteCatalog,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    return _remote_import(db, payload)
+
+
+@router.post("/importacao/ifood/aplicar")
+def apply_remote_catalog(
+    payload: RemoteSelection,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    return _remote_import(db, payload, current_user.id)

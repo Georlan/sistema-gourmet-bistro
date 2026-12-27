@@ -31,6 +31,7 @@ INTERNAL_PAYMENT_METHODS: tuple[dict[str, Any], ...] = (
 
 _DEFAULT_AUTHORIZED_MODULES = {
     "events": False,
+    "merchant": False,
     "order": False,
     "catalog": False,
     "financial": False,
@@ -206,6 +207,8 @@ def get_ifood_channel_settings(
     restaurant_id: int,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
+    from .ifood_sandbox import can_query
+
     now_utc = _utc_now(now)
     rows = _channel_bindings(db, restaurant_id)
     binding = rows[0] if len(rows) == 1 else None
@@ -242,6 +245,8 @@ def get_ifood_channel_settings(
             "environment": binding.environment if binding else "test",
             "authorization_status": binding.authorization_status if binding else "not_connected",
             "authorized_modules": modules,
+            "merchant_query_enabled": can_query("merchant", restaurant_id, binding),
+            "catalog_query_enabled": can_query("catalog", restaurant_id, binding),
             "module_limitations": [
                 f"Módulo {mod} ainda não autorizado para esta loja."
                 for mod, allowed in modules.items()

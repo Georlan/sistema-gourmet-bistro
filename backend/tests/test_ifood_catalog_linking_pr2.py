@@ -376,3 +376,48 @@ def test_import_preview_protects_price_identity_and_local_menu(catalog_env):
         other = parse_ifood_order(raw, expected_merchant_id=mid, expected_order_id=oid)
         with pytest.raises(IfoodCatalogMappingError, match="missing_link"):
             resolve_order_or_queue_pending(db, order=other, restaurant_id=rid)
+
+
+def test_remote_catalog_selection_rechecks_source_and_local_revision(catalog_env, monkeypatch):
+    from app.services import ifood_catalog_remote as remote
+    from app.services.ifood_pilot import IfoodPilotBlocked
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    cid, key, other = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    rows = [{"external_path_key": key, "name": "Novo", "category_name": "Bebidas", "price": 7},
+            {"external_path_key": other, "name": "Combo", "category_name": "Bebidas", "options": True}]
+
+    def read(db, tenant, module, fn, *, expected):
+        if (tenant, expected, module) != (rid, mid, "catalog"):
+            raise IfoodPilotBlocked("mismatch")
+        return cid, rows
+
+    monkeypatch.setattr(remote, "read_scoped", read)
+    client = TestClient(app)
+    path = "/api/integracoes/canais/ifood/catalogo/importacao/ifood"
+    payload = {"merchant_id": mid}
+    headers = catalog_env["headers_a"]
+    assert client.post(path, headers=catalog_env["headers_b"], json=payload).status_code == 403
+    assert client.post(path, headers=headers, json=payload).status_code == 403
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).one()
+        row.authorized_modules = dict(row.authorized_modules, catalog=True)
+        db.commit()
+    preview = client.post(path, headers=headers, json=payload).json()
+    assert len(preview["new"]) == len(preview["unlinked"]) == 1
+    selection = dict(**payload, catalog_id=cid, preview_id=preview["preview_id"], external_path_keys=[key])
+
+    def apply(**kwargs):
+        return client.post(path + "/aplicar", headers=headers, json={**selection, **kwargs})
+
+    assert apply(external_path_keys=[other]).status_code == 409
+    assert apply(external_path_keys=[key, key]).status_code == 409
+    rows[0]["price"] = 9
+    assert apply().status_code == 409
+    rows[0]["price"] = 7
+    assert apply().json()["created"] == 1
+    assert apply().status_code == 409
+    assert len(client.post(path, headers=headers, json=payload).json()["existing"]) == 1
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, nome="Novo").one()
+        assert not product.ativo and product.preco == 7
