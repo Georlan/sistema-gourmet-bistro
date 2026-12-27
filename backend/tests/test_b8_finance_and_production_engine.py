@@ -671,3 +671,69 @@ def test_setup_get_readonly_dre_competencia_e_ordem_producao_campos():
     assert "custo_total_insumos" in op_list[0]
     assert "custo_unitario_produzido" in op_list[0]
     assert op_list[0]["concluida_em"] is not None
+
+
+def test_dre_breaks_down_operational_sales_using_verified_check_origins():
+    from app.models import ExternalOrderReference
+
+    ctx = _seed_tenant(998601)
+    other = _seed_tenant(998602)
+    from app.timezone_utils import get_operational_now
+    day = get_operational_now().date().isoformat()
+    url = f"/b8/financeiro/dre?data_inicio={day}&data_fim={day}"
+    client = TestClient(app)
+
+    def sale(db, price, **kwargs):
+        return _record_sale(db, rid=ctx["rid"], uid=ctx["uid"], prod_id=ctx["prod_id"],
+                            preco_unit=price, **kwargs)
+
+    def reference(internal_id, provider="ifood", tenant=ctx["rid"]):
+        return ExternalOrderReference(restaurante_id=tenant, provider=provider, merchant_id="test",
+                                      external_order_id=str(uuid.uuid4()), internal_order_id=internal_id)
+
+    with SessionLocal(restaurante_id=ctx["rid"]) as db:
+        local, local_item = sale(db, 20)
+        db.get(Lancamento, local_item.lancamento_id).origem = "cardapio"
+        local.identificador = "iFood"  # A label must not create a partner reference.
+        external, item = sale(db, 30.01)
+        external.delivery_taxa = 4.50
+        external.valor_desconto_cupom = 2.15
+        external.valor_desconto_cashback = 0.10
+        db.add_all([reference(item.lancamento_id), reference(external.id)])
+        legacy, _ = sale(db, 10.03)
+        db.add(reference(legacy.id))
+        mixed, mixed_item = sale(db, 2)
+        db.add_all([reference(mixed_item.lancamento_id), reference(mixed.id, "keeta")])
+        cancelled, _ = sale(db, 80)
+        cancelled.delivery_status = "recusado"
+        cancelled.delivery_taxa = 3
+        sample, _ = sale(db, 90, onboarding_test=True)
+        sample.delivery_taxa = 1
+        db.commit()
+        local_id = local.id
+
+    with SessionLocal(restaurante_id=other["rid"]) as db:
+        db.add(reference(local_id, tenant=other["rid"]))
+        db.commit()
+
+    response = client.get(url, headers=ctx["headers"])
+    assert response.status_code == 200
+    result = response.json()
+    rows = {row["id"]: row for row in result["vendas_por_origem"]}
+    assert set(rows) == {"cardapio", "ifood", "desconhecida"}
+    assert rows["ifood"] == {"id": "ifood", "itens": 40.04, "taxas_entrega": 4.5,
+                              "bruto": 44.54, "descontos": 2.25}
+    assert rows["desconhecida"]["bruto"] == 2
+    assert result["linhas"]["receita_vendas_operacionais"] == 66.54
+    assert result["linhas"]["deducoes_descontos"] == 2.25
+    assert result["linhas"]["receita_liquida"] == 64.29
+    assert client.get(url, headers=other["headers"]).json()["vendas_por_origem"] == []
+    # The same check has a 40.04 payment total. Do not replace accrual figures with receipts.
+    receipts = client.get(
+        f"/comandas/estatisticas/geral?data_inicio={day}&data_fim={day}&incluir_origens=true",
+        headers=ctx["headers"],
+    )
+    assert receipts.status_code == 200
+    by_origin = {row["id"]: row for row in receipts.json()["origens_detalhe"]}
+    assert by_origin["ifood"]["bruto"] == rows["ifood"]["itens"] == 40.04
+    assert by_origin["ifood"]["bruto"] != rows["ifood"]["bruto"]
