@@ -643,6 +643,9 @@ def test_scheduled_print_failure_preserves_order_and_recovers_original_once(monk
     monkeypatch.setattr('app.services.scheduled_orders.validate_schedule_request', lambda *a, **kw: target)
     real_print = PrintingApplicationService.request_print
     with SessionLocal(restaurante_id=TENANT_ID) as db:
+        # Since #2040, a closed shift legitimately defers scheduled printing.
+        # Exercise first-print failure with an open shift, not the deferral path.
+        db.add(CaixaTurno(restaurante_id=TENANT_ID, aberto_por_id=USER_ID, saldo_inicial=0, status="aberto"))
         order = db.get(Comanda, COMMAND_ID)
         order.delivery_status = 'pendente'
         order.lancamentos[0].status = 'pendente'
