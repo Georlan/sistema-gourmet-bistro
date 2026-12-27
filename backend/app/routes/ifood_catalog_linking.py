@@ -11,6 +11,13 @@ from sqlalchemy.exc import IntegrityError
 
 from ..adapters.orders.ifood_api import IfoodAPIError
 from ..services.ifood_pilot import IfoodPilotBlocked
+from ..services.ifood_catalog_publish import (
+    CatalogItemNotFound,
+    CatalogPublishConflict,
+    apply_catalog_publish,
+    get_catalog_batch_status,
+    preview_catalog_publish,
+)
 from ..services.ifood_catalog_remote import import_food, StalePreview
 
 from ..database import get_db, require_tenant_id
@@ -189,3 +196,115 @@ def apply_remote_catalog(
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
     return _remote_import(db, payload, current_user.id)
+
+
+class CatalogPublishPreviewPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    merchant_id: str = Field(min_length=36, max_length=36)
+    action: str = Field(min_length=3, max_length=40)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class CatalogPublishApplyPayload(CatalogPublishPreviewPayload):
+    preview_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirm_explicit: bool = False
+
+
+def _handle_publish_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, (IfoodPilotBlocked, PermissionError)):
+        return HTTPException(403, str(exc) or "Publicação permitida apenas em ambiente de teste autorizado.")
+    if isinstance(exc, CatalogItemNotFound):
+        return HTTPException(404, str(exc))
+    if isinstance(exc, (StalePreview, CatalogPublishConflict)):
+        return HTTPException(409, str(exc))
+    if isinstance(exc, IfoodAPIError):
+        if exc.status in (401, 403):
+            return HTTPException(403, "Revalide a permissão Catalog no portal.")
+        if exc.status == 404:
+            return HTTPException(404, "Recurso não encontrado no catálogo iFood.")
+        if exc.status == 409:
+            return HTTPException(409, "Conflito no catálogo iFood. Atualize a prévia e tente novamente.")
+        if exc.status == 429:
+            return HTTPException(
+                429,
+                "Aguarde antes de consultar ou publicar novamente.",
+                headers={"Retry-After": exc.retry_after or "30"},
+            )
+        return HTTPException(502, "O iFood não confirmou a operação de catálogo.")
+    if isinstance(exc, ValueError):
+        return HTTPException(400, str(exc))
+    return HTTPException(500, "Erro interno ao processar publicação de catálogo.")
+
+
+@router.post("/publicacao/previa")
+def preview_remote_catalog_publish(
+    body: CatalogPublishPreviewPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    rid = require_tenant_id()
+    try:
+        return preview_catalog_publish(
+            db,
+            restaurant_id=rid,
+            merchant_id=body.merchant_id,
+            action=body.action,
+            payload=body.payload,
+        )
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _handle_publish_errors(exc) from None
+
+
+@router.post("/publicacao/aplicar")
+def apply_remote_catalog_publish(
+    body: CatalogPublishApplyPayload,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    rid = require_tenant_id()
+    try:
+        result = apply_catalog_publish(
+            db,
+            restaurant_id=rid,
+            merchant_id=body.merchant_id,
+            action=body.action,
+            payload=body.payload,
+            preview_id=body.preview_id,
+            confirm_explicit=body.confirm_explicit,
+            operator_id=getattr(current_user, "id", None),
+        )
+        db.commit()
+        if result.get("readback_status") == "diverged":
+            raise HTTPException(
+                502,
+                "O iFood recebeu a publicação, mas a releitura divergiu. Não repita automaticamente; confira a prévia.",
+            )
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise _handle_publish_errors(exc) from None
+
+
+@router.get("/publicacao/lote/{batch_id}")
+def get_remote_catalog_batch(
+    batch_id: str,
+    merchant_id: str = Query(min_length=36, max_length=36),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    rid = require_tenant_id()
+    try:
+        return get_catalog_batch_status(
+            db,
+            restaurant_id=rid,
+            merchant_id=merchant_id,
+            batch_id=batch_id,
+        )
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _handle_publish_errors(exc) from None

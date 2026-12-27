@@ -4,7 +4,7 @@ import json
 from uuid import UUID
 
 from ..adapters.orders.ifood_api import IfoodAPIError
-from .ifood_catalog_groups import normalize_groups, save_groups
+from .ifood_catalog_groups import normalize_catalog_item, save_groups
 from .ifood_catalog_linking import (
     _require_authorized_catalog_binding, apply_authorized_catalog_import, preview_authorized_catalog_import,
 )
@@ -27,28 +27,43 @@ def read_catalog(api, mid):
         categories = api._json(response, "categories")
         rows = []
         for category in categories:
+            cat_shifts = category.get("shifts")
             for item in category["items"]:
                 key = str(UUID(item["id"]))
-                modifiers = item.get("contextModifiers") or []
-                nondefault = any(m.get("catalogContext") != "DEFAULT"
-                                 or set(m) - {"catalogContext", "itemContextId"} for m in modifiers)
                 template = category["template"] if item.get("type", "DEFAULT") == "DEFAULT" else item["type"]
-                normalized = normalize_groups(item, template)
+                normalized = normalize_catalog_item(item, template, category_shifts=cat_shifts)
                 rows.append({
                     "external_path_key": key, "item_id": key, "product_id": item.get("productId"),
                     "name": item["name"], "category_name": category["name"],
                     "status": item["status"], "available": category["status"] == "AVAILABLE",
-                    "price": normalized[0] if normalized else None,
+                    "price": normalized["price"] if normalized else None,
                     "description": item.get("description") or "", "external_code": item.get("externalCode"),
+                    "image_url": normalized["image_url"] if normalized else None,
                     "type": "DEFAULT" if normalized else template,
-                    "options": not normalized, "groups": normalized[1] if normalized else [],
-                    "contexts": nondefault or (item.get("price") or {}).get("originalValue") is not None,
+                    "structure_type": normalized["structure_type"] if normalized else template,
+                    "options": not normalized,
+                    "groups": normalized["groups"] if normalized else [],
+                    "shifts": normalized["shifts"] if normalized else [],
+                    "channel_contexts": normalized["channel_contexts"] if normalized else [],
+                    "review_notes": normalized["review_notes"] if normalized else [],
+                    "nested_groups_review": normalized["nested_groups_review"] if normalized else [],
+                    "pizza_fractions": normalized["pizza_fractions"] if normalized else None,
+                    "contexts": False if normalized else True,
                 })
         return cid, rows
     except StalePreview:
         raise
     except (KeyError, AttributeError, TypeError, ValueError):
         raise IfoodAPIError("catalog", "invalid_response") from None
+
+
+def _attach_rich_metadata(target: dict, source: dict) -> None:
+    for field in (
+        "groups", "image_url", "shifts", "channel_contexts", "structure_type",
+        "review_notes", "nested_groups_review", "pizza_fractions",
+    ):
+        if field in source:
+            target[field] = source[field]
 
 
 def import_food(db, rid, merchant_id, *, selection=None, operator_id=None):
@@ -58,8 +73,11 @@ def import_food(db, rid, merchant_id, *, selection=None, operator_id=None):
     version = [binding.environment, binding.id, binding.updated_at.isoformat()]
     preview = preview_authorized_catalog_import(db, **scope, items=rows)
     by_path = {r["external_path_key"]: r for r in rows}
-    for item in preview["new"]:
-        item["groups"] = by_path[item["external_path_key"]].get("groups", [])
+    for bucket in ("new", "updates", "existing"):
+        for item in preview[bucket]:
+            src = by_path.get(item["external_path_key"])
+            if src:
+                _attach_rich_metadata(item, src)
     material = json.dumps([rid, merchant_id, version, cid, rows, preview], sort_keys=True, ensure_ascii=False)
     revision = sha256(material.encode()).hexdigest()
     if selection is None:
