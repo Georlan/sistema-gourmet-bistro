@@ -229,12 +229,26 @@ export function CardapioProdutosTab({
   const handleUndoToggle = async () => {
     if (!undoEntry || undoPending || productAvailabilityPending.current) return;
     const target = undoEntry;
-    dismissUndo();
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
     productAvailabilityPending.current = true;
     setUndoPending(true);
     setPendingProductId(target.product.id);
     try {
-      await onToggleProduct(target.product, target.previousActive);
+      const reverted = await onToggleProduct(target.product, target.previousActive);
+      if (reverted === false) {
+        showUndo(target.product, target.previousActive, target.newActive);
+      } else {
+        dismissUndo();
+        requestAnimationFrame(() => {
+          if (document.activeElement !== document.body) return;
+          const item = Array.from(document.querySelectorAll<HTMLElement>('[data-product-id]'))
+            .find((node) => node.dataset.productId === String(target.product.id));
+          (item?.querySelector<HTMLElement>('[role="switch"]') ?? searchInput.current)?.focus({ preventScroll: true });
+        });
+      }
     } finally {
       productAvailabilityPending.current = false;
       setUndoPending(false);
@@ -1087,7 +1101,7 @@ export function CardapioProdutosTab({
               {familyName}
             </h3>
             <p className="koma-catalog-item-meta mt-0.5 tabular-nums">
-              {members.length} {members.length === 1 ? 'variação' : 'variações'} · {availableMembers.length} vendendo agora
+              {members.length} {members.length === 1 ? 'variação' : 'variações'} · {availableMembers.length} ativos
             </p>
           </div>
         </div>
@@ -1310,6 +1324,19 @@ export function CardapioProdutosTab({
                 </a>
               )}
 
+              <button
+                type="button"
+                ref={actionsTrigger}
+                aria-label="Mais ações"
+                title="Mais ações"
+                aria-controls={actionsId}
+                aria-expanded={actionsMenuOpen}
+                onClick={() => setActionsMenuOpen((open) => !open)}
+                className="koma-catalog-button koma-catalog-more grid min-h-[44px] min-w-[44px] place-items-center border border-koma-border bg-koma-card text-koma-secondary"
+              >
+                <Ellipsis size={19} aria-hidden="true" />
+              </button>
+
               {onCreateCategory && (
                 <button
                   type="button"
@@ -1364,18 +1391,7 @@ export function CardapioProdutosTab({
                 </button>
               </div>
 
-              <button
-                type="button"
-                ref={actionsTrigger}
-                aria-label="Mais ações"
-                title="Mais ações"
-                aria-controls={actionsId}
-                aria-expanded={actionsMenuOpen}
-                onClick={() => setActionsMenuOpen((open) => !open)}
-                className="koma-catalog-button koma-catalog-more grid min-h-[44px] min-w-[44px] place-items-center border border-koma-border bg-koma-card text-koma-secondary"
-              >
-                <Ellipsis size={19} aria-hidden="true" />
-              </button>
+
             </div>
           </div>
 
@@ -1889,7 +1905,7 @@ export function CardapioProdutosTab({
                           setCategoryFilter('TODAS');
                           allCategoriesButton.current?.focus();
                         }}
-                        className="koma-catalog-button inline-flex min-h-11 items-center justify-center border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
+                        className="koma-catalog-button inline-flex min-h-[44px] items-center justify-center border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
                       >
                         Ver todas as categorias
                       </button>
@@ -1908,16 +1924,8 @@ export function CardapioProdutosTab({
                         ? 'Crie um novo item ou busque um produto já cadastrado para incluir sem duplicar.'
                         : 'Use “Novo produto” para começar seu cardápio.'}
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={onCreateProduct}
-                        className="koma-catalog-button koma-catalog-primary inline-flex min-h-11 items-center justify-center gap-1.5 px-4 text-sm font-bold"
-                      >
-                        <Plus size={15} aria-hidden="true" />
-                        Cadastrar primeiro produto
-                      </button>
-                      {canSearchOtherProducts && (
+                    {canSearchOtherProducts && (
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -1929,8 +1937,8 @@ export function CardapioProdutosTab({
                           <Search size={15} aria-hidden="true" />
                           Buscar produto existente
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
@@ -1948,7 +1956,7 @@ export function CardapioProdutosTab({
                         <button
                           type="button"
                           onClick={clearFilters}
-                          className="koma-catalog-button inline-flex min-h-11 items-center justify-center border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
+                          className="koma-catalog-button inline-flex min-h-[44px] items-center justify-center border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
                         >
                           Limpar filtros
                         </button>

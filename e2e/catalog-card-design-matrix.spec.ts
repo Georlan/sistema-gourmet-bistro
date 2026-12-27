@@ -18,14 +18,14 @@ async function openCatalog(page: Page, theme: 'dark' | 'light', mode: 'cards' | 
   await page.addInitScript(({ theme, mode }) => {
     sessionStorage.setItem('koma_active_tab', 'cardapio');
     sessionStorage.setItem('koma_active_subtab', 'produtos');
-    localStorage.setItem('koma_theme', theme);
+    localStorage.setItem('@koma:theme:v2:caixa:99001', theme);
     localStorage.setItem('koma_catalog_view_mode', mode);
   }, { theme, mode });
-  await seedCashierSession(page, { preserveNavigationOnReload: true });
+  await seedCashierSession(page, { preserveNavigationOnReload: true, scopedTheme: true });
   await page.route('**/caixa/configuracoes', route => route.fulfill({
     json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' },
   }));
-  await page.route('**/api/cardapio-digital/config?*', route => route.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
+  await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, route => route.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
   await page.route('**/produtos/catalogo', route => route.fulfill({ json: {
     slug: 'catalogo-qa',
     cardapio_ativo_id: 'noite', cardapios_ativos_ids: ['noite'], cardapio_ativo_nome: 'Noite',
@@ -41,10 +41,8 @@ async function openCatalog(page: Page, theme: 'dark' | 'light', mode: 'cards' | 
   }));
   await page.route('**/qa-foto-inexistente-catalogo.svg', route => route.fulfill({ status: 404, body: '' }));
   await page.goto('/?view=caixa');
-  await page.evaluate(async selectedTheme => {
-    document.documentElement.setAttribute('data-koma-theme', selectedTheme);
-    await document.fonts.ready;
-  }, theme);
+  await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+  await page.evaluate(() => document.fonts.ready);
   const grid = page.getByRole('region', { name: 'Lista de produtos' });
   await expect(grid.locator('article')).toHaveCount(5, { timeout: 15000 });
   await expect(grid.getByRole('heading', { name: 'Cuscuz com tamanhos', exact: true })).toBeVisible({ timeout: 15000 });
@@ -98,7 +96,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByRole('dialog', { name: 'Editar produto' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
-      await expect(first.getByRole('button', { name: mode === 'list' ? 'Editar' : 'Editar Cuscuz recheado da casa', exact: true })).toBeFocused();
+      await expect(first.getByRole('button', { name: 'Editar Cuscuz recheado da casa', exact: true })).toBeFocused();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
   }

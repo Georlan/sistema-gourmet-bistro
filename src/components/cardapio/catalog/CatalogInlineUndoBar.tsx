@@ -19,7 +19,7 @@ export function CatalogInlineUndoBar({ entry, pending = false, onUndo, onDismiss
   if (!entry) return null;
 
   const statusText = entry.newActive
-    ? `${entry.product.nome} vendendo agora`
+    ? `${entry.product.nome} ativado`
     : `${entry.product.nome} pausado`;
 
   return (
@@ -49,6 +49,7 @@ export function CatalogInlineUndoBar({ entry, pending = false, onUndo, onDismiss
         <button
           type="button"
           onClick={onDismiss}
+          disabled={pending}
           aria-label="Fechar aviso"
           className="koma-catalog-button koma-catalog-undo-bar__dismiss"
         >

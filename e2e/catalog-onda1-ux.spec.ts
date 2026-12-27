@@ -157,7 +157,11 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect.poll(()=>linkWrites).toBe(2);
   await expect(editor).toHaveCount(0);
-  await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toContainText('queijo prato');
+  await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
+  await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toBeVisible();
+  await editTrigger.click();
+  await expect(editor.locator('#product-description')).toHaveValue('Pão brioche, blend 160g e queijo prato.');
+  await page.keyboard.press('Escape');
 
   // Zero overflow horizontal em 390px e 1366px.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

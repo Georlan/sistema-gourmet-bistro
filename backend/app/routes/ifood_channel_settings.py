@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPIError
-from ..services.ifood_merchant import snapshot
+from ..services.ifood_merchant import (
+    DayChange,
+    Resume,
+    SchedulePause,
+    WeekChange,
+    list_authorized_merchants,
+    snapshot,
+)
 from ..services.ifood_pilot import IfoodPilotBlocked
 from ..database import get_db, require_tenant_id
 from ..models import Usuario
@@ -45,6 +52,26 @@ def get_ifood_settings(
     return service.get_ifood_channel_settings(db, restaurant_id=rid)
 
 
+@router.get("/merchants")
+def list_ifood_merchants(
+    response: Response,
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Manual, read-only paginated Merchant list for the authorized sandbox."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return list_authorized_merchants(db, require_tenant_id(), page=page, size=size)
+    except ValueError:
+        raise HTTPException(400, "Parâmetros de paginação inválidos.") from None
+    except IfoodPilotBlocked:
+        raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
+    except IfoodAPIError as exc:
+        _raise_merchant_api_error(exc, is_write=False)
+
+
 @router.get("/merchant")
 def get_ifood_merchant(
     response: Response,
@@ -52,18 +79,61 @@ def get_ifood_merchant(
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
     """Manual, read-only Merchant check. No merchant or tenant supplied by the browser."""
+    return _merchant_request(response, db)
+
+
+@router.post("/merchant")
+def change_ifood_merchant(
+    change: DayChange | WeekChange | SchedulePause | Resume,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    return _merchant_request(response, db, change)
+
+
+def _raise_merchant_api_error(exc: IfoodAPIError, *, is_write: bool) -> None:
+    if exc.status == 429:
+        raise HTTPException(
+            429,
+            "Aguarde antes de consultar novamente.",
+            headers={"Retry-After": exc.retry_after or "30"},
+        ) from None
+    if exc.status in (401, 403):
+        raise HTTPException(403, "Revalide o acesso aos dados da loja no iFood.") from None
+    if exc.status == 400:
+        raise HTTPException(
+            400,
+            "O iFood rejeitou os horários ou parâmetros informados. Confira sobreposições e formatos.",
+        ) from None
+    if exc.status == 409:
+        raise HTTPException(
+            409,
+            "Conflito no iFood: já existe pausa ou alteração conflitante neste intervalo.",
+        ) from None
+    if exc.status == 404:
+        raise HTTPException(
+            409,
+            "Registro não encontrado ou já encerrado no iFood. Atualize a agenda.",
+        ) from None
+    if is_write and exc.reason == "readback_mismatch":
+        raise HTTPException(
+            502,
+            "O iFood recebeu a alteração, mas não confirmou na releitura. Não repita; confira no Portal do Parceiro.",
+        ) from None
+    raise HTTPException(502, "O iFood não confirmou a situação da unidade.") from None
+
+
+def _merchant_request(response, db, change=None):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return snapshot(db, require_tenant_id())
+        return snapshot(db, require_tenant_id(), change)
+    except ValueError:
+        raise HTTPException(409, "Atualize a agenda e confira o intervalo antes de confirmar.") from None
     except IfoodPilotBlocked:
         raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
     except IfoodAPIError as exc:
-        if exc.status == 429:
-            raise HTTPException(429, "Aguarde antes de consultar novamente.",
-                                headers={"Retry-After": exc.retry_after or "30"}) from None
-        if exc.status in (401, 403):
-            raise HTTPException(403, "Revalide o acesso aos dados da loja no iFood.") from None
-        raise HTTPException(502, "O iFood não confirmou a situação da unidade.") from None
+        _raise_merchant_api_error(exc, is_write=change is not None)
 
 
 @router.put("/conexao")

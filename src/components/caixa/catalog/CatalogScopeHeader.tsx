@@ -10,6 +10,7 @@ interface CatalogScopeHeaderProps {
   pausedCount?: number;
   liveMenuNames?: string[];
   hasMultipleMenus?: boolean;
+  catalogReady?: boolean;
   shiftState?: 'open' | 'closed' | 'loading' | 'error';
   onOpenShift?: () => void;
   onNavigateToShift?: () => void;
@@ -25,6 +26,7 @@ export function CatalogScopeHeader({
   pausedCount = 0,
   liveMenuNames = [],
   hasMultipleMenus = false,
+  catalogReady = true,
   shiftState,
   onOpenShift,
   onNavigateToShift,
@@ -80,7 +82,7 @@ export function CatalogScopeHeader({
         type="button"
         onClick={onNavigateToShift}
         disabled={!onNavigateToShift}
-        className="koma-catalog-button koma-catalog-scope-shift koma-catalog-scope-shift--closed"
+        className="koma-catalog-button koma-catalog-scope-shift koma-catalog-scope-shift--attention"
       >
         <Lock size={13} aria-hidden="true" className="shrink-0" />
         <span>Conferir caixa</span>
@@ -128,6 +130,7 @@ export function CatalogScopeHeader({
           >
             {scopeTitle}
           </h2>
+          {catalogReady ? (
           <div className="koma-catalog-scope-bar__metrics" aria-label="Totais do cardápio em edição">
             <span className="koma-catalog-scope-metric tabular-nums">
               <strong>{totalInMenu}</strong> {totalInMenu === 1 ? 'produto' : 'produtos'}
@@ -143,13 +146,16 @@ export function CatalogScopeHeader({
             <span className="koma-catalog-scope-sep" aria-hidden="true">·</span>
             <span className="koma-catalog-scope-metric koma-catalog-scope-metric--selling tabular-nums">
               <span className="koma-catalog-scope-dot koma-catalog-scope-dot--live" aria-hidden="true" />
-              <strong>{sellingCount}</strong> vendendo agora
+              <strong>{sellingCount}</strong> {sellingCount === 1 ? 'ativo' : 'ativos'}
             </span>
             <span className="koma-catalog-scope-sep" aria-hidden="true">·</span>
             <span className="koma-catalog-scope-metric koma-catalog-scope-metric--paused tabular-nums">
               <strong>{pausedCount}</strong> {pausedCount === 1 ? 'pausado' : 'pausados'}
             </span>
           </div>
+          ) : (
+            <span role="status" className="koma-catalog-scope-bar__metrics">Carregando produtos…</span>
+          )}
         </div>
         {liveSummary && (
           <p className="koma-catalog-scope-live" title={`No ar: ${liveSummary}`}>

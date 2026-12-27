@@ -5,11 +5,11 @@ for (const theme of ['dark', 'light'] as const) {
   test.describe(`Barra de produtos — ${theme}`, () => {
     test.beforeEach(async ({ page }) => {
       await mockCashierBackend(page);
-      await seedCashierSession(page);
+      await seedCashierSession(page, { scopedTheme: true });
       await page.addInitScript((selectedTheme) => {
         sessionStorage.setItem('koma_active_tab', 'cardapio');
         sessionStorage.setItem('koma_active_subtab', 'produtos');
-        localStorage.setItem('koma_theme', selectedTheme);
+        localStorage.setItem('@koma:theme:v2:caixa:99001', selectedTheme);
       }, theme);
       await page.route('**/produtos/catalogo', route => route.fulfill({
         json: {
@@ -29,11 +29,9 @@ for (const theme of ['dark', 'light'] as const) {
       await page.route('**/caixa/configuracoes', route => route.fulfill({
         json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' },
       }));
-      await page.route('**/api/cardapio-digital/config?*', route => route.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
+      await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, route => route.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
       await page.goto('/?view=caixa');
-      await page.evaluate((selectedTheme) => {
-        document.documentElement.setAttribute('data-koma-theme', selectedTheme);
-      }, theme);
+      await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
       await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeVisible();
     });
 
@@ -51,9 +49,17 @@ for (const theme of ['dark', 'light'] as const) {
       expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await expect(page.getByRole('link', { name: 'Ver cardápio' })).toBeInViewport();
       const more = page.getByRole('button', { name: 'Mais ações', exact: true });
-      await expect(more).toBeVisible();
+      await expect(more).toBeInViewport();
+      const moreBounds = (await more.boundingBox())!;
+      expect(moreBounds.width).toBeGreaterThanOrEqual(44);
+      expect(moreBounds.height).toBeGreaterThanOrEqual(44);
       await expect(page.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeHidden();
       await expect(page.getByRole('group', { name: 'Filtrar por disponibilidade' })).toBeVisible();
+      if (info.project.use.hasTouch) {
+        const strip = page.getByRole('group', { name: 'Filtros do catálogo' });
+        expect(await strip.evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
+        await expect(page.getByRole('region', { name: 'Lista de produtos' }).locator('article').first()).toBeInViewport();
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 

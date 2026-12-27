@@ -6,14 +6,14 @@ const categoryNames = ['Bolos', 'Cuscuz', 'Tapiocas', 'Pastéis', 'Sanduíches',
 for (const theme of ['dark','light'] as const) {
   test(`barra enxuta mantém botões, busca e ações acessíveis — ${theme}`, async ({ page }, info) => {
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.addInitScript((mode) => {
       sessionStorage.setItem('koma_active_tab', 'cardapio');
       sessionStorage.setItem('koma_active_subtab', 'produtos');
-      localStorage.setItem('koma_theme', mode);
+      localStorage.setItem('@koma:theme:v2:caixa:99001', mode);
     }, theme);
     await page.route('**/caixa/configuracoes', r => r.fulfill({ json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' } }));
-    await page.route('**/api/cardapio-digital/config?*', r => r.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
+    await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, r => r.fulfill({ json: { id: 99001, slug: 'catalogo-qa' } }));
     await page.route('**/produtos/catalogo', r => r.fulfill({
       json: {
         slug: 'catalogo-qa',
@@ -26,7 +26,7 @@ for (const theme of ['dark','light'] as const) {
     }));
 
     await page.goto('/?view=caixa');
-    await page.evaluate((mode) => document.documentElement.setAttribute('data-koma-theme', mode), theme);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
     const rail = page.getByRole('group', { name: 'Categorias do cardápio' });
     const products = page.getByRole('region', { name: 'Lista de produtos' });
     const create = page.getByRole('button', { name: 'Novo produto', exact: true });

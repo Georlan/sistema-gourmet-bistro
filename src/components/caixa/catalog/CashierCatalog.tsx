@@ -283,7 +283,7 @@ export default function CashierCatalog({
   const [customizationsLoaded, setCustomizationsLoaded] = useState(false);
   const [customizationSearch, setCustomizationSearch] = useState('');
 
-  const cacheScopeKey = `${apiBaseUrl}|${authorization || ''}`;
+  const cacheScopeKey = `${apiBaseUrl}|${restaurantId ?? ''}|${authorization || ''}`;
   const catalogWriteScope = useMemo(() => ({}), [cacheScopeKey]);
   const activeCatalogWriteScope = useRef<object | null>(null);
   useLayoutEffect(() => {
@@ -796,6 +796,7 @@ export default function CashierCatalog({
             id="menu-products-heading"
             variant="products"
             menuName={activeSelectedMenu?.nome ?? cardapioAtivoNome ?? null}
+            catalogReady={catalogReady || apiProdutos.length > 0}
             totalInMenu={displayedProdutos.length}
             totalInStore={apiProdutos.length}
             sellingCount={sellingCount}
@@ -838,6 +839,7 @@ export default function CashierCatalog({
               catalogHeaderTarget,
           )}
           <CardapioProdutosTab
+            key={cacheScopeKey}
             produtos={displayedProdutos}
             categorias={apiCategorias}
             menus={cardapios}
@@ -848,7 +850,7 @@ export default function CashierCatalog({
             onIncludeExistingInMenu={includeExistingProductInMenu}
             customizationGroups={isMarmitaria ? [] : customizationGroups}
             familyLabels={familyLabels}
-            catalogReady={catalogReady || apiProdutos.length > 0 || apiCategorias.length > 0}
+            catalogReady={catalogReady || apiProdutos.length > 0}
             previewUrl={
               hasOnlineMenu && configuredSlug
                 ? `${window.location.origin}/c/${encodeURIComponent(configuredSlug)}`

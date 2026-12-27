@@ -300,7 +300,113 @@ def test_merchant_only_authorized_test_scope(channel_env, monkeypatch):
     result = client.get(path, headers=headers)
     assert result.status_code == 200
     assert result.json()["operations"][0]["available"] is False
-    assert calls == ["token", merchant, "status", "opening-hours", "interruptions"]
+    assert calls == ["token", merchant, "opening-hours", "interruptions", "status"]
     monkeypatch.setenv("ENVIRONMENT", "production")
     assert client.get(path, headers=headers).status_code == 403
     assert len(calls) == 5
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    change = dict(action="hours", revision=result.json()["revision"], confirm="sandbox",
+                  day="MONDAY", shifts=[dict(dayOfWeek="MONDAY", start="10:00", duration=90)])
+    assert not result.json()["can_edit"]
+    assert client.post(path, headers=headers, json=change).status_code == 403
+    monkeypatch.setenv("KOMA_IFOOD_MERCHANT_WRITES", "sandbox")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_PRESENCE", "0")
+    assert client.post(path, headers=channel_env["headers_b"], json=change).status_code == 403
+    assert client.post(path, headers=headers, json=dict(change, merchant_id=merchant)).status_code == 422
+    assert client.post(path, headers=headers, json=dict(change, revision="0"*64)).status_code == 409
+    writes = []
+
+    def edit(self, request, **kwargs):
+        if self is not client and request.url.path.endswith("/opening-hours"):
+            if request.method == "PUT":
+                import json
+                writes.append(json.loads(request.content))
+                return httpx.Response(201)
+            if writes:
+                return httpx.Response(200, json=writes[-1])
+        return send(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", edit)
+    changed = client.post(path, headers=headers, json=change)
+    assert changed.status_code == 200
+    assert changed.json()["hours"][0]["start"] == "10:00:00"
+    assert client.post(path, headers=headers, json=change).status_code == 409
+    assert len(writes) == 1
+
+    # A real sandbox attempt returned 201, but a subsequent GET returned no pause.
+    # Report uncertain outcome and do not retry the write automatically.
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    pause_attempts = []
+
+    def pause_without_readback(self, request, **kwargs):
+        if self is not client and request.url.path.endswith("/interruptions") and request.method == "POST":
+            pause_attempts.append(request.method)
+            return httpx.Response(201)
+        return edit(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", pause_without_readback)
+    pause_result = client.post(path, headers=headers, json={
+        "action": "pause", "revision": changed.json()["revision"], "confirm": "sandbox",
+        "pause": {"description": "QA", "start": (now + timedelta(hours=1)).isoformat(),
+                  "end": (now + timedelta(hours=2)).isoformat()},
+    })
+    assert pause_result.status_code == 502
+    assert "não repita" in pause_result.json()["detail"].lower()
+    assert pause_attempts == ["POST"]
+
+    # Upstream 409 on pause overlap maps to HTTP 409 (not 502) and does not retry
+    overlap_attempts = []
+
+    def pause_overlap(self, request, **kwargs):
+        if self is not client and request.url.path.endswith("/interruptions") and request.method == "POST":
+            overlap_attempts.append(request.method)
+            return httpx.Response(409, json={"message": "InterruptionOverlap"})
+        return edit(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", pause_overlap)
+    overlap_res = client.post(path, headers=headers, json={
+        "action": "pause", "revision": changed.json()["revision"], "confirm": "sandbox",
+        "pause": {"description": "QA Overlap", "start": (now + timedelta(hours=1)).isoformat(),
+                  "end": (now + timedelta(hours=2)).isoformat()},
+    })
+    assert overlap_res.status_code == 409
+    assert overlap_attempts == ["POST"]
+
+    # Upstream 400 on opening-hours conflict maps to HTTP 400
+    def hours_conflict(self, request, **kwargs):
+        if self is not client and request.url.path.endswith("/opening-hours") and request.method == "PUT":
+            return httpx.Response(400, json={"message": "Overlapping shifts"})
+        return edit(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", hours_conflict)
+    conflict_res = client.post(path, headers=headers, json={
+        "action": "hours", "revision": changed.json()["revision"], "confirm": "sandbox",
+        "day": "TUESDAY", "shifts": [{"dayOfWeek": "TUESDAY", "start": "11:00", "duration": 120}],
+    })
+    assert conflict_res.status_code == 400
+
+    # Paginated merchants list endpoint (/merchants?page=1&size=10)
+    def list_handler(self, request, **kwargs):
+        if self is not client and request.url.path == "/merchant/v1.0/merchants":
+            return httpx.Response(200, json=[{"id": merchant, "name": "Loja Sandbox", "corporateName": "KOMA LTDA"}])
+        return edit(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", list_handler)
+    listed = client.get("/api/integracoes/canais/ifood/merchants?page=1&size=10", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["id"] == merchant
+    assert listed.json()["page"] == 1
+    assert listed.json()["size"] == 10
+
+    # Upstream 429 propagates Retry-After
+    def rate_limited(self, request, **kwargs):
+        if self is not client and request.url.path.endswith("/status"):
+            return httpx.Response(429, headers={"Retry-After": "45"})
+        return edit(self, request, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", rate_limited)
+    limited_res = client.get(path, headers=headers)
+    assert limited_res.status_code == 429
+    assert limited_res.headers.get("retry-after") == "45"

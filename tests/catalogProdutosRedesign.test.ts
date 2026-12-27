@@ -120,7 +120,7 @@ test('CatalogScopeHeader renders products scope with store total referent and tr
   assert.match(html, /Editando Meio-Dia/);
   assert.match(html, /18<\/strong> produtos/);
   assert.match(html, /\(59 na loja\)/);
-  assert.match(html, /15<\/strong> vendendo agora/);
+  assert.match(html, /15<\/strong> ativos/);
   assert.match(html, /3<\/strong> pausados/);
   assert.match(html, /Caixa fechado/);
   assert.match(html, /Abrir caixa/);
@@ -176,4 +176,21 @@ test('CatalogInlineUndoBar renders accessible status message and Desfazer action
   assert.match(html, /role="status"/);
   assert.match(html, /Cajuína 1L pausado/);
   assert.match(html, /Desfazer/);
+});
+
+test('CatalogScopeHeader hides unknown counters before the initial catalog result', () => {
+  const html = renderToStaticMarkup(createElement(CatalogScopeHeader, {
+    variant: 'products', catalogReady: false, shiftState: 'loading',
+  }));
+  assert.match(html, /Carregando produtos/);
+  assert.doesNotMatch(html, /0<\/strong>/);
+});
+
+test('CatalogInlineUndoBar does not promise live sale in an unpublished menu', () => {
+  const html = renderToStaticMarkup(createElement(CatalogInlineUndoBar, {
+    entry: { product: makeProduct({ id: 'p1', nome: 'Cajuína', ativo: true }), previousActive: false, newActive: true, key: 1 },
+    onUndo: () => {}, onDismiss: () => {},
+  }));
+  assert.match(html, /Cajuína ativado/);
+  assert.doesNotMatch(html, /vendendo agora/);
 });

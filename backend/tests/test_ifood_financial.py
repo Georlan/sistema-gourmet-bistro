@@ -230,3 +230,28 @@ def test_pg17_no_cross_tenant_or_revoked_read(pg17_envs):
         _read(a, _data(a), sessions=sessions, calls=calls, before_send=revoke)
     assert calls[-1] == ("financial-events", 1)
     assert _read(b, _data(b), sessions=sessions).sales == 2
+
+
+def test_order_reconciliation_preserves_unallocated_and_prior_period_events():
+    cfg = _seed(SessionLocal)
+    data = _data(cfg)
+    first, second = [page["sales"][0] for page in data["sales"]]
+    first["billingSummary"]["billingEntries"] = [
+        {"name": "IFOOD_SUBSIDY", "value": 3}, {"name": "IFOOD_SUBSIDY", "value": 2},
+        {"name": "ORDER_COMMISSION", "value": -5}]
+    payment, commission = data["financial-events"][0]["financialEvents"]
+    refund, ignored = data["financial-events"][1]["financialEvents"]
+    prior = str(uuid4())
+    payment["reference"] = ignored["reference"] = {"type": "ORDER", "id": first["id"]}
+    commission["reference"] = {"type": "OTHER", "id": first["id"]}
+    refund["reference"] = {"type": "ORDER", "id": prior}
+    view = _read(cfg, data)
+    assert view.orders[first["id"]].billing_entries == {"IFOOD_SUBSIDY": 5, "ORDER_COMMISSION": -5}
+    assert view.orders[first["id"]].difference == Decimal("15.10")
+    assert view.orders[second["id"]].difference is None
+    assert view.orders[prior].sale_balance is None and view.orders[prior].difference is None
+    assert view.unallocated == {"COMMISSION": Decimal("-5.20")}
+    assert view.successful_transfers == Decimal("61.40")
+    assert prior not in repr(view)
+    data["settlements"][0]["settlements"][0]["closingItems"][0]["status"] = "PENDING"
+    assert _read(cfg, data).successful_transfers is None

@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 const description = 'Pão brioche tostado, hambúrguer de 160 g, queijo prato e molho da casa.';
 const products = [
@@ -13,13 +13,14 @@ const products = [
 
 async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
   await mockCashierBackend(page);
-  await seedCashierSession(page);
+  await seedCashierSession(page, { scopedTheme: true });
   await page.addInitScript(({ theme, mode }) => {
     sessionStorage.setItem('koma_active_tab', 'cardapio');
     sessionStorage.setItem('koma_active_subtab', 'produtos');
-    localStorage.setItem('koma_theme', theme);
+    localStorage.setItem('@koma:theme:v2:caixa:99001', theme);
     localStorage.setItem('koma_catalog_view_mode', mode);
   }, { theme: selectedTheme, mode: viewMode });
+  await page.route('**/caixa/configuracoes', route => route.fulfill({ json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' } }));
   const fixture = products.map((p) => ({ ...p }));
   const mutations: Array<{ method: string; url: string; patch: Record<string, unknown> | null }> = [];
   let response: ((route: Route) => Promise<void>) | undefined;
@@ -143,13 +144,27 @@ test('preço, estado e mais ações ficam no mesmo alinhamento e não se sobrep�
   const { card } = await prepare(page);
   for (const name of ['Hambúrguer da Casa', 'Hambúrguer Especial de Alho Assado', 'Hambúrguer Simples']) {
     const product = card(name);
-    const p = await product.getByRole('button', { name: /Editar preço|Definir preço/ }).boundingBox();
-    const status = await product.getByRole('switch').boundingBox();
-    const more = await product.getByRole('button', { name: /Ações de / }).boundingBox();
-    expect(p && status && more
-      && Math.abs((p.y + p.height / 2) - (status.y + status.height / 2)) < 2
-      && Math.abs((more.y + more.height / 2) - (status.y + status.height / 2)) < 2
-      && p.x + p.width <= status.x + 1 && status.x + status.width <= more.x + 1).toBe(true);
+    const controls = [
+      product.getByRole('button', { name: /Editar preço|Definir preço/ }),
+      product.getByRole('switch'),
+      product.getByRole('button', { name: `Editar ${name}`, exact: true }),
+      product.getByRole('button', { name: /Ações de / }),
+    ];
+    const boxes = await Promise.all(controls.map(control => control.boundingBox()));
+    for (const box of boxes) expect(box, 'controle presente').not.toBeNull();
+    // The enlarged editing control may create a second row for long prices.
+    // All four targets stay inside the card and are pairwise collision-free.
+    const bounds = (await product.boundingBox())!;
+    for (let i = 0; i < boxes.length; i++) {
+      const x = boxes[i]!;
+      expect(x.x).toBeGreaterThanOrEqual(bounds.x - 1);
+      expect(x.x + x.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+      for (let j = i + 1; j < boxes.length; j++) {
+        const y = boxes[j]!;
+        expect(Math.min(x.x + x.width, y.x + y.width) - Math.max(x.x, y.x) <= 1 ||
+          Math.min(x.y + x.height, y.y + y.height) - Math.max(x.y, y.y) <= 1).toBe(true);
+      }
+    }
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -168,7 +183,9 @@ test('uma pausa pendente não muda o estado nem envia outro PUT', async ({ page 
   await expect(toggle).toHaveAttribute('aria-busy', 'true');
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(toggle).toContainText('Salvando');
+  await toggle.evaluate(el => el.scrollIntoView({ block: 'center' }));
   const bounds = (await toggle.boundingBox())!;
+  expect(await toggle.evaluate(el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); })).toBe(true);
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await expect.poll(() => mutations.length).toBe(1);
   complete();
@@ -178,17 +195,20 @@ test('uma pausa pendente não muda o estado nem envia outro PUT', async ({ page 
   expect(mutations).toHaveLength(1);
 });
 
-test('modo lista conserva Editar, preço, pausa e a descrição sob demanda', async ({ page }) => {
+test('modo lista conserva Editar, preço, pausa e descrição pesquisável no cadastro', async ({ page }) => {
   const { card } = await prepare(page, 'dark', 'list');
   const product = card('Hambúrguer da Casa');
   await expect(product.getByRole('button', { name: /Editar preço/ })).toBeVisible();
   await expect(product.getByRole('switch', { name: 'Disponibilidade de Hambúrguer da Casa', exact: true })).toBeVisible();
-  const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
+  await expect(product.getByRole('heading', { name: 'Hambúrguer da Casa', exact: true })).toHaveCount(1);
+  await expect(product.getByRole('button', { name: 'Editar Hambúrguer da Casa', exact: true })).toHaveCount(1);
   await expect(product.getByText(description)).toBeHidden();
-  await details.click();
-  await expect(product.getByText(description)).toBeVisible();
-  await product.getByRole('button', { name: 'Editar', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(1);
+  await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
+  await expect(product).toBeVisible();
+  await product.getByRole('button', { name: 'Editar Hambúrguer da Casa', exact: true }).click();
+  const editor=page.getByRole('dialog', { name: 'Editar produto' });
+  await expect(editor).toHaveCount(1);
+  await expect(editor.locator('#product-description')).toHaveValue(description);
 });
 
 test('captura comparativa da mesma loja sintética', async ({ page }) => {
@@ -197,9 +217,7 @@ test('captura comparativa da mesma loja sintética', async ({ page }) => {
   for (const theme of ['dark', 'light']) {
     await prepare(page, theme);
     await page.mouse.move(1, 1);
-    await page.evaluate((selectedTheme) => {
-      document.documentElement.setAttribute('data-koma-theme', selectedTheme);
-    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
     await page.evaluate(() => document.fonts.ready);
     const width = page.viewportSize()!.width;
     const list = page.getByRole('region', { name: 'Lista de produtos' });
@@ -236,4 +254,22 @@ test('captura comparativa da mesma loja sintética', async ({ page }) => {
     }
     await page.unrouteAll();
   }
+});
+
+test('desfazer restaura disponibilidade confirmada e permite nova tentativa se a API rejeitar', async ({ page }) => {
+  const { card, mutations, nextResponse } = await prepare(page);
+  const toggle = card('Hambúrguer da Casa').getByRole('switch');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  const undo = page.getByTestId('catalog-inline-undo');
+  await expect(undo).toContainText('Hambúrguer da Casa pausado');
+  nextResponse(route => route.fulfill({ status: 409, json: { detail: 'Não foi possível desfazer.' } }));
+  await undo.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(page.getByText('Não foi possível atualizar a disponibilidade.', { exact: true })).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(undo.getByRole('button', { name: 'Desfazer' })).toBeEnabled();
+  await undo.getByRole('button', { name: 'Desfazer' }).click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(undo).toHaveCount(0);
+  expect(mutations.map(m => m.patch)).toEqual([{ ativo: false }, { ativo: true }, { ativo: true }]);
 });

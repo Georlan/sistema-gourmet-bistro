@@ -5,17 +5,17 @@ import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixture
 for (const theme of ['dark', 'light'] as const) {
   test(`seletor compacto mantém ações e pendências (${theme})`, async ({ page }, info) => {
     await mockCashierBackend(page);
-    await seedCashierSession(page);
+    await seedCashierSession(page, { scopedTheme: true });
     await page.addInitScript((selectedTheme: string) => {
       sessionStorage.setItem('koma_active_tab', 'cardapio');
       sessionStorage.setItem('koma_active_subtab', 'produtos');
-      localStorage.setItem('koma_theme', selectedTheme);
+      localStorage.setItem('@koma:theme:v2:caixa:99001', selectedTheme);
     }, theme);
 
     await page.route('**/caixa/configuracoes', route => route.fulfill({
       json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' },
     }));
-    await page.route('**/api/cardapio-digital/config?*', route => route.fulfill({ json: { id: 99001, slug: 'bistro-qa' } }));
+    await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, route => route.fulfill({ json: { id: 99001, slug: 'bistro-qa' } }));
     await page.route('**/produtos/catalogo', (route) => route.fulfill({
       json: {
         slug: 'bistro-qa',
@@ -59,9 +59,7 @@ for (const theme of ['dark', 'light'] as const) {
     }));
 
     await page.goto('/?view=caixa');
-    await page.evaluate((selectedTheme) => {
-      document.documentElement.setAttribute('data-koma-theme', selectedTheme);
-    }, theme);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
 
     const picker = catalogMenuOptions(page);
     const list = page.getByRole('region', { name: 'Lista de produtos' });
