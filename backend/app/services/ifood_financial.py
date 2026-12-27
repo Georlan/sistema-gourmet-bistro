@@ -1,6 +1,6 @@
 """Read-only B8 preview for a verified FOOD sandbox binding. No ledger or payment writes."""
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, DecimalException
 import re
 
@@ -13,6 +13,20 @@ from .financial_read import FinancialPeriod
 from .financeiro import money
 from .ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, _require_only_binding
 from .ifood_readiness import _TEST_APP
+
+
+@dataclass(frozen=True)
+class OrderBalance:
+    """Competence and transfer impact may fall in different weeks."""
+    sale_balance: Decimal | None
+    billing_entries: dict[str, Decimal] | None
+    impacts: dict[str, Decimal]
+
+    @property
+    def difference(self) -> Decimal | None:
+        if self.sale_balance is None or not self.impacts:
+            return None
+        return sum(self.impacts.values(), start=money(0)) - self.sale_balance
 
 
 @dataclass(frozen=True)
@@ -32,6 +46,9 @@ class FinancialPreview:
     origin_totals_match: bool | None
     anticipation_fee: Decimal
     anticipated: Decimal
+    orders: dict[str, OrderBalance] = field(repr=False)
+    unallocated: dict[str, Decimal]
+    successful_transfers: Decimal | None
 
 
 def _amount(raw: object) -> Decimal:
@@ -50,13 +67,25 @@ def _code(raw: object) -> str:
 def _project(reader: FinancialHomologation) -> FinancialPreview:
     sales = excluded = 0
     bag = delivery = service = net = fees = anticipated = money(0)
+    balances = {}
+    billing = {}
+    impacts = defaultdict(lambda: defaultdict(Decimal))
+    unallocated = defaultdict(Decimal)
     for sale in reader.rows(sales=True):
         sales += 1
         gross = sale["saleGrossValue"]
         bag += _amount(gross["bag"])
         delivery += _amount(gross["deliveryFee"])
         service += _amount(gross["serviceFee"])
-        net += _amount(sale["billingSummary"]["saleBalance"])
+        key = _identifier(sale["id"])
+        summary = sale["billingSummary"]
+        balances[key] = _amount(summary["saleBalance"])
+        net += balances[key]
+        if "billingEntries" in summary:
+            entries = defaultdict(Decimal)
+            for entry in _rows(summary["billingEntries"]):
+                entries[_code(entry["name"])] += _amount(entry["value"])
+            billing[key] = dict(entries)
 
     by_name = defaultdict(Decimal)
     by_balance = defaultdict(Decimal)
@@ -67,7 +96,14 @@ def _project(reader: FinancialHomologation) -> FinancialPreview:
             excluded += 1
             continue
         value = _amount(row["amount"]["value"])
-        by_name[_code(row["name"])] += value
+        name = _code(row["name"])
+        by_name[name] += value
+        reference = row.get("reference", {})
+        _require(isinstance(reference, dict))
+        if reference.get("type") == "ORDER" and reference.get("id"):
+            impacts[_identifier(reference["id"])][name] += value
+        else:
+            unallocated[name] += value
         if balance_id := row["period"].get("idSaldo"):
             by_balance[_identifier(balance_id)] += value
         else:
@@ -110,6 +146,12 @@ def _project(reader: FinancialHomologation) -> FinancialPreview:
         settlement_balance=balance, difference=impact - balance, titles_by_type_status=dict(by_title),
         origin_totals_match=(by_origin == by_balance) if complete and titles else None,
         anticipation_fee=fees, anticipated=anticipated,
+        orders={
+            key: OrderBalance(balances.get(key), billing.get(key), dict(impacts.get(key, {})))
+            for key in sorted(balances.keys() | impacts.keys())
+        },
+        unallocated=dict(unallocated),
+        successful_transfers=by_title.get(("REPASSE", "SUCCEED")),
     )
 
 

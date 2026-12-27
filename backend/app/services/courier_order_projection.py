@@ -11,8 +11,16 @@ from ..models import ExternalOrderReference, Lancamento
 from .order_financials import money, payable_total, open_balance
 from .order_item_composition import load_item_modifiers
 
-_PROVIDER_LABELS = {'ifood': 'iFood', '99food': '99Food', 'keeta': 'Keeta', 'whatsapp': 'WhatsApp', 'api': 'API'}
+_PROVIDER_LABELS = {'ifood': 'iFood', '99food': '99Food', 'keeta': 'Keeta',
+                    'komi': 'Komi', 'quero-delivery': 'Quero Delivery', 'quero_delivery': 'Quero Delivery',
+                    'whatsapp': 'WhatsApp', 'api': 'API'}
 _LOCAL_PROVIDERS = {'whatsapp', 'api'}
+
+
+def marketplace_label(channel: str | None) -> str | None:
+    if not channel or channel in _LOCAL_PROVIDERS or channel == 'external':
+        return None
+    return _PROVIDER_LABELS.get(channel, 'Parceiro')
 
 
 def _query_external_references(db, restaurant_id, check_ids, *, launch_ids=None, with_delivered_by=False):

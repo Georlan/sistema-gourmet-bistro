@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPIError
-from ..services.ifood_merchant import snapshot
+from ..services.ifood_merchant import DayChange, Resume, SchedulePause, snapshot
 from ..services.ifood_pilot import IfoodPilotBlocked
 from ..database import get_db, require_tenant_id
 from ..models import Usuario
@@ -52,9 +52,25 @@ def get_ifood_merchant(
     current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
 ):
     """Manual, read-only Merchant check. No merchant or tenant supplied by the browser."""
+    return _merchant_request(response, db)
+
+
+@router.post("/merchant")
+def change_ifood_merchant(
+    change: DayChange | SchedulePause | Resume,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    return _merchant_request(response, db, change)
+
+
+def _merchant_request(response, db, change=None):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return snapshot(db, require_tenant_id())
+        return snapshot(db, require_tenant_id(), change)
+    except ValueError:
+        raise HTTPException(409, "Atualize a agenda e confira o intervalo antes de confirmar.") from None
     except IfoodPilotBlocked:
         raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
     except IfoodAPIError as exc:
@@ -63,6 +79,8 @@ def get_ifood_merchant(
                                 headers={"Retry-After": exc.retry_after or "30"}) from None
         if exc.status in (401, 403):
             raise HTTPException(403, "Revalide o acesso aos dados da loja no iFood.") from None
+        if change is not None and exc.reason == "readback_mismatch":
+            raise HTTPException(502, "O iFood recebeu a alteração, mas não confirmou na releitura. Não repita; confira no Portal do Parceiro.") from None
         raise HTTPException(502, "O iFood não confirmou a situação da unidade.") from None
 
 

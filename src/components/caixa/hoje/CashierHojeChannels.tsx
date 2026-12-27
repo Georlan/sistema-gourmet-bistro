@@ -331,19 +331,10 @@ export function CashierHojeChannels({
         ORDER_CHANNEL_META.map(({ id, label, icon: Icon }) => {
           const channel = store?.effectiveChannels?.[id];
           const verified = typeof channel?.available_for_configuration === 'boolean';
-          const configuredActive = optimisticTypes
-            ? optimisticTypes.includes(id)
-            : Boolean(channel?.configured);
-          const isLastActive = configuredActive && localTypes?.length === 1;
-          const status = !verified
-            ? undefined
-            : optimisticTypes
-              ? configuredActive
-                ? paused
-                  ? 'paused_with_store'
-                  : 'active'
-                : 'disabled'
-              : channel?.effective;
+          // The desired state is not a confirmed effective channel state.
+          const configuredActive = Boolean(channel?.configured);
+          const isLastActive = configuredActive && serverTypes?.length === 1;
+          const status = verified ? channel?.effective : undefined;
           const rowHint =
             id === 'consumo_local'
               ? 'Só pedidos pelo cardápio online. Salão e garçom não mudam.'
@@ -372,7 +363,7 @@ export function CashierHojeChannels({
                 <button
                   type="button"
                   className="koma-hoje__channel-btn"
-                  disabled={!localTypes || isLastActive}
+                  disabled={!localTypes || isLastActive || optimisticTypes !== null}
                   title={isLastActive ? 'Mantenha ao menos 1 canal ativo' : rowHint}
                   aria-pressed={configuredActive}
                   onClick={() => toggleOrderType(id, label)}
@@ -384,7 +375,7 @@ export function CashierHojeChannels({
           );
         })}
 
-      {channelUndo && (
+      {channelUndo && optimisticTypes === null && (
         <div className="koma-hoje__undo" role="status">
           <span>{channelUndo.label}</span>
           <button

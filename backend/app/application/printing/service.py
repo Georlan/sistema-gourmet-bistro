@@ -419,17 +419,20 @@ class PrintingApplicationService:
         origin_label = cls._origin_label(lancamento)
         is_online_order = origin_label == "CARDÁPIO ONLINE"
         prepaid_platform_fee = 0.0
+        partner_due = None
         if is_online_order:
-            from ...services.courier_order_projection import load_external_order_sources
+            from ...services.courier_order_projection import (
+                courier_payment, load_external_order_sources, marketplace_label,
+            )
             sources = load_external_order_sources(db, intent.restaurant_id, [comanda.id])
             source = sources.get(comanda.id, {})
+            partner = marketplace_label(source.get("channel"))
+            if partner:
+                origin_label = partner
+                if str(comanda.online_payment_status or "").strip().casefold() == "approved":
+                    partner_due = courier_payment(comanda)["amount_due"]
             if source.get("channel") == "ifood":
-                origin_label = "iFood"
                 prepaid_platform_fee = source.get("prepaid_platform_fee", 0.0)
-        is_ifood_prepaid = (
-            origin_label == "iFood"
-            and str(comanda.online_payment_status or "").strip().casefold() == "approved"
-        )
         customer_name = str(comanda.identificador or "").strip() or None
         is_delivery = cls._is_delivery_type(comanda.tipo)
         is_pickup = cls._is_pickup_type(comanda.tipo)
@@ -537,9 +540,8 @@ class PrintingApplicationService:
                     else 0.0
                 ),
                 amount_due=(
-                    0.0
-                    if is_ifood_prepaid
-                    else (float(open_balance(comanda)) if payment_required else 0.0)
+                    (partner_due if partner_due is not None else float(open_balance(comanda)))
+                    if payment_required else 0.0
                 ),
                 payment_required=payment_required,
                 show_financial_breakdown=is_primary,

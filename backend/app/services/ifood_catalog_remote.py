@@ -4,6 +4,7 @@ import json
 from uuid import UUID
 
 from ..adapters.orders.ifood_api import IfoodAPIError
+from .ifood_catalog_groups import normalize_groups, save_groups
 from .ifood_catalog_linking import (
     _require_authorized_catalog_binding, apply_authorized_catalog_import, preview_authorized_catalog_import,
 )
@@ -31,15 +32,16 @@ def read_catalog(api, mid):
                 modifiers = item.get("contextModifiers") or []
                 nondefault = any(m.get("catalogContext") != "DEFAULT"
                                  or set(m) - {"catalogContext", "itemContextId"} for m in modifiers)
+                template = category["template"] if item.get("type", "DEFAULT") == "DEFAULT" else item["type"]
+                normalized = normalize_groups(item, template)
                 rows.append({
                     "external_path_key": key, "item_id": key, "product_id": item.get("productId"),
                     "name": item["name"], "category_name": category["name"],
                     "status": item["status"], "available": category["status"] == "AVAILABLE",
-                    "price": (item.get("price") or {}).get("value"),
+                    "price": normalized[0] if normalized else None,
                     "description": item.get("description") or "", "external_code": item.get("externalCode"),
-                    "type": category["template"] if item.get("type", "DEFAULT") == "DEFAULT" else item["type"],
-                    "options": bool(item.get("optionGroups") or item.get("hasOptionGroups")
-                                    or item.get("customizationModifiers") or item.get("shifts")),
+                    "type": "DEFAULT" if normalized else template,
+                    "options": not normalized, "groups": normalized[1] if normalized else [],
                     "contexts": nondefault or (item.get("price") or {}).get("originalValue") is not None,
                 })
         return cid, rows
@@ -55,6 +57,9 @@ def import_food(db, rid, merchant_id, *, selection=None, operator_id=None):
     binding = _require_authorized_catalog_binding(db, **scope)
     version = [binding.environment, binding.id, binding.updated_at.isoformat()]
     preview = preview_authorized_catalog_import(db, **scope, items=rows)
+    by_path = {r["external_path_key"]: r for r in rows}
+    for item in preview["new"]:
+        item["groups"] = by_path[item["external_path_key"]].get("groups", [])
     material = json.dumps([rid, merchant_id, version, cid, rows, preview], sort_keys=True, ensure_ascii=False)
     revision = sha256(material.encode()).hexdigest()
     if selection is None:
@@ -64,6 +69,9 @@ def import_food(db, rid, merchant_id, *, selection=None, operator_id=None):
     if (selection.catalog_id != cid or revision != selection.preview_id or not keys
             or len(keys) != len(selection.external_path_keys) or not keys <= allowed):
         raise StalePreview("O catálogo ou a seleção mudou. Confira a prévia novamente.")
-    return apply_authorized_catalog_import(
-        db, **scope, items=[r for r in rows if r["external_path_key"] in keys], operator_id=operator_id,
-    )
+    chosen = [by_path[key] for key in sorted(keys)]
+    result = apply_authorized_catalog_import(db, **scope, items=chosen, operator_id=operator_id)
+    if result["created"] != len(chosen):
+        raise StalePreview("Confira os vínculos novamente.")
+    save_groups(db, rid, merchant_id, chosen, operator_id)
+    return result

@@ -763,3 +763,41 @@ def test_new_external_order_broadcast_waits_for_commit_and_skips_replay(pdv_env,
         db.commit()
 
     assert notifications == [({"event": "tables_updated"}, rid)]
+
+
+@pytest.mark.parametrize("provider,label", [
+    ("komi", "KOMI"), ("99food", "99FOOD"), ("quero-delivery", "QUERO DELIVERY"),
+    ("delivery-novo", "PARCEIRO"),
+])
+@pytest.mark.parametrize("local_paid", [0.0, 10.0])
+def test_prepaid_marketplace_dispatch_ticket_matches_courier_and_partner(pdv_env, provider, label, local_paid):
+    from app.application.printing.comanda_renderer import _clean_esc_text
+
+    rid = pdv_env["rid"]
+    intake = replace(_komi_marketplace_delivery_intake(pdv_env["prod_id"], "pix-online"), provider=provider)
+    binding = MarketplaceMerchantBinding(provider, intake.merchant_id, rid)
+    with SessionLocal() as db:
+        result = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+        check_id = result.order.check_id
+        if local_paid:
+            db.get(Comanda, check_id).valor_pago = local_paid
+            db.commit()
+    accepted = pdv_env["client"].put(
+        f"/comandas/{check_id}/delivery/status?status_novo=aceito", headers=pdv_env["headers"],
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["source"]["channel"] == provider
+    with SessionLocal() as db:
+        due = courier_payment(db.get(Comanda, check_id))["amount_due"]
+        jobs = db.query(PrintJob).filter_by(restaurante_id=rid, document_type="producao").all()
+        printed = " ".join(_clean_esc_text(job.payload_text) for job in jobs).upper()
+    if local_paid:
+        assert due == 32.90
+        assert "SALDO A CONFERIR: R$ 32,90" in printed
+        assert "NÃO COBRAR" not in printed
+    else:
+        assert due == 0
+        assert "NÃO COBRAR" in printed
+        assert "SALDO A CONFERIR" not in printed
+    assert f"ORIGEM: {label}" in printed
+    assert "IFOOD" not in printed
