@@ -66,6 +66,7 @@ class IfoodAPI:
         self._clock = clock
         self._token: _Token | None = None
         self._token_lock = Lock()
+        self._last_merchant_details: dict[str, Any] | None = None
 
     def close(self) -> None:
         self._client.close()
@@ -74,15 +75,37 @@ class IfoodAPI:
         """Validate the OAuth response without returning or logging a token."""
         self._access_token()
 
-    def get_merchant(self, merchant_id: UUID) -> UUID:
-        """Verify that this application can access the intended merchant."""
+    def list_merchants(self, *, page: int = 1, size: int = 100) -> list[dict[str, Any]]:
+        """List authorized merchants with pagination (GET /merchant/v1.0/merchants)."""
+        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
+            raise ValueError("Página de listagem iFood inválida.")
+        if not isinstance(size, int) or isinstance(size, bool) or not 1 <= size <= 100:
+            raise ValueError("Tamanho de página iFood inválido (1 a 100).")
+        response = self._get_response(
+            "/merchant/v1.0/merchants",
+            "merchants",
+            params={"page": page, "size": size},
+        )
+        payload = self._json(response, "merchants")
+        if not isinstance(payload, list) or not all(isinstance(row, dict) for row in payload):
+            raise IfoodAPIError("merchants", "invalid_response")
+        return payload
+
+    def get_merchant_details(self, merchant_id: UUID) -> dict[str, Any]:
+        """Read full merchant details and verify that this application can access the intended merchant."""
         if not isinstance(merchant_id, UUID):
             raise ValueError("Identificador de loja iFood inválido.")
         payload = self._get(f"/merchant/v1.0/merchants/{merchant_id}", "merchant")
         actual_id = self._response_id(payload.get("id"), "merchant")
         if actual_id != merchant_id:
             raise IfoodAPIError("merchant", "merchant_mismatch")
-        return actual_id
+        self._last_merchant_details = payload
+        return payload
+
+    def get_merchant(self, merchant_id: UUID) -> UUID:
+        """Verify that this application can access the intended merchant."""
+        self.get_merchant_details(merchant_id)
+        return merchant_id
 
     def get_order(self, order_id: UUID, *, merchant_id: UUID) -> dict[str, Any]:
         """Read details only for the merchant and order expected by the caller."""
@@ -283,7 +306,12 @@ class IfoodAPI:
         status = response.status_code
         if status not in (expected if isinstance(expected, tuple) else (expected,)):
             reason = {
-                401: "unauthorized", 403: "forbidden", 404: "not_found", 429: "rate_limited",
+                400: "bad_request",
+                401: "unauthorized",
+                403: "forbidden",
+                404: "not_found",
+                409: "conflict",
+                429: "rate_limited",
             }.get(status, "upstream_error")
             retry_after = response.headers.get("Retry-After", "")
             raise IfoodAPIError(
