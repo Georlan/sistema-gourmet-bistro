@@ -212,3 +212,65 @@ test('exibe a fila local de produção autorizada sem Catalog e sem ativar o pil
   expect(writes).toEqual([]);
   if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') await page.screenshot({ path: info.outputPath('fila.png') });
 });
+
+test('importa apenas novos selecionados após prévia do catálogo de teste e recusa prévia vencida', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
+  const item = '4ce31006-88ba-4ba6-aed3-9230eb7dc990';
+  const scope = { catalog_id: 'c1', preview_id: 'v1' };
+  const path = '**/api/integracoes/canais/ifood';
+  let writes = 0;
+  await page.route(path + '/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(path, route => route.fulfill({ json: {
+    provider: 'ifood',
+    connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant,
+      merchant_name: 'Loja QA', environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, catalog: true }, catalog_query_enabled: true,
+      module_limitations: [], last_event_at: null, last_error: null, auto_accept: false, server_managed_credentials: true,
+    },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route(path + '/catalogo/pendencias?merchant_id=' + merchant, route =>
+    route.fulfill({ json: { pending_items: [], links: [], local_products: [], local_modifiers: [] } }));
+  await page.route(path + '/catalogo/importacao/ifood', route => {
+    expect(route.request().postDataJSON()).toEqual({ merchant_id: merchant });
+    return route.fulfill({ json: {
+      ...scope,
+      new: [{ external_path_key: item, name: 'Suco de caju', price: 8.5, category_name: 'Bebidas' },
+        { external_path_key: 'd9df4435-022a-411c-b8f6-52018a31cd58', name: 'Tapioca', price: 12, category_name: 'Lanches' }],
+      updates: [{ name: 'Pão de queijo', changes: { price: { local: 5, external: 7 } } }],
+      unavailable: [], existing: [], unlinked: [], conflicts: [{ name: 'Água', reason: 'invalid_price' }],
+    } });
+  });
+  await page.route(path + '/catalogo/importacao/ifood/aplicar', route => {
+    expect(route.request().postDataJSON()).toEqual({ merchant_id: merchant, ...scope, external_path_keys: [item] });
+    writes++;
+    return writes === 1 ? route.fulfill({ status: 409, json: {} }) : route.fulfill({ json: { created: 1, skipped_existing: 0 } });
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  const region = page.getByRole('region', { name: 'Importar do iFood' });
+  for (let i = 0; i < 2; i++) {
+    await region.getByRole('button', { name: 'Consultar cardápio' }).press('Enter');
+    const submit = region.getByRole('button', { name: /Importar selecionados/ });
+    await expect(submit).toBeDisabled();
+    await region.getByText('Divergências (1)').click();
+    await expect(region.getByText(/KÔMA R.*5,00.*iFood R.*7,00/)).toBeVisible();
+    await region.getByRole('checkbox', { name: /Suco de caju/ }).check();
+    await expect(submit).toHaveText('Importar selecionados (1)');
+    expect(writes).toEqual(i);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    if (i === 0 && process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') {
+      await region.getByRole('checkbox', { name: /Suco de caju/ }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath('previa.png') });
+    }
+    await submit.click();
+    if (i === 0) await expect(region.getByRole('alert')).toContainText('O catálogo mudou');
+  }
+  await expect(region.getByRole('status')).toContainText('1 produto criado e pausado');
+  expect(writes).toBe(2);
+});

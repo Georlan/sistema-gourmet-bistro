@@ -19,6 +19,7 @@ from ..adapters.orders.ifood_catalog_mapping import (
 )
 from ..adapters.orders.ifood_order_payload import IfoodOrder
 from ..catalog_addons import normalize_catalog_name
+from .catalog_draft_import import save_draft
 from ..models import (
     Categoria,
     IfoodInboxEvent,
@@ -581,13 +582,16 @@ def preview_authorized_catalog_import(
         "new": [], "existing": [], "updates": [], "conflicts": [], "unavailable": [], "unlinked": [],
     }
     seen_paths: set[str] = set()
+    duplicated_paths: set[str] = set()
     for raw in items:
         path_key = _normalize_path_key(raw.get("external_path_key", ""))
+        name = " ".join(raw["name"].split()) if isinstance(raw.get("name"), str) else ""
 
         def flag(reason: str, bucket: str = "conflicts") -> None:
-            result[bucket].append({"external_path_key": path_key, "reason": reason})
+            result[bucket].append({"external_path_key": path_key, "reason": reason, "name": name[:200]})
 
         if path_key in seen_paths:
+            duplicated_paths.add(path_key)
             flag("duplicate_in_batch")
             continue
         seen_paths.add(path_key)
@@ -608,7 +612,6 @@ def preview_authorized_catalog_import(
         )) or raw.get("type", "DEFAULT") != "DEFAULT":
             flag("structure_requires_review", "unlinked")
             continue
-        name = " ".join(raw["name"].split()) if isinstance(raw.get("name"), str) else ""
         norm_name = normalize_catalog_name(name)
         if not norm_name or len(name) > 200:
             flag("invalid_name")
@@ -623,6 +626,8 @@ def preview_authorized_catalog_import(
         price = float(amount)
         code = raw.get("external_code")
         description = raw.get("description", "")
+        if isinstance(description, str):
+            description = description.strip()
         if (code is not None and (not isinstance(code, str) or len(code) > 128)) or not isinstance(description, str):
             flag("invalid_metadata")
             continue
@@ -659,6 +664,8 @@ def preview_authorized_catalog_import(
             "category_name": matching[0].nome if matching else category,
             "category_id": matching[0].id if matching else None,
         })
+    if duplicated_paths:
+        result["new"] = [r for r in result["new"] if r["external_path_key"] not in duplicated_paths]
     return result
 
 
@@ -686,28 +693,26 @@ def apply_authorized_catalog_import(
 
     clean_merchant = str(merchant_id).strip()
     now = _utc_now()
-    created_categories: dict[str, str] = {}
-    created_count = 0
+    # Reuse the additive writer. A marketplace draft has no local menu
+    # assigned until the operator reviews it. Never infer a print destination.
+    categories = {}
+    drafts = []
     for item in preview["new"]:
         key = normalize_catalog_name(item["category_name"])
-        category_id = item["category_id"] or created_categories.get(key)
+        category_id = item["category_id"]
         if not category_id:
-            category_id = f"cat-{uuid.uuid4().hex}"
-            db.add(Categoria(id=category_id, restaurante_id=restaurant_id, nome=item["category_name"]))
-            db.flush()
-            created_categories[key] = category_id
-        prod_id = f"prod-{uuid.uuid4().hex[:10]}"
-        db.add(
-            Produto(
-                id=prod_id,
-                restaurante_id=restaurant_id,
-                categoria_id=category_id,
-                nome=item["name"],
-                preco=item["price"],
-                descricao=item["description"],
-                ativo=False,
-            )
-        )
+            category = categories.setdefault(key, {
+                "id": f"cat-{uuid.uuid4().hex}", "nome": item["category_name"], "destino_impressao": "NENHUM",
+            })
+            category_id = category["id"]
+        drafts.append({
+            "acao": "criar_pausado", "id": f"prod-{uuid.uuid4().hex}", "nome": item["name"],
+            "descricao": item["description"], "categoria_id": category_id, "preco": str(item["price"]),
+        })
+    ids = save_draft(db, restaurant_id, {
+        "cardapio": {"id": None}, "novas_categorias": list(categories.values()), "itens": drafts,
+    })
+    for item, prod_id in zip(preview["new"], ids, strict=True):
         db.add(
             MarketplaceCatalogLink(
                 id=str(uuid.uuid4()),
@@ -724,11 +729,10 @@ def apply_authorized_catalog_import(
                 updated_at=now,
             )
         )
-        created_count += 1
 
     db.flush()
     return {
-        "created": created_count,
+        "created": len(ids),
         "skipped_existing": len(preview["existing"]),
         "conflicts": 0,
     }

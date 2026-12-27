@@ -1,4 +1,5 @@
 import './cashierIfoodChannel.css';
+import IfoodCatalogImport from './IfoodCatalogImport';
 import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -89,6 +90,7 @@ interface IfoodSettingsPayload {
     environment: 'test' | 'production';
     authorization_status: string;
     authorized_modules: Record<string, boolean>;
+    catalog_query_enabled?: boolean;
     module_limitations: string[];
     last_event_at: string | null;
     last_error: string | null;
@@ -992,6 +994,15 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
 
       {section === 'catalog' && (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
+          {conn?.catalog_query_enabled === true && conn.environment === 'test' && conn.merchant_id &&
+            conn.authorization_status === 'authorized' && conn.authorized_modules?.catalog === true ? (
+              <IfoodCatalogImport key={conn.merchant_id} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
+                merchantId={conn.merchant_id} onApplied={loadSettings} />
+            ) : (
+              <p className="text-sm text-koma-muted">
+                A importação exige uma unidade de teste autorizada para o módulo Catalog.
+              </p>
+            )}
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Link2 size={18} className="text-koma-foreground" aria-hidden="true" />
@@ -1006,19 +1017,6 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               Confira o produto e os complementos antes de confirmar. O vínculo pode retomar pedidos pendentes desta unidade.
             </p>
           </div>
-
-          {(
-            <div
-              className="rounded-xl border px-3 py-2.5 text-xs"
-              style={{
-                background: 'var(--koma-warning-bg)',
-                borderColor: 'var(--koma-warning-border)',
-                color: 'var(--koma-warning-text)',
-              }}
-            >
-              Importação automática bloqueada até a homologação do módulo Catalog.
-            </div>
-          )}
 
           {!showCatalogQueue ? (
             <p className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs text-koma-muted">

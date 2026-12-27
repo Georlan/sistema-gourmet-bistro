@@ -363,3 +363,16 @@ def test_import_preview_protects_price_identity_and_local_menu(catalog_env):
         assert not db.query(Categoria).filter_by(restaurante_id=rid, nome="Importados iFood").count()
         queue = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=mid)
         assert [link["external_path_key"] for link in queue["links"]] == [key]
+        assert product.categoria.destino_impressao == "NENHUM"
+        assert product.cardapio_id is None
+        # Uma linha sem opções é resolvida pelo ID de item, mesmo com outro productId.
+        oid = str(uuid.uuid4())
+        raw = _sample_ifood_order_json(merchant_id=mid, order_id=oid, item_id=key, option_id=str(uuid.uuid4()))
+        raw["items"][0].update(options=[], optionsPrice=0, unitPrice=38, price=38)
+        order = parse_ifood_order(raw, expected_merchant_id=mid, expected_order_id=oid)
+        resolved = resolve_order_or_queue_pending(db, order=order, restaurant_id=rid)
+        assert resolved.items[0].product_id == product.id
+        raw["items"][0]["id"] = row["product_id"]
+        other = parse_ifood_order(raw, expected_merchant_id=mid, expected_order_id=oid)
+        with pytest.raises(IfoodCatalogMappingError, match="missing_link"):
+            resolve_order_or_queue_pending(db, order=other, restaurant_id=rid)
