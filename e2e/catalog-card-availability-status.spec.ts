@@ -79,7 +79,7 @@ test('ativar produto do turno em edição não muda o cardápio no ar', async ({
 
   await page.keyboard.press('Space');
   await expect(control).toHaveAttribute('aria-checked', 'true');
-  await expect(control).toContainText('Ativo');
+  await expect(control).toContainText('Vendendo');
   const capture = process.env.KOMA_CARD_STATUS_CAPTURE;
   if (capture) {
     await expect(page.getByText(/Produto (publicado|ativado)\./, { exact: true })).toBeVisible();

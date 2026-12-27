@@ -111,7 +111,7 @@ for (const theme of ['dark', 'light']) {
     await night.check();
     if (out) await page.screenshot({ animations: 'disabled', path: `${out}/${info.project.name}-${theme}-rascunho.png` });
     expect(writes).toHaveLength(0);
-    await expect(manage).toContainText('1 no ar');
+    await expect(manage).toContainText('1 cardápio no ar');
     await apply.click();
     await expect.poll(() => writes).toEqual([{ ids: ['almoco', 'manha', 'noite'], expected_active_ids: ['almoco'] }]);
     await expect(panel).toBeHidden();
@@ -138,7 +138,7 @@ for (const theme of ['dark', 'light']) {
       { ids: ['noite'], expected_active_ids: ['almoco', 'manha', 'noite'] },
     ]);
     await expect(lunch).toBeHidden();
-    await expect(manage).toContainText('1 no ar');
+    await expect(manage).toContainText('1 cardápio no ar');
     await openCatalogMenuPicker(page);
     await expect(evening).toHaveAttribute('aria-pressed', 'true');
     await expect(afternoon).toHaveAccessibleName(/Não publicado/);
@@ -164,7 +164,7 @@ test('descarta rascunho com Escape e mantém publicado se o servidor rejeitar', 
   await apply.click();
   await expect(panel.getByRole('alert')).toContainText('O cardápio atual não foi alterado.');
   await expect(night).toBeChecked();
-  await expect(manage).toContainText('1 no ar');
+  await expect(manage).toContainText('1 cardápio no ar');
   await page.keyboard.press('Escape');
   const picker = await openCatalogMenuPicker(page);
   await expect(picker.getByRole('button', { name: /^Noite/ })).toHaveAccessibleName(/Não publicado/);
@@ -250,7 +250,7 @@ test('mantém seleção ao servidor negar publicar por cargo, sem contornar a pe
   await panel.getByRole('checkbox', { name: /^Noite/ }).check();
   await panel.getByRole('button', { name: 'Aplicar publicação' }).click();
   await expect(panel.getByRole('alert')).toHaveText('Seu cargo não pode publicar cardápios.');
-  await expect(manage).toContainText('1 no ar');
+  await expect(manage).toContainText('1 cardápio no ar');
   await expect(page.getByRole('button', { name: /^Cardápio em edição: Noite/, includeHidden: true })).toBeAttached();
   expect(writes).toEqual([{ ids: ['almoco', 'noite'], expected_active_ids: ['almoco'] }]);
   expect(single()).toBe(0);

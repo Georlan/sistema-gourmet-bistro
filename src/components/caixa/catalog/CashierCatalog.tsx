@@ -1,5 +1,7 @@
 import { createPortal } from 'react-dom';
 import { CatalogMenuSwitcher } from './CatalogMenuSwitcher';
+import { CatalogScopeHeader } from './CatalogScopeHeader';
+import { formatLiveMenuNames } from '../../cardapio/catalog/catalogProductHelpers';
 import { ProductEditorSectionHeader } from './ProductEditorSectionHeader';
 import { useActionDialog, userMessage } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
@@ -57,6 +59,9 @@ interface Props {
   cardapioAtivoNome?: string | null;
   catalogHeaderRef?: RefObject<HTMLDivElement | null>;
   hasCatalogHeader?: boolean;
+  shiftState?: 'open' | 'closed' | 'loading' | 'error';
+  onOpenShift?: () => void;
+  onNavigateToShift?: () => void;
 }
 
 interface ProductCustomizationGroup {
@@ -116,6 +121,9 @@ export default function CashierCatalog({
   cardapioAtivoNome,
   catalogHeaderRef,
   hasCatalogHeader,
+  shiftState,
+  onOpenShift,
+  onNavigateToShift,
 }: Props) {
   // O catálogo é carregado sob demanda. Só o atalho do Cardápio online solicita foco.
   useEffect(() => {
@@ -660,6 +668,15 @@ export default function CashierCatalog({
   const isSelectedMenuPublished = Boolean(
     selectedCardapioId && activeMenuIds.includes(selectedCardapioId),
   );
+  const liveMenuNames = useMemo(
+    () => formatLiveMenuNames(cardapios, activeMenuIds),
+    [cardapios, activeMenuIds],
+  );
+  const sellingCount = useMemo(
+    () => displayedProdutos.filter((item) => item.ativo !== false).length,
+    [displayedProdutos],
+  );
+  const pausedCount = displayedProdutos.length - sellingCount;
 
   const resetProductImageState = (url = '') => {
     setProdFormImagem(url);
@@ -774,22 +791,20 @@ export default function CashierCatalog({
     <>
       {actionDialog.dialog}
       {activeTab === 'cardapio' && activeSubTab === 'produtos' && (
-        <div className="space-y-1.5 sm:space-y-4">
-          <OperationalBanner
+        <div className="space-y-2 sm:space-y-3">
+          <CatalogScopeHeader
             id="menu-products-heading"
-            eyebrow="CATÁLOGO"
-            title="Produtos"
-            accent="fáceis de controlar"
-            description="Selecione produtos para pausar, reajustar preços ou mover de categoria sem abrir item por item."
-            metrics={[
-              { label: 'produtos', value: displayedProdutos.length },
-              { label: 'disponíveis', value: displayedProdutos.filter((item) => item.ativo !== false).length },
-              {
-                label: displayedProdutos.filter((item) => item.ativo === false).length === 1 ? 'pausado' : 'pausados',
-                value: displayedProdutos.filter((item) => item.ativo === false).length,
-              },
-              { label: 'categorias', value: apiCategorias.length },
-            ]}
+            variant="products"
+            menuName={activeSelectedMenu?.nome ?? cardapioAtivoNome ?? null}
+            totalInMenu={displayedProdutos.length}
+            totalInStore={apiProdutos.length}
+            sellingCount={sellingCount}
+            pausedCount={pausedCount}
+            liveMenuNames={liveMenuNames}
+            hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
+            shiftState={shiftState}
+            onOpenShift={onOpenShift}
+            onNavigateToShift={onNavigateToShift}
           />
           {catalogHeaderTarget && cardapios && cardapios.length > 0 && createPortal(
               <CatalogMenuSwitcher
@@ -915,23 +930,22 @@ export default function CashierCatalog({
                   headers: { ...authHeaders, 'Content-Type': 'application/json' },
                   body: JSON.stringify({ ativo }),
                 });
-                if (activeCatalogWriteScope.current !== catalogWriteScope) return;
+                if (activeCatalogWriteScope.current !== catalogWriteScope) return false;
                 if (!response.ok) {
                   showToast('Não foi possível atualizar a disponibilidade.', 'error');
-                  return;
+                  return false;
                 }
                 setOptimisticOverrides((current) => ({
                   ...current,
                   [product.id]: { ...current[product.id], ativo },
                 }));
                 await fetchProdutos();
-                if (activeCatalogWriteScope.current === catalogWriteScope) {
-                  showToast(ativo ? 'Produto ativado.' : 'Produto pausado.');
-                }
+                return activeCatalogWriteScope.current === catalogWriteScope;
               } catch {
                 if (activeCatalogWriteScope.current === catalogWriteScope) {
                   showToast('Erro de conexão ao atualizar a disponibilidade.', 'error');
                 }
+                return false;
               }
             }}
             onToggleHighlight={handleToggleHighlight}
@@ -987,7 +1001,15 @@ export default function CashierCatalog({
         </div>
       )}
       {activeTab === 'cardapio' && activeSubTab === 'categorias' && (
-        <div className="space-y-4">
+        <div className="space-y-3">
+          <CatalogScopeHeader
+            variant="global"
+            liveMenuNames={liveMenuNames}
+            hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
+            shiftState={shiftState}
+            onOpenShift={onOpenShift}
+            onNavigateToShift={onNavigateToShift}
+          />
           <OperationalBanner
             id="menu-categories-heading"
             eyebrow="FLUXO DE PREPARO"
@@ -1025,7 +1047,15 @@ export default function CashierCatalog({
         </div>
       )}
       {activeTab === 'cardapio' && ['complementos', 'adicionais', 'modificadores'].includes(activeSubTab) && (
-        <div className="space-y-4">
+        <div className="space-y-3">
+          <CatalogScopeHeader
+            variant="global"
+            liveMenuNames={liveMenuNames}
+            hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
+            shiftState={shiftState}
+            onOpenShift={onOpenShift}
+            onNavigateToShift={onNavigateToShift}
+          />
           <ComplementosTab
             apiBaseUrl={apiBaseUrl}
             authHeaders={authHeaders}
@@ -1044,21 +1074,31 @@ export default function CashierCatalog({
         </div>
       )}
       {activeTab === 'cardapio' && activeSubTab === 'promocoes' && (
-        <CashierPromotionsHub
-          apiBaseUrl={apiBaseUrl}
-          authHeaders={authHeaders}
-          produtos={apiProdutos}
-          hasCoupons={hasCoupons}
-          hasLoyalty={hasLoyalty}
-          onNavigate={
-            setActiveTab
-              ? (tab, subTab) => {
-                  setActiveTab(tab);
-                  setActiveSubTab(subTab);
-                }
-              : undefined
-          }
-        />
+        <div className="space-y-3">
+          <CatalogScopeHeader
+            variant="global"
+            liveMenuNames={liveMenuNames}
+            hasMultipleMenus={Boolean(cardapios && cardapios.length > 1)}
+            shiftState={shiftState}
+            onOpenShift={onOpenShift}
+            onNavigateToShift={onNavigateToShift}
+          />
+          <CashierPromotionsHub
+            apiBaseUrl={apiBaseUrl}
+            authHeaders={authHeaders}
+            produtos={apiProdutos}
+            hasCoupons={hasCoupons}
+            hasLoyalty={hasLoyalty}
+            onNavigate={
+              setActiveTab
+                ? (tab, subTab) => {
+                    setActiveTab(tab);
+                    setActiveSubTab(subTab);
+                  }
+                : undefined
+            }
+          />
+        </div>
       )}
       {reuseMenuId && (() => {
         const search = reuseSearch.trim().toLocaleLowerCase('pt-BR');

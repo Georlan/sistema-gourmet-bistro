@@ -37,7 +37,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeVisible();
     });
 
-    test('mostra busca, criação e visualização sem expor ações em lote ou status', async ({ page }, info) => {
+    test('mostra busca permanente, criação, filtros diagnósticos e visualização sem expor ações em lote', async ({ page }, info) => {
       if (process.env.KOMA_CATALOG_TOOLBAR_EVIDENCE) {
         const phase = process.env.KOMA_CATALOG_TOOLBAR_EVIDENCE;
         await expect(page.locator('.cardapio-products-preview')).toHaveAttribute('href', /\/c\/catalogo-qa$/);
@@ -45,17 +45,15 @@ for (const theme of ['dark', 'light'] as const) {
         await page.screenshot({ path: `/tmp/koma-toolbar-evidence/${phase}-${info.project.name}-${theme}.png`, animations: 'disabled' });
         console.log(`catalog-toolbar ${phase} ${info.project.name} ${theme}: primeiro produto inicia em ${result?.y}px`);
       }
-      await expect(page.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeInViewport();
-      await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeHidden();
+      await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeInViewport();
       const create = page.getByRole('button', { name: 'Novo produto', exact: true });
       await expect(create).toBeInViewport();
       expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await expect(page.getByRole('link', { name: 'Ver cardápio' })).toBeInViewport();
-      await expect(page.getByRole('button', { name: 'Filtros', exact: true })).toBeVisible();
       const more = page.getByRole('button', { name: 'Mais ações', exact: true });
-      await expect(more).toBeInViewport();
+      await expect(more).toBeVisible();
       await expect(page.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeHidden();
-      await expect(page.getByRole('group', { name: 'Filtrar por disponibilidade' })).toBeHidden();
+      await expect(page.getByRole('group', { name: 'Filtrar por disponibilidade' })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
@@ -82,9 +80,9 @@ for (const theme of ['dark', 'light'] as const) {
       const option = panel.getByRole('button', { name: 'Selecionar produtos', exact: true });
       const importer = panel.getByRole('button', { name: 'Importar em massa', exact: true });
       expect((await option.boundingBox())!.y + 44).toBeLessThanOrEqual((await importer.boundingBox())!.y);
-      await expect(panel.getByRole('button', { name: 'Grade', exact: true })).toBeFocused();
+      await expect(option).toBeFocused();
       await page.keyboard.press('ArrowDown');
-      await expect(panel.getByRole('button', { name: 'Lista', exact: true })).toBeFocused();
+      await expect(importer).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(panel).toBeHidden();
       await expect(more).toBeFocused();
@@ -102,7 +100,7 @@ for (const theme of ['dark', 'light'] as const) {
 
       await more.click();
       const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
-      await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
+      await search.click();
       await expect(panel).toBeHidden();
       await expect(search).toBeFocused();
     });
@@ -119,70 +117,26 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByRole('heading', { name: 'Suco natural', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeHidden();
       await expect(beverages.locator('[title="1 pausado"]')).toBeVisible();
-      expect(await beverages.evaluate(node => getComputedStyle(node, '::after').height)).toBe('2px');
     });
 
-    test('Filtros abre por cima dos produtos e expande Fotos sem empurrar a lista', async ({ page }, info) => {
-      const products = page.getByRole('region', { name: 'Lista de produtos' });
-      const filters = page.getByRole('button', { name: 'Filtros', exact: true });
-      const more = page.getByRole('button', { name: 'Mais ações', exact: true });
-      const filterId = await filters.getAttribute('aria-controls');
-      const panel = page.locator('[id=' + JSON.stringify(filterId) + ']');
-      const y = (await products.boundingBox())!.y;
-      await filters.press('Enter');
-      await expect(panel).toBeVisible();
-      expect((await products.boundingBox())!.y).toBeCloseTo(y, 1);
-      const availability = panel.getByRole('group', { name: 'Filtrar por disponibilidade' });
-      const groupWidth = (await availability.boundingBox())!.width;
-      const panelWidth = (await panel.boundingBox())!.width;
-      expect(groupWidth).toBeGreaterThanOrEqual(panelWidth - 24);
+    test('filtros diagnósticos visíveis mantêm alvo de toque e filtram por pausa e foto', async ({ page }) => {
+      const availability = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
+      const photoGroup = page.getByRole('group', { name: 'Filtrar por fotos do produto' });
+      await expect(availability).toBeVisible();
+      await expect(photoGroup).toBeVisible();
       for (const button of await availability.getByRole('button').all()) {
         expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
-      await expect(panel.getByRole('button', { name: /^Qualquer status/ })).toBeFocused();
-      await panel.getByRole('button', { name: 'Fotos', exact: true }).click();
-      await expect(panel.getByRole('button', { name: /^Sem foto/ })).toBeVisible();
-      expect((await products.boundingBox())!.y).toBeCloseTo(y, 1);
-      const bounds = (await panel.boundingBox())!;
-      const viewport = page.viewportSize()!;
-      expect(bounds.x).toBeGreaterThanOrEqual(8);
-      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 8);
-      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height - 8);
-      if (process.env.KOMA_CATALOG_POPOVER_EVIDENCE) {
-        await page.screenshot({ path: `/tmp/koma-overlays-evidence/filtros-${info.project.name}-${theme}.png`, animations: 'disabled' });
-      }
-      await more.click();
-      await expect(panel).toBeHidden();
-      await expect(more).toHaveAttribute('aria-expanded', 'true');
-      await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
-    });
-
-    test('filtros e ações abrem com teclado sem esconder contexto e fecham devolvendo foco', async ({ page }) => {
-      const filters = page.getByRole('button', { name: /^Filtros/ });
-      const more = page.getByRole('button', { name: 'Mais ações', exact: true });
-      const status = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
-      await filters.press('Enter');
-      await expect(status).toBeVisible();
-      await status.getByRole('button', { name: /^Pausados/ }).click();
-      await page.getByRole('button', { name: 'Fotos', exact: true }).click();
-      await page.getByRole('button', { name: /^Sem foto\s/ }).click();
-      await page.keyboard.press('Escape');
-      await expect(filters).toBeFocused();
-      await expect(filters).toHaveAttribute('aria-expanded', 'false');
-      await expect(filters).toContainText('2');
+      await availability.getByRole('button', { name: /^Pausados/ }).click();
+      await photoGroup.getByRole('button', { name: /^Sem foto/ }).click();
       await expect(page.getByRole('heading', { name: 'Suco natural', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeHidden();
 
-      await more.press('Enter');
-      await expect(page.getByRole('button', { name: 'Nova categoria', exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Importar em massa', exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Lista', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Lista', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
-      await expect(more).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByRole('button', { name: 'Importar em massa', exact: true })).toBeHidden();
+      const viewToggle = page.getByRole('group', { name: 'Modo de visualização' });
+      await viewToggle.getByRole('button', { name: 'Exibir em grade' }).click();
+      await expect(viewToggle.getByRole('button', { name: 'Exibir em grade' })).toHaveAttribute('aria-pressed', 'true');
+      await viewToggle.getByRole('button', { name: 'Exibir em lista' }).click();
+      await expect(viewToggle.getByRole('button', { name: 'Exibir em lista' })).toHaveAttribute('aria-pressed', 'true');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
   });

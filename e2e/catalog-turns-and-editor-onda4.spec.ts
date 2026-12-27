@@ -80,7 +80,6 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     await expect(list.locator('article')).toHaveCount(4);
-    await page.getByRole('button', { name: /^Filtros/ }).click();
     const zeroPriceFilter = page.getByRole('button', { name: '2 sem preço em Manhã' });
     await expect(zeroPriceFilter).toBeVisible();
     await zeroPriceFilter.click();
@@ -90,7 +89,6 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(list.getByRole('heading', { name: 'Cuscuz Recheado', exact: true })).toBeVisible();
     await zeroPriceFilter.click();
     await expect(list.locator('article')).toHaveCount(4);
-    await page.keyboard.press('Escape');
 
     // 3. Editor de produto no mobile (1ª dobra) e desktop (comparativo + footer sem sobreposição)
     await selectCatalogMenu(page, /^Meio-Dia/);

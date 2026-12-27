@@ -443,7 +443,7 @@ test('CatalogMenuSwitcher shows editing menu and live menu count separately in t
   );
 
   assert.match(html, /aria-label="Cardápio em edição: Manhã"[^>]*aria-expanded="false"/);
-  assert.match(html, /aria-label="Gerenciar cardápio: 2 no ar"[^>]*aria-expanded="false"/);
+  assert.match(html, /aria-label="Gerenciar cardápio: 2 cardápios no ar"[^>]*aria-expanded="false"/);
   assert.match(html, /role="group" aria-label="Cardápio em edição" hidden=""/);
   assert.match(html, /<dialog[^>]*aria-labelledby=/);
   assert.doesNotMatch(html, /<dialog[^>]* open=/);

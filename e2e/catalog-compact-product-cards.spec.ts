@@ -82,31 +82,9 @@ test('descrição fica recolhida, abre por hover ou toque e por teclado; não ab
   const { card, mutations, catalogReads } = await prepare(page);
   const initialReads = catalogReads();
   const product = card('Hambúrguer da Casa');
-  const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
-  const body = product.getByText(description, { exact: true });
-  await expect(body).toBeHidden();
+  await expect(product.getByRole('button', { name: /Descrição/ })).toHaveCount(0);
   await expect(card('Hambúrguer Simples').getByRole('button', { name: /Descrição/ })).toHaveCount(0);
-  if (info.project.use.hasTouch) {
-    await details.tap();
-    await expect(details).toHaveAttribute('aria-expanded', 'true');
-    await expect(body).toBeVisible();
-    await details.tap();
-  } else {
-    await details.hover();
-    await expect(details).toHaveAttribute('aria-expanded', 'true');
-    await expect(body).toBeVisible();
-    await page.getByRole('button', { name: 'Abrir busca de produtos' }).hover();
-  }
-  await expect(body).toBeHidden();
-  await product.getByRole('button', { name: 'Editar Hambúrguer da Casa' }).focus();
-  await page.keyboard.press('Tab');
-  await expect(details).toBeFocused();
-  await expect(body).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(body).toBeHidden();
-  await expect(details).toBeFocused();
   await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Abrir busca de produtos' }).click();
   await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
   await expect(product).toBeVisible();
   expect(catalogReads()).toBe(initialReads);

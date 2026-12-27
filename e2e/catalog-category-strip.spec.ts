@@ -55,16 +55,10 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const originalRequests = catalogRequests;
   await categories.getByRole('button', { name: /^Lanches/ }).click();
 
-  const photoFilters = page.getByRole('button', { name: 'Fotos', exact: true });
-  if (!(await photoFilters.isVisible())) {
-    await page.getByRole('button', { name: 'Filtros', exact: true }).click();
-  }
-  await photoFilters.click();
   await page.getByRole('button', { name: /^Sem foto\s/ }).click();
   const availability = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
   await availability.getByRole('button', { name: /^Pausados/ }).click();
 
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await search.fill('produto inexistente');
   await search.press('Enter');
@@ -86,9 +80,7 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const allCategories = categories.getByRole('button', { name: /^Todos/ });
   await expect(allCategories).toHaveAttribute('aria-pressed', 'true');
   await expect(allCategories).toBeFocused();
-  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await expect(search).toHaveValue('');
-  await search.press('Escape');
   await expect(list.getByRole('heading', { name: 'Bauru', exact: true })).toBeVisible();
   await expect(list.getByRole('heading', { name: 'Suco', exact: true })).toBeVisible();
   await expect(clearFilters).toHaveCount(0);
