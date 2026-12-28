@@ -552,7 +552,7 @@ app.add_middleware(
         "X-Signup-Token",
         "X-Resume-Token",
     ],
-    expose_headers=["X-Request-ID", "X-Total-Count", "X-Page-Limit", "X-Page-Offset", "X-Has-More", "X-Products-Included"],
+    expose_headers=["Retry-After", "X-Request-ID", "X-Total-Count", "X-Page-Limit", "X-Page-Offset", "X-Has-More", "X-Products-Included"],
     max_age=7200,
 )
 

@@ -76,7 +76,7 @@ for (const [code, message] of [
       if (route.request().method() === "POST") {
         writes++;
         if (code === 'rejected') return route.fulfill({status:400,json:{detail:'Intervalo rejeitado'}});
-        if (code === 'rate_limited') return route.fulfill({status:429,headers:{'Retry-After':'17'},json:{}});
+        if (code === 'rate_limited') return route.fulfill({status:429,headers:{'Retry-After':'17','Access-Control-Expose-Headers':'Retry-After'},json:{}});
         return route.fulfill({status:code.endsWith('timeout') ? 504 : 502,json:{code,detail:'Não repita o envio.'}});
       }
       reads++;
