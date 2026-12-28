@@ -1,5 +1,19 @@
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 import {cashierConfig, mockCashierBackend, seedCashierSession} from './fixtures/cashier';
+
+async function openMerchantPanel(page: Page) {
+  const channels = page.locator('.koma-inicio__channels');
+  const label = 'Consultar disponibilidade no iFood';
+  // The insights panel above this disclosure is lazy. Wait for the
+  // authenticated channel to mount before interacting with its summary.
+  await expect(channels.getByText(label, {exact: true})).toBeAttached();
+  if (!(await channels.evaluate(el => (el as HTMLDetailsElement).open))) {
+    await channels.locator('summary').press('Enter');
+  }
+  await expect(channels).toHaveJSProperty('open', true);
+  await channels.getByRole('button', {name: label}).click();
+  return channels;
+}
 
 test('Canais web mantêm estado confirmado durante rede lenta e rejeitam alteração concorrente', async ({page}) => {
   await mockCashierBackend(page);
@@ -86,12 +100,7 @@ for (const [code, message] of [
     await seedCashierSession(page);
     await page.addInitScript(() => {sessionStorage.setItem("koma_active_tab","inicio"); sessionStorage.setItem("koma_active_subtab","resumo");});
     await page.goto("/?view=caixa");
-    const canais = page.locator(".koma-inicio__channels");
-    await expect(canais).toBeVisible();
-    if (!(await canais.evaluate(el => (el as HTMLDetailsElement).open))) {
-      await canais.getByText("Gerenciar canais",{exact:true}).click();
-    }
-    await canais.getByRole("button",{name:"Consultar disponibilidade no iFood"}).click();
+    const canais = await openMerchantPanel(page);
     await page.getByText("Horários e pausas",{exact:true}).click();
     await page.getByText("Agendar pausa",{exact:true}).click();
     await page.getByLabel("Motivo",{exact:true}).fill("Teste QA");
@@ -186,13 +195,7 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
   await page.addInitScript(() => {sessionStorage.setItem("koma_active_tab","inicio"); sessionStorage.setItem("koma_active_subtab","resumo");});
   await page.goto("/?view=caixa");
 
-  const canais = page.locator(".koma-inicio__channels");
-  await expect(canais).toBeVisible();
-  if (!(await canais.evaluate(el => (el as HTMLDetailsElement).open))) {
-    await canais.getByText("Gerenciar canais",{exact:true}).click();
-  }
-
-  await canais.getByRole("button",{name:"Consultar disponibilidade no iFood"}).click();
+  const canais = await openMerchantPanel(page);
   await expect(canais.getByText("Bistrô Sandbox KÔMA").first()).toBeVisible();
   await expect(canais.getByText(/Av\. Paulista, 1000/)).toBeVisible();
   await expect(canais.getByText("Entrega · App iFood")).toBeVisible();
