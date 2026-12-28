@@ -174,6 +174,7 @@ class Merchant:
     def __init__(self, api: IfoodAPI, merchant_id: UUID):
         self.api = api
         self.mid = merchant_id
+        self.write_accepted = False
         self.root = f"/merchant/v1.0/merchants/{merchant_id}/"
 
     @staticmethod
@@ -208,17 +209,36 @@ class Merchant:
     def status(self):
         return TypeAdapter(list[Operation]).validate_python(self.read("status"))
 
+    def _write(self, method: str, resource: str, expected: int, **kwargs):
+        # A Merchant instance covers one operator request. Never replay a mutation
+        # on token refresh. Keep acceptance even when a later read is rejected.
+        self.write_accepted = False
+        operation = resource.split("/", 1)[0]
+        try:
+            response = self.api._authorized_request(
+                method, self.root + resource, operation, retry_unauthorized=False, **kwargs,
+            )
+            self.api._require_status(response, operation, expected=expected)
+        except IfoodAPIError as exc:
+            if exc.operation == operation:
+                if exc.reason == "timeout" or exc.status in (408, 504):
+                    raise IfoodAPIError(operation, "write_timeout") from None
+                if exc.status is None or not 400 <= exc.status < 500:
+                    raise IfoodAPIError(operation, "write_uncertain") from None
+            raise
+        self.write_accepted = True
+        return response
+
     def update_week(self, expected: list[Shift], target_shifts: list[Shift]):
         current = self.hours()
         if current != week(expected):
             raise ValueError("Semana alterada. Confira a nova prévia.")
         target = week(target_shifts)
         if target != current:
-            response = self.api._authorized_request(
-                "PUT", self.root + "opening-hours", "opening-hours",
+            self._write(
+                "PUT", "opening-hours", 201,
                 json={"storeId": str(self.mid), "shifts": [s.model_dump() for s in target]},
             )
-            self.api._require_status(response, "opening-hours", expected=201)
             if self.hours() != target:
                 raise IfoodAPIError("opening-hours", "readback_mismatch")
         return target
@@ -229,11 +249,10 @@ class Merchant:
             raise ValueError("Semana alterada. Confira a nova prévia.")
         target = preview_day(current, day, shifts)
         if target != current:
-            response = self.api._authorized_request(
-                "PUT", self.root + "opening-hours", "opening-hours",
+            self._write(
+                "PUT", "opening-hours", 201,
                 json={"storeId": str(self.mid), "shifts": [s.model_dump() for s in target]},
             )
-            self.api._require_status(response, "opening-hours", expected=201)
             if self.hours() != target:
                 raise IfoodAPIError("opening-hours", "readback_mismatch")
         return target
@@ -250,36 +269,32 @@ class Merchant:
             "start": _iso_utc(proposed.start),
             "end": _iso_utc(proposed.end),
         }
-        response = self.api._post(
-            self.root + "interruptions",
-            "interruptions",
-            json=payload,
-            expected_status=201,
-        )
+        response = self._write("POST", "interruptions", 201, json=payload)
         created_id: str | None = None
         if response.content:
             try:
-                created = ExistingPause.model_validate(response.json())
-                created_id = created.id
-            except (ValueError, ValidationError):
-                created_id = None
+                created = response.json()
+            except ValueError:
+                raise IfoodAPIError("interruptions", "readback_mismatch") from None
+            if not isinstance(created, dict) or ("id" in created and not isinstance(created["id"], str)):
+                raise IfoodAPIError("interruptions", "readback_mismatch")
+            created_id = created.get("id")
         start_norm = _utc_seconds(proposed.start)
         end_norm = _utc_seconds(proposed.end)
         rows = self.pauses(now)
-        matched = any(
+        matched = sum(
             (created_id is None or p.id == created_id)
             and (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip()) == (start_norm, end_norm, description)
             for p in rows
         )
-        if not matched:
+        if matched != 1:
             raise IfoodAPIError("interruptions", "readback_mismatch")
         return rows
 
     def remove(self, pause_id: str, now: datetime):
         if not any(p.id == pause_id for p in self.pauses(now)):
             raise ValueError("Pausa não encontrada ou vencida.")
-        response = self.api._authorized_request("DELETE", self.root + "interruptions/" + pause_id, "interruptions")
-        self.api._require_status(response, "interruptions", expected=204)
+        self._write("DELETE", "interruptions/" + pause_id, 204)
         rows = self.pauses(now)
         if any(p.id == pause_id for p in rows):
             raise IfoodAPIError("interruptions", "readback_mismatch")

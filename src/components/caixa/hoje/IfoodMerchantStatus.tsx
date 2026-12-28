@@ -115,18 +115,31 @@ export function IfoodMerchantStatus({ apiBaseUrl, authorization }: { apiBaseUrl:
   return <Unit key={apiBaseUrl} apiBaseUrl={apiBaseUrl} authorization={authorization} />;
 }
 
+function writeWarning(code?: string, seconds?: number): string {
+  switch (code) {
+    case 'readback_mismatch': return 'Alteração recebida. A agenda ainda diverge.';
+    case 'readback_failed': return 'Alteração recebida. A consulta falhou.';
+    case 'readback_timeout': return 'Alteração recebida. A consulta demorou demais.';
+    case 'readback_rate_limited':
+      return 'Alteração recebida. O iFood limitou a consulta.' +
+        (typeof seconds === 'number' && seconds > 0 ? ` Aguarde ${seconds}s.` : '');
+    case 'write_timeout': return 'O envio excedeu o tempo de espera.';
+    default: return 'Envio sem confirmação.';
+  }
+}
+
 function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization: string }) {
   const [data, setData] = useState<Status>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [writeUncertain, setWriteUncertain] = useState(false);
+  const [writeUncertain, setWriteUncertain] = useState('');
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setData(undefined);
     setError('');
     setBusy(false);
-    setWriteUncertain(false);
+    setWriteUncertain('');
     return () => pending.current?.abort();
   }, [authorization]);
 
@@ -167,15 +180,18 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
             : 'Limite de consultas atingido. Aguarde para tentar novamente.',
         );
       } else if (!response.ok) {
-        if (proposal) setWriteUncertain(true);
-        else setError('Não foi possível consultar a agenda.');
+        const body = await response.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!proposal) setError('Não foi possível consultar a agenda.');
+        else if (body?.code === 'preflight_failed') setError('Falha ao consultar a loja. Nada foi enviado.');
+        else setWriteUncertain(writeWarning(body?.code, body?.retry_after_seconds));
       } else {
         const result = await response.json();
         if (!controller.signal.aborted) setData(result);
       }
     } catch {
       if (!controller.signal.aborted) {
-        if (proposal) setWriteUncertain(true);
+        if (proposal) setWriteUncertain(writeWarning());
         else setError('Sem resposta do iFood. Confira a conexão.');
       }
     } finally {
@@ -214,7 +230,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
           <RefreshCw size={15} className={busy ? 'animate-spin' : ''} aria-hidden="true" />
           <span>
             {busy
-              ? 'Consultando…'
+              ? 'Aguarde…'
               : writeUncertain
                 ? 'Conferir agenda'
                 : error
@@ -253,7 +269,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>
-            Alteração não confirmada. Não repita o envio. Confira a agenda no Portal do Parceiro antes de reabrir esta tela.
+            {writeUncertain} Não repita o envio. Confira no Portal do Parceiro.
           </p>
         </div>
       )}

@@ -64,12 +64,15 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
     if change and not enabled:
         raise IfoodPilotBlocked("sandbox_writes_disabled")
 
+    store: Merchant | None = None
+
     def read(api, mid):
+        nonlocal store
         store = Merchant(api, mid)
 
-        def schedule():
-            hours = store.hours()
-            pauses = sorted(store.pauses(datetime.now(timezone.utc)), key=lambda p: p.id)
+        def schedule(hours=None, pauses=None):
+            hours = store.hours() if hours is None else hours
+            pauses = sorted(store.pauses(datetime.now(timezone.utc)) if pauses is None else pauses, key=lambda p: p.id)
             content = [restaurant_id, str(mid), [row.model_dump(mode="json") for row in hours + pauses]]
             revision = hashlib.sha256(json.dumps(content).encode()).hexdigest()
             return dict(hours=hours, pauses=pauses, revision=revision)
@@ -82,14 +85,13 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
                     raise ValueError("A agenda mudou.")
                 now = datetime.now(timezone.utc)
                 if isinstance(change, DayChange):
-                    store.update_day(state["hours"], change.day, change.shifts)
+                    state = schedule(hours=store.update_day(state["hours"], change.day, change.shifts))
                 elif isinstance(change, WeekChange):
-                    store.update_week(state["hours"], change.shifts)
+                    state = schedule(hours=store.update_week(state["hours"], change.shifts))
                 elif isinstance(change, SchedulePause):
-                    store.pause(change.pause, now)
+                    state = schedule(pauses=store.pause(change.pause, now))
                 else:
-                    store.remove(change.pause_id, now)
-                state = schedule()
+                    state = schedule(pauses=store.remove(change.pause_id, now))
             operations = store.status()
         except ValidationError:
             raise IfoodAPIError("merchant", "invalid_response") from None
@@ -102,4 +104,18 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
             min_poll_interval_seconds=MIN_STATUS_POLL_INTERVAL_SECONDS,
         )
 
-    return read_scoped(db, restaurant_id, "merchant", read)
+    # Classify outside read_scoped so the sandbox limiter first sees any 429
+    # and a binding revoked during the final scope check cannot mask acceptance.
+    try:
+        return read_scoped(db, restaurant_id, "merchant", read)
+    except (IfoodAPIError, IfoodPilotBlocked, ValueError) as exc:
+        if store is None or not store.write_accepted:
+            raise
+        if isinstance(exc, IfoodAPIError):
+            if exc.reason == "readback_mismatch":
+                raise
+            if exc.status == 429:
+                raise IfoodAPIError("merchant", "readback_rate_limited", retry_after=exc.retry_after) from None
+            if exc.reason == "timeout" or exc.status in (408, 504):
+                raise IfoodAPIError("merchant", "readback_timeout") from None
+        raise IfoodAPIError("merchant", "readback_failed") from None

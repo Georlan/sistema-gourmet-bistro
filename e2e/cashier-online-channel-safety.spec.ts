@@ -51,50 +51,71 @@ test('Canais web mantêm estado confirmado durante rede lenta e rejeitam altera�
 
 // iFood returned 201 in the sandbox but the readback contained no interruption.
 // A failed confirmation must not become a success or an invitation to repeat POST.
-test("Merchant mantém alteração incerta bloqueada após nova leitura", async ({page}) => {
-  await mockCashierBackend(page);
-  await page.route("**/caixa/configuracoes", route => route.fulfill({json:{...cashierConfig, cardapio_online_addon:true}}));
-  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
-  await page.route("**/api/integracoes/canais/ifood", route => route.fulfill({json:{
-    provider:"ifood", connection:{state:"conectado", environment:"test", merchant_query_enabled:true, merchant_name:"Loja QA"},
-    payment_mappings:{prepaid:[],collect_on_delivery:[],review:[]}, internal_methods:[]
-  }}));
-  let writes = 0;
-  let reads = 0;
-  await page.route("**/api/integracoes/canais/ifood/merchant", route => {
-    if (route.request().method() === "POST") {
-      writes++;
-      return route.fulfill({status:502,json:{detail:"Alteração não confirmada."}});
+for (const [code, message] of [
+  ['readback_mismatch', 'A agenda ainda diverge'],
+  ['readback_timeout', 'A consulta demorou demais'],
+  ['readback_rate_limited', 'O iFood limitou a consulta'],
+  ['readback_failed', 'A consulta falhou'],
+  ['write_timeout', 'O envio excedeu o tempo'],
+  ['write_uncertain', 'Envio sem confirmação'],
+  ['preflight_failed', 'Nada foi enviado'],
+  ['rejected', 'Intervalo rejeitado'],
+  ['rate_limited', 'Aguarde 17s'],
+] as const) {
+  test('Merchant distingue resultado da alteração sem repetir o envio · ' + code, async ({page}) => {
+    await mockCashierBackend(page);
+    await page.route("**/caixa/configuracoes", route => route.fulfill({json:{...cashierConfig, cardapio_online_addon:true}}));
+    await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+    await page.route("**/api/integracoes/canais/ifood", route => route.fulfill({json:{
+      provider:"ifood", connection:{state:"conectado", environment:"test", merchant_query_enabled:true, merchant_name:"Loja QA"},
+      payment_mappings:{prepaid:[],collect_on_delivery:[],review:[]}, internal_methods:[]
+    }}));
+    let writes = 0;
+    let reads = 0;
+    await page.route("**/api/integracoes/canais/ifood/merchant", route => {
+      if (route.request().method() === "POST") {
+        writes++;
+        if (code === 'rejected') return route.fulfill({status:400,json:{detail:'Intervalo rejeitado'}});
+        if (code === 'rate_limited') return route.fulfill({status:429,headers:{'Retry-After':'17'},json:{}});
+        return route.fulfill({status:code.endsWith('timeout') ? 504 : 502,json:{code,detail:'Não repita o envio.'}});
+      }
+      reads++;
+      return route.fulfill({json:{operations:[],hours:[],pauses:[],can_edit:true,revision:"a".repeat(64),checked_at:new Date().toISOString()}});
+    });
+    await page.route("**/relatorios/hoje", route => route.fulfill({json:{financeiro_disponivel:false,ativacao:null,alertas:[]}}));
+    await seedCashierSession(page);
+    await page.addInitScript(() => {sessionStorage.setItem("koma_active_tab","inicio"); sessionStorage.setItem("koma_active_subtab","resumo");});
+    await page.goto("/?view=caixa");
+    const canais = page.locator(".koma-inicio__channels");
+    await expect(canais).toBeVisible();
+    if (!(await canais.evaluate(el => (el as HTMLDetailsElement).open))) {
+      await canais.getByText("Gerenciar canais",{exact:true}).click();
     }
-    reads++;
-    return route.fulfill({json:{operations:[],hours:[],pauses:[],can_edit:true,revision:"a".repeat(64),checked_at:new Date().toISOString()}});
+    await canais.getByRole("button",{name:"Consultar disponibilidade no iFood"}).click();
+    await page.getByText("Horários e pausas",{exact:true}).click();
+    await page.getByText("Agendar pausa",{exact:true}).click();
+    await page.getByLabel("Motivo",{exact:true}).fill("Teste QA");
+    await canais.getByLabel("Início",{exact:true}).fill("2027-01-01T12:00");
+    await canais.getByLabel("Fim",{exact:true}).fill("2027-01-01T13:00");
+    await page.getByRole("button",{name:"Revisar pausa"}).click();
+    await page.getByRole("button",{name:"Confirmar no teste"}).click();
+    await expect(canais.getByRole('alert')).toContainText(message);
+    if (['preflight_failed', 'rejected', 'rate_limited'].includes(code)) {
+      await expect(canais.getByText(/Não repita o envio/)).toHaveCount(0);
+      await expect(canais.getByText('Agendar pausa', {exact:true})).toHaveCount(0);
+      expect(writes).toBe(1);
+      return;
+    }
+    await expect(canais.getByText(/Não repita o envio/)).toBeVisible();
+    await expect(canais.getByRole("button",{name:"Tentar novamente",exact:true})).toHaveCount(0);
+    if (process.env.KOMA_CAPTURE_IFOOD_REVIEW) await canais.getByText(/Não repita o envio/).locator("..").screenshot({path:test.info().outputPath("alerta.png")});
+    await canais.getByRole("button",{name:"Conferir agenda",exact:true}).click();
+    await expect(page.getByText(/Não repita o envio/)).toBeVisible();
+    await expect(page.getByText("Agendar pausa",{exact:true})).toHaveCount(0);
+    expect(writes).toBe(1);
+    await expect.poll(() => reads).toBe(2);
   });
-  await page.route("**/relatorios/hoje", route => route.fulfill({json:{financeiro_disponivel:false,ativacao:null,alertas:[]}}));
-  await seedCashierSession(page);
-  await page.addInitScript(() => {sessionStorage.setItem("koma_active_tab","inicio"); sessionStorage.setItem("koma_active_subtab","resumo");});
-  await page.goto("/?view=caixa");
-  const canais = page.locator(".koma-inicio__channels");
-  await expect(canais).toBeVisible();
-  if (!(await canais.evaluate(el => (el as HTMLDetailsElement).open))) {
-    await canais.getByText("Gerenciar canais",{exact:true}).click();
-  }
-  await canais.getByRole("button",{name:"Consultar disponibilidade no iFood"}).click();
-  await page.getByText("Horários e pausas",{exact:true}).click();
-  await page.getByText("Agendar pausa",{exact:true}).click();
-  await page.getByLabel("Motivo",{exact:true}).fill("Teste QA");
-  await canais.getByLabel("Início",{exact:true}).fill("2027-01-01T12:00");
-  await canais.getByLabel("Fim",{exact:true}).fill("2027-01-01T13:00");
-  await page.getByRole("button",{name:"Revisar pausa"}).click();
-  await page.getByRole("button",{name:"Confirmar no teste"}).click();
-  await expect(page.getByText(/Não repita o envio/)).toBeVisible();
-  await expect(canais.getByRole("button",{name:"Tentar novamente",exact:true})).toHaveCount(0);
-  if (process.env.KOMA_CAPTURE_IFOOD_REVIEW) await canais.getByText(/Não repita o envio/).locator("..").screenshot({path:test.info().outputPath("alerta.png")});
-  await canais.getByRole("button",{name:"Conferir agenda",exact:true}).click();
-  await expect(page.getByText(/Não repita o envio/)).toBeVisible();
-  await expect(page.getByText("Agendar pausa",{exact:true})).toHaveCount(0);
-  expect(writes).toBe(1);
-  await expect.poll(() => reads).toBe(2);
-});
+}
 
 test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e permite editar/encerrar no sandbox", async ({page}) => {
   await mockCashierBackend(page);

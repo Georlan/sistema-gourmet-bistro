@@ -11,7 +11,7 @@ from app.adapters.orders.ifood_reconciliation import request_month, read_month
 from app.services.ifood_readiness import _TEST_APP
 
 
-@pytest.mark.parametrize("issue", ["ok", "conflict", "timeout", "merchantId", "competence", "id", "missing_id", "missing_scope", "collision"])
+@pytest.mark.parametrize("issue", ["ok", "conflict", "timeout", "merchantId", "competence", "id", "missing_id", "missing_scope", "collision", "unauthorized"])
 def test_monthly_report_reuses_request_and_rejects_foreign_result(issue):
     mid, request_id = uuid4(), str(uuid4())
     calls, waits = [], []
@@ -24,6 +24,8 @@ def test_monthly_report_reuses_request_and_rejects_foreign_result(issue):
         calls.append(req.method)
         if req.method == "POST":
             assert req.url.path == f"/financial/v3.0/merchants/{mid}/reconciliation/on-demand"
+            if issue == "unauthorized":
+                return httpx.Response(401)
             if issue == "missing_scope":
                 return httpx.Response(202, json={"requestId": request_id})
             if issue == "collision":

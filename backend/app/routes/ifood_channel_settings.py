@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -69,7 +70,7 @@ def list_ifood_merchants(
     except IfoodPilotBlocked:
         raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
     except IfoodAPIError as exc:
-        _raise_merchant_api_error(exc, is_write=False)
+        _raise_merchant_api_error(exc)
 
 
 @router.get("/merchant")
@@ -92,7 +93,17 @@ def change_ifood_merchant(
     return _merchant_request(response, db, change)
 
 
-def _raise_merchant_api_error(exc: IfoodAPIError, *, is_write: bool) -> None:
+_UNCERTAIN_CHANGES = {
+    "readback_mismatch": "O iFood recebeu a alteração, mas a agenda ainda diverge.",
+    "readback_failed": "O iFood recebeu a alteração, mas não foi possível conferir a agenda.",
+    "readback_timeout": "O iFood recebeu a alteração, mas a consulta excedeu o tempo limite.",
+    "readback_rate_limited": "O iFood recebeu a alteração e limitou as consultas.",
+    "write_timeout": "O prazo de envio terminou sem confirmação do iFood.",
+    "write_uncertain": "O iFood não confirmou o envio.",
+}
+
+
+def _raise_merchant_api_error(exc: IfoodAPIError) -> None:
     if exc.status == 429:
         raise HTTPException(
             429,
@@ -116,11 +127,10 @@ def _raise_merchant_api_error(exc: IfoodAPIError, *, is_write: bool) -> None:
             409,
             "Registro não encontrado ou já encerrado no iFood. Atualize a agenda.",
         ) from None
-    if is_write and exc.reason == "readback_mismatch":
-        raise HTTPException(
-            502,
-            "O iFood recebeu a alteração, mas não confirmou na releitura. Não repita; confira no Portal do Parceiro.",
-        ) from None
+    if exc.status == 422:
+        raise HTTPException(422, "O iFood rejeitou os dados informados. Revise a agenda.") from None
+    if exc.reason == "timeout" or exc.status in (408, 504):
+        raise HTTPException(504, "A consulta ao iFood excedeu o tempo limite.") from None
     raise HTTPException(502, "O iFood não confirmou a situação da unidade.") from None
 
 
@@ -133,7 +143,23 @@ def _merchant_request(response, db, change=None):
     except IfoodPilotBlocked:
         raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
     except IfoodAPIError as exc:
-        _raise_merchant_api_error(exc, is_write=change is not None)
+        if change is not None and exc.reason in _UNCERTAIN_CHANGES:
+            message = _UNCERTAIN_CHANGES[exc.reason] + " Não repita o envio. Confira no Portal do Parceiro."
+            body = {"detail": message, "code": exc.reason}
+            if exc.reason == "readback_rate_limited":
+                body["retry_after_seconds"] = int(exc.retry_after or "30")
+            return JSONResponse(
+                content=body,
+                status_code=504 if exc.reason.endswith("_timeout") else 502,
+                headers={"Cache-Control": "private, no-store"},
+            )
+        if change is not None and (exc.status is None or exc.status >= 500):
+            return JSONResponse(
+                content={"code": "preflight_failed", "detail": "Não foi possível conferir a loja. Nada foi enviado."},
+                status_code=504 if exc.reason == "timeout" or exc.status == 504 else 502,
+                headers={"Cache-Control": "private, no-store"},
+            )
+        _raise_merchant_api_error(exc)
 
 
 @router.put("/conexao")

@@ -331,3 +331,117 @@ def test_real_food_test_marker_is_read_without_granting_access_to_unknown_values
     assert store.details({**payload, "test": False}).test is False
     with pytest.raises(ValidationError):
         store.details({**payload, "test": "UNKNOWN"})
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    ("preflight", 504, "preflight_failed"),
+    ("write_401", 403, None),
+    ("write_409", 409, None),
+    ("write_429", 429, None),
+    ("write_timeout", 504, "write_timeout"),
+    ("write_503", 502, "write_uncertain"),
+    ("read_400", 502, "readback_failed"),
+    ("read_403", 502, "readback_failed"),
+    ("read_409", 502, "readback_failed"),
+    ("read_429", 502, "readback_rate_limited"),
+    ("read_timeout", 504, "readback_timeout"),
+    ("read_invalid", 502, "readback_failed"),
+    ("read_mismatch", 502, "readback_mismatch"),
+    ("final_status", 502, "readback_failed"),
+    ("revoked", 502, "readback_failed"),
+])
+def test_merchant_route_distinguishes_rejection_from_failed_confirmation(monkeypatch, failure, status, code):
+    from fastapi import HTTPException, Response
+    from app.routes import ifood_channel_settings as route
+    from app.services import ifood_merchant as service
+
+    writes = []
+    shifts = [dict(dayOfWeek="MONDAY", start="11:00", duration=60)]
+
+    def handler(req):
+        if failure == "preflight" and checking_change:
+            raise httpx.ReadTimeout("private")
+        if req.method == "PUT":
+            writes.append(req.method)
+            if failure == "write_timeout":
+                raise httpx.ReadTimeout("private")
+            if failure.startswith("write_"):
+                return httpx.Response(int(failure[-3:]), headers={"Retry-After": "17"})
+            return httpx.Response(201)
+        if req.url.path.endswith("/opening-hours"):
+            if not writes or failure == "read_mismatch":
+                return httpx.Response(200, json=[])
+            if failure == "read_invalid":
+                return httpx.Response(200, json=[{"not": "a shift"}])
+            if failure == "read_timeout":
+                raise httpx.ReadTimeout("private")
+            if failure.startswith("read_"):
+                return httpx.Response(int(failure[-3:]), headers={"Retry-After": "17"})
+            return httpx.Response(200, json=shifts)
+        if writes and failure == "final_status" and req.url.path.endswith("/status"):
+            return httpx.Response(409)
+        return httpx.Response(200, json=[])
+
+    store = adapter(handler)
+    store.api._last_merchant_details = {"id": str(store.mid)}
+
+    def scoped(db, rid, module, read):
+        result = read(store.api, store.mid)
+        if writes and failure == "revoked":
+            raise service.IfoodPilotBlocked("binding_changed")
+        return result
+
+    monkeypatch.setattr(service, "read_scoped", scoped)
+    monkeypatch.setattr(service, "_enabled", lambda rid: True)
+    monkeypatch.setattr(route, "require_tenant_id", lambda: 81234)
+    checking_change = False
+    revision = route._merchant_request(Response(), None)["revision"]
+    checking_change = True
+    change = service.WeekChange(revision=revision, action="week_hours", confirm="sandbox", shifts=shifts)
+    if code:
+        result = route._merchant_request(Response(), None, change)
+        body = json.loads(result.body)
+        assert body["code"] == code
+        assert ("nada foi enviado" if failure == "preflight" else "não repita") in body["detail"].lower()
+        assert "private" not in str(body)
+        if failure == "read_429":
+            assert body["retry_after_seconds"] == 17
+    else:
+        with pytest.raises(HTTPException) as raised:
+            route._merchant_request(Response(), None, change)
+        result = raised.value
+        if failure == "write_429":
+            assert result.headers["Retry-After"] == "17"
+    assert result.status_code == status
+    assert writes == ([] if failure == "preflight" else ["PUT"])
+
+
+@pytest.mark.parametrize("response", [{"id": "A"}, {"id": None}, {}])
+def test_pause_must_confirm_exact_reference_or_one_unambiguous_match(response):
+    proposed = dict(start="2026-12-28T12:00:00Z", end="2026-12-28T13:00:00Z", description="QA")
+    rows = []
+
+    def handler(req):
+        if req.method == "POST":
+            rows.append(dict(id="B", **proposed))
+            if not response:
+                rows.append(dict(id="C", **proposed))
+            return httpx.Response(201, json=response)
+        return httpx.Response(200, json=rows)
+
+    with pytest.raises(IfoodAPIError, match="readback_mismatch"):
+        adapter(handler).pause(Pause(**proposed), datetime(2026, 12, 27, tzinfo=timezone.utc))
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+def test_catalog_does_not_repeat_mutation_on_401(method):
+    writes = []
+
+    def handler(req):
+        writes.append(req.method)
+        return httpx.Response(401)
+
+    store = adapter(handler)
+    with pytest.raises(IfoodAPIError):
+        store.api.execute_catalog_write({"method": method, "path": f"/catalog/v2.0/merchants/{store.mid}/items", "json": {}})
+    assert writes == [method]

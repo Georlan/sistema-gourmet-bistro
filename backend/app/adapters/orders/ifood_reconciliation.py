@@ -42,7 +42,7 @@ def request_month(api: IfoodAPI, mid: UUID, month: str, *, wait=sleep) -> MonthR
     _scope(mid, month)
     path = f"/financial/v3.0/merchants/{mid}/reconciliation/on-demand"
     headers = {"x-request-homologation": "true"}
-    response = api._authorized_request("POST", path, "financial", headers=headers, json={"competence": month})
+    response = api._authorized_request("POST", path, "financial", headers=headers, retry_unauthorized=False, json={"competence": month})
     api._require_status(response, "financial", expected=(200, 202, 409))
     reused = response.status_code == 409
     try:
