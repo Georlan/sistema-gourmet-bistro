@@ -34,6 +34,8 @@ def test_cors_official_allowed_origin():
     response = client.get("/health", headers={"Origin": OFFICIAL_ORIGIN})
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == OFFICIAL_ORIGIN
+    exposed = response.headers.get("access-control-expose-headers", "").lower().split(",")
+    assert "retry-after" in {name.strip() for name in exposed}
 
 
 def test_cors_malicious_origin_blocked():

@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.adapters.orders.ifood_event_payload import IfoodOrderEvent
 from app.database import SessionLocal, TenantScopeError, TenantSession
 from app.models import IfoodInboxEvent, Restaurante
-from app.services.ifood_inbox import store_ifood_events
+from app.services.ifood_inbox import record_polling_ack, store_ifood_events
 from app.services.tenant_deprovisioning import build_deprovision_plan, execute_deprovision
 from app.services.tenant_first_day_reset import build_tenant_first_day_plan
 
@@ -164,6 +164,10 @@ def test_pg17_force_rls_and_minimum_grants(pg17_sessions):
                    has_table_privilege('ifood_inbox_events', 'UPDATE'),
                    has_table_privilege('ifood_inbox_events', 'DELETE')
         """)).one() == (True, True, False, False)
+        assert db.execute(text("""
+            SELECT has_column_privilege('ifood_inbox_events', 'acknowledged_at', 'UPDATE'),
+                   has_column_privilege('ifood_inbox_events', 'order_id', 'UPDATE')
+        """)).one() == (True, False)
         assert not db.scalar(text("""
             SELECT EXISTS (
                 SELECT 1 FROM pg_class c
@@ -212,3 +216,26 @@ def test_pg17_inbox_inventory_and_qa_purge_respect_tenant_boundaries(pg17_sessio
 
     with pg17_sessions(restaurante_id=other_restaurant_id) as db:
         assert db.scalar(select(IfoodInboxEvent.event_id)) == event["event_id"]
+
+
+def test_pg17_ack_is_scoped_by_tenant_and_merchant_even_when_event_ids_collide(pg17_sessions):
+    a, b = _restaurant_id(), _restaurant_id()
+    _seed(pg17_sessions, a, b)
+    event = _parsed(_event())
+    second = _parsed({**_event(), "event_id": event.event_id})
+    for tenant in (a, b):
+        with pg17_sessions(restaurante_id=tenant) as db:
+            assert store_ifood_events(db, restaurant_id=tenant, events=[event, second]) == 2
+            db.commit()
+    with pg17_sessions(restaurante_id=a) as db:
+        with pytest.raises(TenantScopeError):
+            record_polling_ack(db, restaurant_id=b, events=[event])
+        record_polling_ack(db, restaurant_id=a, events=[event])
+        db.commit()
+    for tenant in (a, b):
+        with pg17_sessions(restaurante_id=tenant) as db:
+            rows = db.scalars(select(IfoodInboxEvent)).all()
+            assert len(rows) == 2
+            assert {row.merchant_id for row in rows if row.acknowledged_at} == (
+                {event.merchant_id} if tenant == a else set()
+            )

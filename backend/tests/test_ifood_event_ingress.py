@@ -167,3 +167,24 @@ def test_heartbeat_only_lists_active_merchants(binding):
 
 def test_disconnected_binding_does_not_call_polling_transport():
     assert IfoodEventIngress(SessionLocal, {}).poll(None) == IfoodPollingResult()
+
+
+def test_poll_only_marks_chunks_acknowledged_by_provider(binding, monkeypatch):
+    merchant, tenant = binding
+    events = [placed(merchant, event_id=f"evt_{i}") for i in range(3)]
+    monkeypatch.setattr("app.services.ifood_event_ingress._ACK_BATCH_LIMIT", 2)
+
+    class Transport:
+        def poll_events(self, merchant_ids):
+            return events
+
+        def acknowledge_events(self, chunk):
+            if chunk[0].event_id == "evt_2":
+                raise RuntimeError("second chunk unavailable")
+
+    with pytest.raises(RuntimeError, match="second chunk unavailable"):
+        IfoodEventIngress(SessionLocal, {merchant: tenant}).poll(Transport())
+    with SessionLocal(restaurante_id=tenant) as db:
+        rows = db.scalars(select(IfoodInboxEvent)).all()
+        assert len(rows) == 3
+        assert {row.event_id for row in rows if row.acknowledged_at} == {"evt_0", "evt_1"}

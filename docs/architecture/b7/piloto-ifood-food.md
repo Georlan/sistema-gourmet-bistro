@@ -2,6 +2,15 @@
 
 Consulte o [estado vigente do B7](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood) para saber se o piloto está liberado. Este documento descreve o procedimento, não autoriza ativação nem concede acesso a lojas reais.
 
+## Primeiro turno autorizado
+
+1. **Responsável da unidade** confirma a janela, um único operador para o aceite manual e quem acompanha BeeFood e Portal do Parceiro. Manter ambos disponíveis. Se o pedido já foi aceito em outro canal, interromper e conferir o identificador antes de agir.
+2. **Integração** confere UUID da unidade, aplicativo de produção, Order e Events e pareamento ativo no tenant correto. Checar custódia do segredo e executar o pré-voo abaixo. Aprovação por e-mail sozinha não libera operação.
+3. **Infraestrutura** comprova no ambiente alvo dois ciclos de expurgo e monitor com importador parado, recebimento externo independente e falha detectada de cada rotina em QA. Registrar horários e destinatário sem dados pessoais. Qualquer pendência bloqueia a abertura.
+4. **Responsável e técnico** registram a autorização específica de ativação após os requisitos abaixo. No primeiro pedido, conferir origem, horário, adicionais e pagamento. Online aprovado não gera nova cobrança. Divergência ou mistura incompatível exige revisão antes de receber.
+5. **Caixa e cozinha** conferem uma comanda, um aceite, produção no KDS e papel físico quando aplicável. Marcar pronto e seguir a modalidade. Conferir conclusão remota, evento persistido, ACK e recebimento único antes de ampliar.
+6. **Em caso de dúvida**, suspender novos comandos do piloto, consultar o pedido no Portal e retomar o fluxo combinado no BeeFood sem reenviar comandos incertos. Preservar a fila e reconciliar por ID antes de retomar.
+
 ## Antes de liberar
 
 1. Revogar/substituir qualquer segredo exposto antes de uso. Inserir o novo em um gerenciador de segredos do backend autorizado, não em chat, PR, argumentos do comando, arquivo de catálogo ou log. Não mudar o acesso de lojas que não fazem parte do piloto.

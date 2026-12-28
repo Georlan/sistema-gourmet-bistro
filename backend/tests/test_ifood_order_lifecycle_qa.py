@@ -504,7 +504,8 @@ def test_scheduled_order_blocks_early_kds_and_prep_then_completes_in_window(life
         ]
 
 
-def test_collect_on_delivery_with_partial_benefits_vs_mixed_payment_blocked(lifecycle_env, monkeypatch):
+@pytest.mark.parametrize("sale_day", ["2027-02-28", "2027-03-01"])
+def test_collect_on_delivery_with_partial_benefits_vs_mixed_payment_blocked(lifecycle_env, monkeypatch, sale_day):
     rid = lifecycle_env["rid"]
     mid = lifecycle_env["merchant_uuid"]
     cash_order_id = uuid.uuid4()
@@ -516,7 +517,7 @@ def test_collect_on_delivery_with_partial_benefits_vs_mixed_payment_blocked(life
         "displayId": "6301",
         "orderType": "DELIVERY",
         "orderTiming": "IMMEDIATE",
-        "createdAt": "2026-12-27T13:00:00Z",
+        "createdAt": f"{sale_day}T13:00:00Z",
         "isTest": True,
         "category": "FOOD",
         "salesChannel": "IFOOD",
@@ -593,9 +594,9 @@ def test_collect_on_delivery_with_partial_benefits_vs_mixed_payment_blocked(life
 
     events = [
         {"id": str(uuid.uuid4()), "orderId": str(cash_order_id), "merchantId": str(mid),
-         "code": "PLC", "fullCode": "PLACED", "createdAt": "2026-12-27T13:00:00Z"},
+         "code": "PLC", "fullCode": "PLACED", "createdAt": f"{sale_day}T13:00:00Z"},
         {"id": str(uuid.uuid4()), "orderId": str(mixed_order_id), "merchantId": str(mid),
-         "code": "PLC", "fullCode": "PLACED", "createdAt": "2026-12-27T13:00:05Z"},
+         "code": "PLC", "fullCode": "PLACED", "createdAt": f"{sale_day}T13:00:05Z"},
     ]
 
     def transport(request):
@@ -638,6 +639,8 @@ def test_collect_on_delivery_with_partial_benefits_vs_mixed_payment_blocked(life
         ).one()
         assert Decimal(str(ext_ref.raw_payload["merchant_discount"])) == Decimal("3.0")
         assert Decimal(str(ext_ref.raw_payload["marketplace_discount"])) == Decimal("5.0")
+        # Fiscal presentation must not change customer collection or merchant payout.
+        assert Decimal(str(ext_ref.raw_payload["merchant_payout_expected"])) == Decimal("33.0")
 
 
 def test_crash_recovery_without_second_get_and_official_cancellation_restores_stock(lifecycle_env, monkeypatch):

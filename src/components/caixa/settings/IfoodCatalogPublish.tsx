@@ -61,7 +61,15 @@ export default function IfoodCatalogPublish({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflictNotice, setConflictNotice] = useState('');
+  const [uncertain, setUncertain] = useState(false);
   const [resultMsg, setResultMsg] = useState('');
+
+  const warningRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!uncertain) return;
+    warningRef.current?.focus({ preventScroll: true });
+    warningRef.current?.scrollIntoView({ block: 'center' });
+  }, [uncertain]);
 
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -104,7 +112,7 @@ export default function IfoodCatalogPublish({
   }
 
   async function requestPreview() {
-    if (busy) return;
+    if (busy || uncertain || abortRef.current) return;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setBusy(true);
@@ -132,10 +140,10 @@ export default function IfoodCatalogPublish({
         setError(
           response.status === 403
             ? 'Publicação bloqueada: apenas unidades de teste autorizadas podem publicar.'
-            : response.status === 404
-              ? (body.detail || 'Item ou categoria não encontrados no catálogo iFood.')
+            : response.status === 404 || response.status === 409
+              ? (typeof body.detail === 'string' ? body.detail : 'Confira o item ou a categoria no catálogo iFood.')
               : response.status === 400 || response.status === 422
-                ? (body.detail || 'Confira os campos informados antes de gerar a prévia.')
+                ? (typeof body.detail === 'string' ? body.detail : 'Confira os campos informados antes de gerar a prévia.')
                 : 'Não foi possível gerar a prévia de publicação.',
         );
         setPreview(null);
@@ -150,12 +158,15 @@ export default function IfoodCatalogPublish({
         setError('Não foi possível consultar a prévia de publicação.');
       }
     } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
       if (!ctrl.signal.aborted) setBusy(false);
     }
   }
 
   async function applyPublish() {
-    if (busy || !preview || !confirmed) return;
+    if (busy || uncertain || abortRef.current || !preview || !confirmed) return;
+    setPreview(null);
+    setConfirmed(false);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setBusy(true);
@@ -181,12 +192,15 @@ export default function IfoodCatalogPublish({
       );
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
+        if (ctrl.signal.aborted) return;
+        if (response.status >= 500 || response.status === 408) {
+          setUncertain(true);
+          return;
+        }
         if (response.status === 409) {
           setConflictNotice(
-            body.detail || 'O catálogo remoto mudou desde a prévia. Atualize a prévia para resolver o conflito antes de publicar.',
+            typeof body.detail === 'string' ? body.detail : 'O catálogo mudou. Revise a nova prévia.',
           );
-          setPreview(null);
-          setConfirmed(false);
           return;
         }
         setError(
@@ -194,29 +208,41 @@ export default function IfoodCatalogPublish({
             ? 'Publicação bloqueada: apenas ambiente de teste autorizado.'
             : response.status === 429
               ? 'Limite de requisições atingido. Aguarde antes de tentar novamente.'
-              : (body.detail || 'O iFood não confirmou a publicação. Gere uma nova prévia antes de tentar de novo.'),
+              : (typeof body.detail === 'string' ? body.detail : 'Verifique os dados e gere uma nova prévia.'),
         );
         return;
       }
       const data = await response.json();
       if (ctrl.signal.aborted) return;
-      if (data.noop) {
+      if (data.noop === true) {
         setResultMsg('Nenhuma alteração necessária: o valor já está igual no iFood.');
+      } else if (data.applied === true && data.readback_status === 'matched') {
+        setResultMsg('Publicado no iFood de teste com releitura confirmada.');
       } else {
-        setResultMsg(
-          `Publicado no iFood (Teste) com releitura ${data.readback_status === 'matched' || data.readback_status === 'confirmed' ? 'confirmada' : 'pendente'}. O cardápio próprio do KÔMA não foi alterado.`,
-        );
+        setUncertain(true);
+        return;
       }
-      setPreview(null);
-      setConfirmed(false);
-      await onPublished();
+      try {
+        await onPublished();
+      } catch {
+        if (!ctrl.signal.aborted) setError('Confira os vínculos ao reabrir a tela.');
+      }
     } catch {
-      if (!ctrl.signal.aborted) {
-        setError('Falha ao confirmar a publicação. Consulte uma nova prévia antes de repetir.');
-      }
+      if (!ctrl.signal.aborted) setUncertain(true);
     } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
       if (!ctrl.signal.aborted) setBusy(false);
     }
+  }
+
+  if (uncertain) {
+    return (
+      <section aria-label="Publicar no iFood" className="border-b border-koma-border pb-4">
+        <p role="alert" ref={warningRef} tabIndex={-1} className="text-sm text-koma-foreground">
+          Publicação sem confirmação. Não repita o envio. Confira o catálogo de teste no iFood antes de reabrir esta tela.
+        </p>
+      </section>
+    );
   }
 
   const beforeSummary = preview?.summary?.before as { price?: number; status?: string } | undefined;
@@ -235,7 +261,7 @@ export default function IfoodCatalogPublish({
         </h3>
       </div>
       <p className="text-sm text-koma-muted">
-        Altere preço, disponibilidade ou envie um produto para o catálogo de teste do iFood sem alterar o preço do cardápio próprio KÔMA. Toda escrita exige prévia e confirmação explícita.
+        Confira a prévia antes de publicar. Os preços do cardápio próprio continuam iguais.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -384,7 +410,7 @@ export default function IfoodCatalogPublish({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {!conflictNotice && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={busy || (mode !== 'upsert_item' && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim()))}
@@ -394,7 +420,7 @@ export default function IfoodCatalogPublish({
           <RefreshCw size={15} aria-hidden="true" />
           {preview ? 'Atualizar prévia de publicação' : 'Gerar prévia de publicação'}
         </button>
-      </div>
+      </div>}
 
       {busy && <p role="status" className="text-sm text-koma-muted">Consultando catálogo de teste…</p>}
 

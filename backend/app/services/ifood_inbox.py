@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from sqlalchemy import func, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as insert_postgresql
 from sqlalchemy.dialects.sqlite import insert as insert_sqlite
 from sqlalchemy.orm import Session
@@ -55,3 +56,22 @@ def store_ifood_events(
         )
         inserted += len(db.scalars(statement).all())
     return inserted
+
+
+def record_polling_ack(db: Session, *, restaurant_id: int, events: Sequence[IfoodOrderEvent]) -> None:
+    """Stamp only the first accepted ACK for each envelope, separately from processing."""
+    if restaurant_id != _effective_tenant_id(db) or restaurant_id is None:
+        raise TenantScopeError("Confirmação de evento iFood fora do tenant da sessão.")
+
+    table = IfoodInboxEvent.__table__
+    for offset in range(0, len(events), _MAX_ROWS_PER_INSERT):
+        keys = [(event.merchant_id, event.event_id) for event in events[offset:offset + _MAX_ROWS_PER_INSERT]]
+        db.execute(
+            update(table)
+            .where(
+                table.c.restaurante_id == restaurant_id,
+                table.c.acknowledged_at.is_(None),
+                tuple_(table.c.merchant_id, table.c.event_id).in_(keys),
+            )
+            .values(acknowledged_at=func.now())
+        )

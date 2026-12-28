@@ -2621,6 +2621,7 @@ class IfoodInboxEvent(Base):
     full_code = Column(String(128), nullable=False)
     occurred_at = Column(DateTime(timezone=True), nullable=False)
     received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
     processing_status = Column(String(24), nullable=False, default="pending", server_default="pending")
     attempts = Column(Integer, nullable=False, default=0, server_default="0")
     next_attempt_at = Column(DateTime(timezone=True), nullable=True)

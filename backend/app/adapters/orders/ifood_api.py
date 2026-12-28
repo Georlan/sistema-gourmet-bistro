@@ -257,12 +257,9 @@ class IfoodAPI:
         payload = spec.get("json")
         if method not in {"POST", "PUT", "PATCH"} or not path.startswith("/catalog/v2.0/merchants/"):
             raise ValueError("Requisição de catálogo inválida.")
-        if method == "POST":
-            response = self._post(path, operation, json=payload, expected_status=(200, 201, 202))
-        elif method == "PUT":
-            response = self._put(path, operation, json=payload, expected_status=(200, 201, 202))
-        else:
-            response = self._patch(path, operation, json=payload, expected_status=(200, 202, 204))
+        expected = (200, 202, 204) if method == "PATCH" else (200, 201, 202)
+        response = self._authorized_request(method, path, operation, json=payload, retry_unauthorized=False)
+        self._require_status(response, operation, expected=expected)
         if response.status_code == 204 or not response.content:
             return None
         try:
@@ -271,7 +268,8 @@ class IfoodAPI:
             return None
 
     def _authorized_request(
-        self, method: str, path: str, operation: str, *, headers: dict[str, str] | None = None, **kwargs: Any,
+        self, method: str, path: str, operation: str, *, headers: dict[str, str] | None = None,
+        retry_unauthorized: bool = True, **kwargs: Any,
     ) -> httpx.Response:
         for attempt in range(2):
             token = self._access_token()
@@ -283,7 +281,7 @@ class IfoodAPI:
             with self._token_lock:
                 if self._token is token:
                     self._token = None
-            if response.status_code == 403 or attempt:
+            if response.status_code == 403 or attempt or not retry_unauthorized:
                 if self._on_access_denied:
                     self._on_access_denied(response.status_code)
                 return response

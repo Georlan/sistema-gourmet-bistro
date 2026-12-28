@@ -51,6 +51,7 @@ from app.security import create_access_token
 from app.services.ifood_event_ingress import IfoodEventIngress
 from app.services.marketplace_inbox_consumer import (
     claim_due_events,
+    consume_tenant_inbox,
     process_claimed_event,
     reprocess_inbox_event,
     run_inbox_cycle,
@@ -876,10 +877,15 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(
                     })
                     store_ifood_events(db, restaurant_id=rid, events=[confirmation])
                     db.commit()
-                    confirmed = run_inbox_cycle(
-                        SessionLocal, details_fetcher=lambda *_: pytest.fail("Repeated detail"), worker_id="qa-cfm",
-                    )
-                    assert confirmed[rid][0].status == "completed"
+                    # Match the pilot scope. A retry due in another fixture must
+                    # never be served by this order's fail-on-fetch callback.
+                    with SessionLocal(restaurante_id=rid) as consumer:
+                        confirmed = consume_tenant_inbox(
+                            consumer, restaurant_id=rid, merchant_id=str(merchant),
+                            details_fetcher=lambda *_: pytest.fail("Repeated detail"), worker_id="qa-cfm",
+                        )
+                    assert len(confirmed) == 1 and confirmed[0].status == "completed"
+                    assert reads == ["PLACED"]
                 else:
                     assert reads == ["PLACED", "PLACED"]
                     remote_status = "CONFIRMED"

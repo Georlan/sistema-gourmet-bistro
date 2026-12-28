@@ -255,3 +255,23 @@ def test_order_reconciliation_preserves_unallocated_and_prior_period_events():
     assert prior not in repr(view)
     data["settlements"][0]["settlements"][0]["closingItems"][0]["status"] = "PENDING"
     assert _read(cfg, data).successful_transfers is None
+
+
+def test_month_request_rechecks_binding_between_generation_and_poll():
+    from app.services.ifood_financial import request_ifood_month
+
+    cfg = _seed(SessionLocal)
+    calls = []
+
+    def handle(req):
+        if req.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "fixture", "expiresIn": 60, "type": "bearer"})
+        calls.append(req.method)
+        _revise(SessionLocal, cfg, remove=True)
+        return httpx.Response(202, json={"requestId": str(uuid4()), "competence": "2025-08",
+                                        "merchantId": str(cfg.merchant_id)})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(IfoodPilotBlocked):
+            request_ifood_month(SessionLocal, config=cfg, credentials=CREDENTIALS, client=client, month="2025-08")
+        assert calls == ["POST"]

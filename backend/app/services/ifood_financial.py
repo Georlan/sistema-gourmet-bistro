@@ -8,6 +8,7 @@ import httpx
 
 from ..adapters.orders.ifood_api import IfoodAPI, IfoodAPIError, IfoodApplicationCredentials
 from ..adapters.orders.ifood_financial import FinancialHomologation, _identifier, _require, _rows
+from ..adapters.orders.ifood_reconciliation import MonthRequest, request_month
 from ..config import is_homologation_environment
 from .financial_read import FinancialPeriod
 from .financeiro import money
@@ -155,14 +156,7 @@ def _project(reader: FinancialHomologation) -> FinancialPreview:
     )
 
 
-def preview_ifood_financial(
-    session_factory, *, config: IfoodPilotConfig, credentials: IfoodApplicationCredentials,
-    client: httpx.Client, period: FinancialPeriod,
-) -> FinancialPreview:
-    """One closed Monday–Sunday calculation range. Always request simulated data."""
-    if period.start_day.weekday() != 0 or (period.end_day - period.start_day).days != 6:
-        raise IfoodPilotBlocked("financial_week_required")
-
+def _financial_guard(session_factory, config: IfoodPilotConfig, credentials: IfoodApplicationCredentials):
     def revision():
         if not is_homologation_environment() or config.environment != "test" or credentials.client_id != str(_TEST_APP):
             raise IfoodPilotBlocked("financial_sandbox_only")
@@ -178,6 +172,30 @@ def preview_ifood_financial(
         if revision() != initial:
             raise IfoodPilotBlocked("financial_binding_changed")
 
+    return guard
+
+
+def request_ifood_month(
+    session_factory, *, config: IfoodPilotConfig, credentials: IfoodApplicationCredentials,
+    client: httpx.Client, month: str,
+) -> MonthRequest:
+    """Explicit sandbox job only, outside the cashier request path."""
+    guard = _financial_guard(session_factory, config, credentials)
+    api = IfoodAPI(client, credentials, before_request=guard)
+    result = request_month(api, config.merchant_id, month)
+    guard()
+    return result
+
+
+def preview_ifood_financial(
+    session_factory, *, config: IfoodPilotConfig, credentials: IfoodApplicationCredentials,
+    client: httpx.Client, period: FinancialPeriod,
+) -> FinancialPreview:
+    """One closed Monday–Sunday calculation range. Always request simulated data."""
+    if period.start_day.weekday() != 0 or (period.end_day - period.start_day).days != 6:
+        raise IfoodPilotBlocked("financial_week_required")
+
+    guard = _financial_guard(session_factory, config, credentials)
     api = IfoodAPI(client, credentials, before_request=guard)
     reader = FinancialHomologation(api, config.merchant_id, period.start_day, period.end_day)
     try:
