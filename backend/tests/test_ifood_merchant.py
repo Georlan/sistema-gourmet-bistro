@@ -320,3 +320,14 @@ def test_same_id_with_different_interval_is_not_a_confirmation():
 
     with pytest.raises(IfoodAPIError, match="readback_mismatch"):
         adapter(handler).pause(Pause(**created), datetime(2026, 12, 27, tzinfo=timezone.utc))
+
+
+def test_real_food_test_marker_is_read_without_granting_access_to_unknown_values():
+    from pydantic import ValidationError
+
+    store = adapter(lambda req: pytest.fail("não chamar HTTP com a unidade já verificada"))
+    payload = {"id": str(store.mid), "test": "TEST"}
+    assert store.details(payload).test is True
+    assert store.details({**payload, "test": False}).test is False
+    with pytest.raises(ValidationError):
+        store.details({**payload, "test": "UNKNOWN"})

@@ -58,6 +58,12 @@ class MerchantDetails(MerchantSummary):
     address: MerchantAddress | None = None
     operations: list[MerchantOperationSummary] = []
 
+    @field_validator("test", mode="before")
+    @classmethod
+    def normalize_test_marker(cls, value):
+        # Food v1 can return the literal TEST. This display field grants no scope.
+        return True if value == "TEST" else value
+
 
 class Shift(BaseModel):
     model_config = ConfigDict(extra="forbid")

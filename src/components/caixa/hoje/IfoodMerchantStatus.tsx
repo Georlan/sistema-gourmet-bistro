@@ -131,8 +131,9 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
   }, [authorization]);
 
   async function refresh(proposal?: Proposal) {
+    if (pending.current && !pending.current.signal.aborted) return;
+    if (proposal && writeUncertain) return;
     const controller = new AbortController();
-    pending.current?.abort();
     pending.current = controller;
     setBusy(true);
     setError('');
@@ -144,6 +145,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         cache: 'no-store',
         signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (response.status === 403) {
         setData(undefined);
         setError('Confira a autorização Merchant da unidade de teste no portal.');
@@ -155,6 +157,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         } catch {
           // ignore malformed error body
         }
+        if (controller.signal.aborted) return;
         setError(detail || 'Confira os intervalos e atualize a agenda antes de tentar novamente.');
       } else if (response.status === 429) {
         const retryAfter = response.headers.get('Retry-After');
@@ -165,7 +168,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         );
       } else if (!response.ok) {
         if (proposal) setWriteUncertain(true);
-        setError('Sem confirmação. Atualize e confira a agenda antes de repetir.');
+        else setError('Não foi possível consultar a agenda.');
       } else {
         const result = await response.json();
         if (!controller.signal.aborted) setData(result);
@@ -173,9 +176,10 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
     } catch {
       if (!controller.signal.aborted) {
         if (proposal) setWriteUncertain(true);
-        setError('Sem resposta do iFood. Confira a conexão.');
+        else setError('Sem resposta do iFood. Confira a conexão.');
       }
     } finally {
+      if (pending.current === controller) pending.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -211,11 +215,13 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
           <span>
             {busy
               ? 'Consultando…'
-              : error
-                ? 'Tentar novamente'
-                : data
-                  ? 'Atualizar disponibilidade'
-                  : 'Consultar disponibilidade no iFood'}
+              : writeUncertain
+                ? 'Conferir agenda'
+                : error
+                  ? 'Tentar novamente'
+                  : data
+                    ? 'Atualizar disponibilidade'
+                    : 'Consultar disponibilidade no iFood'}
           </span>
         </button>
       </div>
@@ -247,8 +253,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <p>
-            Alteração não confirmada. Não repita o envio; confira a agenda no Portal do Parceiro antes de reabrir esta
-            tela.
+            Alteração não confirmada. Não repita o envio. Confira a agenda no Portal do Parceiro antes de reabrir esta tela.
           </p>
         </div>
       )}

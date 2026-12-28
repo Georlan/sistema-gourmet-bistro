@@ -87,7 +87,9 @@ test("Merchant mantém alteração incerta bloqueada após nova leitura", async 
   await page.getByRole("button",{name:"Revisar pausa"}).click();
   await page.getByRole("button",{name:"Confirmar no teste"}).click();
   await expect(page.getByText(/Não repita o envio/)).toBeVisible();
-  await canais.getByRole("button",{name:"Tentar novamente",exact:true}).click();
+  await expect(canais.getByRole("button",{name:"Tentar novamente",exact:true})).toHaveCount(0);
+  if (process.env.KOMA_CAPTURE_IFOOD_REVIEW) await canais.getByText(/Não repita o envio/).locator("..").screenshot({path:test.info().outputPath("alerta.png")});
+  await canais.getByRole("button",{name:"Conferir agenda",exact:true}).click();
   await expect(page.getByText(/Não repita o envio/)).toBeVisible();
   await expect(page.getByText("Agendar pausa",{exact:true})).toHaveCount(0);
   expect(writes).toBe(1);
