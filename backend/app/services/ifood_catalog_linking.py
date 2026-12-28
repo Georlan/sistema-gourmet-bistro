@@ -664,8 +664,12 @@ def preview_authorized_catalog_import(
             flag("category_requires_review", "unlinked")
             continue
         product_names.add(norm_name)
+        image_url = raw.get("image_url")
+        if image_url is not None and not isinstance(image_url, str):
+            image_url = None
         result["new"].append({
             **item, "external_code": code, "description": description.strip(),
+            "image_url": image_url or "",
             "category_name": matching[0].nome if matching else category,
             "category_id": matching[0].id if matching else None,
         })
@@ -712,7 +716,8 @@ def apply_authorized_catalog_import(
             category_id = category["id"]
         drafts.append({
             "acao": "criar_pausado", "id": f"prod-{uuid.uuid4().hex}", "nome": item["name"],
-            "descricao": item["description"], "categoria_id": category_id, "preco": str(item["price"]),
+            "descricao": item["description"], "imagem": item.get("image_url") or "",
+            "categoria_id": category_id, "preco": str(item["price"]),
         })
     ids = save_draft(db, restaurant_id, {
         "cardapio": {"id": None}, "novas_categorias": list(categories.values()), "itens": drafts,

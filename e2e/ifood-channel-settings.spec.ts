@@ -391,3 +391,157 @@ test('busca a integração e consulta avaliações e vendas D-1 apenas sob deman
   await expect(page.getByText(/4 pedidos · GMV indisponível/)).toBeVisible();
   expect(reads).toEqual(['GET', 'GET']);
 });
+
+test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica bidirecional com revisão e conflito 409', async ({ page }) => {
+  await mockCashierBackend(page);
+  const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
+  const itemPizza = randomUUID();
+  const linkedItem = '22222222-2222-2222-2222-222222222222';
+  const base = '**/api/integracoes/canais/ifood';
+  const previewHash = 'a'.repeat(64);
+  let publishAttempts = 0;
+
+  await page.route(base + '/onboarding', route =>
+    route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({
+    json: {
+      provider: 'ifood',
+      connection: {
+        state: 'conectado',
+        activity_state: 'idle_no_orders',
+        merchant_id: merchant,
+        merchant_name: 'Loja QA Sandbox',
+        environment: 'test',
+        authorization_status: 'authorized',
+        authorized_modules: { events: true, order: true, merchant: true, catalog: true },
+        catalog_query_enabled: true,
+        module_limitations: [],
+        last_event_at: null,
+        last_error: null,
+        auto_accept: false,
+        server_managed_credentials: true,
+      },
+      payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] },
+      internal_methods: [],
+    },
+  }));
+  await page.route(base + '/catalogo/pendencias?merchant_id=' + merchant, route =>
+    route.fulfill({
+      json: {
+        pending_items: [],
+        links: [{
+          id: 'lk-1',
+          merchant_id: merchant,
+          external_path_key: linkedItem,
+          item_kind: 'product',
+          local_id: 'prod-101',
+          external_name: 'Burger Clássico iFood',
+          external_code: 'prod-101',
+        }],
+        local_products: [{ id: 'prod-101', nome: 'Burger Clássico KÔMA', preco: 32 }],
+        local_modifiers: [],
+      },
+    }));
+  await page.route(base + '/catalogo/importacao/ifood', route =>
+    route.fulfill({
+      json: {
+        catalog_id: 'c1',
+        preview_id: previewHash,
+        new: [{
+          external_path_key: itemPizza,
+          name: 'Pizza Meio a Meio',
+          category_name: 'Pizzas',
+          price: 45,
+          structure_type: 'PIZZA',
+          image_url: 'https://static-images.ifood.com.br/image/upload/t_high/pratos/pizza.jpg',
+          shifts: [{ days_label: 'Sex, Sáb, Dom', start_time: '18:00', end_time: '23:30' }],
+          channel_contexts: [
+            { context: 'DEFAULT', price: 45, status: 'AVAILABLE' },
+            { context: 'WHITELABEL', price: 42, status: 'AVAILABLE' },
+          ],
+          pizza_fractions: {
+            max_flavors: 2,
+            min_flavors: 1,
+            matrix: [{ size_name: 'Grande', flavor_name: 'Calabresa', exact_price: 45 }],
+          },
+          review_notes: ['Item possui horário de exibição específico no iFood.'],
+          groups: [],
+        }],
+        updates: [],
+        unavailable: [],
+        existing: [],
+        unlinked: [],
+        conflicts: [],
+      },
+    }));
+  await page.route(base + '/catalogo/publicacao/previa', route =>
+    route.fulfill({
+      json: {
+        action: 'update_price',
+        catalog_id: 'c1',
+        environment: 'test',
+        preview_id: previewHash,
+        noop: false,
+        requires_explicit_confirmation: true,
+        conflicts: [],
+        summary: {
+          item_id: linkedItem,
+          item_name: 'Burger Clássico iFood',
+          context: 'DEFAULT',
+          field: 'price',
+          before: { price: 32, status: 'AVAILABLE' },
+          after: { price: 36.5, status: 'AVAILABLE' },
+          local_menu_unchanged: true,
+        },
+      },
+    }));
+  await page.route(base + '/catalogo/publicacao/aplicar', route => {
+    publishAttempts++;
+    if (publishAttempts === 1) {
+      return route.fulfill({ status: 409, json: { detail: 'O catálogo remoto mudou desde a prévia.' } });
+    }
+    return route.fulfill({
+      json: {
+        action: 'update_price',
+        applied: true,
+        noop: false,
+        readback_status: 'matched',
+      },
+    });
+  });
+
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+
+  // 1. Verifica importação rica na UI
+  const importRegion = page.getByRole('region', { name: 'Importar do iFood' });
+  await importRegion.getByRole('button', { name: 'Consultar cardápio' }).click();
+  await expect(importRegion.getByText('Pizza Meio a Meio')).toBeVisible();
+  await expect(importRegion.getByText('Foto validada')).toBeVisible();
+  await expect(importRegion.getByText(/Sex, Sáb, Dom 18:00–23:30/)).toBeVisible();
+  await expect(importRegion.getByText(/Canais iFood: DEFAULT/)).toBeVisible();
+  await expect(importRegion.getByText(/Frações: até 2 sabores/)).toBeVisible();
+
+  // 2. Verifica saída bidirecional com revisão explícita e resolução de conflito 409
+  const publishRegion = page.getByRole('region', { name: 'Publicar no iFood' });
+  await publishRegion.getByLabel('Novo preço no iFood').fill('36.50');
+  await publishRegion.getByRole('button', { name: 'Gerar prévia de publicação' }).click();
+  await expect(publishRegion.getByText(/Antes no iFood: R.*32,00/)).toBeVisible();
+  await expect(publishRegion.getByText(/Depois no iFood: R.*36,50/)).toBeVisible();
+  const confirmBtn = publishRegion.getByRole('button', { name: 'Confirmar e publicar no iFood' });
+  await expect(confirmBtn).toBeDisabled();
+  await publishRegion.getByRole('checkbox').check();
+  await expect(confirmBtn).toBeEnabled();
+  await confirmBtn.click();
+
+  // Conflito 409 -> recarrega prévia -> confirma e publica
+  await expect(publishRegion.getByRole('alert')).toContainText('O catálogo remoto mudou');
+  await publishRegion.getByRole('button', { name: 'Recarregar prévia atualizada' }).click();
+  await publishRegion.getByRole('checkbox').check();
+  await publishRegion.getByRole('button', { name: 'Confirmar e publicar no iFood' }).click();
+  await expect(publishRegion.getByRole('status')).toContainText('releitura confirmada');
+  expect(publishAttempts).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+});

@@ -110,6 +110,7 @@ def save_draft(db: Session, tenant: int, plan: dict) -> list[str]:
             continue
         db.add(Produto(
             restaurante_id=tenant, id=item["id"], nome=item["nome"], descricao=item["descricao"],
+            imagem=item.get("imagem") or "",
             categoria_id=item["categoria_id"], cardapio_id=plan["cardapio"]["id"],
             preco=Decimal(item["preco"] or "0"), ativo=False,
         ))

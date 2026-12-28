@@ -114,3 +114,21 @@ def read_scoped(db, rid, module, read, *, expected=None):
     if _current(db, rid, module, lock=module == "catalog") != scope:
         raise IfoodPilotBlocked("binding_changed")
     return result
+
+
+def write_scoped(db, rid, module, write_fn, *, expected=None):
+    """Executa escrita apenas em sandbox autorizado; bloqueia IDs comerciais protegidos."""
+    if rid in {1, 6}:
+        raise IfoodPilotBlocked("protected_restaurant_write_blocked")
+    scope = _current(db, rid, module)
+    if scope.config.environment != "test":
+        raise IfoodPilotBlocked("commercial_write_blocked")
+    mid = scope.config.merchant_id
+    if expected is not None and str(mid) != expected:
+        raise IfoodPilotBlocked("merchant_mismatch")
+    db.rollback()
+    with _readers[module].open(scope) as api:
+        result = write_fn(api, mid)
+    if _current(db, rid, module, lock=True) != scope:
+        raise IfoodPilotBlocked("binding_changed")
+    return result

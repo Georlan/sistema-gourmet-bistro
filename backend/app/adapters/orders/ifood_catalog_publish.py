@@ -146,3 +146,313 @@ def readback(plan: Preview, observed: Snapshot | None) -> Literal["unconfirmed",
         (key, plan.target if key == plan.context else old) for key, old in plan.before.values
     ))
     return "matched" if observed == expected else "diverged"
+
+
+_TEMPLATES = {"DEFAULT", "PIZZA", "COMBO"}
+
+
+@dataclass(frozen=True)
+class CategoryDraft:
+    name: str
+    template: str = "DEFAULT"
+    status: str = "AVAILABLE"
+    external_code: str | None = None
+
+
+def build_create_category_request(scope: Scope, catalog_id: UUID, draft: CategoryDraft) -> dict:
+    """Constrói POST oficial de categoria no Catalog v2 (somente sandbox autorizado)."""
+    scope.validate()
+    if not isinstance(catalog_id, UUID):
+        raise ValueError("Identificador de catálogo inválido.")
+    name = (draft.name or "").strip()
+    if not 0 < len(name) <= 120:
+        raise ValueError("Nome de categoria inválido.")
+    if draft.template not in _TEMPLATES:
+        raise ValueError("Template de categoria não suportado.")
+    if draft.status not in _STATUS:
+        raise ValueError("Status de categoria inválido.")
+    body: dict = {"name": name, "template": draft.template, "status": draft.status}
+    if draft.external_code:
+        code = draft.external_code.strip()
+        if len(code) > 128:
+            raise ValueError("Código externo de categoria muito longo.")
+        body["externalCode"] = code
+    return {
+        "method": "POST",
+        "path": f"/catalog/v2.0/merchants/{scope.merchant_id}/catalogs/{catalog_id}/categories",
+        "json": body,
+    }
+
+
+@dataclass(frozen=True)
+class OptionDraft:
+    name: str
+    price: Decimal
+    status: str = "AVAILABLE"
+    external_code: str | None = None
+    option_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class OptionGroupDraft:
+    name: str
+    min_selections: int
+    max_selections: int
+    options: tuple[OptionDraft, ...]
+    status: str = "AVAILABLE"
+    group_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class ItemUpsertDraft:
+    category_id: UUID
+    name: str
+    price: Decimal
+    status: str = "AVAILABLE"
+    description: str = ""
+    external_code: str | None = None
+    image_url: str | None = None
+    item_id: UUID | None = None
+    product_id: UUID | None = None
+    context: str = "DEFAULT"
+    context_overrides: tuple[tuple[str, Values], ...] = ()
+    option_groups: tuple[OptionGroupDraft, ...] = ()
+    shifts: tuple[dict, ...] = ()
+
+
+def build_upsert_item_request(scope: Scope, draft: ItemUpsertDraft) -> dict:
+    """Constrói PUT /catalog/v2.0/merchants/{merchantId}/items com validação estrita."""
+    scope.validate()
+    if not isinstance(draft.category_id, UUID):
+        raise ValueError("Identificador de categoria iFood inválido.")
+    name = (draft.name or "").strip()
+    if not 0 < len(name) <= 200:
+        raise ValueError("Nome do item inválido.")
+    price = _price(draft.price)
+    if draft.status not in _STATUS:
+        raise ValueError("Status do item inválido.")
+    if draft.context not in scope.contexts:
+        raise PermissionError("Contexto ausente no catálogo autorizado.")
+
+    item_payload: dict = {
+        "categoryId": str(draft.category_id),
+        "status": draft.status,
+        "price": {"value": float(price)},
+    }
+    if draft.item_id is not None:
+        item_payload["id"] = str(draft.item_id)
+    if draft.external_code:
+        code = draft.external_code.strip()
+        if len(code) > 128:
+            raise ValueError("Código externo inválido.")
+        item_payload["externalCode"] = code
+
+    if draft.context_overrides:
+        modifiers = []
+        seen_ctx = set()
+        for ctx, vals in draft.context_overrides:
+            if ctx not in scope.contexts or ctx in seen_ctx:
+                raise PermissionError("Contexto de preço/status não autorizado ou duplicado.")
+            seen_ctx.add(ctx)
+            modifiers.append({
+                "catalogContext": ctx,
+                "status": vals.status if vals.status in _STATUS else draft.status,
+                "price": {"value": float(_price(vals.price))},
+            })
+        item_payload["contextModifiers"] = modifiers
+
+    if draft.shifts:
+        item_payload["shifts"] = list(draft.shifts)
+
+    product_payload: dict = {
+        "name": name,
+        "description": (draft.description or "").strip()[:1000],
+    }
+    if draft.product_id is not None:
+        product_payload["id"] = str(draft.product_id)
+    if draft.external_code:
+        product_payload["externalCode"] = draft.external_code.strip()
+    if draft.image_url:
+        if not draft.image_url.startswith("https://") or len(draft.image_url) > 500:
+            raise ValueError("URL de imagem deve ser HTTPS válido.")
+        product_payload["imagePath"] = draft.image_url
+
+    option_groups_payload = []
+    options_payload = []
+    for grp in draft.option_groups:
+        gname = (grp.name or "").strip()
+        if not 0 < len(gname) <= 200:
+            raise ValueError("Nome do grupo de complementos inválido.")
+        if not (0 <= grp.min_selections <= grp.max_selections <= 999 and grp.max_selections > 0):
+            raise ValueError("Limites de seleção do grupo inválidos.")
+        if not grp.options:
+            raise ValueError("Grupo de complementos deve ter ao menos uma opção.")
+        grp_entry: dict = {
+            "name": gname,
+            "status": grp.status if grp.status in _STATUS else "AVAILABLE",
+            "min": grp.min_selections,
+            "max": grp.max_selections,
+        }
+        if grp.group_id is not None:
+            grp_entry["id"] = str(grp.group_id)
+        option_groups_payload.append(grp_entry)
+        for opt in grp.options:
+            oname = (opt.name or "").strip()
+            if not 0 < len(oname) <= 200:
+                raise ValueError("Nome de opção inválido.")
+            oprice = Decimal(str(opt.price))
+            if not oprice.is_finite() or not 0 <= oprice < 10**12 or oprice.quantize(Decimal(".01")) != oprice:
+                raise ValueError("Preço de opção inválido.")
+            opt_entry: dict = {
+                "name": oname,
+                "status": opt.status if opt.status in _STATUS else "AVAILABLE",
+                "price": {"value": float(oprice.quantize(Decimal(".01")))},
+            }
+            if opt.option_id is not None:
+                opt_entry["id"] = str(opt.option_id)
+            if opt.external_code:
+                opt_entry["externalCode"] = opt.external_code.strip()[:128]
+            options_payload.append(opt_entry)
+
+    body: dict = {"item": item_payload, "products": [product_payload]}
+    if option_groups_payload:
+        body["optionGroups"] = option_groups_payload
+        body["options"] = options_payload
+
+    return {
+        "method": "PUT",
+        "path": f"/catalog/v2.0/merchants/{scope.merchant_id}/items",
+        "json": body,
+    }
+
+
+def build_option_patch_request(
+    scope: Scope,
+    option_id: UUID,
+    context: str,
+    field: Literal["price", "status"],
+    value,
+) -> dict:
+    """Constrói PATCH oficial para preço ou status de opção/complemento no Catalog v2."""
+    scope.validate()
+    if not isinstance(option_id, UUID):
+        raise ValueError("Identificador de opção inválido.")
+    if context not in scope.contexts:
+        raise PermissionError("Contexto ausente no catálogo autorizado.")
+    if field == "price":
+        amount = Decimal(str(value))
+        if not amount.is_finite() or not 0 <= amount < 10**12 or amount.quantize(Decimal(".01")) != amount:
+            raise ValueError("Preço de complemento inválido.")
+        change = {"value": float(amount.quantize(Decimal(".01")))}
+    elif field == "status" and isinstance(value, str) and value in _STATUS:
+        change = {"status": value}
+    else:
+        raise ValueError("Altere somente preço ou disponibilidade do complemento.")
+    return {
+        "method": "PATCH",
+        "path": f"/catalog/v2.0/merchants/{scope.merchant_id}/options/{field}",
+        "json": {
+            "optionId": str(option_id),
+            field + "ByCatalog": [{"catalogContext": context, **change}],
+        },
+    }
+
+
+@dataclass(frozen=True)
+class BatchChange:
+    item_id: UUID
+    context: str
+    field: Literal["price", "status"]
+    value: Decimal | str
+
+
+@dataclass(frozen=True)
+class BatchPlan:
+    scope: Scope
+    items: tuple[Preview, ...]
+    noop_item_ids: tuple[UUID, ...]
+
+    @property
+    def revision(self) -> str:
+        return sha256(repr(self).encode()).hexdigest()
+
+
+def preview_batch_publish(
+    scope: Scope,
+    snapshots_by_item: dict[UUID, Snapshot],
+    changes: list[BatchChange],
+) -> BatchPlan:
+    """Prepara prévia em lote (100+ itens) detectando duplicatas, no-ops e valores inválidos."""
+    scope.validate()
+    if not 1 <= len(changes) <= 500:
+        raise ValueError("O lote deve conter entre 1 e 500 alterações.")
+    plans: list[Preview] = []
+    noops: list[UUID] = []
+    seen: set[tuple[UUID, str, str]] = set()
+    for ch in changes:
+        key = (ch.item_id, ch.context, ch.field)
+        if key in seen:
+            raise ValueError(f"Item duplicado no lote: {ch.item_id}.")
+        seen.add(key)
+        snap = snapshots_by_item.get(ch.item_id)
+        if snap is None:
+            raise KeyError(f"Item não encontrado no catálogo: {ch.item_id}")
+        plan = preview(snap, ch.context, ch.field, ch.value)
+        if dict(snap.values)[ch.context] == plan.target:
+            noops.append(ch.item_id)
+        else:
+            plans.append(plan)
+    return BatchPlan(scope=scope, items=tuple(plans), noop_item_ids=tuple(noops))
+
+
+def confirmed_batch_requests(
+    plan: BatchPlan,
+    fresh_snapshots_by_item: dict[UUID, Snapshot],
+    *,
+    confirmed_revision: str,
+    chunk_size: int = 100,
+) -> list[dict]:
+    """Valida revisão fresca para todo o lote e gera requisições em chunks seguros (até 100 por bloco)."""
+    plan.scope.validate()
+    if confirmed_revision != plan.revision:
+        raise ValueError("A prévia do lote mudou. Confira novamente antes de publicar.")
+    if not 1 <= chunk_size <= 100:
+        raise ValueError("Tamanho de bloco do lote deve estar entre 1 e 100.")
+    if not plan.items:
+        return []
+
+    price_entries: list[dict] = []
+    status_entries: list[dict] = []
+    for item_plan in plan.items:
+        fresh = fresh_snapshots_by_item.get(item_plan.before.item_id)
+        if fresh is None or fresh != item_plan.before:
+            raise ValueError("O catálogo remoto mudou desde a prévia do lote.")
+        if item_plan.field == "price":
+            price_entries.append({
+                "productId": str(fresh.product_id),
+                "itemId": str(fresh.item_id),
+                "price": {"value": float(item_plan.target.price)},
+                "catalogContext": item_plan.context,
+            })
+        else:
+            status_entries.append({
+                "itemId": str(fresh.item_id),
+                "statusByCatalog": [{"catalogContext": item_plan.context, "status": item_plan.target.status}],
+            })
+
+    requests: list[dict] = []
+    for i in range(0, len(price_entries), chunk_size):
+        chunk = price_entries[i:i + chunk_size]
+        requests.append({
+            "method": "PATCH",
+            "path": f"/catalog/v2.0/merchants/{plan.scope.merchant_id}/products/price",
+            "json": chunk,
+        })
+    for i in range(0, len(status_entries), chunk_size):
+        chunk = status_entries[i:i + chunk_size]
+        requests.append({
+            "method": "PATCH",
+            "path": f"/catalog/v2.0/merchants/{plan.scope.merchant_id}/items/status",
+            "json": chunk if len(chunk) > 1 else chunk[0],
+        })
+    return requests

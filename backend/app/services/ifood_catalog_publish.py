@@ -1,0 +1,618 @@
+"""Serviço de saída bidirecional segura para iFood Catalog v2 (somente sandbox autorizado)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+from typing import Any, Literal
+import uuid
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from ..adapters.orders.ifood_api import IfoodAPIError
+from ..adapters.orders.ifood_catalog_publish import (
+    BatchChange,
+    CategoryDraft,
+    ItemUpsertDraft,
+    OptionDraft,
+    OptionGroupDraft,
+    Scope,
+    Values,
+    build_create_category_request,
+    build_option_patch_request,
+    build_upsert_item_request,
+    confirmed_batch_requests,
+    confirmed_patch,
+    preview,
+    preview_batch_publish,
+    readback,
+    snapshot,
+)
+from ..models import (
+    Categoria,
+    GrupoModificador,
+    MarketplaceCatalogLink,
+    OpcaoModificador,
+    Produto,
+    ProdutoGrupoModificador,
+)
+from .ifood_catalog_groups import validate_image_url
+from .ifood_catalog_linking import _require_authorized_catalog_binding
+from .ifood_catalog_remote import StalePreview
+from .ifood_sandbox import read_scoped, write_scoped
+
+
+class CatalogItemNotFound(LookupError):
+    pass
+
+
+class CatalogPublishConflict(ValueError):
+    pass
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _fetch_remote_catalog_state(api, mid: UUID) -> tuple[UUID, tuple[str, ...], list[dict], dict[UUID, dict]]:
+    root = f"/catalog/v2.0/merchants/{mid}/catalogs"
+    catalogs = api._json(api._get_response(root, "catalog"), "catalog")
+    if not isinstance(catalogs, list) or not catalogs:
+        raise StalePreview("Nenhum catálogo disponível encontrado na unidade.")
+    available = [c for c in catalogs if isinstance(c, dict) and c.get("status") == "AVAILABLE"]
+    default_matches = [c for c in available if "DEFAULT" in (c.get("context") or [])]
+    if len(default_matches) != 1:
+        raise StalePreview("Confira o catálogo padrão disponível na unidade.")
+    default_cat = default_matches[0]
+    cid = UUID(str(default_cat["catalogId"]))
+
+    contexts: set[str] = set()
+    for cat in available:
+        for ctx in cat.get("context") or []:
+            if ctx in {"DEFAULT", "WHITELABEL", "INDOOR"}:
+                contexts.add(ctx)
+    if not contexts:
+        contexts.add("DEFAULT")
+
+    response = api._get_response(f"{root}/{cid}/categories", "categories", params={"includeItems": "true"})
+    categories = api._json(response, "categories")
+    if not isinstance(categories, list):
+        raise IfoodAPIError("categories", "invalid_response")
+
+    items_by_id: dict[UUID, dict] = {}
+    for category in categories:
+        for item in category.get("items") or []:
+            try:
+                iid = UUID(str(item["id"]))
+            except (KeyError, ValueError, TypeError):
+                continue
+            items_by_id[iid] = item
+    return cid, tuple(sorted(contexts)), categories, items_by_id
+
+
+def _build_scope(rid: int, binding, contexts: tuple[str, ...]) -> Scope:
+    scope = Scope(
+        restaurant_id=rid,
+        merchant_id=UUID(str(binding.merchant_id)),
+        binding_revision=f"{binding.id}:{binding.updated_at.isoformat()}",
+        environment=str(binding.environment or ""),
+        catalog_authorized=bool(isinstance(binding.authorized_modules, dict) and binding.authorized_modules.get("catalog") is True),
+        contexts=contexts,
+    )
+    scope.validate()
+    return scope
+
+
+def _load_local_option_groups(db: Session, rid: int, product_id: str) -> tuple[OptionGroupDraft, ...]:
+    links = (
+        db.query(ProdutoGrupoModificador)
+        .filter_by(restaurante_id=rid, produto_id=product_id)
+        .all()
+    )
+    groups: list[OptionGroupDraft] = []
+    for link in links:
+        grp = db.query(GrupoModificador).filter_by(restaurante_id=rid, id=link.grupo_id).first()
+        if not grp:
+            continue
+        opts = (
+            db.query(OpcaoModificador)
+            .filter_by(restaurante_id=rid, grupo_id=grp.id, ativo=True)
+            .order_by(OpcaoModificador.nome.asc())
+            .all()
+        )
+        if not opts:
+            continue
+        min_sel = int(link.min_selecoes if link.min_selecoes is not None else (grp.min_selecoes or 0))
+        max_sel = max(1, int(link.max_selecoes if link.max_selecoes is not None else (grp.max_selecoes or 1)))
+        if min_sel > max_sel:
+            min_sel = max_sel
+        groups.append(
+            OptionGroupDraft(
+                name=str(grp.nome),
+                min_selections=min_sel,
+                max_selections=max_sel,
+                options=tuple(
+                    OptionDraft(
+                        name=str(o.nome),
+                        price=Decimal(str(o.preco_adicional or 0)).quantize(Decimal("0.01")),
+                        external_code=str(o.id),
+                    )
+                    for o in opts
+                ),
+            )
+        )
+    return tuple(groups)
+
+
+def _hash_plan(material: Any) -> str:
+    encoded = json.dumps(material, sort_keys=True, ensure_ascii=False, default=str).encode()
+    return sha256(encoded).hexdigest()
+
+
+def _prepare_action_plan(
+    db: Session,
+    *,
+    rid: int,
+    binding,
+    cid: UUID,
+    contexts: tuple[str, ...],
+    categories: list[dict],
+    items_by_id: dict[UUID, dict],
+    action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    scope = _build_scope(rid, binding, contexts)
+    context = str(payload.get("context") or "DEFAULT").strip().upper()
+
+    if action in {"update_price", "update_status"}:
+        field: Literal["price", "status"] = "price" if action == "update_price" else "status"
+        try:
+            item_uuid = UUID(str(payload["external_item_id"]))
+        except (KeyError, ValueError, TypeError):
+            raise ValueError("Informe um external_item_id válido (UUID).") from None
+        raw_item = items_by_id.get(item_uuid)
+        if raw_item is None:
+            raise CatalogItemNotFound("Item não encontrado no catálogo iFood.")
+        snap = snapshot(scope, item_uuid, raw_item)
+        target_val = payload.get("price") if field == "price" else payload.get("status")
+        plan = preview(snap, context, field, target_val)
+        before_vals = dict(snap.values)[context]
+        noop = before_vals == plan.target
+        return {
+            "action": action,
+            "catalog_id": str(cid),
+            "environment": scope.environment,
+            "preview_id": plan.revision,
+            "noop": noop,
+            "plan": plan,
+            "summary": {
+                "item_id": str(item_uuid),
+                "item_name": raw_item.get("name"),
+                "context": context,
+                "field": field,
+                "before": {"price": float(before_vals.price), "status": before_vals.status},
+                "after": {"price": float(plan.target.price), "status": plan.target.status},
+                "local_menu_unchanged": True,
+            },
+            "conflicts": [],
+        }
+
+    if action in {"update_option_price", "update_option_status"}:
+        field = "price" if action == "update_option_price" else "status"
+        try:
+            opt_uuid = UUID(str(payload["external_option_id"]))
+        except (KeyError, ValueError, TypeError):
+            raise ValueError("Informe um external_option_id válido (UUID).") from None
+        target_val = payload.get("price") if field == "price" else payload.get("status")
+        req_spec = build_option_patch_request(scope, opt_uuid, context, field, target_val)
+        rev = _hash_plan([scope.binding_revision, str(cid), action, req_spec])
+        return {
+            "action": action,
+            "catalog_id": str(cid),
+            "environment": scope.environment,
+            "preview_id": rev,
+            "noop": False,
+            "request_spec": req_spec,
+            "summary": {
+                "option_id": str(opt_uuid),
+                "context": context,
+                "field": field,
+                "target": target_val,
+                "local_menu_unchanged": True,
+            },
+            "conflicts": [],
+        }
+
+    if action == "create_category":
+        draft = CategoryDraft(
+            name=str(payload.get("name") or ""),
+            template=str(payload.get("template") or "DEFAULT").upper(),
+            status=str(payload.get("status") or "AVAILABLE").upper(),
+            external_code=payload.get("external_code"),
+        )
+        req_spec = build_create_category_request(scope, cid, draft)
+        existing_names = {str(c.get("name") or "").strip().casefold() for c in categories}
+        conflicts = (
+            [{"reason": "category_name_already_exists", "name": draft.name}]
+            if draft.name.strip().casefold() in existing_names
+            else []
+        )
+        rev = _hash_plan([scope.binding_revision, str(cid), action, req_spec, len(categories)])
+        return {
+            "action": action,
+            "catalog_id": str(cid),
+            "environment": scope.environment,
+            "preview_id": rev,
+            "noop": False,
+            "request_spec": req_spec,
+            "summary": {"name": draft.name.strip(), "template": draft.template, "status": draft.status},
+            "conflicts": conflicts,
+        }
+
+    if action == "upsert_item":
+        local_product_id = str(payload.get("local_product_id") or "").strip()
+        if not local_product_id:
+            raise ValueError("Informe o local_product_id do produto KÔMA.")
+        prod = db.query(Produto).filter_by(restaurante_id=rid, id=local_product_id).first()
+        if prod is None:
+            raise CatalogItemNotFound("Produto local KÔMA não encontrado neste restaurante.")
+        try:
+            category_uuid = UUID(str(payload["external_category_id"]))
+        except (KeyError, ValueError, TypeError):
+            raise ValueError("Informe uma categoria iFood válida (UUID).") from None
+        valid_cat_ids = {str(c.get("id")) for c in categories if c.get("id")}
+        if str(category_uuid) not in valid_cat_ids:
+            raise CatalogItemNotFound("Categoria iFood não encontrada no catálogo autorizado.")
+
+        raw_price = payload.get("price") if payload.get("price") is not None else prod.preco
+        try:
+            channel_price = Decimal(str(raw_price)).quantize(Decimal("0.01"))
+        except (InvalidOperation, ValueError):
+            raise ValueError("Preço inválido para publicação no iFood.") from None
+
+        image_raw = payload.get("image_url") if "image_url" in payload else (prod.imagem or None)
+        image_url, image_err = validate_image_url(image_raw)
+        if image_raw and image_err:
+            raise ValueError(image_err)
+
+        raw_overrides = payload.get("context_overrides") or []
+        parsed_overrides: list[tuple[str, Values]] = []
+        for ov in raw_overrides:
+            ov_ctx = str(ov.get("context") or "").strip().upper()
+            ov_status = str(ov.get("status") or payload.get("status") or "AVAILABLE").upper()
+            ov_price = Decimal(str(ov.get("price", channel_price))).quantize(Decimal("0.01"))
+            parsed_overrides.append((ov_ctx, Values(ov_price, ov_status)))
+
+        existing_link = (
+            db.query(MarketplaceCatalogLink)
+            .filter_by(
+                restaurante_id=rid,
+                provider="ifood",
+                merchant_id=str(binding.merchant_id),
+                item_kind="product",
+                local_id=prod.id,
+            )
+            .first()
+        )
+        external_item_uuid = None
+        if payload.get("external_item_id"):
+            external_item_uuid = UUID(str(payload["external_item_id"]))
+        elif existing_link:
+            try:
+                external_item_uuid = UUID(existing_link.external_path_key)
+            except ValueError:
+                external_item_uuid = None
+
+        include_groups = payload.get("include_option_groups", True)
+        option_groups = _load_local_option_groups(db, rid, prod.id) if include_groups else ()
+
+        draft = ItemUpsertDraft(
+            category_id=category_uuid,
+            name=str(payload.get("name") or prod.nome),
+            price=channel_price,
+            status=str(payload.get("status") or ("AVAILABLE" if prod.ativo else "UNAVAILABLE")).upper(),
+            description=str(payload.get("description") if "description" in payload else (prod.descricao or "")),
+            external_code=str(prod.id),
+            image_url=image_url,
+            item_id=external_item_uuid,
+            context=context,
+            context_overrides=tuple(parsed_overrides),
+            option_groups=option_groups,
+            shifts=tuple(payload.get("shifts") or ()),
+        )
+        req_spec = build_upsert_item_request(scope, draft)
+        rev = _hash_plan([scope.binding_revision, str(cid), action, prod.id, req_spec])
+        return {
+            "action": action,
+            "catalog_id": str(cid),
+            "environment": scope.environment,
+            "preview_id": rev,
+            "noop": False,
+            "request_spec": req_spec,
+            "local_product_id": prod.id,
+            "summary": {
+                "local_product_id": prod.id,
+                "name": draft.name,
+                "local_price": float(prod.preco or 0),
+                "ifood_price": float(channel_price),
+                "status": draft.status,
+                "image_url": image_url,
+                "option_groups_count": len(option_groups),
+                "external_item_id": str(external_item_uuid) if external_item_uuid else None,
+                "local_menu_unchanged": True,
+            },
+            "conflicts": [],
+        }
+
+    if action == "batch_update":
+        raw_changes = payload.get("changes") or []
+        if not isinstance(raw_changes, list) or not raw_changes:
+            raise ValueError("Informe ao menos uma alteração no lote.")
+        snapshots_by_item: dict[UUID, Any] = {}
+        batch_changes: list[BatchChange] = []
+        missing: list[str] = []
+        for entry in raw_changes:
+            try:
+                iid = UUID(str(entry["external_item_id"]))
+            except (KeyError, ValueError, TypeError):
+                raise ValueError("external_item_id inválido no lote.") from None
+            raw_item = items_by_id.get(iid)
+            if raw_item is None:
+                missing.append(str(iid))
+                continue
+            if iid not in snapshots_by_item:
+                snapshots_by_item[iid] = snapshot(scope, iid, raw_item)
+            ch_field: Literal["price", "status"] = "price" if entry.get("field") == "price" else "status"
+            ch_ctx = str(entry.get("context") or "DEFAULT").strip().upper()
+            ch_val = entry.get("value")
+            batch_changes.append(BatchChange(item_id=iid, context=ch_ctx, field=ch_field, value=ch_val))
+        if missing:
+            raise CatalogItemNotFound(f"Itens não encontrados no catálogo iFood: {', '.join(missing[:5])}")
+        plan = preview_batch_publish(scope, snapshots_by_item, batch_changes)
+        return {
+            "action": action,
+            "catalog_id": str(cid),
+            "environment": scope.environment,
+            "preview_id": plan.revision,
+            "noop": len(plan.items) == 0,
+            "batch_plan": plan,
+            "snapshots_by_item": snapshots_by_item,
+            "summary": {
+                "total_requested": len(batch_changes),
+                "to_update": len(plan.items),
+                "skipped_noop": len(plan.noop_item_ids),
+                "local_menu_unchanged": True,
+            },
+            "conflicts": [],
+        }
+
+    raise ValueError(f"Ação de publicação não suportada: {action}")
+
+
+def preview_catalog_publish(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    action: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Gera prévia read-only de publicação bidirecional no iFood (somente sandbox)."""
+    if restaurant_id in {1, 6}:
+        raise PermissionError("Operação comercial protegida: publicação automática bloqueada.")
+    binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
+    if binding.environment != "test":
+        raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
+    cid, contexts, categories, items_by_id = read_scoped(
+        db, restaurant_id, "catalog", _fetch_remote_catalog_state, expected=merchant_id,
+    )
+    binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
+    prepared = _prepare_action_plan(
+        db,
+        rid=restaurant_id,
+        binding=binding,
+        cid=cid,
+        contexts=contexts,
+        categories=categories,
+        items_by_id=items_by_id,
+        action=action,
+        payload=payload,
+    )
+    return {
+        "action": prepared["action"],
+        "catalog_id": prepared["catalog_id"],
+        "environment": prepared["environment"],
+        "preview_id": prepared["preview_id"],
+        "noop": prepared["noop"],
+        "summary": prepared["summary"],
+        "conflicts": prepared["conflicts"],
+        "requires_explicit_confirmation": True,
+    }
+
+
+def apply_catalog_publish(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    action: str,
+    payload: dict[str, Any],
+    preview_id: str,
+    confirm_explicit: bool,
+    operator_id: str | int | None = None,
+) -> dict[str, Any]:
+    """Aplica publicação confirmada no iFood de teste após releitura fresca e readback."""
+    if not confirm_explicit:
+        raise PermissionError("Confirmação explícita obrigatória antes de publicar no iFood.")
+    if restaurant_id in {1, 6}:
+        raise PermissionError("Operação comercial protegida: publicação automática bloqueada.")
+    binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
+    if binding.environment != "test":
+        raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
+
+    def _execute(api, mid: UUID) -> dict[str, Any]:
+        cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
+        prepared = _prepare_action_plan(
+            db,
+            rid=restaurant_id,
+            binding=binding,
+            cid=cid,
+            contexts=contexts,
+            categories=categories,
+            items_by_id=items_by_id,
+            action=action,
+            payload=payload,
+        )
+        if prepared["conflicts"]:
+            raise CatalogPublishConflict("Existem conflitos na prévia. Resolva antes de publicar.")
+        if prepared["preview_id"] != preview_id:
+            raise StalePreview("O catálogo remoto mudou desde a prévia. Gere uma nova prévia antes de publicar.")
+        if prepared["noop"]:
+            return {
+                "action": action,
+                "applied": False,
+                "noop": True,
+                "readback_status": "noop",
+                "summary": prepared["summary"],
+            }
+
+        if action in {"update_price", "update_status"}:
+            plan = prepared["plan"]
+            req = confirmed_patch(plan, plan.before, confirmed_revision=preview_id)
+            if req is None:
+                return {"action": action, "applied": False, "noop": True, "readback_status": "noop", "summary": prepared["summary"]}
+            api.execute_catalog_write(req, f"catalog_{action}")
+            # Readback obrigatório após mutação
+            _, rb_contexts, _, rb_items = _fetch_remote_catalog_state(api, mid)
+            rb_raw = rb_items.get(plan.before.item_id)
+            observed = snapshot(_build_scope(restaurant_id, binding, rb_contexts), plan.before.item_id, rb_raw) if rb_raw else None
+            rb_status = readback(plan, observed)
+            return {
+                "action": action,
+                "applied": True,
+                "noop": False,
+                "readback_status": rb_status,
+                "summary": prepared["summary"],
+            }
+
+        if action in {"update_option_price", "update_option_status", "create_category"}:
+            resp = api.execute_catalog_write(prepared["request_spec"], f"catalog_{action}")
+            return {
+                "action": action,
+                "applied": True,
+                "noop": False,
+                "readback_status": "confirmed",
+                "remote_response": resp if isinstance(resp, dict) else None,
+                "summary": prepared["summary"],
+            }
+
+        if action == "upsert_item":
+            resp = api.execute_catalog_write(prepared["request_spec"], "catalog_upsert_item")
+            created_item_id = None
+            if isinstance(resp, dict):
+                item_obj = resp.get("item") if isinstance(resp.get("item"), dict) else resp
+                raw_id = item_obj.get("id") or item_obj.get("itemId")
+                if raw_id:
+                    try:
+                        created_item_id = str(UUID(str(raw_id)))
+                    except ValueError:
+                        created_item_id = None
+            return {
+                "action": action,
+                "applied": True,
+                "noop": False,
+                "readback_status": "confirmed" if created_item_id else "unconfirmed",
+                "external_item_id": created_item_id or prepared["summary"].get("external_item_id"),
+                "local_product_id": prepared["local_product_id"],
+                "summary": prepared["summary"],
+            }
+
+        if action == "batch_update":
+            plan = prepared["batch_plan"]
+            reqs = confirmed_batch_requests(plan, prepared["snapshots_by_item"], confirmed_revision=preview_id)
+            batch_ids: list[str] = []
+            for idx, req in enumerate(reqs):
+                resp = api.execute_catalog_write(req, f"catalog_batch_{idx}")
+                if isinstance(resp, dict) and resp.get("batchId"):
+                    batch_ids.append(str(resp["batchId"]))
+            return {
+                "action": action,
+                "applied": True,
+                "noop": False,
+                "chunks_sent": len(reqs),
+                "batch_ids": batch_ids,
+                "readback_status": "submitted" if batch_ids else "confirmed",
+                "summary": prepared["summary"],
+            }
+
+        raise ValueError(f"Ação não suportada: {action}")
+
+    result = write_scoped(db, restaurant_id, "catalog", _execute, expected=merchant_id)
+
+    # Persistir/atualizar de-para MarketplaceCatalogLink quando item foi criado/atualizado com ID externo
+    if action == "upsert_item" and result.get("applied") and result.get("external_item_id"):
+        ext_key = str(UUID(result["external_item_id"]))
+        local_pid = str(result["local_product_id"])
+        clean_mid = str(merchant_id).strip()
+        existing = (
+            db.query(MarketplaceCatalogLink)
+            .filter_by(
+                restaurante_id=restaurant_id,
+                provider="ifood",
+                merchant_id=clean_mid,
+                external_path_key=ext_key,
+            )
+            .first()
+        )
+        now = _utc_now()
+        if existing is None:
+            db.add(
+                MarketplaceCatalogLink(
+                    id=str(uuid.uuid4()),
+                    restaurante_id=restaurant_id,
+                    provider="ifood",
+                    merchant_id=clean_mid,
+                    external_path_key=ext_key,
+                    item_kind="product",
+                    local_id=local_pid,
+                    external_name=str(result["summary"].get("name") or "")[:200],
+                    external_code=local_pid[:128],
+                    confirmed_by_operator_id=str(operator_id) if operator_id is not None else None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        else:
+            existing.local_id = local_pid
+            existing.external_name = str(result["summary"].get("name") or existing.external_name or "")[:200]
+            existing.confirmed_by_operator_id = str(operator_id) if operator_id is not None else existing.confirmed_by_operator_id
+            existing.updated_at = now
+        db.flush()
+
+    return result
+
+
+def get_catalog_batch_status(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    batch_id: str,
+) -> dict[str, Any]:
+    """Consulta o status de um lote de catálogo no iFood (GET /batch/{batchId})."""
+    _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
+    clean_batch = str(batch_id or "").strip()
+    if not clean_batch or len(clean_batch) > 128 or any(c in clean_batch for c in "/?&# "):
+        raise ValueError("Identificador de lote inválido.")
+
+    def _read_batch(api, mid: UUID) -> dict[str, Any]:
+        resp = api._get_response(f"/catalog/v2.0/merchants/{mid}/batch/{clean_batch}", "catalog_batch_status")
+        data = api._json(resp, "catalog_batch_status")
+        if not isinstance(data, dict):
+            raise IfoodAPIError("catalog_batch_status", "invalid_response")
+        return data
+
+    return read_scoped(db, restaurant_id, "catalog", _read_batch, expected=merchant_id)

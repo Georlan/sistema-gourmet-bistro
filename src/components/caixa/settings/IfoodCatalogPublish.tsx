@@ -1,0 +1,492 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { UploadCloud, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
+
+interface LinkedProduct {
+  id: string;
+  external_path_key: string;
+  item_kind: string;
+  local_id: string;
+  external_name?: string | null;
+}
+
+interface LocalProduct {
+  id: string;
+  nome: string;
+  preco?: number;
+}
+
+interface PublishPreviewResponse {
+  action: string;
+  catalog_id: string;
+  environment: string;
+  preview_id: string;
+  noop: boolean;
+  summary: Record<string, unknown>;
+  conflicts: Array<{ reason: string; name?: string }>;
+  requires_explicit_confirmation: boolean;
+}
+
+interface Props {
+  apiBaseUrl: string;
+  authHeaders: Record<string, string>;
+  merchantId: string;
+  links: LinkedProduct[];
+  localProducts: LocalProduct[];
+  onPublished: () => Promise<void>;
+}
+
+type PublishMode = 'update_price' | 'update_status' | 'upsert_item';
+
+const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
+export default function IfoodCatalogPublish({
+  apiBaseUrl,
+  authHeaders,
+  merchantId,
+  links,
+  localProducts,
+  onPublished,
+}: Props) {
+  const productLinks = links.filter(l => l.item_kind === 'product');
+  const [mode, setMode] = useState<PublishMode>('update_price');
+  const [selectedExternalItem, setSelectedExternalItem] = useState(productLinks[0]?.external_path_key || '');
+  const [selectedLocalProduct, setSelectedLocalProduct] = useState(localProducts[0]?.id || '');
+  const [externalCategoryId, setExternalCategoryId] = useState('');
+  const [context, setContext] = useState<'DEFAULT' | 'WHITELABEL' | 'INDOOR'>('DEFAULT');
+  const [priceInput, setPriceInput] = useState('');
+  const [statusInput, setStatusInput] = useState<'AVAILABLE' | 'UNAVAILABLE'>('AVAILABLE');
+
+  const [preview, setPreview] = useState<PublishPreviewResponse | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [conflictNotice, setConflictNotice] = useState('');
+  const [resultMsg, setResultMsg] = useState('');
+
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (!selectedExternalItem && productLinks[0]) {
+      setSelectedExternalItem(productLinks[0].external_path_key);
+    }
+  }, [productLinks, selectedExternalItem]);
+
+  useEffect(() => {
+    if (!selectedLocalProduct && localProducts[0]) {
+      setSelectedLocalProduct(localProducts[0].id);
+    }
+  }, [localProducts, selectedLocalProduct]);
+
+  function buildPayload(): Record<string, unknown> {
+    if (mode === 'update_price') {
+      return {
+        external_item_id: selectedExternalItem,
+        context,
+        price: priceInput.replace(',', '.').trim(),
+      };
+    }
+    if (mode === 'update_status') {
+      return {
+        external_item_id: selectedExternalItem,
+        context,
+        status: statusInput,
+      };
+    }
+    return {
+      local_product_id: selectedLocalProduct,
+      external_category_id: externalCategoryId.trim(),
+      context,
+      ...(priceInput.trim() ? { price: priceInput.replace(',', '.').trim() } : {}),
+      status: statusInput,
+      include_option_groups: true,
+    };
+  }
+
+  async function requestPreview() {
+    if (busy) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setBusy(true);
+    setError('');
+    setConflictNotice('');
+    setResultMsg('');
+    setConfirmed(false);
+    try {
+      const response = await fetch(
+        apiBaseUrl + '/api/integracoes/canais/ifood/catalogo/publicacao/previa',
+        {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          cache: 'no-store',
+          body: JSON.stringify({
+            merchant_id: merchantId,
+            action: mode,
+            payload: buildPayload(),
+          }),
+        },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        setError(
+          response.status === 403
+            ? 'Publicação bloqueada: apenas unidades de teste autorizadas podem publicar.'
+            : response.status === 404
+              ? (body.detail || 'Item ou categoria não encontrados no catálogo iFood.')
+              : response.status === 400 || response.status === 422
+                ? (body.detail || 'Confira os campos informados antes de gerar a prévia.')
+                : 'Não foi possível gerar a prévia de publicação.',
+        );
+        setPreview(null);
+        return;
+      }
+      const data: PublishPreviewResponse = await response.json();
+      if (ctrl.signal.aborted) return;
+      setPreview(data);
+    } catch {
+      if (!ctrl.signal.aborted) {
+        setPreview(null);
+        setError('Não foi possível consultar a prévia de publicação.');
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function applyPublish() {
+    if (busy || !preview || !confirmed) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setBusy(true);
+    setError('');
+    setConflictNotice('');
+    setResultMsg('');
+    try {
+      const response = await fetch(
+        apiBaseUrl + '/api/integracoes/canais/ifood/catalogo/publicacao/aplicar',
+        {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          cache: 'no-store',
+          body: JSON.stringify({
+            merchant_id: merchantId,
+            action: mode,
+            payload: buildPayload(),
+            preview_id: preview.preview_id,
+            confirm_explicit: true,
+          }),
+        },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        if (response.status === 409) {
+          setConflictNotice(
+            body.detail || 'O catálogo remoto mudou desde a prévia. Atualize a prévia para resolver o conflito antes de publicar.',
+          );
+          setPreview(null);
+          setConfirmed(false);
+          return;
+        }
+        setError(
+          response.status === 403
+            ? 'Publicação bloqueada: apenas ambiente de teste autorizado.'
+            : response.status === 429
+              ? 'Limite de requisições atingido. Aguarde antes de tentar novamente.'
+              : (body.detail || 'O iFood não confirmou a publicação. Gere uma nova prévia antes de tentar de novo.'),
+        );
+        return;
+      }
+      const data = await response.json();
+      if (ctrl.signal.aborted) return;
+      if (data.noop) {
+        setResultMsg('Nenhuma alteração necessária: o valor já está igual no iFood.');
+      } else {
+        setResultMsg(
+          `Publicado no iFood (Teste) com releitura ${data.readback_status === 'matched' || data.readback_status === 'confirmed' ? 'confirmada' : 'pendente'}. O cardápio próprio do KÔMA não foi alterado.`,
+        );
+      }
+      setPreview(null);
+      setConfirmed(false);
+      await onPublished();
+    } catch {
+      if (!ctrl.signal.aborted) {
+        setError('Falha ao confirmar a publicação. Consulte uma nova prévia antes de repetir.');
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setBusy(false);
+    }
+  }
+
+  const beforeSummary = preview?.summary?.before as { price?: number; status?: string } | undefined;
+  const afterSummary = preview?.summary?.after as { price?: number; status?: string } | undefined;
+
+  return (
+    <section
+      aria-label="Publicar no iFood"
+      aria-busy={busy}
+      className="space-y-3 border-b border-koma-border pb-4"
+    >
+      <div className="flex items-center gap-2">
+        <UploadCloud size={18} className="text-koma-foreground" aria-hidden="true" />
+        <h3 className="font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
+          Sincronizar para o iFood · Teste
+        </h3>
+      </div>
+      <p className="text-sm text-koma-muted">
+        Altere preço, disponibilidade ou envie um produto para o catálogo de teste do iFood sem alterar o preço do cardápio próprio KÔMA. Toda escrita exige prévia e confirmação explícita.
+      </p>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="space-y-1 text-xs font-medium text-koma-foreground">
+          <span>Operação</span>
+          <select
+            aria-label="Operação de publicação iFood"
+            value={mode}
+            disabled={busy}
+            onChange={e => {
+              setMode(e.target.value as PublishMode);
+              setPreview(null);
+              setConfirmed(false);
+              setError('');
+              setConflictNotice('');
+            }}
+            className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+          >
+            <option value="update_price">Atualizar preço no canal iFood</option>
+            <option value="update_status">Pausar ou ativar item no iFood</option>
+            <option value="upsert_item">Enviar produto do KÔMA para o iFood</option>
+          </select>
+        </label>
+
+        <label className="space-y-1 text-xs font-medium text-koma-foreground">
+          <span>Canal / Contexto</span>
+          <select
+            aria-label="Contexto do catálogo iFood"
+            value={context}
+            disabled={busy}
+            onChange={e => {
+              setContext(e.target.value as 'DEFAULT' | 'WHITELABEL' | 'INDOOR');
+              setPreview(null);
+            }}
+            className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+          >
+            <option value="DEFAULT">DEFAULT (Delivery iFood)</option>
+            <option value="WHITELABEL">WHITELABEL (Cardápio Digital iFood)</option>
+            <option value="INDOOR">INDOOR (Consumo local iFood)</option>
+          </select>
+        </label>
+
+        {mode !== 'upsert_item' ? (
+          <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
+            <span>Item vinculado no iFood</span>
+            <select
+              aria-label="Item vinculado no iFood"
+              value={selectedExternalItem}
+              disabled={busy || productLinks.length === 0}
+              onChange={e => {
+                setSelectedExternalItem(e.target.value);
+                setPreview(null);
+              }}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+            >
+              {productLinks.length === 0 ? (
+                <option value="">Nenhum item vinculado disponível</option>
+              ) : (
+                productLinks.map(link => (
+                  <option key={link.external_path_key} value={link.external_path_key}>
+                    {link.external_name || link.external_path_key}
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+        ) : (
+          <>
+            <label className="space-y-1 text-xs font-medium text-koma-foreground">
+              <span>Produto local KÔMA</span>
+              <select
+                aria-label="Produto local KÔMA"
+                value={selectedLocalProduct}
+                disabled={busy || localProducts.length === 0}
+                onChange={e => {
+                  setSelectedLocalProduct(e.target.value);
+                  setPreview(null);
+                }}
+                className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+              >
+                {localProducts.length === 0 ? (
+                  <option value="">Nenhum produto local ativo</option>
+                ) : (
+                  localProducts.map(prod => (
+                    <option key={prod.id} value={prod.id}>
+                      {prod.nome}{prod.preco != null ? ` (${currency.format(prod.preco)})` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-koma-foreground">
+              <span>UUID da categoria no iFood</span>
+              <input
+                type="text"
+                aria-label="UUID da categoria no iFood"
+                value={externalCategoryId}
+                disabled={busy}
+                placeholder="Ex.: 11111111-1111-1111-1111-111111111111"
+                onChange={e => {
+                  setExternalCategoryId(e.target.value);
+                  setPreview(null);
+                }}
+                className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+              />
+            </label>
+          </>
+        )}
+
+        {(mode === 'update_price' || mode === 'upsert_item') && (
+          <label className="space-y-1 text-xs font-medium text-koma-foreground">
+            <span>{mode === 'upsert_item' ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label="Novo preço no iFood"
+              value={priceInput}
+              disabled={busy}
+              placeholder="Ex.: 29.90"
+              onChange={e => {
+                setPriceInput(e.target.value);
+                setPreview(null);
+              }}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+            />
+          </label>
+        )}
+
+        {(mode === 'update_status' || mode === 'upsert_item') && (
+          <label className="space-y-1 text-xs font-medium text-koma-foreground">
+            <span>Disponibilidade no iFood</span>
+            <select
+              aria-label="Disponibilidade no iFood"
+              value={statusInput}
+              disabled={busy}
+              onChange={e => {
+                setStatusInput(e.target.value as 'AVAILABLE' | 'UNAVAILABLE');
+                setPreview(null);
+              }}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
+            >
+              <option value="AVAILABLE">Disponível (AVAILABLE)</option>
+              <option value="UNAVAILABLE">Pausado (UNAVAILABLE)</option>
+            </select>
+          </label>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || (mode !== 'upsert_item' && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim()))}
+          onClick={() => void requestPreview()}
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50"
+        >
+          <RefreshCw size={15} aria-hidden="true" />
+          {preview ? 'Atualizar prévia de publicação' : 'Gerar prévia de publicação'}
+        </button>
+      </div>
+
+      {busy && <p role="status" className="text-sm text-koma-muted">Consultando catálogo de teste…</p>}
+
+      {conflictNotice && (
+        <div role="alert" className="rounded-xl border border-koma-border bg-koma-card p-3 text-sm text-koma-foreground space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>{conflictNotice}</span>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void requestPreview()}
+            className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground"
+          >
+            Recarregar prévia atualizada
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm text-koma-foreground">
+          {error}
+        </p>
+      )}
+
+      {resultMsg && !busy && (
+        <p role="status" className="flex items-start gap-2 rounded-xl border border-koma-border bg-koma-card p-3 text-sm text-koma-foreground">
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>{resultMsg}</span>
+        </p>
+      )}
+
+      {preview && !busy && (
+        <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 space-y-3 text-sm text-koma-foreground">
+          <div className="font-semibold">Prévia pronta para revisão (Ambiente de teste)</div>
+          {beforeSummary && afterSummary ? (
+            <div className="space-y-1 text-xs text-koma-muted">
+              <p>
+                Item: <strong className="text-koma-foreground">{String(preview.summary.item_name || preview.summary.item_id)}</strong> ({String(preview.summary.context)})
+              </p>
+              <p>
+                Antes no iFood: {beforeSummary.price != null ? currency.format(beforeSummary.price) : '—'} · {beforeSummary.status}
+              </p>
+              <p>
+                Depois no iFood: {afterSummary.price != null ? currency.format(afterSummary.price) : '—'} · {afterSummary.status}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1 text-xs text-koma-muted">
+              <p>
+                Produto: <strong className="text-koma-foreground">{String(preview.summary.name || '')}</strong>
+              </p>
+              {preview.summary.ifood_price != null && (
+                <p>Preço no canal iFood: {currency.format(Number(preview.summary.ifood_price))}</p>
+              )}
+              {preview.summary.local_price != null && (
+                <p>Preço no cardápio próprio KÔMA (inalterado): {currency.format(Number(preview.summary.local_price))}</p>
+              )}
+            </div>
+          )}
+
+          {preview.conflicts.length > 0 && (
+            <p role="alert" className="text-xs text-koma-foreground">
+              Conflito detectado: resolva antes de publicar.
+            </p>
+          )}
+
+          {preview.noop ? (
+            <p className="text-xs text-koma-muted">O valor informado já está igual no iFood. Nenhuma escrita necessária.</p>
+          ) : (
+            <>
+              <label className="flex min-h-11 items-center gap-2 text-xs text-koma-foreground">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={e => setConfirmed(e.target.checked)}
+                />
+                <span>Confirmo que revisei esta alteração para o catálogo de teste do iFood.</span>
+              </label>
+              <button
+                type="button"
+                disabled={!confirmed || preview.conflicts.length > 0 || busy}
+                onClick={() => void applyPublish()}
+                className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 text-sm font-bold text-[var(--koma-action-text)] disabled:opacity-50"
+              >
+                Confirmar e publicar no iFood
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
