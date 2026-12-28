@@ -278,7 +278,7 @@ test('cabeçalho comporta nomes longos, muitos cardápios, utilitários e abas i
   await expect(selector).toHaveAccessibleName(`Cardápio em edição: ${longName}`, { timeout: 15_000 });
   await expect(switcher.getByRole('button', { name: /Gerenciar cardápio/ })).toBeInViewport({ ratio: 1 });
   await expect(selector).toBeInViewport({ ratio: 1 });
-  await expect(selector).toHaveAttribute('title', `Editar ${longName}`);
+  await expect(selector).toHaveAttribute('title', `Ver outros cardápios — editando ${longName}`);
   const narrow = (page.viewportSize()?.width || 0) < 768;
   if (narrow) {
     await expect(tools).toBeInViewport({ ratio: 1 });
