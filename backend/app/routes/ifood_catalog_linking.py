@@ -207,7 +207,7 @@ class CatalogPublishPreviewPayload(BaseModel):
 
 class CatalogPublishApplyPayload(CatalogPublishPreviewPayload):
     preview_id: str = Field(pattern=r"^[0-9a-f]{64}$")
-    confirm_explicit: bool = False
+    confirm_explicit: bool = Field(default=False, strict=True)
 
 
 def _handle_publish_errors(exc: Exception) -> HTTPException:
@@ -218,6 +218,12 @@ def _handle_publish_errors(exc: Exception) -> HTTPException:
     if isinstance(exc, (StalePreview, CatalogPublishConflict)):
         return HTTPException(409, str(exc))
     if isinstance(exc, IfoodAPIError):
+        if exc.reason == "unconfirmed":
+            return HTTPException(
+                502,
+                "Publicação sem confirmação. Não repita o envio. Confira o catálogo no iFood.",
+                headers={"Retry-After": exc.retry_after} if exc.retry_after else None,
+            )
         if exc.status in (401, 403):
             return HTTPException(403, "Revalide a permissão Catalog no portal.")
         if exc.status == 404:
@@ -276,10 +282,10 @@ def apply_remote_catalog_publish(
             operator_id=getattr(current_user, "id", None),
         )
         db.commit()
-        if result.get("readback_status") == "diverged":
+        if result.get("readback_status") in ("diverged", "unconfirmed"):
             raise HTTPException(
                 502,
-                "O iFood recebeu a publicação, mas a releitura divergiu. Não repita automaticamente; confira a prévia.",
+                "O iFood recebeu a publicação, mas a consulta não confirmou a alteração. Não repita o envio.",
             )
         return result
     except HTTPException:

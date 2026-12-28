@@ -9,6 +9,7 @@ import uuid
 from fastapi.testclient import TestClient
 import pytest
 
+from app.adapters.orders.ifood_api import IfoodAPIError
 from app.adapters.orders.ifood_catalog_publish import (
     BatchChange,
     CategoryDraft,
@@ -422,6 +423,8 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
 
     def _make_fake_api():
         def _get_response(path, op, **kwargs):
+            if remote_state.pop("readback_limited", False):
+                raise IfoodAPIError("categories", "rate_limited", status=429, retry_after="15")
             if path.endswith("/catalogs"):
                 return [{"catalogId": cid, "context": ["DEFAULT", "WHITELABEL"], "status": "AVAILABLE"}]
             if "/categories" in path:
@@ -437,7 +440,7 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
                         "status": remote_state["status"],
                         "price": {"value": remote_state["price"]},
                         "contextModifiers": list(remote_state["context_modifiers"]),
-                    }],
+                    }, *remote_state.get("published", [])],
                 }]
             if "/batch/" in path:
                 return remote_state["batch_status"]
@@ -461,7 +464,18 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
                 ] + [{"catalogContext": ctx, "status": entry["status"]}]
                 return None
             if spec["method"] == "PUT" and spec["path"].endswith("/items"):
-                return {"item": {"id": item_uuid}}
+                if remote_state.pop("limit_after_write", False):
+                    remote_state["readback_limited"] = True
+                    return {"item": {"id": published_id}}
+                if "unverified_response" in remote_state:
+                    return remote_state.pop("unverified_response")
+                remote_state["published"] = [{
+                    **spec["json"]["item"],
+                    "id": published_id,
+                    "name": spec["json"]["products"][0]["name"],
+                    "productId": str(uuid.uuid4()),
+                }]
+                return {"item": {"id": published_id}}
             if spec["method"] == "POST" and spec["path"].endswith("/categories"):
                 return {"id": str(uuid.uuid4()), "name": spec["json"]["name"]}
             if spec["method"] == "PATCH" and spec["path"].endswith("/products/price"):
@@ -632,6 +646,37 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
     assert r_up_prev.status_code == 200
     assert r_up_prev.json()["summary"]["local_price"] == 34.90
     assert r_up_prev.json()["summary"]["ifood_price"] == 41.00
+    published_id = str(uuid.uuid4())
+    upsert = {
+        "merchant_id": mid_a,
+        "action": "upsert_item",
+        "payload": upsert_payload,
+        "preview_id": r_up_prev.json()["preview_id"],
+        "confirm_explicit": True,
+    }
+    writes = len(remote_state["writes"])
+    for invalid in ("true", 1):
+        assert client.post(apply_url, headers=headers_a, json={**upsert, "confirm_explicit": invalid}).status_code == 422
+    assert len(remote_state["writes"]) == writes
+    remote_state["limit_after_write"] = True
+    limited = client.post(apply_url, headers=headers_a, json=upsert)
+    assert limited.status_code == 502 and "Não repita" in limited.json()["detail"]
+    assert len(remote_state["writes"]) == writes + 1
+    writes += 1
+    # Existing foreign ID, missing ID, contradictory IDs, and unreadable new ID.
+    for response in (
+        {"item": {"id": item_uuid}}, {}, {"item": {"id": published_id, "itemId": item_uuid}},
+        {"item": {"id": published_id}},
+    ):
+        remote_state["unverified_response"] = response
+        stale = client.post(apply_url, headers=headers_a, json=upsert)
+        assert stale.status_code == 502
+        writes += 1
+        assert len(remote_state["writes"]) == writes
+    with SessionLocal(restaurante_id=rid_a) as db:
+        assert db.query(MarketplaceCatalogLink).filter_by(
+            restaurante_id=rid_a, merchant_id=mid_a,
+        ).filter(MarketplaceCatalogLink.external_path_key.in_([item_uuid, published_id])).count() == 0
     r_up_apply = client.post(
         apply_url,
         headers=headers_a,
@@ -644,9 +689,12 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
         },
     )
     assert r_up_apply.status_code == 200
+    assert r_up_apply.json()["readback_status"] == "matched"
+    assert client.post(apply_url, headers=headers_a, json=upsert).status_code == 409
+    assert len(remote_state["writes"]) == writes + 1
     with SessionLocal(restaurante_id=rid_a) as db:
         link = db.query(MarketplaceCatalogLink).filter_by(
-            restaurante_id=rid_a, merchant_id=mid_a, external_path_key=item_uuid
+            restaurante_id=rid_a, merchant_id=mid_a, external_path_key=published_id
         ).one()
         assert link.local_id == bidir_env["prod_a"]
         prod_local = db.query(Produto).filter_by(restaurante_id=rid_a, id=bidir_env["prod_a"]).one()

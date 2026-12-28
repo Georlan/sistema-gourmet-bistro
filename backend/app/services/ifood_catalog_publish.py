@@ -43,6 +43,7 @@ from .ifood_catalog_groups import validate_image_url
 from .ifood_catalog_linking import _require_authorized_catalog_binding
 from .ifood_catalog_remote import StalePreview
 from .ifood_sandbox import read_scoped, write_scoped
+from .ifood_pilot import IfoodPilotBlocked
 
 
 class CatalogItemNotFound(LookupError):
@@ -89,6 +90,8 @@ def _fetch_remote_catalog_state(api, mid: UUID) -> tuple[UUID, tuple[str, ...], 
                 iid = UUID(str(item["id"]))
             except (KeyError, ValueError, TypeError):
                 continue
+            if iid in items_by_id:
+                raise IfoodAPIError("categories", "ambiguous_item")
             items_by_id[iid] = item
     return cid, tuple(sorted(contexts)), categories, items_by_id
 
@@ -304,7 +307,22 @@ def _prepare_action_plan(
             try:
                 external_item_uuid = UUID(existing_link.external_path_key)
             except ValueError:
-                external_item_uuid = None
+                raise CatalogPublishConflict("Revise o vínculo do produto antes de publicar.") from None
+
+        if existing_link and str(external_item_uuid) != existing_link.external_path_key:
+            raise CatalogPublishConflict("Este produto já tem outro vínculo no iFood.")
+        if external_item_uuid is not None:
+            if external_item_uuid not in items_by_id:
+                raise CatalogItemNotFound("Item vinculado ausente no catálogo autorizado.")
+            owner = db.query(MarketplaceCatalogLink).filter_by(
+                restaurante_id=rid, provider="ifood", merchant_id=str(binding.merchant_id),
+                external_path_key=str(external_item_uuid),
+            ).first()
+            if owner and (owner.item_kind != "product" or owner.local_id != prod.id):
+                raise CatalogPublishConflict("Outro cadastro já utiliza este item do iFood.")
+        if any(item.get("externalCode") == str(prod.id) and iid != external_item_uuid
+               for iid, item in items_by_id.items()):
+            raise CatalogPublishConflict("Produto já encontrado no iFood. Confira o vínculo antes de publicar.")
 
         include_groups = payload.get("include_option_groups", True)
         option_groups = _load_local_option_groups(db, rid, prod.id) if include_groups else ()
@@ -324,7 +342,7 @@ def _prepare_action_plan(
             shifts=tuple(payload.get("shifts") or ()),
         )
         req_spec = build_upsert_item_request(scope, draft)
-        rev = _hash_plan([scope.binding_revision, str(cid), action, prod.id, req_spec])
+        rev = _hash_plan([scope.binding_revision, str(cid), action, prod.id, req_spec, items_by_id.get(external_item_uuid)])
         return {
             "action": action,
             "catalog_id": str(cid),
@@ -445,13 +463,21 @@ def apply_catalog_publish(
     operator_id: str | int | None = None,
 ) -> dict[str, Any]:
     """Aplica publicação confirmada no iFood de teste após releitura fresca e readback."""
-    if not confirm_explicit:
+    if confirm_explicit is not True:
         raise PermissionError("Confirmação explícita obrigatória antes de publicar no iFood.")
     if restaurant_id in {1, 6}:
         raise PermissionError("Operação comercial protegida: publicação automática bloqueada.")
     binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
     if binding.environment != "test":
         raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
+
+    accepted = False
+
+    def _send(api, request, operation):
+        nonlocal accepted
+        response = api.execute_catalog_write(request, operation)
+        accepted = True
+        return response
 
     def _execute(api, mid: UUID) -> dict[str, Any]:
         cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
@@ -484,9 +510,11 @@ def apply_catalog_publish(
             req = confirmed_patch(plan, plan.before, confirmed_revision=preview_id)
             if req is None:
                 return {"action": action, "applied": False, "noop": True, "readback_status": "noop", "summary": prepared["summary"]}
-            api.execute_catalog_write(req, f"catalog_{action}")
+            _send(api, req, f"catalog_{action}")
             # Readback obrigatório após mutação
-            _, rb_contexts, _, rb_items = _fetch_remote_catalog_state(api, mid)
+            rb_cid, rb_contexts, _, rb_items = _fetch_remote_catalog_state(api, mid)
+            if rb_cid != cid:
+                raise IfoodAPIError("catalog", "catalog_changed")
             rb_raw = rb_items.get(plan.before.item_id)
             observed = snapshot(_build_scope(restaurant_id, binding, rb_contexts), plan.before.item_id, rb_raw) if rb_raw else None
             rb_status = readback(plan, observed)
@@ -499,33 +527,52 @@ def apply_catalog_publish(
             }
 
         if action in {"update_option_price", "update_option_status", "create_category"}:
-            resp = api.execute_catalog_write(prepared["request_spec"], f"catalog_{action}")
+            _send(api, prepared["request_spec"], f"catalog_{action}")
             return {
                 "action": action,
                 "applied": True,
                 "noop": False,
-                "readback_status": "confirmed",
-                "remote_response": resp if isinstance(resp, dict) else None,
+                "readback_status": "submitted",
                 "summary": prepared["summary"],
             }
 
         if action == "upsert_item":
-            resp = api.execute_catalog_write(prepared["request_spec"], "catalog_upsert_item")
-            created_item_id = None
-            if isinstance(resp, dict):
-                item_obj = resp.get("item") if isinstance(resp.get("item"), dict) else resp
-                raw_id = item_obj.get("id") or item_obj.get("itemId")
-                if raw_id:
-                    try:
-                        created_item_id = str(UUID(str(raw_id)))
-                    except ValueError:
-                        created_item_id = None
+            resp = _send(api, prepared["request_spec"], "catalog_upsert_item")
+            body = prepared["request_spec"]["json"]
+            sent = body["item"]
+            response = resp if isinstance(resp, dict) else {}
+            item = response.get("item") if isinstance(response.get("item"), dict) else response
+            returned = item.get("id") or item.get("itemId")
+            try:
+                iid = UUID(str(returned or sent.get("id")))
+            except ValueError:
+                raise IfoodAPIError("catalog_upsert_item", "missing_id") from None
+            if (not iid.int or (sent.get("id") and sent["id"] != str(iid))
+                    or (not sent.get("id") and iid in items_by_id)
+                    or any(item.get(key) not in (None, str(iid)) for key in ("id", "itemId"))):
+                raise IfoodAPIError("catalog_upsert_item", "unexpected_id")
+            # A 2xx and an ID alone cannot authorize a new product link.
+            after_cid, _, after_categories, after_items = _fetch_remote_catalog_state(api, mid)
+            observed = after_items.get(iid)
+            category_ok = any(
+                cat.get("id") == sent["categoryId"] and observed in (cat.get("items") or [])
+                for cat in after_categories
+            )
+            if not (
+                after_cid == cid and observed and category_ok
+                and observed.get("externalCode") == sent["externalCode"]
+                and observed.get("status") == sent["status"]
+                and observed.get("name") == body["products"][0]["name"]
+                and isinstance(observed.get("price"), dict)
+                and observed["price"].get("value") == sent["price"]["value"]
+            ):
+                raise IfoodAPIError("catalog_upsert_item", "readback_mismatch")
             return {
                 "action": action,
                 "applied": True,
                 "noop": False,
-                "readback_status": "confirmed" if created_item_id else "unconfirmed",
-                "external_item_id": created_item_id or prepared["summary"].get("external_item_id"),
+                "readback_status": "matched",
+                "external_item_id": str(iid),
                 "local_product_id": prepared["local_product_id"],
                 "summary": prepared["summary"],
             }
@@ -535,7 +582,7 @@ def apply_catalog_publish(
             reqs = confirmed_batch_requests(plan, prepared["snapshots_by_item"], confirmed_revision=preview_id)
             batch_ids: list[str] = []
             for idx, req in enumerate(reqs):
-                resp = api.execute_catalog_write(req, f"catalog_batch_{idx}")
+                resp = _send(api, req, f"catalog_batch_{idx}")
                 if isinstance(resp, dict) and resp.get("batchId"):
                     batch_ids.append(str(resp["batchId"]))
             return {
@@ -544,13 +591,20 @@ def apply_catalog_publish(
                 "noop": False,
                 "chunks_sent": len(reqs),
                 "batch_ids": batch_ids,
-                "readback_status": "submitted" if batch_ids else "confirmed",
+                "readback_status": "submitted",
                 "summary": prepared["summary"],
             }
 
         raise ValueError(f"Ação não suportada: {action}")
 
-    result = write_scoped(db, restaurant_id, "catalog", _execute, expected=merchant_id)
+    try:
+        result = write_scoped(db, restaurant_id, "catalog", _execute, expected=merchant_id)
+    except (IfoodAPIError, IfoodPilotBlocked, PermissionError, ValueError) as exc:
+        # Let the reader register a 429 cooldown first. Once any write succeeded,
+        # a failure on readback or on the next batch is not a rejected request.
+        if not accepted:
+            raise
+        raise IfoodAPIError("catalog", "unconfirmed", retry_after=getattr(exc, "retry_after", None)) from None
 
     # Persistir/atualizar de-para MarketplaceCatalogLink quando item foi criado/atualizado com ID externo
     if action == "upsert_item" and result.get("applied") and result.get("external_item_id"):
@@ -586,7 +640,8 @@ def apply_catalog_publish(
                 )
             )
         else:
-            existing.local_id = local_pid
+            if existing.item_kind != "product" or existing.local_id != local_pid:
+                raise IfoodAPIError("catalog_upsert_item", "link_changed")
             existing.external_name = str(result["summary"].get("name") or existing.external_name or "")[:200]
             existing.confirmed_by_operator_id = str(operator_id) if operator_id is not None else existing.confirmed_by_operator_id
             existing.updated_at = now

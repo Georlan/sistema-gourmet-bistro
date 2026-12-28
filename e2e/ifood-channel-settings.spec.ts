@@ -392,7 +392,7 @@ test('busca a integração e consulta avaliações e vendas D-1 apenas sob deman
   expect(reads).toEqual(['GET', 'GET']);
 });
 
-test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica bidirecional com revisão e conflito 409', async ({ page }) => {
+test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica bidirecional com revisão e conflito 409', async ({ page }, info) => {
   await mockCashierBackend(page);
   const merchant = '6cf96ed2-08fd-4d90-9e06-53966897f2af';
   const itemPizza = randomUUID();
@@ -497,6 +497,7 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
     }));
   await page.route(base + '/catalogo/publicacao/aplicar', route => {
     publishAttempts++;
+    if (publishAttempts === 3) return route.fulfill({ status: 502, json: {} });
     if (publishAttempts === 1) {
       return route.fulfill({ status: 409, json: { detail: 'O catálogo remoto mudou desde a prévia.' } });
     }
@@ -543,5 +544,18 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
   await publishRegion.getByRole('button', { name: 'Confirmar e publicar no iFood' }).click();
   await expect(publishRegion.getByRole('status')).toContainText('releitura confirmada');
   expect(publishAttempts).toBe(2);
+  await publishRegion.getByRole('button', { name: 'Gerar prévia de publicação' }).click();
+  await publishRegion.getByRole('checkbox').check();
+  await confirmBtn.click();
+  await expect(publishRegion.getByRole('alert')).toContainText('Não repita o envio');
+  await expect(confirmBtn).toHaveCount(0);
+  await expect(publishRegion.getByRole('status')).toHaveCount(0);
+  await expect(publishRegion.getByRole('button')).toHaveCount(0);
+  await expect(publishRegion.getByRole('alert')).toBeFocused();
+  await expect(publishRegion.getByRole('alert')).toBeInViewport({ratio:1});
+  if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') {
+    await page.screenshot({path: info.outputPath('catalogo-incerto.png')});
+  }
+  expect(publishAttempts).toBe(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
