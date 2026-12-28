@@ -67,3 +67,25 @@ test('a mutation prevents a subsequent read from sharing an older in-flight snap
     assert.deepEqual(await (await old).json(), { version: 1 });
   } finally { release(); globalThis.fetch = native; }
 });
+
+test('a digital update at completion cannot attach to a finished read', async () => {
+  let reads = 0;
+  const refresh = createCoalescedRefresh(async () => { reads++; });
+  const first = refresh();
+  // The await continuation checks dirty before a chained finally runs.
+  await Promise.resolve();
+  const next = refresh();
+  await Promise.all([first, next]);
+  assert.equal(reads, 2);
+});
+
+test('a synchronous read failure releases the digital refresh', async () => {
+  let attempts = 0;
+  const refresh = createCoalescedRefresh(() => {
+    if (++attempts === 1) throw new Error('offline');
+    return Promise.resolve();
+  });
+  await assert.rejects(refresh(), /offline/);
+  await refresh();
+  assert.equal(attempts, 2);
+});
