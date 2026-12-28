@@ -622,3 +622,90 @@ def test_pg17_offline_purge_delay_and_qa_watchdog_alert(pg17_envs, tmp_path, mon
         "check", "--restaurant-id", str(rid_a), "--merchant-id", mid_a,
         "--state-file", str(state_file), "--max-age-seconds", "180",
     ]) == 1
+
+
+@pg17
+def test_pg17_concluded_and_ack_survive_restart_and_redelivery(pg17_envs):
+    """A separate PG connection sees the envelope before ACK and the receipt after success."""
+    from app.models import Pagamento
+
+    sessions = pg17_envs["runtime_sessions"]
+    cfg, product = _pilot(pg17_envs["owner_sessions"], sessions)
+    rid, merchant = cfg.restaurant_id, str(cfg.merchant_id)
+    placed, external_product = _placed(cfg), uuid4()
+    mapping = IfoodCatalogMapping(rid, cfg.merchant_id, (IfoodCatalogLink((external_product,), product),))
+    ack_attempts, detail_reads = [], []
+    # Hold this connection while the worker commits on another one.
+    with sessions(restaurante_id=rid) as observer:
+        assert observer.scalar(text("SELECT row_security_active('ifood_inbox_events')"))
+
+        def transport(request):
+            path = request.url.path
+            if path.endswith("oauth/token"):
+                return _token()
+            if path.endswith(":polling"):
+                return httpx.Response(200, json=[current])
+            if path.endswith("/acknowledgment"):
+                assert request.method == "POST"
+                assert json.loads(request.content) == [{"id": current["id"]}]
+                observer.expire_all()
+                row = observer.get(IfoodInboxEvent, (rid, merchant, current["id"]))
+                assert row is not None and row.full_code == current["fullCode"]
+                assert row.order_id == placed["orderId"]
+                if row.full_code not in ack_attempts:
+                    assert row.acknowledged_at is None
+                ack_attempts.append(row.full_code)
+                if row.full_code == "CONCLUDED" and ack_attempts.count("CONCLUDED") == 1:
+                    return httpx.Response(503)
+                return httpx.Response(202)
+            assert request.method == "GET" and path.endswith(placed["orderId"])
+            detail_reads.append(path)
+            payload = _build_raw_ifood_order(
+                order_id=placed["orderId"], merchant_uuid=cfg.merchant_id, prod_ext_uuid=external_product,
+                prepaid=48, pending=0, methods=[{"value": 48, "method": "PIX", "type": "ONLINE"}],
+            )
+            payload["delivery"]["deliveredBy"] = "IFOOD"
+            return httpx.Response(200, json=payload)
+
+        def cycle():
+            with httpx.Client(transport=httpx.MockTransport(transport)) as http:
+                api = IfoodAPI(http, IfoodApplicationCredentials("fixture", "synthetic"))
+                return run_ifood_pilot_cycle(
+                    sessions, config=cfg, mapping=mapping, api=api, worker_id=f"qa-{uuid4()}",
+                )
+
+        current = placed
+        assert cycle()[1][0].created
+        for minute, (code, full_code) in enumerate((
+            ("CFM", "CONFIRMED"), ("PRS", "PREPARATION_STARTED"), ("RTP", "READY_TO_PICKUP"),
+            ("DSP", "DISPATCHED"), ("CON", "CONCLUDED"),
+        ), start=1):
+            current = {**placed, "id": str(uuid4()), "code": code, "fullCode": full_code,
+                       "createdAt": f"2026-12-21T13:0{minute}:00Z"}
+            if full_code == "CONCLUDED":
+                with pytest.raises(IfoodAPIError, match="acknowledgment: upstream_error"):
+                    cycle()
+                key = (rid, merchant, current["id"])
+                with sessions(restaurante_id=rid) as db:
+                    row = db.get(IfoodInboxEvent, key)
+                    assert row.acknowledged_at is None and row.processing_status == "pending"
+                    assert db.scalars(select(Comanda)).one().delivery_status == "transito"
+            polled, results = cycle()
+            assert polled.duplicates == int(full_code == "CONCLUDED")
+            assert len(results) == 1 and results[0].status == "completed"
+
+        with sessions(restaurante_id=rid) as db:
+            row = db.get(IfoodInboxEvent, key)
+            assert row.full_code == "CONCLUDED" and row.processing_status == "completed"
+            assert row.received_at <= row.acknowledged_at <= row.completed_at
+            first_receipt = row.acknowledged_at
+        polled, results = cycle()
+        assert polled.duplicates == 1 and not results
+
+    with sessions(restaurante_id=rid) as db:
+        assert db.get(IfoodInboxEvent, key).acknowledged_at == first_receipt
+        receipts = db.scalars(select(IfoodInboxEvent.acknowledged_at)).all()
+        assert len(receipts) == 6 and all(receipts)
+        assert db.scalars(select(Comanda)).one().delivery_status == "finalizado"
+        assert db.scalar(select(Pagamento.id)) is None
+    assert len(detail_reads) == 1 and ack_attempts.count("CONCLUDED") == 3

@@ -16,7 +16,7 @@ from ..adapters.orders.ifood_event_payload import (
     parse_ifood_event,
 )
 from ..adapters.orders.ifood_webhook import verify_ifood_webhook_signature
-from .ifood_inbox import store_ifood_events
+from .ifood_inbox import record_polling_ack, store_ifood_events
 
 
 _ACK_BATCH_LIMIT = 2000
@@ -78,7 +78,15 @@ class IfoodEventIngress:
                 duplicates += len(events) - inserted_for_tenant
                 persisted.extend(events)
             for offset in range(0, len(persisted), _ACK_BATCH_LIMIT):
-                api.acknowledge_events(persisted[offset:offset + _ACK_BATCH_LIMIT])
+                chunk = persisted[offset:offset + _ACK_BATCH_LIMIT]
+                api.acknowledge_events(chunk)
+                accepted: dict[int, list[IfoodOrderEvent]] = defaultdict(list)
+                for event in chunk:
+                    accepted[self._active_merchants[event.merchant_id]].append(event)
+                for tenant, events in accepted.items():
+                    with self._session_factory(restaurante_id=tenant) as db:
+                        record_polling_ack(db, restaurant_id=tenant, events=events)
+                        db.commit()
 
         return IfoodPollingResult(len(batch), inserted, duplicates, rejected)
 
