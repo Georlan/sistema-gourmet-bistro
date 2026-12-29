@@ -2,7 +2,8 @@
 // External agents interpret the attachment; this CLI only calls the existing
 // authenticated catalog API. No OCR provider, SQL, or automatic publication.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { KOMA_DEFAULT_URLS } from './lib/ops-contract.mjs';
 import process from 'node:process';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -26,6 +27,8 @@ async function main() {
         || !args[i + 1] || args[i + 1].startsWith('--') || flag in flags) throw new Error(usage);
     flags[flag] = args[i + 1];
   }
+  if (command === 'preview' && !flags['--out']) throw new Error('Prévia requer --out com arquivo privado novo; a confirmação técnica não deve sair no terminal.');
+  if (flags['--out'] && existsSync(flags['--out'])) throw new Error('Arquivo de saída já existe; escolha um novo antes de executar.');
   const tenant = flags['--restaurant-id'];
   if (!/^[1-9]\d*$/.test(tenant || '') || !Number.isSafeInteger(Number(tenant))) throw new Error('Informe o ID exato do restaurante.');
   const token = process.env.KOMA_SUPERADMIN_TOKEN?.trim();
@@ -35,6 +38,10 @@ async function main() {
   if (base.username || base.password || base.search || base.hash || base.pathname !== '/' ||
       (base.protocol !== 'https:' && !(base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)))) {
     throw new Error('URL de API inválida (HTTPS ou laboratório local).');
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+  if (!loopback && base.origin !== new URL(KOMA_DEFAULT_URLS.api).origin) {
+    throw new Error('Origem de API não autorizada. Use a API canônica do KÔMA ou um laboratório local.');
   }
   const root = '/api/super-admin/catalog-assistance/' + tenant;
   async function api(path, body) {
@@ -49,24 +56,45 @@ async function main() {
     return data;
   }
   const discover = () => api('/draft-context');
-  function verify(result, context) {
+  function verify(result, receipt, context) {
     const byId = new Map(context.products.map(p => [p.id, p]));
     const expected = result.itens.filter(p => p.acao === 'criar_pausado');
     const missing = expected.filter(p => {
       const saved = byId.get(p.id);
       return !saved || saved.ativo !== false || saved.cardapio_id !== result.cardapio.id ||
-        saved.categoria_id !== p.categoria_id || saved.nome !== p.nome || Number(saved.preco) !== Number(p.preco || 0);
+        saved.categoria_id !== p.categoria_id || saved.nome !== p.nome || (saved.descricao ?? '') !== (p.descricao ?? '') || saved.preco == null || Number(saved.preco) !== Number(p.preco || 0);
     }).map(p => p.id);
+    const receivedIds = receipt.produtos_criados_ids;
+    const expectedIds = expected.map(p => p.id).sort();
+    if (!['salvo', 'replayed'].includes(receipt.status) || receipt.confirmacao !== result.confirmacao ||
+        receipt.source_sha256 !== result.source_sha256 || receipt.cardapio?.id !== result.cardapio?.id ||
+        !Array.isArray(receivedIds) || JSON.stringify([...receivedIds].sort()) !== JSON.stringify(expectedIds) ||
+        JSON.stringify((receipt.itens || []).map(p => [p.id, p.acao]).sort()) !== JSON.stringify(result.itens.map(p => [p.id, p.acao]).sort())) {
+      missing.push('recibo:divergente');
+    }
+    if (!context.menus?.some(m => m.id === result.cardapio.id && m.publicado === result.cardapio.publicado)) missing.push('cardapio:' + result.cardapio.id);
+    for (const category of result.novas_categorias || []) {
+      if (!context.categories?.some(c => c.id === category.id && c.nome === category.nome)) missing.push('categoria:' + category.id);
+    }
     for (const family of result.familias || []) {
       if (family.acao !== 'criar_pausado') continue;
       const entries = Object.entries(family.variantes);
       const ids = new Set(entries.map(([id]) => byId.get(id)?.familia_id));
       if (ids.size !== 1 || ids.has(null) || ids.has(undefined) ||
-          entries.some(([id, label]) => byId.get(id)?.variacao_rotulo !== label)) missing.push('familia:' + family.nome);
+          entries.some(([id, label]) => byId.get(id)?.variacao_rotulo !== label) ||
+          !context.families?.some(f => ids.has(f.id) && f.nome === family.nome && f.eixo === family.eixo && f.cardapio_id === result.cardapio.id)) missing.push('familia:' + family.nome);
     }
     for (const { grupo, acao } of result.modifier_groups || []) {
       if (acao !== 'criar') continue;
-      if (grupo.produto_ids.some(id => !byId.get(id)?.modifier_groups?.some(g => g.nome === grupo.nome))) missing.push('grupo:' + grupo.nome);
+      const expectedOptions = grupo.opcoes.filter(o => o.ativo !== false).map(o => [o.nome, Number(o.preco_adicional)]).sort();
+      const groups = grupo.produto_ids.map(id => byId.get(id)?.modifier_groups?.find(g => g.nome === grupo.nome));
+      const canonicalType = grupo.tipo === 'meio_a_meio' ? grupo.tipo : (grupo.min_selecoes > 0 ? 'obrigatorio' : 'opcional');
+      if (new Set(groups.map(g => g?.id)).size !== 1 || groups.some(g => !g?.id ||
+          g.tipo !== canonicalType || g.min_selecoes !== grupo.min_selecoes || g.max_selecoes !== grupo.max_selecoes ||
+          g.regra_preco_meio_a_meio !== grupo.regra_preco_meio_a_meio ||
+          JSON.stringify((g.opcoes || []).map(o => [o.nome, Number(o.preco_adicional)]).sort()) !== JSON.stringify(expectedOptions))) {
+        missing.push('grupo:' + grupo.nome);
+      }
     }
     return { verified: missing.length === 0, differences: missing, checked_products: expected.length };
   }
@@ -94,9 +122,14 @@ async function main() {
         saved.plan?.confirmacao !== flags['--confirm'] || saved.plan?.status !== 'previa' ||
         saved.plan?.cardapio?.id !== saved.payload?.cardapio_id ||
         saved.plan?.source_sha256 !== saved.payload?.source_sha256) throw new Error('Confirmação não corresponde à prévia, ao ambiente ou ao restaurante.');
-    const receipt = await api('/draft', { ...saved.payload, impact_confirmation_token: saved.plan.impact_confirmation_token });
-    const context = await discover(); // Never confuse an HTTP receipt with current state.
-    const verification = verify(receipt, context);
+    let receipt, context;
+    try {
+      receipt = await api('/draft', { ...saved.payload, impact_confirmation_token: saved.plan.impact_confirmation_token });
+      context = await discover(); // Never confuse an HTTP receipt with current state.
+    } catch (error) {
+      throw new Error(error.message + ' | Se a aplicação ficou incerta, preserve a prévia e repita a mesma confirmação para recuperar o recibo; não gere uma nova aplicação.');
+    }
+    const verification = verify(saved.plan, receipt, context);
     const slug = context.restaurant.slug;
     result = { ...receipt, verification, links: {
       ...(base.hostname === 'sistema-gourmet-bistro-production.up.railway.app'
@@ -107,7 +140,12 @@ async function main() {
     if (!verification.verified) process.exitCode = 2;
   } else throw new Error(usage);
   const json = JSON.stringify(result, null, 2) + '\n';
-  if (flags['--out']) writeFileSync(flags['--out'], json, { mode: 0o600, flag: 'wx' });
-  else process.stdout.write(json);
+  if (flags['--out']) {
+    writeFileSync(flags['--out'], json, { mode: 0o600, flag: 'wx' });
+    if (command === 'preview') {
+      const { impact_confirmation_token: _privateToken, ...publicPlan } = result.plan;
+      process.stdout.write(JSON.stringify({ preview_file: flags['--out'], ...publicPlan }, null, 2) + '\n');
+    }
+  } else process.stdout.write(json);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
