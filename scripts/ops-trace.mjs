@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 
-const ENVIRONMENTS = {
-  production: { project: '19ab597e-8aad-458f-bea2-57f793e0a53f', environment: '3399896f-98b3-47c8-aec4-bfa0f3afa755', service: 'adedb907-3bee-4bca-ace7-b41910743fe2' },
-  homologation: { project: '6aca32bc-4b1e-4499-a014-dd14791341bb', environment: 'b8cb3831-25f3-4697-81af-29e35f595b81', service: '615adbd7-17e9-4f5e-b455-0d1e9edb750d' },
-};
+import { KOMA_RAILWAY_TARGETS } from './lib/ops-contract.mjs';
 
 export function parseTraceLines(lines, id) {
   return lines.flatMap(line => {
@@ -21,14 +18,28 @@ export function parseTraceLines(lines, id) {
   }).slice(-20);
 }
 
+// Filter before exposing log contents or using them as evidence.
+export function scopeTraceEntries(entries, tenantId = null) {
+  const observedTenants = new Set(entries.map(entry => entry.restaurante_id).filter(id => id != null).map(String));
+  const ambiguous = !tenantId && observedTenants.size > 1;
+  const scoped = ambiguous ? [] : tenantId
+    ? entries.filter(entry => String(entry.restaurante_id) === String(tenantId))
+    : entries;
+  return { entries: scoped, discarded: entries.length - scoped.length, ambiguous };
+}
+
 function main() {
-  const [id, environmentName = 'production'] = process.argv.slice(2);
-  if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
-    console.error('Uso: npm run ops:trace -- <request-id-ou-support-code> [production|homologation]');
+  const [id, ...args] = process.argv.slice(2);
+  const environmentName = args[0] && !args[0].startsWith('--') ? args.shift() : 'production';
+  const tenantFlag = args[0] === '--tenant' && args.length === 2;
+  const tenantId = tenantFlag ? args[1] : null;
+  if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)
+    || (args.length && (!tenantFlag || !/^[1-9][0-9]*$/.test(tenantId)))) {
+    console.error('Uso: npm run ops:trace -- <request-id-ou-support-code> [production|homologation] [--tenant <id>]');
     process.exitCode = 2;
     return;
   }
-  const target = ENVIRONMENTS[environmentName];
+  const target = KOMA_RAILWAY_TARGETS[environmentName];
   if (!target?.environment || !target.service) {
     console.error('Serviço Railway não configurado para este ambiente (KOMA_API_SERVICE_ID / KOMA_HOMOL_API_SERVICE_ID).');
     process.exitCode = 2;
@@ -44,7 +55,11 @@ function main() {
     process.exitCode = 1;
     return;
   }
-  const matches = parseTraceLines(result.stdout.split('\n'), id);
+  const scoped = scopeTraceEntries(parseTraceLines(result.stdout.split('\n'), id), tenantId);
+  const matches = scoped.entries;
+  if (scoped.discarded) console.error(scoped.ambiguous
+    ? 'Código de suporte ambíguo; informe --tenant.'
+    : 'Eventos fora do tenant solicitado foram omitidos.');
   if (!matches.length) {
     console.log(`Nenhum log estruturado encontrado para ${id} nas últimas ${process.env.KOMA_TRACE_SINCE || '24h'}.`);
     process.exitCode = 1;
@@ -54,7 +69,7 @@ function main() {
     console.log(JSON.stringify({
       timestamp: entry.timestamp, request_id: entry.request_id, event: entry.event,
       method: entry.method, path: entry.path, status: entry.status_code,
-      duration_ms: entry.duration_ms, instance: entry.instance,
+      duration_ms: entry.duration_ms, instance: entry.instance, deployment_sha: entry.deployment_sha ?? null,
       restaurante_id: entry.restaurante_id, exception_type: entry.exception_type,
     }));
   }

@@ -2,8 +2,10 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { KOMA_DEFAULT_URLS, KOMA_RAILWAY_TARGETS, shaMatches } from './lib/ops-contract.mjs';
-import { parseTraceLines } from './ops-trace.mjs';
+import { performance } from 'node:perf_hooks';
+import { KOMA_DEFAULT_URLS, KOMA_RAILWAY_TARGETS, KOMA_PRODUCTION_HOSTS, PROTECTED_TENANT_IDS, shaMatches } from './lib/ops-contract.mjs';
+import { parseTraceLines, scopeTraceEntries } from './ops-trace.mjs';
+import { locateFeature } from './ops-locate.mjs';
 
 export const TRIAGE_SCHEMA_VERSION = '1.0';
 
@@ -14,11 +16,24 @@ const DEFAULT_TARGETS = {
     railway: KOMA_RAILWAY_TARGETS.production,
   },
   homologation: {
-    frontendUrl: process.env.KOMA_HOMOL_FRONTEND_URL || KOMA_DEFAULT_URLS.frontend,
-    apiUrl: process.env.KOMA_HOMOL_API_URL || KOMA_DEFAULT_URLS.api,
+    frontendUrl: process.env.KOMA_HOMOL_FRONTEND_URL || null,
+    apiUrl: process.env.KOMA_HOMOL_API_URL || `https://${KOMA_RAILWAY_TARGETS.homologation.host}`,
     railway: KOMA_RAILWAY_TARGETS.homologation,
   },
 };
+
+export function resolveTriageTarget(environment) {
+  const target = DEFAULT_TARGETS[environment];
+  if (!target) throw new Error('Ambiente sem alvo HTTP.');
+  if (environment === 'homologation') {
+    for (const url of [target.apiUrl, target.frontendUrl].filter(Boolean)) {
+      if (KOMA_PRODUCTION_HOSTS.includes(new URL(url).hostname)) {
+        throw new Error('Alvo de homologação não pode apontar para produção.');
+      }
+    }
+  }
+  return target;
+}
 
 function normalizeText(value) {
   return String(value || '')
@@ -50,6 +65,11 @@ export function parseArgs(argv = []) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
+    const valueFlags = ['--support-code', '--tenant', '--investigation', '--domain', '--bundle', '--fixture', '--env', '--symptom'];
+    if (valueFlags.includes(token) && (i + 1 >= argv.length || String(argv[i + 1]).startsWith('--'))) {
+      throw new Error(`Informe o valor de ${token}.`);
+    }
+    if (valueFlags.some(flag => token === flag + '=')) throw new Error(`Informe o valor de ${token.slice(0, -1)}.`);
     if (token === '--json') {
       result.json = true;
     } else if (token === '--support-code' && i + 1 < argv.length) {
@@ -72,6 +92,10 @@ export function parseArgs(argv = []) {
       result.bundlePath = String(argv[++i]).trim();
     } else if (token.startsWith('--bundle=')) {
       result.bundlePath = token.slice('--bundle='.length).trim();
+    } else if (token === '--fixture' && i + 1 < argv.length) {
+      result.fixturePath = String(argv[++i]).trim();
+    } else if (token.startsWith('--fixture=')) {
+      result.fixturePath = token.slice('--fixture='.length).trim();
     } else if (token === '--env' && i + 1 < argv.length) {
       result.environment = String(argv[++i]).trim().toLowerCase() || 'production';
     } else if (token.startsWith('--env=')) {
@@ -80,6 +104,8 @@ export function parseArgs(argv = []) {
       result.symptom = String(argv[++i]).trim();
     } else if (token.startsWith('--symptom=')) {
       result.symptom = token.slice('--symptom='.length).trim();
+    } else {
+      throw new Error('Argumento de triagem desconhecido.');
     }
   }
 
@@ -97,6 +123,13 @@ export function parseArgs(argv = []) {
   }
   if (!['production', 'homologation'].includes(result.environment)) {
     throw new Error('Ambiente inválido (--env). Use production ou homologation.');
+  }
+  if ('fixturePath' in result) {
+    if (!result.fixturePath || !result.tenantId || PROTECTED_TENANT_IDS.includes(Number(result.tenantId))
+      || result.bundlePath || result.investigationId) {
+      throw new Error('--fixture exige tenant sintético explícito, fora dos IDs protegidos, sem --bundle ou --investigation.');
+    }
+    result.environment = 'fixture';
   }
   return result;
 }
@@ -232,6 +265,77 @@ function queryRailwayTrace(args, target, runner) {
   };
 }
 
+// A classificação prioriza investigação, não autoriza ações. Um relato ou um
+// único erro não comprova indisponibilidade geral, tampouco a causa raiz.
+export function classifyIncident({ symptom = '', paths = [], traceEntries = [], severityHint,
+  metaProbe, liveProbe, readyProbe, contractsProbe, identityMismatch = false }) {
+  const signal = normalizeText([symptom, ...paths].join(' ')).replace(/[_/.-]+/g, ' ');
+  const sensitive = /\b(pix|pagamento\w*|payment\w*|pagbank|mercado\s*pago|mercadopago|estorno|fiscal|nfce|billing|auth\w*|login|senha|sessao|rls|seguranca|security|cross[- ]tenant|vazamento|migration\w*|multitenancy)\b/.test(signal);
+  const outageHint = /\b(operacao parada|todos os restaurantes|fora do ar|indisponibilidade geral|sistema (?:caiu|parado)|ninguem consegue)\b/.test(signal);
+  const probes = [metaProbe, liveProbe, readyProbe, contractsProbe];
+  const failedProbes = probes.filter(probe => probe?.status >= 500);
+  const observedOutage = liveProbe?.status >= 500 || readyProbe?.status >= 500;
+  const serverErrors = traceEntries.filter(entry => Number(entry.status_code) >= 500);
+  const operational = /\b(pedido\w*|order\w*|caixa|pdv|impress\w*|print\w*|estoque|inventory)\b/.test(signal);
+  const reasons = [];
+  if (observedOutage) reasons.push('backend-health-5xx');
+  if (failedProbes.length) reasons.push('public-probe-5xx');
+  if (serverErrors.length) reasons.push('correlated-request-5xx');
+  if (sensitive) reasons.push('sensitive-domain');
+  if (outageHint) reasons.push('reported-outage-unverified');
+  if (identityMismatch) reasons.push('identity-mismatch');
+  if (String(severityHint).toLowerCase() === 'critical') reasons.push('investigation-critical');
+  const criticalHint = reasons.includes('investigation-critical');
+  const observedHealthy = probes.every(probe => probe?.ok) && traceEntries.length > 0
+    && traceEntries.every(entry => Number(entry.status_code) >= 200 && Number(entry.status_code) < 400);
+  const highHint = String(severityHint).toLowerCase() === 'high';
+  const incident = observedOutage || outageHint;
+  const risk = sensitive || identityMismatch || criticalHint;
+  const classification = incident ? 'INCIDENT' : risk ? 'CRITICAL'
+    : operational || serverErrors.length || failedProbes.length || highHint ? 'STANDARD' : 'FAST';
+  return {
+    classification,
+    severity: incident || identityMismatch || criticalHint || (sensitive && serverErrors.length) ? 'S0' : classification === 'FAST' ? 'S2' : 'S1',
+    evidence: observedOutage || failedProbes.length || serverErrors.length ? 'observed_failure' : observedHealthy && !outageHint && !identityMismatch ? 'observed_healthy' : 'reported_or_unknown',
+    reasons,
+    requires_human_approval: true,
+    automated_recovery: 'blocked_pending_authorization',
+    next_gates: [
+      'Reproduzir em fixture/worktree isolado, sem escrita em produção.',
+      'Registrar regressão focal e executar focus:check.',
+      'Preparar PR focal, SHA anterior e rollback; validar gates obrigatórios.',
+      'Solicitar autorização para merge/deploy e verificar saúde e sintoma após publicação.',
+    ],
+  };
+}
+
+function fixtureProbes(fixture) {
+  const raw = fixture.probes;
+  if (!raw || typeof raw !== 'object') throw new Error('Fixture sem probes.');
+  const names = ['frontend_meta', 'backend_live', 'backend_ready', 'contracts_readiness'];
+  return names.map(name => {
+    const value = raw[name];
+    if (!value || !Number.isInteger(value.status) || value.status < 100 || value.status > 599) {
+      throw new Error(`Resposta sintética inválida: ${name}.`);
+    }
+    return { ok: value.status >= 200 && value.status < 300, status: value.status, body: value.body ?? null, error: null };
+  });
+}
+
+function scopeTrace(traceResult, tenantId) {
+  const scoped = scopeTraceEntries(traceResult.entries, tenantId);
+  if (!scoped.discarded) return traceResult;
+  return {
+    ...traceResult,
+    entries: scoped.entries,
+    status: scoped.entries.length ? 'matched' : 'scope_mismatch',
+    reason: scoped.ambiguous
+      ? 'Código de suporte ambíguo; informe o tenant.'
+      : 'Eventos sem vínculo com o tenant solicitado foram omitidos.',
+    discarded_out_of_scope: scoped.discarded,
+  };
+}
+
 export function buildTriageReport({
   args,
   frontendUrl,
@@ -244,7 +348,7 @@ export function buildTriageReport({
   investigationResult = { queried: false, status: 'skipped', reason: 'Nenhum --investigation informado.', bundle: null },
 }) {
   const frontendSha = metaProbe?.body?.commit || metaProbe?.body?.sha || metaProbe?.body?.buildSha || null;
-  const backendSha = liveProbe?.body?.commit || readyProbe?.body?.commit || null;
+  const backendSha = liveProbe?.body?.commit || readyProbe?.body?.commit || contractsProbe?.body?.deploymentGitSha || null;
   const shaDrift = Boolean(frontendSha && backendSha && !shaMatches(frontendSha, backendSha));
   const pool = readyProbe?.body?.db_pool || null;
   const dbPoolSummary = pool && typeof pool === 'object'
@@ -268,7 +372,9 @@ export function buildTriageReport({
       }
     : null;
 
-  const databaseHealthy = Boolean(readyProbe?.ok && readyProbe?.body?.database === 'healthy');
+  // A probe sem resposta não prova falha do banco.
+  const databaseHealthy = readyProbe?.body?.database
+    ? Boolean(readyProbe.ok && readyProbe.body.database === 'healthy') : null;
   const liveHealthSignals = {
     databaseHealthy,
     shaDrift,
@@ -277,6 +383,8 @@ export function buildTriageReport({
   };
 
   const bundle = investigationResult?.bundle || null;
+  const effectiveTenantId = args.tenantId || bundle?.restaurante_id || null;
+  traceResult = scopeTrace(traceResult, effectiveTenantId);
   const bundleUntrustedText = bundle?.untrusted_customer_message?.value || '';
   const combinedSymptom = [
     args.symptom || '',
@@ -303,17 +411,30 @@ export function buildTriageReport({
     support_code: wrapUntrusted(entry.support_code),
     exception_type: wrapUntrusted(entry.exception_type),
     instance: wrapUntrusted(entry.instance),
+    deployment_sha: wrapUntrusted(entry.deployment_sha),
+    // Legacy logs have no SHA; current health alone is not evidence of which
+    // release served the incident (rolling deploys/restarts can intervene).
+    matches_current_backend: entry.deployment_sha && backendSha ? shaMatches(entry.deployment_sha, backendSha) : null,
   }));
 
   const incidentMatches = matched.map(match => ({
     ...match,
-    customer_guidance_url: match.customer_guidance_go_id
+    customer_guidance_url: match.customer_guidance_go_id && frontendUrl
       ? `${frontendUrl.replace(/\/$/, '')}/?go=${match.customer_guidance_go_id}`
       : null,
   }));
 
+  const assessment = classifyIncident({
+    symptom: combinedSymptom,
+    paths: traceResult.entries.map(entry => entry.path || ''),
+    traceEntries: traceResult.entries,
+    severityHint: bundle?.severity,
+    identityMismatch: Boolean(traceResult.discarded_out_of_scope) || investigationResult.status === 'scope_mismatch',
+    metaProbe, liveProbe, readyProbe, contractsProbe,
+  });
+
   const recommendedNextSteps = [
-    'Confirmar isolamento por tenant sem mutar dados de produção (ID 6 protegido contra escrita sintética).',
+    'Confirmar isolamento por tenant sem mutar dados de produção (IDs 1 e 6 protegidos contra escrita sintética).',
   ];
   for (const match of incidentMatches) {
     if (match.customer_guidance_url) {
@@ -325,7 +446,7 @@ export function buildTriageReport({
   if (args.supportCode && traceResult.status === 'unavailable') {
     recommendedNextSteps.push('Autenticar Railway CLI (`railway login`) para correlacionar logs estruturados do support_code.');
   }
-  if (args.investigationId && !bundle) {
+  if (args.investigationId && !bundle && investigationResult.status !== 'scope_mismatch') {
     recommendedNextSteps.push('Definir KOMA_SUPERADMIN_TOKEN ou --bundle <arquivo.json> para carregar o pacote completo da investigação.');
   }
 
@@ -334,8 +455,9 @@ export function buildTriageReport({
     read_only: true,
     timestamp: new Date().toISOString(),
     environment: args.environment,
+    assessment,
     query: {
-      support_code: wrapUntrusted(args.supportCode),
+      support_code: wrapUntrusted(args.supportCode || bundle?.evidence_snapshot?.context?.last_support_code || null),
       tenant_id: args.tenantId ? Number(args.tenantId) : (bundle?.restaurante_id ?? null),
       investigation_id: wrapUntrusted(args.investigationId || bundle?.investigation_id || null),
       domain: wrapUntrusted(args.domain || bundle?.domain || null),
@@ -397,6 +519,7 @@ export function buildTriageReport({
       queried: traceResult.queried,
       status: traceResult.status,
       reason: traceResult.reason,
+      discarded_out_of_scope: traceResult.discarded_out_of_scope ?? 0,
       entries: formattedTraceEntries,
     },
     incident_matches: incidentMatches,
@@ -450,26 +573,47 @@ export async function runTriage(
     incidentEntries = null,
   } = {},
 ) {
+  const startedAt = performance.now();
   const args = parseArgs(argv);
-  const target = DEFAULT_TARGETS[args.environment];
   const entries = incidentEntries ?? loadIncidentMemory();
 
-  const [metaProbe, liveProbe, readyProbe, contractsProbe, investigationResult] = await Promise.all([
-    fetchJsonSafely(fetcher, `${target.frontendUrl}/meta.json`),
-    fetchJsonSafely(fetcher, `${target.apiUrl}/health/live`),
-    fetchJsonSafely(fetcher, `${target.apiUrl}/health/ready`),
-    fetchJsonSafely(fetcher, `${target.apiUrl}/api/contracts/readiness`),
-    fetchInvestigationBundle(args, target, fetcher),
-  ]);
+  let metaProbe, liveProbe, readyProbe, contractsProbe, investigationResult, traceResult, frontendUrl;
+  if (args.fixturePath) {
+    const fixture = JSON.parse(readFileSync(resolve(process.cwd(), args.fixturePath), 'utf8'));
+    if (fixture.synthetic !== true || String(fixture.tenant_id) !== args.tenantId) {
+      throw new Error('Fixture deve ser explicitamente sintética e pertencer ao tenant informado.');
+    }
+    if (!Array.isArray(fixture.trace_lines) || fixture.trace_lines.length > 100) throw new Error('trace_lines da fixture inválido.');
+    [metaProbe, liveProbe, readyProbe, contractsProbe] = fixtureProbes(fixture);
+    frontendUrl = 'https://fixture.invalid';
+    investigationResult = { queried: false, status: 'skipped', reason: 'Fixture local, sem API.', bundle: null };
+    const matches = args.supportCode ? parseTraceLines(fixture.trace_lines.map(line => JSON.stringify(line)), args.supportCode) : [];
+    traceResult = { queried: false, status: matches.length ? 'matched' : 'empty', reason: 'Fixture local, sem Railway.', entries: matches };
+  } else {
+    const target = resolveTriageTarget(args.environment);
+    frontendUrl = target.frontendUrl;
+    [metaProbe, liveProbe, readyProbe, contractsProbe, investigationResult] = await Promise.all([
+      target.frontendUrl ? fetchJsonSafely(fetcher, `${target.frontendUrl}/meta.json`) : { ok: false, status: null, body: null, error: 'Frontend de homologação não configurado.' },
+      fetchJsonSafely(fetcher, `${target.apiUrl}/health/live`),
+      fetchJsonSafely(fetcher, `${target.apiUrl}/health/ready`),
+      fetchJsonSafely(fetcher, `${target.apiUrl}/api/contracts/readiness`),
+      fetchInvestigationBundle(args, target, fetcher),
+    ]);
+    const bundle = investigationResult.bundle;
+    if (bundle && ((args.tenantId && String(bundle.restaurante_id) !== args.tenantId)
+      || (args.investigationId && bundle.investigation_id !== args.investigationId))) {
+      investigationResult = { queried: true, status: 'scope_mismatch', reason: 'Identidade da investigação diverge do alvo solicitado.', bundle: null };
+    }
+    const candidate = args.supportCode || investigationResult.bundle?.evidence_snapshot?.context?.last_support_code;
+    const effectiveSupportCode = typeof candidate === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(candidate) ? candidate : null;
+    traceResult = investigationResult.status === 'scope_mismatch'
+      ? { queried: false, status: 'scope_mismatch', reason: 'Investigação rejeitada; trace não consultado.', entries: [] }
+      : queryRailwayTrace({ ...args, supportCode: effectiveSupportCode }, target, runner);
+  }
 
-  const effectiveSupportCode = args.supportCode
-    || investigationResult?.bundle?.evidence_snapshot?.context?.last_support_code
-    || null;
-  const traceResult = queryRailwayTrace({ ...args, supportCode: effectiveSupportCode }, target, runner);
-
-  return buildTriageReport({
+  const report = buildTriageReport({
     args,
-    frontendUrl: target.frontendUrl,
+    frontendUrl,
     metaProbe,
     liveProbe,
     readyProbe,
@@ -478,6 +622,21 @@ export async function runTriage(
     incidentEntries: entries,
     investigationResult,
   });
+  const diagnosisMs = Math.round(performance.now() - startedAt);
+  // The locator only reads local repository paths; no shell, API mutation or
+  // automated application of suggestions from customer input/memory.
+  const domainQuery = [args.domain, args.symptom, report.trace.entries.map(e => e.path?.value).join(' ')]
+    .filter(Boolean).join(' ').slice(0, 512);
+  const located = domainQuery ? locateFeature(domainQuery) : null;
+  return {
+    ...report,
+    timing: { diagnosis_ms: diagnosisMs, total_ms: Math.round(performance.now() - startedAt) },
+    reproduction_candidates: located ? {
+      frontend: located.frontend.map(item => item.file),
+      backend: located.backend.map(item => item.file),
+      tests: Object.fromEntries(Object.entries(located.tests).map(([domain, items]) => [domain, items.map(item => item.file)])),
+    } : null,
+  };
 }
 
 function formatTextReport(report) {
@@ -486,6 +645,7 @@ function formatTextReport(report) {
     `Frontend meta: ${report.live_health.frontend_meta.ok ? 'OK' : 'FALHA'} (commit ${report.live_health.frontend_meta.commit?.value || 'indisponível'})`,
     `Backend live/ready: ${report.live_health.backend_live.ok ? 'OK' : 'FALHA'} / ${report.live_health.backend_ready.ok ? 'OK' : 'FALHA'} (DB ${report.live_health.backend_ready.database?.value || '?'}, commit ${report.live_health.backend_live.commit?.value || '?'})`,
     `Contratos readiness: ${report.live_health.contracts_readiness.ok ? 'OK' : 'FALHA'}`,
+    `Prioridade: ${report.assessment.classification}/${report.assessment.severity} (${report.assessment.evidence}); recuperação automática bloqueada sem autorização.`,
     `Trace: ${report.trace.status} (${report.trace.entries.length} eventos)`,
   ];
   if (report.live_health.backend_ready.db_pool) {

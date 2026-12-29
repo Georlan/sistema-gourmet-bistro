@@ -95,3 +95,17 @@ test('parsePreflightArgs handles --no-auto-merge and --confirm-auto-merge flags'
   const confirm = parsePreflightArgs(['--ship', '--confirm-auto-merge', '--title', 'fix: ci']);
   assert.equal(confirm.confirmAutoMerge, true);
 });
+
+test('requiresManualApproval catches actual sensitive payment, RLS/tenant and authentication paths', () => {
+  const paths = [
+    'backend/app/routes/auth.py',
+    'backend/app/routes/pagbank_payments.py',
+    'backend/app/routes/pix_receipts.py',
+    'backend/app/services/online_payments/pagbank/oauth.py',
+    'backend/app/services/tenant_deprovisioning.py',
+    'backend/app/routes/super_admin_fiscal_compliance.py',
+    'backend/app/models.py',
+    'src/components/caixa/PagamentoModal.tsx',
+  ];
+  assert.deepEqual(requiresManualApproval(paths), { required: true, matched: paths });
+});

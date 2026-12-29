@@ -12,11 +12,14 @@ export { shaMatches };
 
 const MANUAL_APPROVAL_PATTERNS = [
   /^backend\/alembic\//,
-  /^backend\/app\/(security|permissions|fiscal_models)\.py$/,
   /^backend\/app\/fiscal\//,
-  /^backend\/app\/(routes|services)\/(direct_pix|saas_pix|online_payments|billing|saas_billing|saas_mercadopago)/,
+  /^backend\/app\/(?:.*\/)?[^/]*(?:auth|security|permission|fiscal|migration|tenant|rls|pix|payment|pagamento|pagbank|mercadopago|asaas|billing)[^/]*\.py$/i,
+  /^backend\/app\/(?:models\.py|database\.py|db\.py|main\.py)$/,
+  /^backend\/app\/(?:.*\/)?(?:online_payments|payment_providers|fiscal)\//,
+  /^src\/.*(?:pix|pagbank|mercadopago|payment|pagamento|billing|auth|session|tenant|fiscal)/i,
   /^\.github\/workflows\//,
   /^product-contract\.json$/,
+  /^scripts\/(?:support-preflight|ops-agent-run|ops-triage|ops-trace|lib\/ops-contract)\.mjs$/,
 ];
 
 export function requiresManualApproval(changedFiles = []) {
@@ -371,10 +374,13 @@ function shipBranch(opts) {
     process.exit(1);
   }
 
-  const changedFiles = safeGit(['diff', '--name-only', 'origin/main...HEAD'])
+  // safeGit swallows failures; a missing merge base in a shallow checkout
+  // must never be confused with an empty (apparently safe) diff.
+  const changedFiles = execFileSync('git', ['diff', '--name-only', 'origin/main...HEAD'], { encoding: 'utf8' })
     .split('\n')
     .map(s => s.trim())
     .filter(Boolean);
+  if (!changedFiles.length) throw new Error('Sem diff confirmado contra origin/main; --ship bloqueado.');
   const approval = requiresManualApproval(changedFiles);
 
   execFileSync('git', ['push', '-u', 'origin', branch], { stdio: 'inherit' });
