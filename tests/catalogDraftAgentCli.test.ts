@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('catalog agent uses discovery, confirms saved fingerprint and verifies persisted state without publication', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'koma-draft-cli-'));
+  const file = join(dir, 'menu.pdf');
+  const input = join(dir, 'extracted.json');
+  const preview = join(dir, 'preview.json');
+  writeFileSync(file, '%PDF-1.7\nsynthetic listing');
+  writeFileSync(input, JSON.stringify({ reason: 'QA', products: [{ nome: 'Sopa', categoria_nome: 'Caldos', preco: null }] }));
+  const restaurant = { id: 9803, name: 'Laboratório', slug: 'laboratorio' };
+  let writes = 0;
+  let payload: any;
+  let catalog: any[] = [];
+  let drift = false;
+  const server = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer fake-qa-session');
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+    const menu = { id: 'draft-menu', nome: 'Dia', publicado: true };
+    let data: any;
+    if (req.url === '/api/super-admin/catalog-assistance/9803/draft-context') {
+      data = { restaurant, menus: [menu], products: drift ? [] : catalog };
+    } else {
+      assert.equal(req.url, '/api/super-admin/catalog-assistance/9803/draft');
+      assert.equal(body.cardapio_id, menu.id);
+      assert.match(body.source_sha256, /^[a-f0-9]{64}$/);
+      assert.equal(body.products[0].preco, null);
+      const item = { ...body.products[0], acao: 'criar_pausado', preco_pendente: true };
+      payload = { restaurant, source_sha256: body.source_sha256, cardapio: menu, itens: [item],
+        confirmacao: 'a'.repeat(64) };
+      if (!body.impact_confirmation_token) data = { ...payload, status: 'previa', impact_confirmation_token: 'signed-preview' };
+      else {
+        assert.equal(body.impact_confirmation_token, 'signed-preview');
+        if (!writes) {
+          writes++;
+          catalog = [{ ...item, cardapio_id: menu.id, preco: '0', ativo: false }];
+        }
+        data = { ...payload, status: 'salvo', produtos_criados_ids: [item.id] };
+      }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(data));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const env = { ...process.env, KOMA_API_URL: 'http://127.0.0.1:' + addr.port, KOMA_SUPERADMIN_TOKEN: 'fake-qa-session' };
+  async function run(...args: string[]) {
+    return await new Promise<{code: number | null, stdout: string, stderr: string}>(resolve => {
+      const child = spawn(process.execPath, ['scripts/koma-catalog-draft.mjs', ...args], { env });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', x => stdout += x);
+      child.stderr.on('data', x => stderr += x);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+    });
+  }
+  try {
+    const p = await run('preview', '--restaurant-id', '9803', '--source', file, '--input', input, '--out', preview);
+    assert.equal(p.code, 0, p.stderr);
+    assert.equal(writes, 0);
+    const saved = JSON.parse(readFileSync(preview, 'utf8'));
+    assert.equal(saved.plan.restaurant.id, 9803);
+    assert.equal((await run('apply', '--restaurant-id', '9803', '--preview', preview, '--confirm', 'b'.repeat(64))).code, 1);
+    assert.equal((await run('apply', '--restaurant-id', '9804', '--preview', preview, '--confirm', 'a'.repeat(64))).code, 1);
+    assert.equal(writes, 0);
+    const apply = () => run('apply', '--restaurant-id', '9803', '--preview', preview, '--confirm', 'a'.repeat(64));
+    const ok = await apply();
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).verification.verified, true);
+    assert.equal(writes, 1);
+    assert.equal((await apply()).code, 0);
+    assert.equal(writes, 1);
+    drift = true;
+    const mismatch = await apply();
+    assert.equal(mismatch.code, 2, mismatch.stderr);
+    assert.equal(JSON.parse(mismatch.stdout).verification.verified, false);
+    assert.ok(!ok.stdout.includes('fake-qa-session'));
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

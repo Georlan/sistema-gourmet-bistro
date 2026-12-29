@@ -241,6 +241,7 @@ def create_categoria(
 ):
     """Cria uma nova categoria (setup wizard interno)."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     if db.query(Categoria).filter_by(restaurante_id=rest_id, id=data.id).first():
         raise HTTPException(status_code=400, detail="ID de categoria já existe.")
     
@@ -305,6 +306,7 @@ def update_categoria(
 ):
     """Atualiza nome, ordem e/ou destino de impressão de uma categoria."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     cat = db.query(Categoria).filter_by(restaurante_id=rest_id, id=categoria_id).first()
     if not cat:
         raise HTTPException(status_code=404, detail="Categoria não encontrada.")
@@ -330,6 +332,7 @@ def delete_categoria(
 ):
     """Remove uma categoria (só se não tiver produtos vinculados)."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     cat = db.query(Categoria).filter_by(restaurante_id=rest_id, id=categoria_id).first()
     if not cat:
         raise HTTPException(status_code=404, detail="Categoria não encontrada.")
@@ -540,6 +543,7 @@ def create_cardapio(
     """Cadastra um novo cardápio para o estabelecimento."""
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     identificador = data.identificador.strip().lower()
     if not identificador:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Identificador não pode ser vazio.")
@@ -1594,6 +1598,7 @@ def importar_cardapio(
     O commit é único e depois um evento atualiza caixa, garçom e cardápio digital.
     """
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     incoming = (payload.products or []) if isinstance(payload, CardapioImportPayload) else payload
     if not incoming or len(incoming) > 2000:
         raise HTTPException(422, "Importe entre 1 e 2000 produtos. Nenhum item foi alterado.")
