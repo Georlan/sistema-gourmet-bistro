@@ -12,6 +12,8 @@
 
 **Escopo prospectivo e Auditoria Integral v3 (16/12/2026):** consultar a [Seção M](#se%C3%A7%C3%A3o-m--invent%C3%A1rio-mestre-de-capacidades-16122026-revis%C3%A3o-de-escopo-v3) para o inventário B0–B18, a [Seção N](#se%C3%A7%C3%A3o-n--auditoria-integral-b0b18-16122026--guia-vivo-v3) e o inventário estruturado [`guia-vivo-v3-inventory.json`](./guia-vivo-v3-inventory.json) para as notas consolidadas atuais de B0–B18. As tabelas numéricas `v2.0` abaixo são preservadas exclusivamente como histórico. A Seção N é o retrato auditado em 16/12, não um painel operacional em tempo real.
 
+**Corte operacional atualizado em 28/12/2026:** [Painel B0–B18 e prioridades](#painel-de-situação-b0b18-28122026) · [Reconciliação integral dos PRs e evidências](./guia-vivo-reconciliacao-2026-12-28.md). Main e release confirmadas em `72544fbc727e`; preservadas as notas históricas de 16/12.
+
 **Situação vigente do iFood:** consulte [B7](#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood). As notas de B7 nas auditorias anteriores não representam a situação operacional atual.
 
 ## B14 — Conformidade jurídica, regulatória e governança
@@ -285,7 +287,7 @@ O caminho de reautenticação dos links não altera credenciais, gateway nem cal
 ### B7 — Integrações oficiais com marketplaces (foco principal: iFood)
 
 <!-- B7-STATUS:START -->
-**Estado vigente em 28/12/2026.** O KÔMA PDV tem `Order` e `Events` homologados em sandbox oficial. A base `4ffd270e3` (#2075, com #2078) foi publicada (convergência e Safety Gate aprovados), incluindo #2061, #2063, cadastro assistido #2068 e integração multicanal #2070. **Piloto comercial desligado e oferta indisponível.** O contrato `connect_ifood` continua `planned`, `available=false` e `purchasable=false`. A prova #8756 usou a correção proposta no [#2061](https://github.com/Georlan/sistema-gourmet-bistro/pull/2061) em `a3edffe1f`; a correção já está na main publicada.
+**Estado vigente em 28/12/2026.** O KÔMA PDV tem `Order` e `Events` homologados em sandbox oficial. A base `4ffd270e3` (#2075, com #2078) foi sucedida pela [#2079](https://github.com/Georlan/sistema-gourmet-bistro/pull/2079), integrada e publicada em `72544fbc727eb8e5fbd4a3d73ddabac315380b28` (API e frontend confirmados às 17h56 BRT no [deploy convergence](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643617), [Safety Gate](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643431) verde). Inclui #2061, #2063, cadastro assistido #2068, integração multicanal #2070, Catalog/Merchant e persistência do primeiro ACK aceito no ambiente QA. Publicação não equivale a ativação da unidade. **Piloto comercial desligado e oferta indisponível.** O contrato `connect_ifood` continua `planned`, `available=false` e `purchasable=false`. A prova #8756 usou a correção proposta no [#2061](https://github.com/Georlan/sistema-gourmet-bistro/pull/2061) em `a3edffe1f`; a correção já está na main publicada.
 
 **Primeiro pedido em QA.** No sandbox Food, o pedido de teste #1989 passou por aceite manual, KDS e expedição. O iFood devolveu CONCLUDED após o encerramento da base descartável. Falta repetir o fim do ciclo no sandbox externo com a base preservada. Na #2079, em PG17 com transporte simulado, CONCLUDED sobrevive ao ACK 503. A reentrega 202 grava o primeiro recibo e o replay preserva a mesma comanda e o horário de confirmação. O pré-voo comercial continua bloqueado. A #2079 reconhece o marcador TEST da API Merchant e oferece apenas consulta após uma alteração incerta. A conciliação mensal de QA rejeitou resultado externo de outra unidade, competência e solicitação. [Provas e pendências](b7/tasklist-operacao-ifood.md#verificação-de-28122026).
 
@@ -1113,6 +1115,34 @@ Logística avançada permanece subfrente B4 (despacho, frota, mapa, rastreio, ta
 Fixar SHA de origin/main, confrontar PRs abertos/merges, scale-up-tracker, Product DNA, AGENTS.md, product-contract.json e código/testes. Decompor cada capacidade em critérios atômicos com IDs estáveis, peso justificado e evidência arquivo:linha/SHA/teste. Separar estrutura técnica, comportamento integrado, publicação e homologação; classificar ausente, não verificado, fundação, parcial, integrado, publicado, homologado ou bloqueado. Não inferir inexistência de ausência de busca; não contar mocks, telas ou flags como operação real. Uma nota atual por capacidade e por bloco será calculada posteriormente com denominador explícito, sem misturar histórico ou duplicar dependências. Para TEF, por exemplo, medir estrutura própria e reutilizável sem confundir com pagamento físico; apresentar lacunas e confiança. Proteger ID 6, usar dados sintéticos e ambientes isolados, sem transações reais. Não corrigir produto durante a auditoria; abrir backlog focal após relatório.
 
 ---
+
+## Painel de situação B0–B18 (28/12/2026)
+
+Corte de 28/12 às 22h02 BRT: `72544fbc727eb8e5fbd4a3d73ddabac315380b28`, 221 commits desde o painel de 21/12. [Reconciliação documentada](./guia-vivo-reconciliacao-2026-12-28.md): 179 PRs integrados entre 17–28/12 (157 desde 22/12), evidência e limite por bloco, índice completo com links e dois PRs abertos. As notas da Seção N e o JSON de 16/12 permanecem históricos; **não recalculados**.
+
+| Bloco | Estado vigente e próximo marco |
+|---|---|
+| B0 | Frontend/API no mesmo SHA, convergência verde; #2054 diagnóstico sanitizado. Falta restore integral e conferência FinOps. |
+| B1 | RLS, idempotência, concorrência, tema/armazenamento isolados e limites WS reforçados. Falta revogação imediata e prova PagBank em produção. |
+| B2 | Carga prioritária, histórico sob demanda e cinco índices redundantes removidos; medir primeira ação e p95 físicos/create_order. |
+| B3 | Complementos e publicação separados, checkout e preços efetivos, aparência pública e gestão de Produtos compacta #2077. Programação por turno/dia, peso e rodízio sem prova integral. |
+| B4 | Início, Caixa, pedidos, canais independentes, histórico de conversas, filas e primeira via recuperável. Homologação física de 80 mm/Windows e campo pendente. |
+| B5 | Pix por pedido, reentrada idempotente, pendências, parcial, bruto/tarifas/líquido só conforme evidência. PagBank/extrato, estornos e SmartPOS físico ainda pendentes. |
+| B6 | Contrato comercial vigente e cadastro reusado, sem ativar trial pelo B7. Outras modalidades SaaS e contratação avulsa pendentes; #2064/#2065 abertos. |
+| B7 | [Estado canônico](#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood): #2079 publicada, Order/Events sandbox, piloto comercial desligado, credencial e pré-voo/expurgo/alerta/ACK final/papel pendentes. |
+| B8 | Panorama, meta, séries financeiras com ausência/negativos reais, estoque protegido; CMV real x teórico, margem por canal e exportações completas pendentes. |
+| B9 | Promoções e conversas refinadas; reversão de benefícios e WhatsApp/pixels com consentimento ainda pendentes. |
+| B10 | Voucher fiscal QA condicionado à adesão, sem emissão; provedor e NFC-e ainda sem homologação. |
+| B11 | Remoção segura de índices e budgets preservados, sem novo benchmark de escala representativo. |
+| B12 | Recuperação de pedidos e via/ACK; não há PDV offline integral. Restore, rede/papel e alertas externos exigem prova. |
+| B13 | Cadastro persistente, preparo/importação iFood em rascunho, modo de navegação de pendências. Treinamento e primeira venda sem fundador ainda a provar. |
+| B14 | Legal 3.8 vigente; 3.9 candidata, Simples/inscrição/NFS-e pendentes de confirmação; sem nova virada jurídica. |
+| B15 | Redes/franquias: candidato; fundação de isolamento não equivale a operação consolidada. |
+| B16 | API/parceiros: candidato; contratos de marketplace internos não equivalem a plataforma pública. |
+| B17 | Inteligência: candidato; painel determinístico não comprova IA ou automação autônoma comercial. |
+| B18 | Autoatendimento: candidato; prova física própria de totem/tablet pendente. |
+
+**Próxima ordem:** primeira venda e retenção; B7 apenas em QA até os gates e aval do responsável; B5/B8 conciliação; B0/B1/B2/B11/B12 resiliência; revisar PRs de cadastro; B10/B14 antes de expansão. Nenhuma autorização de piloto, cobrança, despesa ou nova oferta decorre desta reconciliação. Histórico e provas específicas abaixo preservados.
 
 ## Painel de situação B0–B18 (21/12/2026)
 

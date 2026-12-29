@@ -1,5 +1,19 @@
 # KÔMA — Operação Scale Up Tracker
 
+## Reconciliação de 28/12/2026 — situação vigente
+
+Main `72544fbc727eb8e5fbd4a3d73ddabac315380b28` em 28/12 às 22h02 BRT. [Guia Vivo atualizado (B0–B18)](../architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#painel-de-situação-b0b18-28122026) · [Inventário de 179 PRs, evidências e limites](../architecture/guia-vivo-reconciliacao-2026-12-28.md). O corte de 21/12 está 221 commits atrás; sem reclassificar pontuação histórica.
+
+- **Publicado:** #2079, API e frontend em `72544fbc727e` às 17h56 BRT, [convergência e strict smoke](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643617) e [Safety Gate](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643431) verdes. Health e database healthy, Legal 3.8. Sem novo deploy nesta revisão.
+- **B1/B2/B11/B12:** #1941/#1994/#2050–#2052 endurecem isolamento, concorrência, canal/pedido e reconexão; #2054 sanitiza diagnóstico SQL; #2055 retira cinco índices PK redundantes e #2058 adia leitura do histórico. Sem nova prova representativa de escala 1–100/RTT=25 ms nem restore integral. Não assumir ganho percentual de performance. Revalidar custo, consultas e p95, sem dimensionar produção por números de QA.
+- **B3/B4/B5/B8:** produtos densos e descrição/ações recuperadas (#2077); Início e Caixa com canais independentes, períodos e gráfico sem falso zero; fila de recebimento Pix por pedido (#2067/#2069/#2071). Gate de impressão física ainda distinto. Validar primeira venda, conciliação completa e CMV real/teórico.
+- **B7:** #2079 persistência de ACK, mutações incertas Merchant/Catalog/Financial e migração aditiva. Piloto segue desligado; escopos adicionais e Financial oficial não homologados. Usar a [tasklist canônica](../architecture/b7/tasklist-operacao-ifood.md) sem criar fila paralela.
+- **B6/B13:** preparação iFood reusa cadastro; [#2064](https://github.com/Georlan/sistema-gourmet-bistro/pull/2064) e [#2065](https://github.com/Georlan/sistema-gourmet-bistro/pull/2065) permanecem abertos; não contabilizar como melhoria implantada. Próximo marco: retomada QA e primeiro pedido sem depender do fundador.
+- **B14:** Legal 3.8 vigente, 3.9 não ativada; não houve confirmação nova de deferimento do Simples ou habilitação fiscal. Consultar [B14](../legal/b14-conformidade.md). B15–B18 candidatos, sem oferta comercial nova.
+
+**Sequência operacional:** retenção e primeiro pedido → gates B7 (QA/local, sem piloto real) → Pix/financeiro → restauração/latência e homologação física → expansão condicionada. Preservar orçamento, ID 6 e operação de terceiros; nenhum gasto, mutação de produção ou liberação de nova oferta nesta reconciliação.
+
+
 **04/12/2026 | B5 (Decisão estratégica — Cancelada):** a iniciativa de diferenciação de preços para cobertura de tarifas do Pix integrado foi **cancelada definitivamente por decisão do fundador** (não é pendência técnica). O Draft PR `#1657` foi encerrado sem merge, a branch `feat/b5-pix-fee-pricing` foi removida e a migration `20261204b5pixfee` nunca foi integrada à `main` nem aplicada ao banco (verificado `alembic_version = 20261202asaas1`). O KÔMA mantém 0% de comissão, sem acréscimos automáticos no checkout.
 
 **01/12/2026 | B1/B13:** registrada a [regressão de links contextuais](support-deep-link-incident-2026-12-01.md), reproduzida em bancada. Correção de retorno ao login separada do incidente PagBank (B5). Não contar merge, deploy ou homologação física sem evidência própria.
