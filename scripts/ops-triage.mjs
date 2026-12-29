@@ -269,8 +269,8 @@ function queryRailwayTrace(args, target, runner) {
 // único erro não comprova indisponibilidade geral, tampouco a causa raiz.
 export function classifyIncident({ symptom = '', paths = [], traceEntries = [], severityHint,
   metaProbe, liveProbe, readyProbe, contractsProbe, identityMismatch = false }) {
-  const signal = normalizeText([symptom, ...paths].join(' '));
-  const sensitive = /\b(pix|pagamento\w*|payment\w*|pagbank|mercado\s*pago|mercadopago|estorno|fiscal|nfce|billing|auth\w*|login|senha|sessao|rls|seguranca|cross[- ]tenant|vazamento|migration\w*|multitenancy)\b/.test(signal);
+  const signal = normalizeText([symptom, ...paths].join(' ')).replace(/[_/.-]+/g, ' ');
+  const sensitive = /\b(pix|pagamento\w*|payment\w*|pagbank|mercado\s*pago|mercadopago|estorno|fiscal|nfce|billing|auth\w*|login|senha|sessao|rls|seguranca|security|cross[- ]tenant|vazamento|migration\w*|multitenancy)\b/.test(signal);
   const outageHint = /\b(operacao parada|todos os restaurantes|fora do ar|indisponibilidade geral|sistema (?:caiu|parado)|ninguem consegue)\b/.test(signal);
   const probes = [metaProbe, liveProbe, readyProbe, contractsProbe];
   const failedProbes = probes.filter(probe => probe?.status >= 500);

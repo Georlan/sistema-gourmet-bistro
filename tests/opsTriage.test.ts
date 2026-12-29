@@ -4,6 +4,7 @@ import test from 'node:test';
 import { diagnose } from '../scripts/ops-doctor.mjs';
 import {
   buildTriageReport,
+  classifyIncident,
   loadIncidentMemory,
   matchIncidentMemory,
   parseArgs,
@@ -246,4 +247,12 @@ test('triage drops mismatched and unbound logs before exposing them or suggestin
   assert.equal(ambiguous.trace.status, 'scope_mismatch');
   assert.equal(ambiguous.trace.entries.length, 0);
   assert.equal(ambiguous.assessment.classification, 'CRITICAL');
+});
+
+test('critical classification recognizes sensitive endpoint paths with underscore or hyphen', () => {
+  for (const path of ['/api/pix_receipts', '/api/online-payments', '/api/tenant-security', '/api/rls_check']) {
+    const assessment = classifyIncident({ paths: [path], traceEntries: [{ status_code: 500 }] });
+    assert.equal(assessment.classification, 'CRITICAL', path);
+    assert.equal(assessment.requires_human_approval, true);
+  }
 });
