@@ -251,7 +251,8 @@ test('triage drops mismatched and unbound logs before exposing them or suggestin
 
 test('critical classification recognizes sensitive endpoint paths with underscore or hyphen', () => {
   for (const path of ['/api/pix_receipts', '/api/online-payments', '/api/tenant-security', '/api/rls_check']) {
-    const assessment = classifyIncident({ paths: [path], traceEntries: [{ status_code: 500 }] });
+    const assessment = classifyIncident({ paths: [path], traceEntries: [{ status_code: 500 }],
+      severityHint: null, metaProbe: null, liveProbe: null, readyProbe: null, contractsProbe: null });
     assert.equal(assessment.classification, 'CRITICAL', path);
     assert.equal(assessment.requires_human_approval, true);
   }
