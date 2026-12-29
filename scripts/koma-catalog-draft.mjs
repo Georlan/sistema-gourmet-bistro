@@ -10,6 +10,23 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const normalize = value => String(value).normalize('NFKD').replace(/\p{Mark}/gu, '').toLowerCase().trim();
 const key = (prefix, label) => prefix + '-' + sha(normalize(label)).slice(0, 24);
 
+const DRAFT_ACTION = 'SUPERADMIN_ASSISTED_CATALOG_DRAFT';
+
+function parseImpactTokenClaims(token) {
+  if (typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  const parts = trimmed.split('.');
+  if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[a-f0-9]{64}$/.test(parts[1])) {
+    return null;
+  }
+  try {
+    const claims = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    return claims && typeof claims === 'object' && !Array.isArray(claims) ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
 async function stdin() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -120,18 +137,28 @@ async function main() {
     const saved = JSON.parse(readFileSync(flags['--preview'], 'utf8'));
     if (saved.api !== base.origin || String(saved.restaurant_id) !== tenant ||
         saved.plan?.confirmacao !== flags['--confirm'] || saved.plan?.status !== 'previa' ||
-        saved.plan?.cardapio?.id !== saved.payload?.cardapio_id ||
+        typeof saved.payload?.cardapio_id !== 'string' || !saved.payload.cardapio_id.trim() ||
+        saved.plan?.cardapio?.id !== saved.payload.cardapio_id ||
         saved.plan?.source_sha256 !== saved.payload?.source_sha256) throw new Error('Confirmação não corresponde à prévia, ao ambiente ou ao restaurante.');
+    const impactToken = saved.plan?.impact_confirmation_token;
+    const claims = parseImpactTokenClaims(impactToken);
+    if (!claims || claims.params_hash !== flags['--confirm'] ||
+        String(claims.tenant_id) !== tenant ||
+        claims.target_id !== saved.payload.cardapio_id.trim() ||
+        claims.action_key !== DRAFT_ACTION) {
+      throw new Error('Token de confirmação ausente, malformado ou não corresponde à confirmação, ao restaurante, ao cardápio ou à ação.');
+    }
     let receipt, context;
     try {
-      receipt = await api('/draft', { ...saved.payload, impact_confirmation_token: saved.plan.impact_confirmation_token });
+      receipt = await api('/draft', { ...saved.payload, impact_confirmation_token: impactToken.trim() });
       context = await discover(); // Never confuse an HTTP receipt with current state.
     } catch (error) {
       throw new Error(error.message + ' | Se a aplicação ficou incerta, preserve a prévia e repita a mesma confirmação para recuperar o recibo; não gere uma nova aplicação.');
     }
     const verification = verify(saved.plan, receipt, context);
+    const { impact_confirmation_token: _privateToken, ...publicReceipt } = receipt;
     const slug = context.restaurant.slug;
-    result = { ...receipt, verification, links: {
+    result = { ...publicReceipt, verification, links: {
       ...(base.hostname === 'sistema-gourmet-bistro-production.up.railway.app'
         ? { panel: 'https://app.komafood.com.br/',
             ...(slug && /^[a-z0-9-]+$/.test(slug) ? { public_menu: 'https://app.komafood.com.br/c/' + slug } : {}) }
