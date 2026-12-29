@@ -31,9 +31,11 @@
 
 ## 2. Pontos de Entrada, Scripts de Smoke e Rastreabilidade
 
-Para evitar duplicação de URLs, divergência de comparação de SHA e scripts dispersos sem descoberta, a base compartilhada vive em [`scripts/lib/ops-contract.mjs`](../../scripts/lib/ops-contract.mjs) e o catálogo + despachante unificado vive em [`scripts/ops-index.mjs`](../../scripts/ops-index.mjs) (`node scripts/ops-index.mjs` / `--json` / `run <id>`), preservando `package.json` inalterado para manter o PR desacoplado de auditoria de dependências.
+Para evitar duplicação de URLs, divergência de comparação de SHA e scripts dispersos sem descoberta, a base compartilhada vive em [`scripts/lib/ops-contract.mjs`](../../scripts/lib/ops-contract.mjs) e o catálogo + despachante unificado vive em [`scripts/ops-index.mjs`](../../scripts/ops-index.mjs) (`node scripts/ops-index.mjs` / `--json` / `find <intenção>` / `describe <id>` / `run <id>`), preservando `package.json` inalterado para manter o PR desacoplado de auditoria de dependências.
 
 ### 2.1 Mapa unificado de comandos (`npm run ...` e `node scripts/ops-index.mjs run ...`)
+
+Comece por `node scripts/ops-index.mjs find "cadastrar foto do cardápio"` (ou `"configurar atendimento presencial"`, `"erro crítico"`). A resposta JSON lista caminhos explícitos, permissões, parâmetros, prévia, aplicação, releitura e limites de repetição. `describe <id>` retorna o contrato selecionado; `find` nunca autoriza nem executa a operação. O MCP continua read-only e somente os endpoints autenticados podem escrever. `--verify` verifica a coerência local do inventário, não conexão, licença ou autorização de um usuário.
 | ID / Comando canônico | Script | Modo | Uso principal e contrato de CI |
 |---|---|---|---|
 | `node scripts/ops-index.mjs` (`ops:help`) | `scripts/ops-index.mjs` | `read-only` | Lista todos os pontos de entrada, nível de segurança e pré-requisitos (`--json`, `--verify`, `run <id>`). |
@@ -44,15 +46,17 @@ Para evitar duplicação de URLs, divergência de comparação de SHA e scripts 
 | `npm run ops:doctor` | `scripts/ops-doctor.mjs` | `read-only` | Diagnóstico consolidado de frontend, `/health/ready`, `db_pool`, WebSocket, smoke e backup (`--deep` inclui logs Railway). |
 | `npm run ops:triage` | `scripts/ops-triage.mjs` | `read-only` | Triagem estruturada `schema 1.0` com encapsulamento `{ untrusted: true }` e comparação de SHA por prefixo (`shaMatches`). |
 | `npm run ops:trace -- <codigo>` | `scripts/ops-trace.mjs` | `read-only` | Consulta logs estruturados Railway por `support_code` ou `request_id`. |
-| `npm run ops:investigate` | `scripts/ops-agent-run.mjs` | `read-only` | Executa investigação sobre pacote de triagem (`dry-run`, `simulated` ou `codex-readonly`). |
+| `npm run ops:investigate` | `scripts/ops-agent-run.mjs` | Leitura por padrão | Executa investigação sobre pacote de triagem (`dry-run`, `simulated` ou `codex-readonly`); a opção explícita `--publish-result` grava resultado de investigação e não é recuperação autônoma. |
 | `npm run ops:memory:promote` | `scripts/ops-memory-promote.mjs` | `preview-and-apply` | Promove padrão resolvido sem PII/segredos para `docs/operations/incident-memory/index.json` (`--dry-run` primeiro). |
 | `node scripts/ops-index.mjs run ops:backup` | `scripts/check-backup-freshness.mjs` | `read-only` | Confere frescor/integridade do backup Postgres S3 (`backup-freshness-monitor.yml`). |
 | `node scripts/ops-index.mjs run ops:mcp:soak` | `scripts/mcp-continuity-soak.mjs` | `read-only` | Verifica metadata OAuth/MCP e desafio `401` sem injetar keep-alive artificial. |
-| `npm run ops:onboarding` | `scripts/ops-onboarding.mjs` | `preview-and-apply` | Suporta `--dry-run` (gera prévia com fingerprint e bloqueia `qa-start` no ID 6) antes da chamada Super Admin. |
+| `npm run ops:onboarding` | `scripts/ops-onboarding.mjs` | `preview-and-apply` | Prévia local por padrão; `--dry-run --plan-file PATH` lê estado autenticado e grava plano privado; `--apply --plan-file PATH --fingerprint SHA --confirm CONFIRMAR` aplica após autorização e relê o estado. QA bloqueado nos IDs 1/6. |
 | `node scripts/ops-index.mjs run ops:provision` | `scripts/koma-provision.mjs` | `preview-and-apply` | Provisionamento expresso idempotente (`--dry-run` → `--apply`). |
 | `node scripts/ops-index.mjs run ops:deprovision` | `scripts/koma-deprovision.mjs` | `preview-and-apply` | Desligamento ou `qa_purge` auditado (`--dry-run` → `--execute` com `--fingerprint` → `--verify`). |
 | `npm run capacity:smoke` | `scripts/capacity-smoke.mjs` | `isolated-qa-only` | Carga GET somente em homologação (`assertNonProductionTarget` bloqueia produção). |
 | `npm run capacity:five-tenants` | `scripts/capacity-five-tenants.mjs` | `isolated-qa-only` | Gate multi-tenant isolado exclusivamente em homologação. |
+
+Para abrir QA autorizado via `ops:onboarding`, repita os mesmos argumentos no apply, com o plano autenticado de validade curta e a fingerprint retornada. A prévia offline não é aplicável. A janela não inicia trial. O convite contratual é operação comercial independente, com liberação automática desativada por padrão. O CLI consome a tentativa local uma vez, inclusive em timeout; as rotas de QA/convite existentes não oferecem um protocolo de idempotência global para convite. Portanto não reenviar automaticamente nem coordenar duas sessões para a mesma loja, e não usar nova prévia para contornar resultado incerto. A UI administrativa manual permanece disponível para tratar a situação. Para provisionar, preserve o briefing e a chave de idempotência canônica; confirmação/fingerprint do agente não substituem o contrato do servidor.
 
 ### 2.2 Padrão de rastreabilidade (`ops-trace` `1.0`)
 - Toda verificação automatizada pode emitir o envelope `createOpsTrace` (`schema_version: "1.0"`, `trace_id`, `command`, `mode`, `target_env`, `actor`, `tenant_id`, `started_at`, `finished_at`, `duration_ms`, `ok`, `steps[]`, `artifacts`).
@@ -71,16 +75,16 @@ Qualquer futura operação conversacional ou assistida por IA no KÔMA (ajuste d
 - **Execução (`createPreviewPlan`):**
   1. Resolver identidade atual via leitura (MCP read-only ou `GET`/endpoint `--dry-run`).
   2. Aplicar travas obrigatórias antes de propor confirmação:
-     - **Tenant ID 6:** bloqueado para mutações sintéticas, QA ou testes (`blocked_reasons` não vazio).
+     - **Tenants IDs 1 e 6:** bloqueados para mutações sintéticas, QA ou testes (`blocked_reasons` não vazio).
      - **Risco `high` ou `critical`:** exige `idempotency_key` estável antes de avançar.
      - **Dados ambíguos ou pendentes** (ex.: preço não confirmado no cardápio): mantidos explicitamente fora da aplicação automática ou sinalizados em `blocked_reasons`.
-  3. Gerar resumo humano legível (`summary`), lista explícita de alterações (`changes`), `risk_level`, validade temporal (`expires_at`) e `fingerprint` SHA-256 canônico sobre o payload.
+  3. Gerar resumo humano legível (`summary`), lista explícita de alterações (`changes`), `risk_level`, validade temporal (`expires_at`) e `fingerprint` SHA-256 canônico sobre ação, parâmetros, alvo, risco, bloqueios e validade. O plano CLI `1.1` inclui também hash do payload anterior à redação para não confundir entradas distintas mascaradas; não é token de autorização do servidor.
 - **Saída obrigatória:** `stage: "preview"`, `ready_to_confirm: true | false`, `fingerprint`, `blocked_reasons`.
 
 ### Etapa 2 — Confirmação (`confirm`, vinculada ao `fingerprint`)
 - **Execução (`confirmPreviewPlan`):**
   1. Recusar se `stage !== "preview"` ou se `blocked_reasons.length > 0`.
-  2. Recusar se a prévia expirou (`now > expires_at`) — exige nova prévia atualizada.
+  2. Recusar validade inválida ou prévia expirada (`now >= expires_at`) — exige nova prévia atualizada.
   3. Recusar se `expectedFingerprint !== plan.fingerprint` (**proteção contra drift**: qualquer mudança de preço, item, loja ou parâmetro invalida a confirmação anterior).
   4. Exigir confirmação explícita (`confirmationPhrase`) do operador humano/autenticado antes de habilitar aplicação.
 - **Saída obrigatória:** `stage: "confirmed"`, `confirmed_by`, `confirmed_at`.
@@ -89,4 +93,4 @@ Qualquer futura operação conversacional ou assistida por IA no KÔMA (ajuste d
 - **Execução (`executeConfirmedPlan`):**
   1. Recusar qualquer tentativa de execução sem `stage === "confirmed"`, com bloqueios ou após expiração.
   2. Executar exclusivamente contra o endpoint canônico existente do produto (com JWT escopado do dono, Super Admin ou token de provisionamento escopado + `Idempotency-Key` estável).
-  3. Registrar trilha `createOpsTrace` com o `plan_id`, `fingerprint`, `idempotency_key` e o resultado da verificação read-only pós-aplicação (`readiness` / `verify` / `production-smoke`).
+  3. Registrar trilha `createOpsTrace` com o `plan_id`, `fingerprint`, `idempotency_key` e o resultado da verificação read-only pós-aplicação (`readiness` / `verify` / `production-smoke`). Não declarar idempotência quando a rota não oferece essa garantia; após resultado incerto, reler e parar em divergência. A confirmação local não é assinatura/auth do backend.

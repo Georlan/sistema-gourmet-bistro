@@ -1144,6 +1144,14 @@ Corte de 28/12 às 22h02 BRT: `72544fbc727eb8e5fbd4a3d73ddabac315380b28`, 221 co
 
 **Próxima ordem:** primeira venda e retenção; B7 apenas em QA até os gates e aval do responsável; B5/B8 conciliação; B0/B1/B2/B11/B12 resiliência; revisar PRs de cadastro; B10/B14 antes de expansão. Nenhuma autorização de piloto, cobrança, despesa ou nova oferta decorre desta reconciliação. Histórico e provas específicas abaixo preservados.
 
+**Candidatas posteriores à reconciliação de 28/12 — refinamento AI-first (B0/B1/B3/B6/B12/B13; evidência de laboratório, sem recálculo de nota):**
+
+- Catálogo aditivo por foto/PDF [#2082](https://github.com/Georlan/sistema-gourmet-bistro/pull/2082): prévia, confirmação, persistência e releitura pelo mesmo motor de rascunho, sem publicação/trial. Evidências candidatas: 76 testes pytest backend, CLI com HTTP simulado, upload de imagem sintética e leitura real pela API de Produtos. Concorrência PG17 prevista no gate; navegador local bloqueado por binário indisponível, portanto **sem prova visual de interface**.
+- Operações por intenção: `ops-index find/describe`, prévia autenticada, fingerprint, confirmação, checagem de drift e releitura do onboarding; rotas/configurações com autorização existente e MCP somente leitura. Nesta candidata, 13 testes focais Node aprovados, incluindo API simulada e zero segundo POST no replay do mesmo plano de QA. O convite contratual legado não implementa idempotência global; não reenviar automaticamente após resultado incerto.
+- Suporte/incident simulation [#2081](https://github.com/Georlan/sistema-gourmet-bistro/pull/2081): 22 testes Node e 3 pytest; cenário sintético, cerca de 1 ms de diagnóstico e 111 ms de simulação (não são tempo de resolução de incidente real). Nenhuma ação em produção; PR focal, regressão, gates e rollback permanecem necessários à recuperação real.
+
+**Estado:** PRs/candidata aguardam CI, revisão e merge conforme autorização. Não são publicação, homologação integral ou novo percentual de maturidade. IDs 1/6, lojas reais e iFood permanecem fora destas provas. Próximo gate de aceite: concorrência PG17, interface em laboratório e convergência pós-deploy somente após autorização explícita.
+
 ## Painel de situação B0–B18 (21/12/2026)
 
 Leitura de decisão sobre `main` até `b539c03e`, evidências de produção identificadas e lacunas ainda abertas na auditoria. As porcentagens da Seção N são a fotografia de 16/12; este corte não recalcula maturidade, nem converte código, bancada ou PR aberto em operação comercial.

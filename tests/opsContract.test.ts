@@ -211,3 +211,39 @@ test('preview and confirmed plans reject payload mutations before confirm and be
   );
   assert.equal(executorCalled, false);
 });
+
+test('fingerprint binds risk, protected blocks, expiry, confirmation and exact raw content', async () => {
+  const now = Date.parse('2026-12-15T10:00:00.000Z');
+  const create = (email = 'um@loja.test') => createPreviewPlan({
+    action: 'onboarding:qa', tenantId: 14, summary: 'Teste de contrato completo',
+    changes: [{ email }], riskLevel: 'high', idempotencyKey: 'qa-14', now,
+  });
+  const preview = create();
+  const alternate = create('outro@loja.test');
+  assert.deepEqual(preview.changes, alternate.changes);
+  assert.notEqual(preview.fingerprint, alternate.fingerprint);
+  for (const patch of [
+    { expires_at: '2099-12-31T10:00:00Z' },
+    { risk_level: 'low' },
+    { requires_explicit_confirmation: false },
+    { actor: 'outro-operador' },
+  ]) {
+    assert.throws(() => confirmPreviewPlan({ ...preview, ...patch }, { expectedFingerprint: preview.fingerprint, confirmationPhrase: 'CONFIRMAR', now }), /Fingerprint divergente/);
+  }
+  assert.throws(() => confirmPreviewPlan({ ...preview, expires_at: 'invalid' }, { expectedFingerprint: preview.fingerprint, confirmationPhrase: 'CONFIRMAR', now }), /validade inválida/);
+  const confirmed = confirmPreviewPlan(preview, { expectedFingerprint: preview.fingerprint, confirmationPhrase: 'CONFIRMAR', now });
+  await assert.rejects(() => executeConfirmedPlan({ ...confirmed, confirmed_at: 'invalid' }, async () => assert.fail('executor called'), { now }), /confirmação ausente ou alterada/);
+  await assert.rejects(() => executeConfirmedPlan({ ...preview, stage: 'confirmed' }, async () => assert.fail('executor called'), { now }), /confirmação ausente ou alterada/);
+  const blocked = createPreviewPlan({ action: 'qa', tenantId: 1, summary: 'Teste protegido', changes: [], isProtectedTenantMutation: true, now });
+  assert.equal(blocked.ready_to_confirm, false);
+});
+
+test('structured trace redacts artifacts and private URLs, preserving nonsecret metadata', () => {
+  const trace = createOpsTrace().finish({ ok: true, artifacts: {
+    token: 'arbitrary-private-token', password: 'arbitrary-private-password',
+    nested: { url: 'https://example.test/menu?qa_token=123.abcdef', email: 'contato@loja.test' },
+    count: 2,
+  } });
+  assert.doesNotMatch(JSON.stringify(trace), /arbitrary-private|123\.abcdef|contato@loja\.test/);
+  assert.equal(trace.artifacts.count, 2);
+});
