@@ -10,6 +10,8 @@
 
 ## Cardápio — cadastro simples e limpeza obrigatória
 
+- **Operações por intenção:** comece em `node scripts/ops-index.mjs find "<intenção>"` e `describe <id>` para localizar contratos canônicos de catálogo, configurações, onboarding ou suporte. A descoberta não concede escrita; use as permissões existentes, prévia vinculada à confirmação explícita e releitura após aplicar. MCP permanece read-only.
+
 - Antes de adicionar/migrar produtos, tamanhos, sabores ou complementos, consulte `docs/architecture/cardapio-cadastro-simples-sem-redundancia.md`.
 - **Nunca deixe registros redundantes apenas pausados após substituí-los.** Faça limpeza com verificação de referências: exclusão física somente se não houver histórico/dependências; caso contrário, arquive e oculte da gestão ativa preservando pedidos, fiscal e auditoria. Pausa temporária não é exclusão.
 - Produto, variação (tamanho/sabor), escolha incluída e adicional pago são conceitos distintos. O dono deve configurar tudo em linguagem simples, sem hardcode de tenant, regex de nomes ou grupos técnicos artificiais. Regras avançadas devem ser opcionais.

@@ -39,6 +39,7 @@ const SENSITIVE_PATTERNS = [
   [/postgres(?:ql)?:\/\/[^\s"']+/gi, 'postgresql://[redacted]'],
   [/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '[redacted-cpf]'],
   [/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '[redacted-cnpj]'],
+  [/([?&#](?:qa_token|token|access_token|refresh_token)=)[^\s&#"']+/gi, '$1[redacted-token]'],
 ];
 
 /**
@@ -50,6 +51,20 @@ export function redactSensitiveText(input) {
     out = out.replace(rx, replacement);
   }
   return out;
+}
+
+// Structured trace fields can contain credentials even when plain-text patterns do not match.
+function redactTraceValue(value) {
+  if (typeof value === 'string') return redactSensitiveText(value);
+  if (Array.isArray(value)) return value.map(redactTraceValue);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key,
+      /^(?:authorization|password|senha|token|access_token|refresh_token|qa_token|qaAccessToken|api_key|secret)$/i.test(key)
+        ? '[redacted-secret]' : redactTraceValue(item),
+    ]));
+  }
+  return value;
 }
 
 /**
@@ -120,9 +135,9 @@ export function createOpsTrace({
      */
     addStep(name, status, detail = null, durationMs = null) {
       steps.push({
-        name: String(name),
-        status: String(status),
-        detail: detail === null || detail === undefined ? null : redactSensitiveText(detail),
+        name: redactSensitiveText(name),
+        status: redactSensitiveText(status),
+        detail: detail === null || detail === undefined ? null : (typeof detail === "object" ? JSON.stringify(redactTraceValue(detail)) : redactSensitiveText(detail)),
         duration_ms: typeof durationMs === 'number' ? Math.round(durationMs) : null,
       });
     },
@@ -143,7 +158,7 @@ export function createOpsTrace({
         ok: Boolean(ok),
         summary: redactSensitiveText(summary),
         steps,
-        artifacts,
+        artifacts: redactTraceValue(artifacts),
       };
     },
   };
@@ -166,13 +181,50 @@ export function computePlanFingerprint(payload) {
 }
 
 function buildPlanFingerprintPayload(plan) {
+  // Bind the exact proposal, the raw-content fingerprint and all confirmation constraints.
+  // These digests defend against inconsistent CLI inputs, not replace server authentication.
   return {
-    action: String(plan?.action || '').trim(),
-    targetEnv: String(plan?.target_env ?? plan?.targetEnv ?? ''),
-    tenantId: plan?.tenant_id ?? plan?.tenantId ?? null,
-    changes: Array.isArray(plan?.changes) ? plan.changes : [],
-    idempotencyKey: plan?.idempotency_key ? String(plan.idempotency_key).trim() : null,
+    schema_version: plan.schema_version,
+    action: plan.action,
+    target_env: plan.target_env,
+    tenant_id: plan.tenant_id,
+    actor: plan.actor,
+    summary: plan.summary,
+    changes: plan.changes,
+    payload_fingerprint: plan.payload_fingerprint,
+    risk_level: plan.risk_level,
+    idempotency_key: plan.idempotency_key,
+    requires_explicit_confirmation: plan.requires_explicit_confirmation,
+    blocked_reasons: plan.blocked_reasons,
+    ready_to_confirm: plan.ready_to_confirm,
+    created_at: plan.created_at,
+    expires_at: plan.expires_at,
   };
+}
+
+function checkPlanFingerprint(plan, expectedFingerprint = plan.fingerprint) {
+  const recomputed = computePlanFingerprint(buildPlanFingerprintPayload(plan));
+  if (!expectedFingerprint || recomputed !== plan.fingerprint || recomputed !== expectedFingerprint ||
+      plan.plan_id !== `plan-${recomputed.slice(0, 12)}`) {
+    throw new Error('Fingerprint divergente: o plano mudou desde a última prévia.');
+  }
+}
+
+function checkPlanTimeWindow(plan, now, label) {
+  const from = Date.parse(plan.created_at);
+  const until = Date.parse(plan.expires_at);
+  if (!Number.isFinite(from) || !Number.isFinite(until) || !Number.isFinite(now) || now < from || now >= until) {
+    throw new Error(`${label} expirada ou com validade inválida; gere uma nova prévia antes de confirmar.`);
+  }
+}
+
+function confirmationFingerprint(plan) {
+  return computePlanFingerprint({
+    preview_fingerprint: plan.fingerprint,
+    confirmed_by: plan.confirmed_by,
+    confirmed_at: plan.confirmed_at,
+    confirmation_phrase: plan.confirmation_phrase,
+  });
 }
 
 function deepFreeze(value) {
@@ -189,7 +241,7 @@ function deepFreeze(value) {
 const VALID_RISK_LEVELS = new Set(['low', 'medium', 'high', 'critical']);
 
 /**
- * Stage 1 (Prévia): build an immutable, fingerprinted preview plan without mutating state.
+ * Stage 1 (Prévia): build a fingerprinted, serializable preview plan without mutating state.
  * @param {Record<string, any>} [opts]
  */
 export function createPreviewPlan({
@@ -224,45 +276,39 @@ export function createPreviewPlan({
   }
 
   const blockedReasons = [];
-  if (isProtectedTenantMutation && normalizedTenantId === 6) {
-    blockedReasons.push('Tenant ID 6 é operação real protegida contra mutação sintética/QA.');
+  if (isProtectedTenantMutation && PROTECTED_TENANT_IDS.includes(normalizedTenantId)) {
+    blockedReasons.push(`Tenant ID ${normalizedTenantId} é operação real protegida contra mutação sintética/QA.`);
   }
   if ((cleanRisk === 'high' || cleanRisk === 'critical') && !String(idempotencyKey || '').trim()) {
     blockedReasons.push('Operações de risco high/critical exigem idempotencyKey explícita.');
   }
 
-  const sanitizedChanges = changes.map(item =>
-    typeof item === 'string' ? redactSensitiveText(item) : JSON.parse(redactSensitiveText(JSON.stringify(item))),
-  );
-  const fingerprintInput = {
-    action: cleanAction,
-    targetEnv: String(targetEnv),
-    tenantId: normalizedTenantId,
-    changes: sanitizedChanges,
-    idempotencyKey: idempotencyKey ? String(idempotencyKey).trim() : null,
-  };
-  const fingerprint = computePlanFingerprint(fingerprintInput);
-  const ttlMs = Math.max(1, Number(ttlMinutes) || 15) * 60_000;
+  const sanitizedChanges = redactTraceValue(changes);
+  const ttl = Number(ttlMinutes);
+  if (!Number.isFinite(ttl) || ttl <= 0 || !Number.isFinite(now)) throw new Error('Validade de prévia inválida.');
+  const ttlMs = ttl * 60_000;
 
-  return {
-    schema_version: '1.0',
+  const preview = {
+    schema_version: '1.1',
     stage: 'preview',
-    plan_id: `plan-${fingerprint.slice(0, 12)}`,
     action: cleanAction,
     target_env: String(targetEnv),
     tenant_id: normalizedTenantId,
     actor: redactSensitiveText(actor),
     summary: cleanSummary,
     changes: sanitizedChanges,
+    // Two different confidential inputs must not collide after redaction.
+    payload_fingerprint: computePlanFingerprint(changes),
     risk_level: cleanRisk,
-    idempotency_key: fingerprintInput.idempotencyKey,
+    idempotency_key: idempotencyKey ? String(idempotencyKey).trim() : null,
     requires_explicit_confirmation: Boolean(requiresExplicitConfirmation),
     blocked_reasons: blockedReasons,
     ready_to_confirm: blockedReasons.length === 0,
-    fingerprint,
     created_at: new Date(now).toISOString(),
     expires_at: new Date(now + ttlMs).toISOString(),
   };
+  const fingerprint = computePlanFingerprint(buildPlanFingerprintPayload(preview));
+  return { ...preview, plan_id: `plan-${fingerprint.slice(0, 12)}`, fingerprint };
 }
 
 /**
@@ -286,16 +332,9 @@ export function confirmPreviewPlan(
   if (Array.isArray(plan.blocked_reasons) && plan.blocked_reasons.length > 0) {
     throw new Error(`Plano bloqueado: ${plan.blocked_reasons.join('; ')}`);
   }
-  if (Date.parse(plan.expires_at) < now) {
-    throw new Error('Prévia expirada; gere uma nova prévia antes de confirmar.');
-  }
-  if (!expectedFingerprint || expectedFingerprint !== plan.fingerprint) {
-    throw new Error('Fingerprint divergente: o plano mudou desde a última prévia.');
-  }
-  const recomputedFingerprint = computePlanFingerprint(buildPlanFingerprintPayload(plan));
-  if (recomputedFingerprint !== plan.fingerprint || recomputedFingerprint !== expectedFingerprint) {
-    throw new Error('Fingerprint divergente: o plano mudou desde a última prévia.');
-  }
+  if (!plan.ready_to_confirm) throw new Error('Plano bloqueado para confirmação.');
+  checkPlanTimeWindow(plan, now, 'Prévia');
+  checkPlanFingerprint(plan, expectedFingerprint);
   const cleanPhrase = String(confirmationPhrase || '').trim();
   if (plan.requires_explicit_confirmation && !cleanPhrase) {
     throw new Error('Confirmação explícita obrigatória (confirmationPhrase ausente).');
@@ -305,13 +344,14 @@ export function confirmPreviewPlan(
   }
 
   const cloned = structuredClone(plan);
-  return deepFreeze({
+  const confirmed = {
     ...cloned,
     stage: 'confirmed',
     confirmed_by: redactSensitiveText(actor || cloned.actor),
     confirmed_at: new Date(now).toISOString(),
     confirmation_phrase: redactSensitiveText(cleanPhrase),
-  });
+  };
+  return deepFreeze({ ...confirmed, confirmation_fingerprint: confirmationFingerprint(confirmed) });
 }
 
 /**
@@ -324,12 +364,14 @@ export async function executeConfirmedPlan(confirmedPlan, executor, { now = Date
   if (Array.isArray(confirmedPlan.blocked_reasons) && confirmedPlan.blocked_reasons.length > 0) {
     throw new Error(`Aplicação bloqueada: ${confirmedPlan.blocked_reasons.join('; ')}`);
   }
-  if (Date.parse(confirmedPlan.expires_at) < now) {
-    throw new Error('Confirmação expirada; gere e confirme uma nova prévia.');
-  }
-  const recomputedFingerprint = computePlanFingerprint(buildPlanFingerprintPayload(confirmedPlan));
-  if (!confirmedPlan.fingerprint || recomputedFingerprint !== confirmedPlan.fingerprint) {
-    throw new Error('Fingerprint divergente: o plano confirmado foi alterado antes da aplicação.');
+  checkPlanTimeWindow(confirmedPlan, now, 'Confirmação');
+  checkPlanFingerprint(confirmedPlan);
+  const confirmedAt = Date.parse(confirmedPlan.confirmed_at);
+  if (!confirmedPlan.ready_to_confirm || !confirmedPlan.confirmed_by ||
+      !Number.isFinite(confirmedAt) || confirmedAt < Date.parse(confirmedPlan.created_at) || confirmedAt > now ||
+      (confirmedPlan.requires_explicit_confirmation && !String(confirmedPlan.confirmation_phrase || '').trim()) ||
+      confirmedPlan.confirmation_fingerprint !== confirmationFingerprint(confirmedPlan)) {
+    throw new Error('Aplicação bloqueada: confirmação ausente ou alterada.');
   }
   if (typeof executor !== 'function') {
     throw new Error('executor deve ser uma função.');
