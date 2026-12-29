@@ -1,7 +1,7 @@
 # Manutenção Assistida por IA, Pontos de Entrada e Contrato Conversacional Seguro — KÔMA
 
 > **Objetivo:** documentar o inventário real das ferramentas, skills, MCPs e CLIs do repositório e formalizar o contrato executável **Prévia → Confirmação → Aplicação** para operações assistidas por IA com zero custo adicional, zero API paralela e proteção integral de produção e do **Tenant ID 6**.
-> **Escopo:** referência canônica complementar ao [`agent-operations-guide.md`](./agent-operations-guide.md) e ao [`ai-investigation-protocol.md`](./support/ai-investigation-protocol.md).
+> **Escopo:** referência canônica complementar ao [`agent-operations-guide.md`](./agent-operations-guide.md) e ao [`ai-investigation-protocol.md`](./support/ai-investigation-protocol.md). Para colar direto em uma conversa com sua IA externa, use o resumo de 1 página em [`ai-quick-card.md`](./ai-quick-card.md).
 
 ---
 
