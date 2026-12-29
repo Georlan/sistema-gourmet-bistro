@@ -71,6 +71,13 @@ test('ops-onboarding buildOnboardingPreview blocks Tenant ID 6 qa-start and buil
 test('ops-index discovers intention with concrete read/preview/apply/check contracts, without dispatching', () => {
   assert.equal(findOpsIntents('Cadastre foto do cardápio')[0]?.id, 'catalog.draft');
   assert.equal(findOpsIntents('Configure atendimento presencial')[0]?.id, 'configuration.presential');
+  const existing = findOpsIntents('Corrija os preços desses produtos')[0];
+  assert.equal(existing?.id, 'catalog.existing');
+  assert.equal(existing.command, null);
+  assert.match(existing.apply, /não despachável/i);
+  assert.equal(findOpsIntents('Adicione estes complementos')[0]?.id, 'catalog.existing');
+  const draft = findOpsIntents('cadastre foto')[0];
+  assert.match(draft.retry, /mesma confirmação/);
   assert.equal(findOpsIntents('erro crítico')[0]?.id, 'support.investigate');
   assert.deepEqual(findOpsIntents('inexistente'), []);
   const presential = findOpsIntents('presencial')[0];
