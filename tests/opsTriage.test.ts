@@ -41,6 +41,9 @@ test('ops-triage parses valid args and rejects invalid support codes or tenants'
   assert.throws(() => parseArgs(['--support-code', 'bad code!']), /Código de suporte inválido/);
   assert.throws(() => parseArgs(['--tenant', '0']), /ID de tenant inválido/);
   assert.throws(() => parseArgs(['--env', 'staging']), /Ambiente inválido/);
+  assert.throws(() => parseArgs(['--tenant', '--json']), /Informe o valor/);
+  assert.throws(() => parseArgs(['--env=']), /Informe o valor/);
+  assert.throws(() => parseArgs(['--fixure', 'synthetic.json']), /desconhecido/);
 });
 
 test('ops-triage wraps untrusted external and user text with schema 1.0', async () => {
@@ -219,4 +222,28 @@ test('ops-triage does not flag sha_drift when 12-char frontend sha matches 40-ch
     incidentEntries: [],
   });
   assert.equal(report.live_health.sha_drift, false);
+});
+
+test('triage drops mismatched and unbound logs before exposing them or suggesting an incident', async () => {
+  const entries = [
+    { event: 'http_exception', support_code: 'labcode12345', restaurante_id: 10011, path: '/api/orders', status_code: 500 },
+    { event: 'http_exception', support_code: 'labcode12345', restaurante_id: 10012, path: '/api/pagamentos', status_code: 500 },
+    { event: 'http_exception', support_code: 'labcode12345', restaurante_id: null, path: '/api/secret-path', status_code: 500 },
+  ];
+  const options = {
+    fetcher: async () => jsonResponse({ commit: 'abcdef012345', database: 'healthy', ready: true }),
+    runner: () => ({ status: 0, stdout: entries.map(entry => JSON.stringify(entry)).join('\n') }) as any,
+    incidentEntries: loadIncidentMemory(),
+  };
+  const scoped = await runTriage(['--tenant', '10011', '--support-code', 'labcode12345'], options);
+  assert.equal(scoped.trace.entries.length, 1);
+  assert.equal(scoped.trace.discarded_out_of_scope, 2);
+  assert.equal(scoped.trace.entries[0].restaurante_id, 10011);
+  assert.ok(!JSON.stringify(scoped).includes('/api/pagamentos'));
+  assert.ok(!JSON.stringify(scoped).includes('/api/secret-path'));
+  assert.equal(scoped.assessment.requires_human_approval, true);
+  const ambiguous = await runTriage(['--support-code', 'labcode12345'], options);
+  assert.equal(ambiguous.trace.status, 'scope_mismatch');
+  assert.equal(ambiguous.trace.entries.length, 0);
+  assert.equal(ambiguous.assessment.classification, 'CRITICAL');
 });

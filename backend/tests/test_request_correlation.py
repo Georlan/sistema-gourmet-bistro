@@ -8,7 +8,8 @@ from app.main import app, request_logger
 from app.security import create_access_token
 
 
-def test_unexpected_error_correlates_response_exception_and_tenant_without_leak(caplog):
+def test_unexpected_error_correlates_response_exception_and_tenant_without_leak(caplog, monkeypatch):
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "abcdef0123456789abcdef0123456789abcdef01")
     def controlled_failure():
         raise RuntimeError("private-token-must-not-appear")
 
@@ -26,6 +27,7 @@ def test_unexpected_error_correlates_response_exception_and_tenant_without_leak(
             correlated = [event for event in events if event.get("request_id") == request_id]
             assert {event["event"] for event in correlated} == {"http_exception", "http_request"}
             assert all(event["support_code"] == request_id[:12] for event in correlated)
+            assert all(event["deployment_sha"] == "abcdef012345" for event in correlated)
             assert all(event["restaurante_id"] == tenant for event in correlated)
             assert all(event["instance"] and event["timestamp"] and event["path"] == "/_fixture/correlation" for event in correlated)
             assert next(event for event in correlated if event["event"] == "http_exception")["exception_type"] == "RuntimeError"
