@@ -1,6 +1,15 @@
 # KÔMA — Operação Scale Up Tracker
 
-## Reconciliação de 28/12/2026 — situação vigente
+## Complemento AI-first de 29/12/2026 — situação vigente
+
+Corte `b9171ef82eac94c5e3c394d7768d61518fefa51c`: #2081–#2085 integrados. [Evidência e limites no Guia Vivo](../architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#painel-de-situação-b0b18-28122026).
+
+- **B0/B1/B12:** diagnóstico correlacionado e recuperação sintética (#2081), descoberta segura/contrato por intenção (#2083). Não prova correção automática de incidente real nem revogação de conexão aberta.
+- **B3/B6/B13:** foto/PDF → rascunho aditivo pausado com prévia e releitura (#2082), CLI protegido e replay do mesmo recibo (#2084), cartão rápido externo (#2085). Sem publicação, trial ou cobrança decorrente da importação. Sessão de agente independente limitada por tenant não homologada; edição de produtos existentes permanece manual.
+- **Publicação técnica:** #2084/#2085 com Safety Gate, secret scan e strict smoke verdes. Frontend `b9171ef82eac` confirmado pelo [CI 52456218187](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52456218187); API `a0255d5a09b3f63b59b04382c28a28e67314044b`, readiness 200/banco healthy/Legal 3.8 confirmados por leitura pública. Sem novo deploy de backend nos dois PRs (CLI/docs).
+- **Próximo gate B1/B13:** sessão exclusiva de rascunho, concedida/revogável por tenant autorizado, sem privilégios implícitos; provar fluxo independente e negativas de publicação, outro tenant, billing e revogação em QA sintético. Depois, edição de catálogo existente por prévia e B8 CMV/margem por canal. #2064/#2065 continuam abertos, sem merge nesta revisão. B7 piloto desligado; não alterar o estado da operação.
+
+## Reconciliação de 28/12/2026 — corte histórico
 
 Main `72544fbc727eb8e5fbd4a3d73ddabac315380b28` em 28/12 às 22h02 BRT. [Guia Vivo atualizado (B0–B18)](../architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#painel-de-situação-b0b18-28122026) · [Inventário de 179 PRs, evidências e limites](../architecture/guia-vivo-reconciliacao-2026-12-28.md). O corte de 21/12 está 221 commits atrás; sem reclassificar pontuação histórica.
 

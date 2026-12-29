@@ -19,11 +19,11 @@
 
 ## 2. Cadastrar cardápio por foto ou PDF
 A IA externa lê a foto/PDF e gera o JSON; o KÔMA apenas valida, cria **rascunho pausado** e relê o estado real.
-Requer `KOMA_API_URL` explícito e `KOMA_SUPERADMIN_TOKEN` (com `catalog:maintenance`) já no ambiente (fora do chat).
+Requer `KOMA_API_URL` canônico explícito (ou loopback de QA) e sessão Super Admin existente **já autorizada** com `catalog:maintenance` no ambiente (`KOMA_SUPERADMIN_TOKEN`, nunca no chat). Esse escopo também permite manutenção/publicação e não é isolado por tenant; não compartilhar sessão founder nem conceder uma credencial independente para este fluxo até o próximo gate de segurança. Se faltar autorização, parar na preparação local.
 1. Contexto: `node scripts/koma-catalog-draft.mjs discover --restaurant-id <ID>`
 2. Prévia privada: `node scripts/koma-catalog-draft.mjs preview --restaurant-id <ID> --source <foto-ou-pdf> --input <extracao.json> --out <preview.json>`
-3. Mostrar resumo (restaurante, cardápio, inclusões, preços pendentes e `confirmacao`) e pedir aprovação humana.
-4. Aplicar (CLI valida *claims* do token antes do `POST` e nunca imprime o token): `node scripts/koma-catalog-draft.mjs apply --restaurant-id <ID> --preview <preview.json> --confirm <confirmacao>`
+3. Mostrar resumo (restaurante, cardápio, inclusões, vínculos e preços pendentes) e pedir aprovação humana. Manter a fingerprint `confirmacao` e o token técnico assinado no arquivo privado; não colar no chat.
+4. Após o sim, aplicar com a fingerprint da mesma prévia (CLI confere claims localmente; servidor valida a assinatura; token assinado não sai no stdout): `node scripts/koma-catalog-draft.mjs apply --restaurant-id <ID> --preview <preview.json> --confirm <confirmacao>`
 5. Se a resposta cair, **repita o mesmo comando `apply`** com o mesmo arquivo para recuperar o recibo; não gere nova prévia.
 
 ## 3. Diagnosticar problema ou incidente
@@ -43,7 +43,7 @@ Requer `KOMA_API_URL` explícito e `KOMA_SUPERADMIN_TOKEN` (com `catalog:mainten
 ---
 
 ## O que ainda NÃO é automático (próximos passos de baixo risco)
-- **Token simples restrito por restaurante para cardápio:** hoje `koma-catalog-draft.mjs` usa `KOMA_SUPERADMIN_TOKEN`. O próximo passo seguro é um escopo revogável `agent:catalog_draft` com lista explícita de `tenant_ids` em `backend/app/services/agent_auth.py`.
+- **Token simples restrito por restaurante para cardápio:** hoje `koma-catalog-draft.mjs` usa `KOMA_SUPERADMIN_TOKEN`. O próximo passo seguro é separar a permissão exclusiva de rascunho da publicação, com concessão explícita por tenant e revogação, reaproveitando o RBAC e autenticação do endpoint atual. `agent:catalog_draft` é nome candidato, não implementado. Não ampliar `ai_agent` globalmente; validar negativas de acesso cruzado, publicação, billing e uso após revogação.
 - **Editar preço/status/complementos de itens existentes:** o CLI hoje só cria rascunhos novos (`criar_pausado`); `catalog.existing` segue manual em `/produtos/edicao-lote` até existir contrato de prévia + confirmação vinculada.
 
 Referências completas: [`agent-operations-guide.md`](./agent-operations-guide.md) | [`ai-maintenance-and-conversational-ops.md`](./ai-maintenance-and-conversational-ops.md)
