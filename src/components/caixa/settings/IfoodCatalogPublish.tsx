@@ -35,7 +35,7 @@ interface Props {
   onPublished: () => Promise<void>;
 }
 
-type PublishMode = 'update_price' | 'update_status' | 'upsert_item';
+type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -52,6 +52,11 @@ export default function IfoodCatalogPublish({
   const [selectedExternalItem, setSelectedExternalItem] = useState(productLinks[0]?.external_path_key || '');
   const [selectedLocalProduct, setSelectedLocalProduct] = useState(localProducts[0]?.id || '');
   const [externalCategoryId, setExternalCategoryId] = useState('');
+  const [categoryName, setCategoryName] = useState('');
+  const [photoData, setPhotoData] = useState('');
+  const photoRevision = useRef(0);
+  const isSimpleCreate = mode === 'create_simple_item';
+  const isProductMode = mode === 'upsert_item' || isSimpleCreate;
   const [context, setContext] = useState<'DEFAULT' | 'WHITELABEL' | 'INDOOR'>('DEFAULT');
   const [priceInput, setPriceInput] = useState('');
   const [statusInput, setStatusInput] = useState<'AVAILABLE' | 'UNAVAILABLE'>('AVAILABLE');
@@ -99,6 +104,14 @@ export default function IfoodCatalogPublish({
         external_item_id: selectedExternalItem,
         context,
         status: statusInput,
+      };
+    }
+    if (mode === 'create_simple_item') {
+      return {
+        local_product_id: selectedLocalProduct,
+        category_name: categoryName.trim(),
+        image_data: photoData,
+        ...(priceInput.trim() ? { price: priceInput.replace(',', '.').trim() } : {}),
       };
     }
     return {
@@ -273,6 +286,8 @@ export default function IfoodCatalogPublish({
             disabled={busy}
             onChange={e => {
               setMode(e.target.value as PublishMode);
+              photoRevision.current += 1;
+              setPhotoData('');
               setPreview(null);
               setConfirmed(false);
               setError('');
@@ -283,10 +298,11 @@ export default function IfoodCatalogPublish({
             <option value="update_price">Atualizar preço no canal iFood</option>
             <option value="update_status">Pausar ou ativar item no iFood</option>
             <option value="upsert_item">Enviar produto do KÔMA para o iFood</option>
+            <option value="create_simple_item">Criar produto simples com foto no iFood</option>
           </select>
         </label>
 
-        <label className="space-y-1 text-xs font-medium text-koma-foreground">
+        {!isSimpleCreate && <label className="space-y-1 text-xs font-medium text-koma-foreground">
           <span>Canal / Contexto</span>
           <select
             aria-label="Contexto do catálogo iFood"
@@ -302,9 +318,9 @@ export default function IfoodCatalogPublish({
             <option value="WHITELABEL">WHITELABEL (Cardápio Digital iFood)</option>
             <option value="INDOOR">INDOOR (Consumo local iFood)</option>
           </select>
-        </label>
+        </label>}
 
-        {mode !== 'upsert_item' ? (
+        {!isProductMode ? (
           <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
             <span>Item vinculado no iFood</span>
             <select
@@ -353,7 +369,34 @@ export default function IfoodCatalogPublish({
                 )}
               </select>
             </label>
-            <label className="space-y-1 text-xs font-medium text-koma-foreground">
+            {isSimpleCreate ? <>
+              <label className="space-y-1 text-xs font-medium text-koma-foreground">
+                <span>Nome da categoria (vai criar se ainda não existir)</span>
+                <input aria-label="Nome da categoria no iFood" value={categoryName} maxLength={120}
+                  disabled={busy} onChange={e => { setCategoryName(e.target.value); setPreview(null); setConfirmed(false); }}
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
+                <span>Foto própria do produto (PNG ou JPEG, até 5 MB)</span>
+                <input aria-label="Foto do produto no iFood" type="file" accept="image/png,image/jpeg" disabled={busy}
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    const revision = ++photoRevision.current;
+                    setPhotoData(''); setPreview(null); setConfirmed(false); setError('');
+                    if (!file) return;
+                    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 5000000) {
+                      setError('Selecione uma foto PNG ou JPEG de até 5 MB.'); return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => { if (revision === photoRevision.current && typeof reader.result === 'string') setPhotoData(reader.result); };
+                    reader.onerror = () => { if (revision === photoRevision.current) setError('Não foi possível ler a foto.'); };
+                    reader.readAsDataURL(file);
+                  }}
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+                {photoData && <img src={photoData} alt="Foto selecionada para envio" className="max-h-32 rounded-lg object-contain" />}
+              </label>
+              <p className="text-xs text-koma-muted sm:col-span-2">Somente produto local ativo, sem complementos, para catálogo de teste padrão.</p>
+            </> : <label className="space-y-1 text-xs font-medium text-koma-foreground">
               <span>UUID da categoria no iFood</span>
               <input
                 type="text"
@@ -367,13 +410,13 @@ export default function IfoodCatalogPublish({
                 }}
                 className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
               />
-            </label>
+            </label>}
           </>
         )}
 
-        {(mode === 'update_price' || mode === 'upsert_item') && (
+        {(mode === 'update_price' || isProductMode) && (
           <label className="space-y-1 text-xs font-medium text-koma-foreground">
-            <span>{mode === 'upsert_item' ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
+            <span>{isProductMode ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
             <input
               type="text"
               inputMode="decimal"
@@ -413,7 +456,7 @@ export default function IfoodCatalogPublish({
       {!conflictNotice && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || (mode !== 'upsert_item' && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim()))}
+          disabled={busy || (!isProductMode && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isSimpleCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData))}
           onClick={() => void requestPreview()}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50"
         >
@@ -474,6 +517,10 @@ export default function IfoodCatalogPublish({
               <p>
                 Produto: <strong className="text-koma-foreground">{String(preview.summary.name || '')}</strong>
               </p>
+              {preview.summary.category_name != null && (
+                <p>Categoria: {String(preview.summary.category_name)} · {preview.summary.create_category ? 'Criar categoria' : 'Usar categoria existente'}</p>
+              )}
+              {preview.summary.photo_sha256 != null && <p>Foto selecionada · envio somente após confirmação.</p>}
               {preview.summary.ifood_price != null && (
                 <p>Preço no canal iFood: {currency.format(Number(preview.summary.ifood_price))}</p>
               )}

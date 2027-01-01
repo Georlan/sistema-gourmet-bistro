@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPIError
+from ..adapters.orders.ifood_catalog_c1 import build_image_upload, build_simple_item, validate_upload_path
 from ..adapters.orders.ifood_catalog_publish import (
     BatchChange,
     CategoryDraft,
@@ -94,6 +95,16 @@ def _fetch_remote_catalog_state(api, mid: UUID) -> tuple[UUID, tuple[str, ...], 
                 raise IfoodAPIError("categories", "ambiguous_item")
             items_by_id[iid] = item
     return cid, tuple(sorted(contexts)), categories, items_by_id
+
+
+def _require_remote_test_marker(api, mid: UUID) -> None:
+    # The sandbox reader fetched and verified merchant details immediately before this callback.
+    # This extra check is fail-closed, and never grants scope by itself.
+    raw = getattr(api, "_last_merchant_details", None)
+    if not isinstance(raw, dict) or raw.get("id") != str(mid) or not (
+        raw.get("test") is True or raw.get("test") == "TEST"
+    ):
+        raise PermissionError("O iFood não confirmou que esta unidade é de teste.")
 
 
 def _build_scope(rid: int, binding, contexts: tuple[str, ...]) -> Scope:
@@ -253,6 +264,61 @@ def _prepare_action_plan(
             "request_spec": req_spec,
             "summary": {"name": draft.name.strip(), "template": draft.template, "status": draft.status},
             "conflicts": conflicts,
+        }
+
+    if action == "create_simple_item":
+        # Create-only: no overwrite, no dropping add-ons or other contexts.
+        if scope.contexts != ("DEFAULT",):
+            raise PermissionError("Criação simples disponível apenas no catálogo padrão de teste.")
+        if set(payload) - {"local_product_id", "category_name", "price", "image_data"}:
+            raise ValueError("Campos inesperados para criar produto simples.")
+        pid = str(payload.get("local_product_id") or "")
+        prod = db.query(Produto).filter_by(restaurante_id=rid, id=pid, ativo=True).first()
+        if not prod:
+            raise CatalogItemNotFound("Selecione um produto local ativo neste restaurante.")
+        if db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=pid).first():
+            raise CatalogPublishConflict("O produto tem complementos. Não é possível omiti-los neste fluxo.")
+        if db.query(MarketplaceCatalogLink).filter_by(
+            restaurante_id=rid, provider="ifood", merchant_id=str(scope.merchant_id),
+            item_kind="product", local_id=pid,
+        ).first():
+            raise CatalogPublishConflict("Este produto já está vinculado no iFood.")
+        name = str(payload.get("category_name") or "").strip()
+        cat_spec = build_create_category_request(scope, cid, CategoryDraft(name=name))
+        cat_spec["path"] = f"/catalog/v2.0/merchants/{scope.merchant_id}/categories"
+        matches = [cat for cat in categories if str(cat.get("name") or "").strip().casefold() == name.casefold()]
+        if len(matches) > 1 or (matches and (matches[0].get("template") != "DEFAULT" or matches[0].get("status") != "AVAILABLE")):
+            raise CatalogPublishConflict("Categoria existente ambígua, pausada ou de outro tipo.")
+        try:
+            category_id = UUID(str(matches[0]["id"])) if matches else None
+        except (KeyError, ValueError, TypeError):
+            raise CatalogPublishConflict("Categoria existente não tem identificador válido.") from None
+        if matches:
+            name = str(matches[0]["name"])
+        # Server-owned stable IDs; caller cannot specify an arbitrary remote ID.
+        def stable_id(kind):
+            return UUID(bytes=sha256(f"koma:new-c1:{scope.merchant_id}:{rid}:{pid}:{kind}".encode()).digest()[:16], version=4)
+        iid, product_uid = stable_id("item"), stable_id("product")
+        if (iid in items_by_id or any(str(item.get("productId")) == str(product_uid)
+                or item.get("externalCode") == pid for item in items_by_id.values())):
+            raise CatalogPublishConflict("Item já encontrado no iFood. Confira o vínculo antes de repetir.")
+        upload = build_image_upload(scope, payload.get("image_data"))
+        raw_price = payload.get("price") if payload.get("price") not in (None, "") else prod.preco
+        validated = build_simple_item(scope, category_id or iid, iid, product_uid, str(prod.nome),
+            str(prod.descricao or ""), raw_price, pid, f"{scope.merchant_id}/validation.png")
+        price = validated["json"]["item"]["price"]["value"]
+        photo_hash = sha256(upload["json"]["image"].encode()).hexdigest()
+        rev = _hash_plan([scope.binding_revision, str(cid), action, cat_spec, category_id, validated, photo_hash])
+        return {
+            "action": action, "catalog_id": str(cid), "environment": scope.environment,
+            "preview_id": rev, "noop": False, "scope": scope, "category_spec": cat_spec,
+            "category_id": category_id, "upload": upload, "item_id": iid, "product_id": product_uid,
+            "local_product_id": pid, "description": str(prod.descricao or ""),
+            "summary": {"name": str(prod.nome), "category_name": name,
+                "create_category": category_id is None, "ifood_price": price,
+                "local_price": float(prod.preco or 0), "status": "AVAILABLE",
+                "photo_sha256": photo_hash, "local_menu_unchanged": True},
+            "conflicts": [],
         }
 
     if action == "upsert_item":
@@ -424,8 +490,12 @@ def preview_catalog_publish(
     binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
     if binding.environment != "test":
         raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
+    def fetch_state(api, mid):
+        if action == "create_simple_item":
+            _require_remote_test_marker(api, mid)
+        return _fetch_remote_catalog_state(api, mid)
     cid, contexts, categories, items_by_id = read_scoped(
-        db, restaurant_id, "catalog", _fetch_remote_catalog_state, expected=merchant_id,
+        db, restaurant_id, "catalog", fetch_state, expected=merchant_id,
     )
     binding = _require_authorized_catalog_binding(db, restaurant_id=restaurant_id, merchant_id=merchant_id)
     prepared = _prepare_action_plan(
@@ -480,6 +550,8 @@ def apply_catalog_publish(
         return response
 
     def _execute(api, mid: UUID) -> dict[str, Any]:
+        if action == "create_simple_item":
+            _require_remote_test_marker(api, mid)
         cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
         prepared = _prepare_action_plan(
             db,
@@ -535,6 +607,48 @@ def apply_catalog_publish(
                 "readback_status": "submitted",
                 "summary": prepared["summary"],
             }
+
+        if action == "create_simple_item":
+            scope = prepared["scope"]
+            summary = prepared["summary"]
+            category_id = prepared["category_id"]
+            if category_id is None:
+                cat_response = _send(api, prepared["category_spec"], "catalog_create_category")
+                try:
+                    category_id = UUID(str(cat_response["id"]))
+                except (KeyError, TypeError, ValueError):
+                    raise IfoodAPIError("catalog_create_category", "missing_id") from None
+                fresh_cid, fresh_contexts, fresh_categories, _ = _fetch_remote_catalog_state(api, mid)
+                if fresh_cid != cid or fresh_contexts != contexts or not any(
+                    cat.get("id") == str(category_id) and cat.get("name") == summary["category_name"]
+                    and cat.get("status") == "AVAILABLE" and cat.get("template") == "DEFAULT"
+                    for cat in fresh_categories
+                ):
+                    raise IfoodAPIError("catalog_create_category", "readback_mismatch")
+            uploaded = _send(api, prepared["upload"], "catalog_image_upload")
+            image_path = validate_upload_path(scope, uploaded)
+            iid, product_uid = prepared["item_id"], prepared["product_id"]
+            spec = build_simple_item(scope, category_id, iid, product_uid, summary["name"],
+                prepared["description"], summary["ifood_price"], prepared["local_product_id"], image_path)
+            _send(api, spec, "catalog_create_simple_item")
+            after_cid, after_contexts, after_categories, after_items = _fetch_remote_catalog_state(api, mid)
+            observed = after_items.get(iid)
+            category_ok = any(cat.get("id") == str(category_id) and cat.get("name") == summary["category_name"]
+                and cat.get("status") == "AVAILABLE" and cat.get("template") == "DEFAULT"
+                and observed in (cat.get("items") or []) for cat in after_categories)
+            if not (after_cid == cid and after_contexts == contexts and observed and category_ok
+                    and observed.get("productId") == str(product_uid)
+                    and observed.get("type", "DEFAULT") == "DEFAULT"
+                    and not observed.get("optionGroups")
+                    and observed.get("externalCode") == prepared["local_product_id"]
+                    and observed.get("name") == summary["name"].strip()
+                    and observed.get("status") == "AVAILABLE"
+                    and observed.get("price") == {"value": summary["ifood_price"]}
+                    and observed.get("imagePath") == image_path):
+                raise IfoodAPIError("catalog_create_simple_item", "readback_mismatch")
+            return {"action": action, "applied": True, "noop": False, "readback_status": "matched",
+                "external_item_id": str(iid), "local_product_id": prepared["local_product_id"],
+                "summary": {**summary, "category_id": str(category_id), "image_uploaded": True}}
 
         if action == "upsert_item":
             resp = _send(api, prepared["request_spec"], "catalog_upsert_item")
@@ -607,7 +721,7 @@ def apply_catalog_publish(
         raise IfoodAPIError("catalog", "unconfirmed", retry_after=getattr(exc, "retry_after", None)) from None
 
     # Persistir/atualizar de-para MarketplaceCatalogLink quando item foi criado/atualizado com ID externo
-    if action == "upsert_item" and result.get("applied") and result.get("external_item_id"):
+    if action in {"upsert_item", "create_simple_item"} and result.get("applied") and result.get("external_item_id"):
         ext_key = str(UUID(result["external_item_id"]))
         local_pid = str(result["local_product_id"])
         clean_mid = str(merchant_id).strip()
