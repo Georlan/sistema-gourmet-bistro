@@ -1,9 +1,8 @@
 """Seed only an ephemeral iFood TEST bench database.
 
-Refuses production, non-local databases, databases whose name does not say
-test, protected tenants and missing external catalog identity when a link is
-requested. It creates a pending binding; activation remains the separate
-auditable command in activate_ifood_test_binding.py.
+Creates the synthetic tenant/operator/cashier/menu and a pending TEST binding.
+Catalog products and external links are imported remotely in the next step;
+nothing is registered manually here.
 """
 
 import argparse
@@ -15,19 +14,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import is_homologation_environment, is_production_environment
 from app.database import SessionLocal, engine, validate_postgres_runtime_role
-from app.models import (
-    CaixaTurno,
-    Categoria,
-    MarketplaceCatalogLink,
-    Produto,
-    Restaurante,
-    Usuario,
-)
+from app.models import CaixaTurno, Cardapio, Restaurante, Usuario
 from app.services.ifood_channel_settings import (
     ensure_default_payment_mappings,
     save_ifood_connection_request,
 )
 from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig
+
+CARDAPIO_IDENTIFICADOR = "ifood-test-bench"
 
 
 def _require_ephemeral_test_database() -> None:
@@ -41,10 +35,7 @@ def _require_ephemeral_test_database() -> None:
         raise IfoodPilotBlocked("ephemeral_local_test_database_required")
 
 
-def bootstrap_test_bench(
-    cfg: IfoodPilotConfig, *, external_product_id: UUID | None = None
-) -> dict:
-    _require_ephemeral_test_database()
+def _require_disabled_test_scope(cfg: IfoodPilotConfig) -> None:
     if cfg.environment != "test" or cfg.enabled or cfg.presence_enabled:
         raise IfoodPilotBlocked("disabled_exact_test_scope_required")
     if (
@@ -56,8 +47,11 @@ def bootstrap_test_bench(
     ):
         raise IfoodPilotBlocked("disabled_exact_test_scope_required")
 
+
+def bootstrap_test_bench(cfg: IfoodPilotConfig) -> dict:
+    _require_ephemeral_test_database()
+    _require_disabled_test_scope(cfg)
     rid = cfg.restaurant_id
-    product_id = "ifood-test-bench-product"
     with SessionLocal(restaurante_id=rid) as db:
         if db.get(Restaurante, rid) is not None:
             raise IfoodPilotBlocked("synthetic_tenant_must_be_new")
@@ -91,24 +85,15 @@ def bootstrap_test_bench(
                 saldo_inicial=0.0,
             )
         )
-        category = Categoria(
-            id="ifood-test-bench-category",
+        cardapio = Cardapio(
+            id=str(uuid4()),
             restaurante_id=rid,
-            nome="Bancada iFood TEST",
-            destino_impressao="COZINHA",
+            nome="Cardápio sintético iFood TEST",
+            identificador=CARDAPIO_IDENTIFICADOR,
+            descricao="Somente bancada efêmera; nunca vitrine de loja real.",
+            ordem_exibicao=0,
         )
-        db.add(category)
-        db.flush()
-        db.add(
-            Produto(
-                id=product_id,
-                restaurante_id=rid,
-                categoria_id=category.id,
-                nome="Produto bancada iFood TEST",
-                preco=21.0,
-                ativo=True,
-            )
-        )
+        db.add(cardapio)
         ensure_default_payment_mappings(db, rid, provider="ifood")
         binding = save_ifood_connection_request(
             db,
@@ -117,35 +102,17 @@ def bootstrap_test_bench(
             merchant_name="Loja iFood TEST",
             environment="test",
         )
-        link_created = False
-        if external_product_id is not None:
-            db.add(
-                MarketplaceCatalogLink(
-                    id=str(uuid4()),
-                    restaurante_id=rid,
-                    provider="ifood",
-                    merchant_id=str(cfg.merchant_id),
-                    external_path_key=str(external_product_id),
-                    item_kind="product",
-                    local_id=product_id,
-                    external_name="Item iFood TEST informado pelo operador",
-                    confirmed_by_operator_id=operator.id,
-                )
-            )
-            link_created = True
         db.commit()
         return {
-            "estado": "bootstrap_ok" if link_created else "depara_externo_ausente",
+            "estado": "bootstrap_ok",
             "restaurante_id": rid,
             "merchant_id": str(cfg.merchant_id),
+            "operator_id": operator.id,
+            "cardapio_id": cardapio.id,
             "binding_id": binding.id,
             "binding_status": binding.authorization_status,
             "binding_active": binding.active is True,
-            "produto_local_id": product_id,
-            "depara_criado": link_created,
-            "proxima_etapa": None
-            if link_created
-            else "informar external_product_id do item TEST (ID do item, nao productId)",
+            "proxima_etapa": "ativar binding TEST e importar catalogo remoto",
         }
 
 
@@ -153,12 +120,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--restaurant-id", required=True, type=int)
     parser.add_argument("--merchant-id", required=True, type=UUID)
-    parser.add_argument("--external-product-id", type=UUID)
     args = parser.parse_args()
     try:
         cfg = IfoodPilotConfig(args.restaurant_id, args.merchant_id, environment="test")
         validate_postgres_runtime_role()
-        report = bootstrap_test_bench(cfg, external_product_id=args.external_product_id)
+        report = bootstrap_test_bench(cfg)
     except (RuntimeError, SQLAlchemyError) as exc:
         print(
             json.dumps(
@@ -172,7 +138,7 @@ def main() -> int:
         )
         return 1
     print(json.dumps(report))
-    return 0 if report["depara_criado"] else 2
+    return 0
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 Dry-run is the default. Applying requires the exact revision printed by the
 dry-run, after the operator independently checks the test application, store
-permission and Order/Events modules in the iFood Developer Portal.
+permission and Order/Events/Merchant/Catalog modules in the iFood Developer Portal.
 
 This command never runs in production, never enables the pilot/presence and
 never prints credentials. Deactivation is the rollback path and also requires
@@ -69,6 +69,8 @@ def _planned(row: MarketplaceMerchantBinding, *, deactivate: bool) -> dict:
             **planned["authorized_modules"],
             "events": True,
             "order": True,
+            "merchant": True,
+            "catalog": True,
         }
     planned["auto_accept"] = False
     planned["revisao"] = None
@@ -125,10 +127,12 @@ def _candidate(db, cfg: IfoodPilotConfig, *, deactivate: bool, lock: bool = Fals
         not isinstance(modules, dict)
         or "events" not in modules
         or "order" not in modules
+        or "merchant" not in modules
+        or "catalog" not in modules
         or any(not isinstance(modules[name], bool) for name in modules if name in _KNOWN_MODULES)
         or any(name not in _KNOWN_MODULES for name in modules)
     ):
-        raise IfoodPilotBlocked("order_events_modules_required")
+        raise IfoodPilotBlocked("test_modules_required")
 
     if deactivate:
         if (
@@ -136,6 +140,8 @@ def _candidate(db, cfg: IfoodPilotConfig, *, deactivate: bool, lock: bool = Fals
             or row.authorization_status != "authorized"
             or modules.get("events") is not True
             or modules.get("order") is not True
+            or modules.get("merchant") is not True
+            or modules.get("catalog") is not True
         ):
             raise IfoodPilotBlocked("active_test_binding_required")
     else:
@@ -207,6 +213,8 @@ def activate_test_binding(
             modules = dict(row.authorized_modules)
             modules["events"] = True
             modules["order"] = True
+            modules["merchant"] = True
+            modules["catalog"] = True
             row.authorized_modules = modules
             row.active = True
             row.authorization_status = "authorized"
@@ -233,7 +241,7 @@ def main() -> int:
     parser.add_argument("--merchant-id", required=True, type=UUID)
     action = parser.add_mutually_exclusive_group()
     action.add_argument(
-        "--confirm-test-order-events",
+        "--confirm-test-order-events-merchant-catalog",
         metavar="REVISAO",
         help="Ativa somente a revisão exata do dry-run. Mantém piloto/presença desligados.",
     )
@@ -249,7 +257,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     deactivate = args.deactivate or args.confirm_deactivate is not None
-    approved_revision = args.confirm_test_order_events or args.confirm_deactivate
+    approved_revision = args.confirm_test_order_events_merchant_catalog or args.confirm_deactivate
     try:
         cfg = IfoodPilotConfig(args.restaurant_id, args.merchant_id, environment="test")
         if engine.dialect.name != "postgresql":

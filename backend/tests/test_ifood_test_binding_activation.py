@@ -68,6 +68,8 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
     assert preview["depois_previsto"]["auto_accept"] is False
     assert preview["depois_previsto"]["authorized_modules"]["events"] is True
     assert preview["depois_previsto"]["authorized_modules"]["order"] is True
+    assert preview["depois_previsto"]["authorized_modules"]["merchant"] is True
+    assert preview["depois_previsto"]["authorized_modules"]["catalog"] is True
     assert "fixture-secret" not in str(preview)
     assert "no-leak" not in str(preview)
     with SessionLocal(restaurante_id=rid) as db:
@@ -96,6 +98,8 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
     assert rolled_back["depois"]["authorization_status"] == "pending"
     assert rolled_back["depois"]["authorized_modules"]["events"] is True
     assert rolled_back["depois"]["authorized_modules"]["order"] is True
+    assert rolled_back["depois"]["authorized_modules"]["merchant"] is True
+    assert rolled_back["depois"]["authorized_modules"]["catalog"] is True
     assert calls == ["POST"] * 5
 
 
@@ -148,3 +152,118 @@ def test_bootstrap_refuses_production_before_writing(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
     with pytest.raises(IfoodPilotBlocked, match="homologation"):
         bootstrap_test_bench(IfoodPilotConfig(rid, mid, environment="test"))
+
+
+def _bench_tenant(rid, mid, *, modules=None):
+    from app.models import Cardapio, Categoria, Produto, Usuario
+
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(Restaurante(id=rid, nome="Bench", slug=f"bench-{rid}", account_type="test"))
+        db.flush()
+        db.add(Usuario(
+            id=f"op-{rid}", restaurante_id=rid, nome="Operador",
+            email=f"ifood-test-bench-{rid}@koma.local", role="admin", cargo="admin",
+            status="ativo",
+        ))
+        db.add(Cardapio(
+            id=f"menu-{rid}", restaurante_id=rid, nome="Sintético",
+            identificador="ifood-test-bench",
+        ))
+        db.add(Categoria(id=f"cat-{rid}", restaurante_id=rid, nome="Categoria"))
+        db.add(MarketplaceMerchantBinding(
+            id=f"bind-{rid}", restaurante_id=rid, provider="ifood",
+            merchant_id=str(mid), environment="test", active=True,
+            auto_accept=False, authorization_status="authorized",
+            authorized_modules=modules or {
+                "order": True, "events": True, "merchant": True, "catalog": True,
+            },
+        ))
+        db.commit()
+
+
+def test_catalog_import_is_idempotent_and_keeps_local_price(monkeypatch):
+    from app.models import Cardapio, Categoria, MarketplaceCatalogLink, Produto
+    from scripts import import_ifood_test_catalog as bench
+
+    rid, mid, external = 800_000 + int(uuid4().hex[:6], 16), uuid4(), uuid4()
+    cfg = IfoodPilotConfig(rid, mid, environment="test")
+    _configure(monkeypatch, rid, mid)
+    _bench_tenant(rid, mid)
+    monkeypatch.setattr(bench, "_require_bench_scope", lambda cfg: None)
+    state = {"applied": False}
+
+    def fake_import(db, restaurant_id, merchant_id, *, selection=None, operator_id=None):
+        if selection is None:
+            bucket = "existing" if state["applied"] else "new"
+            return {
+                "catalog_id": "catalog-test", "preview_id": "preview-test",
+                "new": [{"external_path_key": str(external), "name": "Item"}] if bucket == "new" else [],
+                "existing": [{"external_path_key": str(external), "name": "Item"}] if bucket == "existing" else [],
+                "conflicts": [], "unavailable": [], "unlinked": [], "updates": [],
+            }
+        assert selection.external_path_keys == [str(external)]
+        db.add(Produto(
+            id=f"prod-{rid}", restaurante_id=rid, categoria_id=f"cat-{rid}",
+            nome="Item", preco=21.0, ativo=False,
+        ))
+        db.add(MarketplaceCatalogLink(
+            id=f"link-{rid}", restaurante_id=rid, provider="ifood",
+            merchant_id=str(mid), external_path_key=str(external),
+            item_kind="product", local_id=f"prod-{rid}",
+        ))
+        db.flush()
+        state["applied"] = True
+        return {"created": 1}
+
+    monkeypatch.setattr(bench, "import_food", fake_import)
+    first = bench.import_test_catalog(cfg)
+    second = bench.import_test_catalog(cfg)
+    assert first["estado"] == second["estado"] == "catalogo_importado"
+    assert first["criados"] == 1 and second["criados"] == 0
+    assert second["contagens"]["existing"] == 1
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid).one()
+        assert product.ativo is True
+        assert product.cardapio_id == f"menu-{rid}"
+        assert float(product.preco) == 21.0  # snapshot do pedido não reescreve preço local
+
+
+@pytest.mark.parametrize("bucket", ["conflicts", "unavailable", "unlinked", "updates"])
+def test_catalog_import_fails_closed_on_blockers(monkeypatch, bucket):
+    from scripts import import_ifood_test_catalog as bench
+
+    rid, mid = 800_000 + int(uuid4().hex[:6], 16), uuid4()
+    cfg = IfoodPilotConfig(rid, mid, environment="test")
+    _configure(monkeypatch, rid, mid)
+    _bench_tenant(rid, mid)
+    monkeypatch.setattr(bench, "_require_bench_scope", lambda cfg: None)
+    preview = {
+        "catalog_id": "catalog-test", "preview_id": "preview-test",
+        "new": [], "existing": [], "conflicts": [], "unavailable": [],
+        "unlinked": [], "updates": [],
+    }
+    preview[bucket] = [{
+        "external_path_key": str(uuid4()), "name": "Item", "reason": "requires_review",
+    }]
+    monkeypatch.setattr(bench, "import_food", lambda *a, **kw: preview)
+    report = bench.import_test_catalog(cfg)
+    assert report["estado"] == "bloqueado_catalogo"
+    assert report["aplicado"] is False
+    assert report["bloqueios"][0]["bucket"] == bucket
+
+
+def test_catalog_import_refuses_missing_catalog_module_before_network(monkeypatch):
+    from scripts import import_ifood_test_catalog as bench
+
+    rid, mid = 800_000 + int(uuid4().hex[:6], 16), uuid4()
+    cfg = IfoodPilotConfig(rid, mid, environment="test")
+    _configure(monkeypatch, rid, mid)
+    _bench_tenant(rid, mid, modules={
+        "order": True, "events": True, "merchant": True, "catalog": False,
+    })
+    monkeypatch.setattr(bench, "_require_bench_scope", lambda cfg: None)
+    monkeypatch.setattr(
+        bench, "import_food", lambda *a, **kw: pytest.fail("rede antes da trava")
+    )
+    with pytest.raises(IfoodPilotBlocked, match="modules_required"):
+        bench.import_test_catalog(cfg)
