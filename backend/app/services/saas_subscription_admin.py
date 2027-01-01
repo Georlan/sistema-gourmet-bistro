@@ -719,6 +719,26 @@ def preview_or_apply_subscription_config(
     old_due_date_fortaleza = _to_fortaleza_date((sub.current_period_end or sub.trial_ends_at) if sub else None)
     new_due_date_fortaleza = _to_fortaleza_date(next_due_at)
 
+    # Changing a due date onto a paid monthly competence cannot create the
+    # next cycle: invoice lookup is keyed by tenant + UTC month. Stop before
+    # altering access or calling the provider; preserve the historical receipt.
+    if next_due_at is not None and old_due_date_fortaleza != new_due_date_fortaleza:
+        paid_collision = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.period == next_due_at.strftime("%Y-%m"),
+                DirectPixFeeInvoice.status == "paid",
+                DirectPixFeeInvoice.subscription_amount > 0,
+            )
+            .with_for_update().one_or_none()
+        )
+        if paid_collision is not None:
+            divergences.append(
+                f"A competência {paid_collision.period} já liquidada não pode receber outro ciclo "
+                "por simples alteração de vencimento. Revise a cobertura e a competência antes de aplicar."
+            )
+
     for inv in open_invoices:
         inv_sub_amount = Decimal(str(inv.subscription_amount or 0)).quantize(Decimal("0.01"))
         if inv_sub_amount > 0 and inv_sub_amount != expected_amount:
