@@ -72,19 +72,23 @@ def _catalog_rejection_evidence(response: httpx.Response) -> dict[str, Any]:
         return diagnostic
     # Providers differ in error shape. Inspect only bounded conventional
     # envelopes, allowlisted codes and schema field paths; no arbitrary keys.
-    envelopes = [parsed] if isinstance(parsed, dict) else []
-    if isinstance(parsed, dict):
-        for key in ("error", "errors", "details", "violations"):
-            nested = parsed.get(key)
-            if isinstance(nested, dict):
-                envelopes.append(nested)
-            elif isinstance(nested, list):
-                envelopes.extend(nested[:16])
+    envelopes = [(parsed, 0)] if isinstance(parsed, dict) else []
     codes: set[str] = set()
     fields: set[str] = set()
-    for row in envelopes:
+    # Bounded depth and node count even for hostile or malformed upstream JSON.
+    visited = 0
+    while envelopes and visited < 32:
+        row, depth = envelopes.pop(0)
+        visited += 1
         if not isinstance(row, dict):
             continue
+        if depth < 3:
+            for key in ("error", "errors", "details", "violations"):
+                nested = row.get(key)
+                if isinstance(nested, dict):
+                    envelopes.append((nested, depth + 1))
+                elif isinstance(nested, list):
+                    envelopes.extend((item, depth + 1) for item in nested[:16])
         code = row.get("code")
         if isinstance(code, str) and code in _GENERIC_VALIDATION_CODES:
             codes.add(code)

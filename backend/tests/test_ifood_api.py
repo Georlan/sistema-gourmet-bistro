@@ -279,3 +279,24 @@ def test_catalog_rejection_large_or_invalid_body_has_no_untrusted_values(caplog)
     assert "some-private-html" not in caplog.text
     assert "private-oversized" not in caplog.text
     assert "untrusted-secret-id" not in caplog.text
+
+
+def test_catalog_rejection_handles_nested_error_envelopes_without_logging_messages(caplog):
+    from logging import WARNING
+
+    def handler(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        return httpx.Response(400, json={"error": {"code": "VALIDATION_ERROR",
+            "details": [{"path": "item.categoryId", "code": "INVALID_VALUE",
+                         "message": "private nested content"}]}})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with caplog.at_level(WARNING):
+            with pytest.raises(IfoodAPIError):
+                IfoodAPI(client, CREDENTIALS).execute_catalog_write({
+                    "method": "PUT", "path": f"/catalog/v2.0/merchants/{MERCHANT_ID}/items",
+                    "json": {},
+                })
+    assert "item.categoryId" in caplog.text
+    assert "INVALID_VALUE" in caplog.text
+    assert "private nested content" not in caplog.text
