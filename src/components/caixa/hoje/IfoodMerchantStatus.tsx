@@ -51,6 +51,7 @@ interface Status {
   can_edit: boolean;
   checked_at: string;
   min_poll_interval_seconds?: number;
+  hours_reconciliation?: { id: string; status: 'sending' | 'pending' | 'matched' | 'rejected' | 'uncertain' | 'conflict'; updated_at: string } | null;
 }
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'] as const;
@@ -133,19 +134,23 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [writeUncertain, setWriteUncertain] = useState('');
+  const pendingHours = data?.hours_reconciliation;
+  const hoursBlocked = pendingHours && ['sending', 'pending', 'uncertain', 'conflict'].includes(pendingHours.status);
   const pending = useRef<AbortController | null>(null);
+  const uncertainHoursAfter = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     setData(undefined);
     setError('');
     setBusy(false);
     setWriteUncertain('');
+    uncertainHoursAfter.current = undefined;
     return () => pending.current?.abort();
   }, [authorization]);
 
   async function refresh(proposal?: Proposal) {
     if (pending.current && !pending.current.signal.aborted) return;
-    if (proposal && writeUncertain) return;
+    if (proposal && (writeUncertain || hoursBlocked)) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -184,14 +189,28 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         if (controller.signal.aborted) return;
         if (!proposal) setError('Não foi possível consultar a agenda.');
         else if (body?.code === 'preflight_failed') setError('Falha ao consultar a loja. Nada foi enviado.');
-        else setWriteUncertain(writeWarning(body?.code, body?.retry_after_seconds));
+        else {
+          if (proposal.payload.action === 'hours' || proposal.payload.action === 'week_hours') uncertainHoursAfter.current = pendingHours?.id ?? null;
+          setWriteUncertain(writeWarning(body?.code, body?.retry_after_seconds));
+        }
       } else {
         const result = await response.json();
-        if (!controller.signal.aborted) setData(result);
+        if (!controller.signal.aborted) {
+          setData(result);
+          // Only a durable hours receipt can clear uncertainty from this flow.
+          if (uncertainHoursAfter.current !== undefined && result.hours_reconciliation?.status === 'matched'
+            && result.hours_reconciliation.id !== uncertainHoursAfter.current) {
+            setWriteUncertain('');
+            uncertainHoursAfter.current = undefined;
+          }
+        }
       }
     } catch {
       if (!controller.signal.aborted) {
-        if (proposal) setWriteUncertain(writeWarning());
+        if (proposal) {
+          if (proposal.payload.action === 'hours' || proposal.payload.action === 'week_hours') uncertainHoursAfter.current = pendingHours?.id ?? null;
+          setWriteUncertain(writeWarning());
+        }
         else setError('Sem resposta do iFood. Confira a conexão.');
       }
     } finally {
@@ -231,7 +250,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
           <span>
             {busy
               ? 'Aguarde…'
-              : writeUncertain
+              : writeUncertain || hoursBlocked
                 ? 'Conferir agenda'
                 : error
                   ? 'Tentar novamente'
@@ -257,7 +276,22 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         </div>
       )}
 
-      {writeUncertain && (
+      {hoursBlocked && (
+        <div role="status" className="flex items-start gap-2 rounded-md border p-3 text-sm" style={{ borderColor: 'var(--koma-border-strong)', color: 'var(--koma-text-primary)' }}>
+          <Clock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <p>{pendingHours.status === 'pending'
+            ? 'Horário enviado ao iFood. A agenda abaixo ainda é a última leitura da loja. Aguarde e clique em Conferir agenda. Não envie novamente.'
+            : 'Alteração de horário sem confirmação segura. Não envie novamente. Confira a agenda e solicite revisão do suporte.'}</p>
+        </div>
+      )}
+
+      {pendingHours?.status === 'matched' && !writeUncertain && (
+        <p role="status" className="text-xs font-medium" style={{ color: 'var(--koma-text-primary)' }}>
+          Último envio de horário confirmado no iFood · {localTime(pendingHours.updated_at)}
+        </p>
+      )}
+
+      {writeUncertain && !hoursBlocked && (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-medium"
@@ -462,12 +496,12 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
                 })}
               </div>
 
-              {!data.can_edit && (
+              {!data.can_edit && !hoursBlocked && (
                 <p className="text-xs" style={{ color: 'var(--koma-text-muted)' }}>
                   Para alterar, use o Portal do Parceiro.
                 </p>
               )}
-              {data.can_edit && !error && !busy && !writeUncertain && <Schedule data={data} submit={refresh} />}
+              {data.can_edit && !hoursBlocked && !error && !busy && !writeUncertain && <Schedule data={data} submit={refresh} />}
             </div>
           </details>
         </div>

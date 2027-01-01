@@ -145,6 +145,10 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
     {id:"pause-future-1", description:"Manutenção forno", start:"2026-12-28T12:00:00Z", end:"2026-12-28T13:00:00Z"},
   ];
   let rev = "b".repeat(64);
+  let hoursReceipt: { id: string; status: "pending" | "matched"; updated_at: string } | null = null;
+  let pendingTarget = hours;
+  let advanceHours = false;
+  let hoursWrites = 0;
   const snapshotPayload = () => ({
     merchant: {
       id: "11111111-1111-1111-1111-111111111111",
@@ -166,7 +170,8 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
     hours,
     pauses,
     revision: rev,
-    can_edit: true,
+    can_edit: hoursReceipt?.status !== "pending",
+    hours_reconciliation: hoursReceipt,
     checked_at: nowIso,
     min_poll_interval_seconds: 30,
   });
@@ -180,12 +185,18 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
         return route.fulfill({ json: snapshotPayload() });
       }
       if (body.action === "hours") {
-        hours = [...hours.filter(h => h.dayOfWeek !== body.day), ...body.shifts.map((s: {dayOfWeek:string;start:string;duration:number}) => ({
+        hoursWrites++;
+        pendingTarget = [...hours.filter(h => h.dayOfWeek !== body.day), ...body.shifts.map((s: {dayOfWeek:string;start:string;duration:number}) => ({
           ...s, start: s.start.length === 5 ? `${s.start}:00` : s.start,
         }))];
-        rev = "d".repeat(64);
-        return route.fulfill({ json: snapshotPayload() });
+        hoursReceipt = {id:"fixture-hours-1", status:"pending", updated_at:nowIso};
+        return route.fulfill({ status:202, json: snapshotPayload() });
       }
+    }
+    if (advanceHours && hoursReceipt?.status === "pending") {
+      hours = pendingTarget;
+      rev = "d".repeat(64);
+      hoursReceipt = {...hoursReceipt, status:"matched"};
     }
     return route.fulfill({ json: snapshotPayload() });
   });
@@ -221,6 +232,16 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
   await canais.getByRole("button",{name:"Revisar horários"}).click();
   await expect(canais.getByText(/Demais dias preservados/)).toBeVisible();
   await canais.getByRole("button",{name:"Confirmar no teste"}).click();
+  await expect(canais.getByText(/Horário enviado ao iFood/)).toBeVisible();
+  await expect(canais.getByText("09:00 às 10:00")).toHaveCount(0);
+  await expect(canais.getByText("Editar horários",{exact:true})).toHaveCount(0);
+  await canais.getByRole("button",{name:"Conferir agenda"}).click();
+  await expect(canais.getByText(/Horário enviado ao iFood/)).toBeVisible();
+  expect(hoursWrites).toBe(1);
+  advanceHours = true;
+  await canais.getByRole("button",{name:"Conferir agenda"}).click();
+  await expect(canais.getByText(/Horário enviado ao iFood/)).toHaveCount(0);
   await expect(canais.getByText("09:00 às 10:00")).toBeVisible();
+  expect(hoursWrites).toBe(1);
   await expect(canais.getByText("11:00 às 14:00")).toBeVisible();
 });

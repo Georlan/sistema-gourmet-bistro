@@ -19,6 +19,13 @@ O [B7 no Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-ofici
 - [ ] Financial retornou 202 com referência, mas o GET 200 divergiu em unidade, mês e ID. Obter resultado coerente antes de qualquer conciliação externa. Conflito 409 e CSV.gz validados apenas localmente. Nenhum download ou lançamento.
 - [ ] Operação e responsável técnico devem cumprir o [roteiro do primeiro turno](piloto-ifood-food.md#primeiro-turno-autorizado) antes de ativar. Aguardar escopos adicionais em separado.
 
+## Candidata local de horários (01/01/2027; base #2090)
+
+- [x] Recibo durável sandbox em vínculo existente, claim antes do PUT, aceite persistido e leitura posterior autenticada sem repetir escrita; `202` enquanto só há leitura antiga, estado de conflito bloqueante e agenda exibida sempre observada. Revisão inclui geração do recibo, mesmo após ciclo A→B→A.
+- [x] Regressão de replay A→B→A, 370 pytest iFood sem falhas, teste PG17 dedicado de dois claims e RLS em role restrita, migração e reversão protegida validadas em banco descartável, Playwright 390/1366.
+- [ ] Revisão independente, merge autorizado, migration em ambiente alvo, CI e homologação oficial Merchant com Portal. Candidata local, não liberada.
+- [ ] Definir fluxo supervisionado de resolução de envio ambíguo/crash/conflito antes de liberar nova alteração bloqueada; nunca desbloquear com nova escrita automática. Esta candidata preserva o recibo e fecha somente aceite já conhecido com readback estrito.
+
 ## Provado no sandbox oficial
 - [x] O Portal iFood aprovou `Events` e `Order` do `KÔMA PDV` (`cf78fb43-f763-4af8-8076-6766953784f0`). Isso não concede `Catalog`, `Financeiro`, `Logística` nem acesso a lojas reais.
 - [x] Sessão autenticada no Portal confirmou Perfil Profissional (`KOMA INOVA SIMPLES I.S.`, CNPJ `70.475.779/0001-87`), aba `Permissões` desbloqueada no `KÔMA PDV`, app de teste `georlan-gomes-e-silv - Teste (C)` (`8bc6826f-3cef-4738-a04c-7dfa57214f07`) e loja FOOD de teste `4374668` (UUID `27ce3e14-4ad9-410c-a258-23a939a17f37`).

@@ -290,7 +290,7 @@ jobs:
           set -euo pipefail
           psql -h 127.0.0.1 -U postgres -d koma_ifood_test -v ON_ERROR_STOP=1 \
             -c "SELECT setval(pg_get_serial_sequence('public.restaurantes', 'id'), 820000)"
-          python -m pytest -q -ra -x backend/tests/test_ifood_onboarding_postgres.py | tee /tmp/koma-ifood-onboarding.log
+          python -m pytest -q -ra -x backend/tests/test_ifood_onboarding_postgres.py backend/tests/test_ifood_hours_receipt_postgres.py | tee /tmp/koma-ifood-onboarding.log
           if grep -Eq '[0-9]+ skipped' /tmp/koma-ifood-onboarding.log; then
             echo "iFood onboarding PostgreSQL tests must run without skips."
             exit 1

@@ -103,14 +103,14 @@ class _SandboxReader:
 _readers = {module: _SandboxReader() for module in ("merchant", "catalog", "shipping", "review", "analytics")}
 
 
-def read_scoped(db, rid, module, read, *, expected=None):
+def read_scoped(db, rid, module, read, *, expected=None, with_scope=False):
     scope = _current(db, rid, module)
     mid = scope.config.merchant_id
     if expected is not None and str(mid) != expected:
         raise IfoodPilotBlocked("merchant_mismatch")
     db.rollback()
     with _readers[module].open(scope) as api:
-        result = read(api, mid)
+        result = read(api, mid, scope) if with_scope else read(api, mid)
     if _current(db, rid, module, lock=module == "catalog") != scope:
         raise IfoodPilotBlocked("binding_changed")
     return result
