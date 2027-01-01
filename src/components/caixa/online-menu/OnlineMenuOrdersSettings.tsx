@@ -77,6 +77,8 @@ interface Props {
   authHeaders: Record<string, string>;
   publicMenuUrl: string | null;
   subscriptionBlocked?: boolean;
+  quickStoreControl?: 'pause' | 'resume' | null;
+  onQuickStoreControlConsumed?: (action: 'pause' | 'resume') => boolean;
   onSetupComplete?: () => Promise<void>;
   onSetupDirtyChange?: (dirty: boolean) => void;
   onSetupSavingChange?: (saving: boolean) => void;
@@ -193,6 +195,8 @@ export function OnlineMenuOrdersSettings({
   apiBaseUrl,
   authHeaders,
   subscriptionBlocked = false,
+  quickStoreControl,
+  onQuickStoreControlConsumed,
   onSetupComplete,
   onSetupDirtyChange,
   onSetupSavingChange,
@@ -356,6 +360,16 @@ export function OnlineMenuOrdersSettings({
       config.aceitando_pedidos,
     ],
   );
+
+  useEffect(() => {
+    if (!quickStoreControl || !onQuickStoreControlConsumed || isLoading || controlLoadState === 'loading') return;
+    if (!onQuickStoreControlConsumed(quickStoreControl)) return;
+    if (setupMode || subscriptionBlocked || controlLoadState !== 'ready' || !controlData || !hasLoadedConfig) return;
+    // A concurrent pause/reopening must not turn the user's intended action into its opposite.
+    if ((quickStoreControl === 'pause') === controlData.paused) return;
+    setPauseError('');
+    setPauseDialogOpen(true);
+  }, [quickStoreControl, onQuickStoreControlConsumed, isLoading, controlLoadState, setupMode, subscriptionBlocked, controlData, hasLoadedConfig]);
 
   const mutatePause = async (action: 'pause' | 'resume') => {
     if (!controlData || isMutatingPause) return;

@@ -257,3 +257,76 @@ test('Produtos começam em paralelo, falha secundária permite operação e tent
   release();
   await expect(workspace.locator('[data-kpi="valor_total"]')).toContainText('3.913');
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Atalho rápido do cardápio abre confirmação canônica e preserva o caixa — ${theme}`, async ({ page }, info) => {
+    test.skip(!['mobile-390', 'desktop-1366'].includes(info.project.name));
+    await prepare(page, theme);
+    let paused = false;
+    let mutations = 0;
+    const control = () => ({
+      paused, updated_at: '2026-12-26T17:30:00Z',
+      pause_reason: paused ? 'Cozinha lotada' : null, pause_until: null,
+      max_active_orders: null, auto_pause: false, auto_accept: true,
+      counts: { analise: 0, pendente: 1, producao: 2, pronto: 0, active: 3 },
+      capacity_ratio: null, level: paused ? 'paused' : 'normal',
+    });
+    await page.route('**/api/online-orders/control', r => r.fulfill({ json: control() }));
+    await page.route('**/api/cardapio-digital/config*', r => r.fulfill({ json: {
+      id: 99001, slug: 'loja-qa', nome: 'Loja QA Sintética',
+      status_override: 'Automático', aceitando_pedidos: true,
+      horarios_funcionamento: [{ days: 'Todos os dias', hours: '00:00 - 23:59' }], delivery_ativo: true,
+    } }));
+    await page.route('**/api/restaurant-features/scheduled-orders', r => r.fulfill({ json: { enabled: false } }));
+    await page.route('**/api/online-orders/pause', r => {
+      mutations += 1;
+      const body = r.request().postDataJSON();
+      expect(body.expected_paused).toBe(false);
+      expect(body.reason).toBe('Cozinha lotada');
+      paused = true;
+      return r.fulfill({ json: control() });
+    });
+    await page.route('**/api/online-orders/resume', r => {
+      mutations += 1;
+      expect(r.request().postDataJSON().expected_paused).toBe(true);
+      paused = false;
+      return r.fulfill({ json: control() });
+    });
+    await page.goto('/?view=caixa');
+    const ops = page.getByRole('region', { name: 'Estado da operação' });
+    const quick = ops.getByRole('button', { name: 'Pausar cardápio', exact: true });
+    await expect(quick).toBeVisible();
+    expect((await quick.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    const out = process.env.KOMA_INICIO_SCREENSHOTS;
+    if (out) {
+      await mkdir(out, { recursive: true });
+      await ops.scrollIntoViewIfNeeded();
+      await page.screenshot({path:`${out}/atalho-${theme}-${info.project.name}.png`,animations:'disabled'});
+    }
+    await quick.click();
+    const dialog = page.getByRole('dialog', { name: 'Pausar cardápio online', exact: true });
+    await expect(dialog).toBeVisible();
+    expect(mutations).toBe(0);
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(mutations).toBe(0);
+    await page.locator('#online-menu-pause-toggle').click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Pausar cardápio online', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('online-availability-badge')).toHaveText('Pausada');
+    expect(mutations).toBe(1);
+    await page.goBack();
+    const resume = page.getByRole('button', { name: 'Reabrir loja', exact: true });
+    await expect(resume).toBeVisible();
+    await expect(quick).toHaveCount(0);
+    await resume.click();
+    const resumeDialog = page.getByRole('dialog', {name:'Reabrir cardápio online', exact:true});
+    await expect(resumeDialog).toBeVisible();
+    expect(mutations).toBe(1);
+    await resumeDialog.getByRole('button',{name:'Reabrir cardápio online',exact:true}).click();
+    await expect(resumeDialog).toHaveCount(0);
+    await expect(page.getByTestId('online-availability-badge')).toHaveText('Aberta');
+    expect(mutations).toBe(2);
+  });
+}

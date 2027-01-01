@@ -37,6 +37,7 @@
   min-height: 40px; border: 1px solid var(--koma-border-subtle); border-radius: 4px;
   background: transparent; color: var(--koma-text-secondary); font-size: .75rem; box-shadow: none;
 }
+.koma-hoje--panorama .koma-hoje__store-btn { min-height: 44px; border-radius: 8px; font-weight: 600; color: var(--koma-text-primary); }
 .koma-hoje--panorama .koma-hoje__period-btn { gap: 8px; padding: 7px 10px; }
 .koma-hoje--panorama .koma-hoje__privacy-btn { justify-content: center; width: 40px; padding: 8px; }
 .koma-hoje--panorama .koma-hoje__privacy-btn > span { display: none; }
