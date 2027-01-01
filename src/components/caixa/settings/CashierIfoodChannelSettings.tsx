@@ -1,6 +1,7 @@
 import './cashierIfoodChannel.css';
 import IfoodCatalogImport from './IfoodCatalogImport';
 import IfoodCatalogPublish from './IfoodCatalogPublish';
+import IfoodPreparationPreview from './IfoodPreparationPreview';
 import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -115,6 +116,19 @@ interface IfoodSettingsPayload {
 function pendingUnit(connection: IfoodSettingsPayload['connection'] | undefined) {
   return connection?.state === 'aguardando_autorizacao' && connection.authorization_status === 'pending'
     ? connection.merchant_id : null;
+}
+
+function preparationScope(connection: IfoodSettingsPayload['connection'] | undefined, request: IfoodOnboardingTenantView | null) {
+  const binding = request?.binding;
+  if (!connection || connection.state !== 'nao_conectado' || connection.authorization_status !== 'authorized' ||
+      request?.status !== 'verified_ready_for_test' || !request.id || !binding?.id ||
+      !request.merchant_id || !isValidMerchantId(request.merchant_id) ||
+      binding.merchant_id !== request.merchant_id ||
+      (connection.merchant_id && connection.merchant_id !== request.merchant_id) ||
+      binding.environment !== 'production' || binding.active !== false || binding.auto_accept !== false ||
+      binding.authorization_status !== 'authorized' ||
+      binding.authorized_modules?.events !== true || binding.authorized_modules?.order !== true) return null;
+  return {merchantId:request.merchant_id,onboardingId:request.id,bindingId:binding.id};
 }
 
 function hasCatalogQueue(
@@ -259,7 +273,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setStale(false);
       setLoading(false);
 
-      if (!hasCatalogQueue(payload.connection)) {
+      if (preparationScope(payload.connection, request) || !hasCatalogQueue(payload.connection)) {
         setCatalogPending([]);
         setCatalogLinks([]);
         setCatalogProducts([]);
@@ -567,6 +581,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const fromFiscalProfile = status === 'not_started' && Boolean(onboarding?.cnpj);
   const canRequest = status && !inactive && !ambiguous && !hasLegacy && (!pending || status === 'received');
   const blocked = stale || loading || saving || onboardingSaving;
+  const preparation = preparationScope(conn, onboarding);
   const channelStatus = stale ? 'Situação não confirmada'
     : !data ? 'Consultando situação…'
     : ambiguous ? 'Unidade não confirmada'
@@ -578,6 +593,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     : pending ? IFOOD_ONBOARDING_STATUS_LABELS[status]
     : legacyPendingId ? 'Unidade salva no KÔMA' : 'Não conectado';
   const nextStep = stale ? 'Atualize a situação para continuar.'
+    : preparation ? 'Prepare a prévia do catálogo autorizado. O vínculo comercial continua inativo e os pedidos ainda não chegam ao Caixa.'
     : inactive ? 'Peça ao suporte KÔMA para conferir o pareamento desta unidade. Os pedidos ainda não chegam ao Caixa.'
     : testReady ? 'Gere um pedido na loja de teste e confira Novos pedidos no Caixa. O aceite é manual.'
     : hasLegacy
@@ -681,6 +697,13 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 {inactive ? 'Concluir pareamento' : hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
               </h3>
               <p className="max-w-prose text-sm text-koma-secondary">{nextStep}</p>
+              {preparation && (
+                <button type="button" disabled={blocked} onClick={() => setSection('catalog')}
+                  className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)] disabled:opacity-50">
+                  Preparar catálogo (prévia)
+                </button>
+              )}
+
               {status === 'awaiting_store_approval' && !blocked && !hasLegacy && !inactive && (
                 <a href={IFOOD_PARTNER_PORTAL_URL} target="_blank" rel="noopener noreferrer"
                   className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)]">
@@ -1016,7 +1039,10 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         </section>
       )}
 
-      {section === 'catalog' && (
+      {section === 'catalog' && (preparation ? (
+        <IfoodPreparationPreview key={preparation.bindingId+':'+preparation.onboardingId} {...preparation}
+          apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} disabled={blocked}/>
+      ) : (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
           {conn?.catalog_query_enabled === true && conn.environment === 'test' && conn.merchant_id &&
             conn.authorization_status === 'authorized' && conn.authorized_modules?.catalog === true ? (
@@ -1235,7 +1261,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </div>
           )}
         </section>
-      )}
+      ))}
 
       {section === 'sync' && (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
