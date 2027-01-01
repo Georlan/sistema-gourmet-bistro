@@ -138,3 +138,13 @@ def test_unsafe_scope_or_binding_is_refused_before_oauth(monkeypatch, change):
     with SessionLocal(restaurante_id=rid) as db:
         row = db.get(MarketplaceMerchantBinding, binding_id)
         assert row.active is False
+
+
+def test_bootstrap_refuses_production_before_writing(monkeypatch):
+    from scripts.bootstrap_ifood_test_bench import bootstrap_test_bench
+
+    rid, mid = 800_000 + int(uuid4().hex[:6], 16), uuid4()
+    _configure(monkeypatch, rid, mid)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    with pytest.raises(IfoodPilotBlocked, match="homologation"):
+        bootstrap_test_bench(IfoodPilotConfig(rid, mid, environment="test"))
