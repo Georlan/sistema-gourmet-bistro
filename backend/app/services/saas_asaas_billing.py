@@ -741,8 +741,9 @@ def _ensure_asaas_invoice_charge_locked(
     asaas_service: SaasAsaasService | None = None,
     allow_reissue: bool = True,
 ) -> dict[str, Any]:
-    from .saas_cycle_competence import active_cycle_mapping
-    if active_cycle_mapping(db, restaurant_id):
+    from .saas_cycle_competence import active_cycle_mapping, subscription_competence
+    from ..saas_billing_models import SaaSCycleRealignmentRelease
+    if active_cycle_mapping(db,restaurant_id) and not db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).first():
         raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
@@ -861,6 +862,22 @@ def _ensure_asaas_invoice_charge_locked(
 
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
+    mapping=active_cycle_mapping(db,restaurant_id)
+    if mapping:
+        release=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).one_or_none()
+        if not release or clean_billing_type!="PIX" or utc(release.due_at)>due_at:
+            raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
+        if utc(release.due_at)==due_at:
+            if (release.competence!=subscription_competence(db,restaurant_id,due_at)
+                    or Decimal(str(release.amount))!=resolved_price.amount):
+                raise HTTPException(409, "Competência ou valor diverge da liberação autorizada.")
+        else:
+            # Subsequent user-initiated Pix requests return to the recurring
+            # rules after the corrective invoice has actually been settled.
+            first_invoice=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=restaurant_id,
+                period=release.competence,status="paid").one_or_none()
+            if not first_invoice or utc(first_invoice.subscription_due_at)!=utc(release.due_at):
+                raise HTTPException(409, "Mensalidade de realinhamento ainda não liquidada.")
     asaas._ensure_ready()
     invoice = ensure_subscription_invoice(
         db,

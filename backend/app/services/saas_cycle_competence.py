@@ -1,11 +1,11 @@
 """Shared competence selector; historical UTC-month behavior remains default.
 
-No activation writer: the activation table's runtime role is read-only.
+Activation is an explicit, audited internal transaction; never inferred from approval.
 """
 import datetime as dt
 from typing import Any
 
-from ..saas_billing_models import SaaSCycleRealignment, SaaSCycleRealignmentActivation
+from ..saas_billing_models import SaaSCycleRealignment, SaaSCycleRealignmentActivation, SaaSCycleRealignmentNotice
 from .saas_cycle_realign import CycleRealignmentConflict, _anchor_in_month, _month_key
 
 
@@ -23,6 +23,12 @@ def active_cycle_mapping(db, restaurant_id: int) -> dict[str, Any] | None:
     if not approval or not isinstance(approval.plan,dict):
         raise CycleRealignmentConflict("Ativação sem aprovação vinculada.")
     p=approval.plan
+    notice_record=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,
+        approval_id=approval.id,id=activation.notice_reference).one_or_none()
+    from .saas_cycle_realign_activation import _digest,_notice
+    if (not notice_record or notice_record.revision!=_digest([approval.revision,_notice(approval)])
+            or _utc(notice_record.seen_at)!=_utc(activation.notice_at)):
+        raise CycleRealignmentConflict("Ativação sem confirmação auditável de aviso.")
     try:
         first=_utc(dt.datetime.fromisoformat(p["first_due"]))
         notice=_utc(activation.notice_at)

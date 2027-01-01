@@ -114,3 +114,30 @@ ou ativado. Downgrade recusa tabelas com registros. Reverter código com uma
 ativação já existente seria inseguro porque o seletor antigo ignora o offset;
 exige plano de compatibilidade e preservação de invoice/receipt antes de
 eventual rollback. Ainda não há ativação real.
+
+## Ativação e liberação operacional — nova fatia interna
+Esta etapa sucede a limitação anterior de tabela somente SELECT. Ainda não
+há rotas públicas, admin ou UI conectadas. O serviço interno agora separa:
+1. Aprovação comercial imutável de uma proposta (sem efeitos).
+2. Prévia do aviso + confirmação explícita de leitura por administrador do
+   tenant, com digest do texto e horário. A interface futura deve autenticar
+   esse usuário; não se cria evidência só porque renderizou a tela.
+3. Prévia de ativação e confirmação de revisão por operador autorizado.
+   Trava restaurante/assinatura/faturas, revalida o histórico, exige aviso
+   confirmado e prazo não expirado, comita ativação, cobertura corrigida,
+   carência e auditoria. Nenhuma fatura é criada nessa etapa.
+4. Prévia de liberação e autorização manual-only separada, também auditada.
+   É vinculada à primeira competência, vencimento e valor. Só depois o
+   checkout Asaas explícito pode emitir; worker automático continua
+   bloqueado. Após a primeira fatura ser liquidada, os ciclos posteriores
+   permitem Pix solicitado pelo usuário, com calendário e carência normais.
+
+Testes sintéticos usam FakeAsaasBackend; resolver de preço simulado com
+contrato de fixture, não representa homologação comercial. O fluxo prova uma
+única nova fatura com competência 2027-01 e due 30/12, conciliação repetida,
+avanço 30/01 e restauração de carência padrão, estorno da fatura nova sem
+alterar o recibo histórico. O aviso foi confirmado apenas por usuário de teste.
+Antes de produção: integrar RBAC e rotas autenticadas, UI de aviso/ACK,
+revisões separadas de admin, prova de canal real (sem emitir antes de
+autorizar), revisar todos os efeitos externos, CI/migrações e operação
+gradual. Os registros append-only impedem downgrade destrutivo.

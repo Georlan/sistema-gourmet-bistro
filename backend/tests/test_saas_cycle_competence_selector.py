@@ -19,35 +19,17 @@ def test_pending_approval_does_not_change_existing_selector(seeded):
 
 @pytest.fixture
 def activated(seeded):
-    from app.database import engine
-    from app.saas_billing_models import SaaSCycleRealignmentActivation
-    rid,iid=seeded
-    p=preview(rid,iid,notice_at=date(2027,1,2),notice_reference="synthetic-proof")
-    approval=confirm(rid,iid,p["revision"],notice_at=date(2027,1,2),notice_reference="synthetic-proof")
-    values=dict(restaurante_id=rid,approval_id=approval["id"],effective_due_at=date(2026,12,30),
-        notice_at=date(2027,1,2),notice_reference="synthetic-proof",transition_grace_until=date(2027,1,7),
-        activated_at=date(2027,1,2),activated_by="qa")
-    if engine.dialect.name=="postgresql":
-        import os
-        from sqlalchemy import create_engine
-        from sqlalchemy.engine import make_url
-        from sqlalchemy.exc import DBAPIError
-        url=make_url(os.environ["REALIGNMENT_PG_BOOTSTRAP_TEST_URL"])
-        assert url.host in {"127.0.0.1","localhost"} and url.database=="koma_cycle_realign_test"
-        assert engine.url.host==url.host and engine.url.port==url.port and engine.url.database==url.database
-        with SessionLocal(restaurante_id=rid) as db:
-            with pytest.raises(DBAPIError):
-                db.add(SaaSCycleRealignmentActivation(**values));db.flush()
-            db.rollback()
-        bootstrap=create_engine(url)
-        try:
-            with bootstrap.begin() as conn:
-                conn.execute(SaaSCycleRealignmentActivation.__table__.insert().values(**values))
-        finally:
-            bootstrap.dispose()
-    else:
-        with SessionLocal(restaurante_id=rid) as db:
-            db.add(SaaSCycleRealignmentActivation(**values));db.commit()
+    from test_saas_cycle_realign_activation import approve_with_actor
+    from app.services.saas_cycle_realign_activation import (
+        preview_notice, acknowledge_notice, activate_realignment, preview_activation,
+    )
+    rid,iid,approval,actor=approve_with_actor(seeded)
+    notice=preview_notice(rid,approval,now=date(2027,1,2))
+    acknowledge_notice(rid,approval,user_id=actor,revision=notice["revision"],
+        confirm_seen=True,now=date(2027,1,2))
+    plan=preview_activation(rid,approval,now=date(2027,1,2))
+    activate_realignment(rid,approval,revision=plan["revision"],confirm_explicit=True,
+        actor="qa",reason="Ativação sintética",now=date(2027,1,2))
     return rid,iid
 
 

@@ -356,3 +356,43 @@ class SaaSCycleRealignmentActivation(Base):
 @event.listens_for(SaaSCycleRealignmentActivation, "before_delete")
 def _preserve_cycle_realignment_activation(mapper, connection, target):
     raise PermissionError("A ativação de realinhamento é imutável.")
+
+
+class SaaSCycleRealignmentNotice(Base):
+    """Explicit in-app read acknowledgement, immutable; no delivery side effect."""
+
+    __tablename__ = "saas_cycle_realignment_notices"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    revision = Column(String(64), nullable=False)
+    message = Column(Text, nullable=False)
+    acknowledged_by = Column(String(36), nullable=False)
+    seen_at = Column(DateTime(timezone=True), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentNotice, "before_update")
+@event.listens_for(SaaSCycleRealignmentNotice, "before_delete")
+def _preserve_cycle_realignment_notice(mapper, connection, target):
+    raise PermissionError("A evidência de aviso é imutável.")
+
+
+class SaaSCycleRealignmentRelease(Base):
+    """One explicit manual emission release; no automatic billing authority."""
+
+    __tablename__ = "saas_cycle_realignment_releases"
+    restaurante_id = Column(Integer, ForeignKey("saas_cycle_realignment_activations.restaurante_id"), primary_key=True)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    due_at = Column(DateTime(timezone=True), nullable=False)
+    competence = Column(String(7), nullable=False)
+    amount = Column(Numeric(12,2), nullable=False)
+    revision = Column(String(64), nullable=False)
+    released_by = Column(String(255), nullable=False)
+    reason = Column(Text, nullable=False)
+    released_at = Column(DateTime(timezone=True), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentRelease, "before_update")
+@event.listens_for(SaaSCycleRealignmentRelease, "before_delete")
+def _preserve_cycle_realignment_release(mapper, connection, target):
+    raise PermissionError("A liberação de emissão é imutável.")
