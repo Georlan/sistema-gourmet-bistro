@@ -9,6 +9,7 @@ import { containModalFocus } from "../../utils/modalFocus";
 import { PasswordInput } from "../../components/auth/PasswordInput";
 import "../../components/auth/authPresentation.css";
 import { loadGuestCheckoutContact } from "../guestCheckoutSession";
+import { customerRegistrationConfirmedKey, restoreCustomerBrowserSession } from "../customerBrowserSession";
 import { X } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
 import { authFetch, authRequestErrorMessage } from "../../utils/authRequest";
@@ -16,6 +17,7 @@ import {
   CustomerProfile,
   formatBrazilianPhone,
   mapCustomerProfile,
+  loadCustomerSession,
   normalizeBrazilianPhone,
 } from "../customerSession";
 
@@ -52,9 +54,11 @@ export default function CardapioAuthModal({
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
+  const loginSuccessRef = useRef(onLoginSuccess);
   const pending = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
   closeRef.current = onClose;
+  loginSuccessRef.current = onLoginSuccess;
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -63,6 +67,37 @@ export default function CardapioAuthModal({
   }, []);
 
   const numericRestaurantId = Number(restaurantId);
+
+  // A same-origin tab may complete this registration. Match the intended
+  // email and phone in memory, because another account in the SAME restaurant
+  // could have been confirmed in a different tab. Never copy a JWT/PII via events.
+  useEffect(() => {
+    if (tab !== "register" || registerStep !== "email_sent") return;
+    const expectedEmail = email.trim().toLowerCase();
+    const expectedPhone = normalizeBrazilianPhone(phone);
+    let cancelled = false;
+    let checking = false;
+    const onRegistration = (event: StorageEvent) => {
+      if (event.key !== customerRegistrationConfirmedKey(restaurantId) || !event.newValue
+        || checking || loadCustomerSession(restaurantId)) return;
+      checking = true;
+      void restoreCustomerBrowserSession(restaurantId).then(restored => {
+        if (cancelled || !restored || loadCustomerSession(restaurantId)
+          || restored.profile.emailVerified !== true
+          || restored.profile.email?.trim().toLowerCase() !== expectedEmail
+          || normalizeBrazilianPhone(restored.profile.phone) !== expectedPhone) return;
+        loginSuccessRef.current(restored.profile, restored.token);
+        closeRef.current();
+      }).catch(() => {
+        // Keep manual login/guest available if cookies or network are unavailable.
+      }).finally(() => { checking = false; });
+    };
+    window.addEventListener("storage", onRegistration);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", onRegistration);
+    };
+  }, [restaurantId, tab, registerStep, email, phone]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -286,6 +321,7 @@ export default function CardapioAuthModal({
             <p>Enviamos um link de confirmação para <b>{email.trim().toLowerCase()}</b>.</p>
             <p>Se o celular já tiver pedidos, também será necessário confirmá-lo para proteger seu histórico.</p>
             <button type="submit" disabled={isSubmitting} className="k-auth-action">{isSubmitting ? 'Reenviando...' : 'Reenviar e-mail'}</button>
+            <button type="button" className="k-auth-action" onClick={() => { setTab('login'); setErrorMessage(''); }}>Já confirmei, entrar</button>
             <button type="button" className="k-customer-auth__guest" onClick={() => { setRegisterStep('details'); setErrorMessage(''); }}>Alterar dados</button>
           </div>}
         </form>}

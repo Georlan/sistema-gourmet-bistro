@@ -216,6 +216,8 @@ Links de suporte não transportam credenciais nem selecionam unidades. A correç
 
 ---
 
+- **Cadastro do consumidor (01/01/2027, candidata `6aa64a90`, base `44d8eb1f`):** sessão em outra aba agora só restaura pelo cookie HttpOnly após confirmar identidade de e-mail e telefone em memória no mesmo restaurante; não troca conta já autenticada nem autentica visitante genérico. Link sem fragmento termina em erro claro; telefone com histórico exige OTP, admite reenvio e retomada por novo e-mail sem persistir capability. Prova real local do Chromium + FastAPI + SQLite/PG17 migrado com RLS sem bypass, duas lojas sintéticas, retorno ao cardápio, replay recusado, reemissão, OTP inválido recusado/válido, histórico do mesmo ID preservado (77 pontos e R$ 18,50, outra loja intacta). 27 testes backend, seis novos Playwright e dez continuidade verdes; nove falhas de suíte visual antiga reproduzidas também na base. TypeScript verde. Não houve escrita real, entrega OTP WhatsApp real nem homologação de campo, sem alteração de nota.
+
 ### B4 — Operação gastronômica, Caixa, PDV, Garçom e KDS
 - **Objetivo:** operar diferentes segmentos no mesmo núcleo de pedidos, comandas, Caixa, KDS e impressão.
 - **Critérios, pesos e cálculo:**
