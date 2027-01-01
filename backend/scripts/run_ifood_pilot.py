@@ -12,10 +12,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from scripts.ifood_bench_guards import validate_json_cli_runtime_role, require_verified_test_merchant
 from app.adapters.orders.ifood_api import IfoodAPIError
 from app.adapters.orders.ifood_catalog_mapping import IfoodCatalogLink, IfoodCatalogMapping
-from app.database import SessionLocal, engine, validate_postgres_runtime_role
-from app.models import IfoodInboxEvent
+from app.database import SessionLocal, engine
+from app.models import IfoodInboxEvent, Restaurante
+from app.config import is_homologation_environment
+from app.services.ifood_readiness import _TEST_APP, pilot_credentials
 from app.services.ifood_cancellation import application_api
 from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
 from app.services.ifood_pilot_lock import exclusive_ifood_poller
@@ -59,6 +62,19 @@ def queue_snapshot(config: IfoodPilotConfig) -> dict:
         }
 
 
+def require_test_bench_scope(cfg):
+    if cfg.environment != "test" or not is_homologation_environment() or cfg.presence_enabled:
+        raise IfoodPilotBlocked("disabled_presence_test_bench_required")
+    if engine.dialect.name != "postgresql" or engine.url.host not in {"127.0.0.1","localhost"} or "test" not in (engine.url.database or "").lower():
+        raise IfoodPilotBlocked("ephemeral_local_test_database_required")
+    if pilot_credentials(cfg).client_id != str(_TEST_APP):
+        raise IfoodPilotBlocked("sandbox_client_required")
+    with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
+        row=db.get(Restaurante,cfg.restaurant_id)
+        if row is None or row.account_type!="test":
+            raise IfoodPilotBlocked("synthetic_test_tenant_required")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     catalog = parser.add_mutually_exclusive_group(required=True)
@@ -78,7 +94,9 @@ def main() -> int:
         if cfg.environment == "production" and not args.catalogo_do_piloto:
             raise IfoodPilotBlocked("production_database_catalog_required")
         mapping = load_mapping(args.catalog, cfg) if args.catalog else None
-        validate_postgres_runtime_role()
+        validate_json_cli_runtime_role()
+        if args.catalogo_da_bancada:
+            require_test_bench_scope(cfg)
         with args.lock_file.open("a") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if args.catalogo_do_piloto:
@@ -91,6 +109,8 @@ def main() -> int:
             ):
                 for idx in range(args.cycles):
                     started = monotonic()
+                    if args.catalogo_da_bancada:
+                        require_verified_test_merchant(api,cfg)
                     poll, outcomes = run_ifood_pilot_cycle(
                         SessionLocal, config=cfg, mapping=mapping, api=api, worker_id=worker_id,
                         production_database_catalog=args.catalogo_do_piloto, check_lock=check_lock,

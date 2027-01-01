@@ -12,8 +12,9 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from scripts.ifood_bench_guards import validate_json_cli_runtime_role
 from app.config import is_homologation_environment, is_production_environment
-from app.database import SessionLocal, engine, validate_postgres_runtime_role
+from app.database import SessionLocal, engine
 from app.models import CaixaTurno, Cardapio, Restaurante, Usuario
 from app.services.ifood_channel_settings import (
     ensure_default_payment_mappings,
@@ -123,7 +124,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         cfg = IfoodPilotConfig(args.restaurant_id, args.merchant_id, environment="test")
-        validate_postgres_runtime_role()
+        validate_json_cli_runtime_role()
         report = bootstrap_test_bench(cfg)
     except (RuntimeError, SQLAlchemyError) as exc:
         print(

@@ -102,8 +102,16 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 1
+
+      - name: Guard exact TEST and commercial reference IDs before OAuth or database setup
+        env:
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: python3 backend/scripts/validate_ifood_test_bench_config.py
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -154,8 +162,8 @@ jobs:
           status = int(sys.argv[1])
           try:
               data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-bootstrap.json")))
-          except Exception:
-              data = {"estado": "bootstrap_sem_json"}
+          except (ValueError, OSError):
+              raise SystemExit("bootstrap não retornou JSON válido")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write(f"- Bootstrap: {data.get('estado', 'desconhecido')}\n")
               if data.get("proxima_etapa"):
@@ -216,8 +224,8 @@ jobs:
           status = int(sys.argv[1])
           try:
               data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-catalog-import.json")))
-          except Exception:
-              data = {"estado": "catalogo_sem_json"}
+          except (ValueError, OSError):
+              raise SystemExit("importação não retornou JSON válido")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write(f"- Catálogo remoto TEST: {data.get('estado', 'desconhecido')}\n")
               f.write("- Contagens: `" + json.dumps(data.get("contagens", {}), sort_keys=True) + "`\n")
@@ -262,4 +270,14 @@ jobs:
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
                   f.write("- Etapa faltante: nenhum evento TEST retido; gerar novo pedido TEST e rerodar dentro da janela/retenção\n")
               raise SystemExit("nenhum evento TEST recebido no ciclo")
+          if not data.get("created") or data.get("queue"):
+              raise SystemExit("pedido TEST não comprovado ou fila não resolvida")
+          PY
+          python -m scripts.verify_ifood_test_bench --restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID" \
+            --poll-result "$RUNNER_TEMP/ifood-pilot-cycle.json" > "$RUNNER_TEMP/ifood-kanban-proof.json"
+          python - <<'PY'
+          import json, os
+          data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"ifood-kanban-proof.json")))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("- Kanban/DB TEST: "+json.dumps(data,sort_keys=True)+"\n")
           PY

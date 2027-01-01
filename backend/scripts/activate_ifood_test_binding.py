@@ -18,9 +18,10 @@ from uuid import UUID
 import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
+from scripts.ifood_bench_guards import validate_json_cli_runtime_role, require_verified_test_merchant
 from app.adapters.orders.ifood_api import IfoodAPI, IfoodAPIError
 from app.config import is_homologation_environment, is_production_environment
-from app.database import SessionLocal, engine, validate_postgres_runtime_role
+from app.database import SessionLocal, engine
 from app.models import MarketplaceMerchantBinding, Restaurante
 from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig
 from app.services.ifood_readiness import _TEST_APP, pilot_credentials
@@ -101,6 +102,8 @@ def _candidate(db, cfg: IfoodPilotConfig, *, deactivate: bool, lock: bool = Fals
         restaurant = db.get(Restaurante, cfg.restaurant_id)
     if restaurant is None:
         raise IfoodPilotBlocked("test_restaurant_not_found")
+    if restaurant.account_type != "test":
+        raise IfoodPilotBlocked("synthetic_test_tenant_required")
 
     bindings = db.query(MarketplaceMerchantBinding).filter(
         MarketplaceMerchantBinding.restaurante_id == cfg.restaurant_id,
@@ -180,7 +183,10 @@ def activate_test_binding(
     if credentials.client_id != str(_TEST_APP):
         raise IfoodPilotBlocked("sandbox_client_required")
     with httpx.Client() as client:
-        IfoodAPI(client, credentials).validate_credentials()
+        api = IfoodAPI(client, credentials)
+        api.validate_credentials()
+        if not deactivate:
+            require_verified_test_merchant(api, cfg)
 
     # No open transaction during HTTP. Recheck scope, credential pinning and
     # the exact binding revision before either preview or write is returned.
@@ -262,7 +268,9 @@ def main() -> int:
         cfg = IfoodPilotConfig(args.restaurant_id, args.merchant_id, environment="test")
         if engine.dialect.name != "postgresql":
             raise IfoodPilotBlocked("postgresql_required")
-        validate_postgres_runtime_role()
+        if (engine.url.host or "").lower() not in {"127.0.0.1","localhost"} or "test" not in (engine.url.database or "").lower():
+            raise IfoodPilotBlocked("ephemeral_local_test_database_required")
+        validate_json_cli_runtime_role()
         report = activate_test_binding(
             cfg, approved_revision=approved_revision, deactivate=deactivate
         )

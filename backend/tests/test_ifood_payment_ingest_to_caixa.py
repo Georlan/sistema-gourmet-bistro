@@ -35,6 +35,7 @@ from app.models import (
     Comanda,
     ExternalOrderReference,
     Insumo,
+    Item,
     IntegrationOutbox,
     Lancamento,
     MarketplaceMerchantBinding as BindingRow,
@@ -530,6 +531,33 @@ def test_ifood_replay_idempotency_and_mapping_change_preserves_history(qa_ifood_
         )
         assert comanda.delivery_forma_pagamento == "credit"
         assert ext_ref.raw_payload["payment_classification"]["needs_review"] is False
+
+
+def test_ifood_price_snapshot_not_local_catalog_price_after_replay(qa_ifood_env):
+    rid = qa_ifood_env["rid"]
+    order_id = uuid.uuid4()
+    raw = _build_raw_ifood_order(
+        order_id=order_id, merchant_uuid=qa_ifood_env["merchant_uuid"],
+        prod_ext_uuid=qa_ifood_env["prod_ext_uuid"],
+        methods=[{"type": "ONLINE", "method": "PIX", "value": 48.0}],
+        prepaid=48.0, pending=0.0,
+    )
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, id=qa_ifood_env["prod_id"]).one()
+        product.preco = 21
+        db.commit()
+        first = _ingest_raw_order(db, qa_ifood_env, raw)
+        db.commit()
+        assert first.created
+        product.preco = 77
+        db.commit()
+        replay = _ingest_raw_order(db, qa_ifood_env, raw)
+        db.commit()
+        assert replay.deduplicated and not replay.created
+        ref = db.query(ExternalOrderReference).filter_by(restaurante_id=rid, external_order_id=str(order_id)).one()
+        item = db.query(Item).filter_by(restaurante_id=rid, lancamento_id=ref.internal_order_id).one()
+        assert item.preco_unit == 40
+        assert product.preco == 77
 
 
 @pytest.mark.parametrize(
