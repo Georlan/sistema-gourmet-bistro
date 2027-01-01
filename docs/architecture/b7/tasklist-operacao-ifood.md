@@ -121,4 +121,5 @@ Base de execução `84edc81cc4f7`; main publicada `57fd9bb9d064`. Dados pessoais
 - [x] GET /api/integracoes/canais/ifood/operacao, RBAC de configuração, escopo por ID da sessão e merchant atual exato, sem chamar iFood nem executar fila.
 - [x] Backlog completo separado de amostra recente e atrasos; últimas evidências persistidas sem IDs/payload e sem inferir heartbeat, Kanban ou ambiente do histórico.
 - [x] Testes locais 23 verdes sem skips, PG17/RLS e SQLite; gate PG recebe suíte focal.
-- [ ] Revisão independente, integração de interface após aprovação, gates e deploy em etapas separadas; prova de funcionamento TEST/comercial depende evidência oficial futura.
+- [x] Interface integrada à Sincronização, sem mostrar erro bruto nem inferir heartbeat; CTA só navega para prévia inativa elegível.
+- [ ] Revisão independente, gates e deploy em etapas separadas. Prova de funcionamento TEST/comercial depende evidência oficial no ambiente correspondente.

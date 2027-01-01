@@ -90,6 +90,14 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   };
 
   await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: data }));
+  await page.route('**/api/integracoes/canais/ifood/operacao', route => route.fulfill({json:{
+    authorization_state:'authorized',binding_environment:'test',worker_status:'not_proven',evidence_environment:'unverified',
+    checked_at:'2026-12-08T03:46:00Z',last_received_at:'2026-12-08T03:45:00Z',
+    last_acknowledged_at:null,last_reference_at:null,last_linked_order_at:null,
+    queue:{pending_count:1,retry_pending_count:0,processing_count:0,needs_review_count:0,dead_letter_count:0,oldest_pending_age_seconds:60},
+    window_metrics:{sampled_count:1,sample_limit:500,sample_truncated:false,window_hours:24}
+  }}));
+
   await page.route('**/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=*', route => {
     pendingQueries++;
     return pendingQueries === 1
@@ -161,8 +169,9 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   await expect(page.getByText('Risoto Clássico')).toBeVisible();
 
   await nav.getByRole('button', { name: 'Sincronização' }).click();
-  await expect(page.getByRole('heading', { name: 'Histórico e estado de sincronização' })).toBeVisible();
-  await expect(page.getByText('Último evento recebido do iFood')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Situação dos pedidos iFood' })).toBeVisible();
+  await expect(page.getByText('Motor não comprovado')).toBeVisible();
+  await expect(page.getByText('Evento recebido', {exact:true})).toBeVisible();
 
   await nav.getByRole('button', { name: 'Recebimentos' }).click();
   await expect(page.getByRole('heading', { name: 'Recebimentos do iFood' })).toBeVisible();

@@ -288,7 +288,7 @@ test('loja existente solicita conexão na seção Conexão sem quebrar o manual'
   await nav.getByRole('button', { name: 'Recebimentos' }).click();
   await expect(page.getByRole('heading', { name: 'Recebimentos do iFood' })).toBeVisible();
   await nav.getByRole('button', { name: 'Sincronização' }).click();
-  await expect(page.getByRole('heading', { name: 'Histórico e estado de sincronização' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Situação dos pedidos iFood' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
 

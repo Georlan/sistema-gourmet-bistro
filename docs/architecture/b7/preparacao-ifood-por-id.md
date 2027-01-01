@@ -22,3 +22,7 @@ O onboarding comercial registra autorização manual Order/Events e vínculo ina
 ## Aceite da fatia
 
 Testes: 23 SQLite de preparação + regressão de vínculo; duas provas FastAPI em PostgreSQL 17 migrado e role runtime sem SUPERUSER/BYPASSRLS com FORCE RLS, ambas verdes, zero skips. Preparação válida, bloqueio de promoção e ausência de mutação, manutenção do guard operacional, identidade divergente e outro tenant, IDs protegidos, binding ativado/revogado, grupo alterado, pai ausente, produto alheio, schema sem credencial e origem explicitamente não verificada. Antes de integração: revisão independente, checks no SHA final; rebase sobre main 57fd9bb9 após #2098/#2099/#2100. Gate focal PG em banco efêmero separado recusa skips. Nenhuma execução contra loja real.
+
+## Sincronização: consulta separada de preparação comercial
+
+A aba Sincronização consulta GET /api/integracoes/canais/ifood/operacao e apresenta autorização, ambiente do vínculo, pendências totais, idade da mais antiga e últimas evidências persistidas. Não executa polling, reprocessamento, promoção, presença, autoaceite ou chamadas automáticas de Merchant/Catalog. Histórico sem ambiente por evento não prova TEST/comercial, a comanda persistida não prova a tela Kanban e autorização não é heartbeat. A navegação de volta à prévia aparece apenas quando a autorização comercial tem vínculo inativo e escopo exato; não envia manifesto nem altera estado. Na troca de sessão, falha/reload do vínculo, a leitura anterior não é exibida como atual.
