@@ -13,6 +13,7 @@ import {
 import { formatCurrency } from '../config/subscriptionPlans';
 import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
 import { SuperAdminDialog } from './SuperAdminDialog';
+import { SuperAdminCycleRealignment } from './SuperAdminCycleRealignment';
 
 type DatePair = {
   utc: string | null;
@@ -956,6 +957,14 @@ export function SuperAdminSubscriptionManagerModal({
                 </span>
               </div>
             </div>
+
+            {String(detail.restaurant.id)===String(restaurantId) && <SuperAdminCycleRealignment
+              key={detail.restaurant.id}
+              restaurantId={detail.restaurant.id}
+              invoices={detail.invoices}
+              disabled={busy||refreshing}
+              onChanged={()=>{void loadDetail({background:true});onUpdated?.();}}
+            />}
 
             {detail.operationalStates && detail.operationalStates.length > 0 && (
               <div className="rounded-xl border border-koma-border bg-koma-page p-3 space-y-2 text-xs">

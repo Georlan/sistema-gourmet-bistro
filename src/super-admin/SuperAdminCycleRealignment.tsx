@@ -1,0 +1,216 @@
+import {useEffect,useRef,useState} from 'react';
+import {superAdminErrorMessage,superAdminFetch} from './superAdminApi';
+import {formatCurrency} from '../config/subscriptionPlans';
+
+type Invoice={id:string;period:string;commercialPeriod?:string|null;status:string;provider?:string|null;subscriptionAmount:string;dueAt:{fortalezaDate:string|null};paidAt:{fortalezaDate:string|null}};
+type Approval={id:string;revision:string;historical_invoice_id:string;first_due:string;first_competence:string;amount:string};
+type Status={approval:Approval|null;publication?:{id:string;published_at:string}|null;display?:{at:string;evidence_type:string}|null;activation?:{at:string;grace_until:string}|null;release?:{at:string;manual_only:boolean}|null};
+type Preview={tenant_id:number;historical_invoice_id:string;historical_period:string;historical_start:string;historical_end:string;historical_commercial_period:string;first_commercial_period:string;historical_paid_at:string;first_due:string;first_competence:string;amount:string;contract_protocol:string;grace_days:number;revision:string;applied:false};
+type Notice={approval_id:string;message:string;revision:string;sent:false};
+type Activation={approval_id:string;notice_at:string;first_due:string;grace_deadline:string;first_competence:string;commercial_period:string;amount:string;revision:string};
+type Stage='approve'|'publish'|'activate';
+const field='min-h-10 w-full min-w-0 rounded-lg border border-koma-border bg-koma-card px-3 text-sm';
+const button='sa-btn-secondary min-h-10 px-3 text-xs disabled:opacity-50';
+const rev=(x:unknown)=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+const str=(x:unknown):x is string=>typeof x==='string'&&x.length>0;
+const date=(x:unknown):x is string=>str(x)&&Number.isFinite(Date.parse(x));
+const day=(x:string)=>new Date(x).toLocaleDateString('pt-BR',{timeZone:'America/Fortaleza'});
+const isoLocalDay=(x:string)=>{const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(x));return ['year','month','day'].map(t=>p.find(i=>i.type===t)?.value).join('-');};
+const time=(x:string)=>new Date(x).toLocaleString('pt-BR',{timeZone:'America/Fortaleza',dateStyle:'short',timeStyle:'short'});
+const money=(x:string)=>formatCurrency(Number(x));
+const validMoney=(x:unknown)=>str(x)&&/^\d+(\.\d{1,2})?$/.test(x)&&Number(x)>0;
+const validMonth=(x:unknown)=>str(x)&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+const formatLocal=(x:string|null)=>x?x.split('-').reverse().join('/'): '—';
+function parseStatus(data:unknown):Status {
+  const s=data as Status;
+  if(!s||!Object.prototype.hasOwnProperty.call(s,'approval'))throw Error('Estado do realinhamento não confirmado.');
+  if(s.approval===null){
+    if(s.publication||s.display||s.activation||s.release)throw Error('Estado do realinhamento inconsistente.');
+    return {approval:null};
+  }
+  const a=s.approval;
+  if(!a||!str(a.id)||!rev(a.revision)||!str(a.historical_invoice_id)||!date(a.first_due)||!validMonth(a.first_competence)||!validMoney(a.amount)||
+    (s.publication&&(!str(s.publication.id)||!date(s.publication.published_at)))||
+    (s.display&&(!date(s.display.at)||!['displayed','ack'].includes(s.display.evidence_type)))||
+    (s.activation&&(!date(s.activation.at)||!date(s.activation.grace_until)))||
+    (s.release&&(!date(s.release.at)||s.release.manual_only!==true))||
+    (s.display&&!s.publication)||(s.activation&&!s.display)||(s.release&&!s.activation))
+    throw Error('Estado do realinhamento inconsistente.');
+  return s;
+}
+
+export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disabled=false}:{
+  restaurantId:number;invoices:Invoice[];onChanged?:()=>void;disabled?:boolean
+}) {
+  const [open,setOpen]=useState(false);
+  const [permissions,setPermissions]=useState<string[]|null>(null);
+  const [status,setStatus]=useState<Status|null>(null);
+  const [invoiceId,setInvoiceId]=useState('');
+  const [due,setDue]=useState('');
+  const [preview,setPreview]=useState<Preview|null>(null);
+  const [notice,setNotice]=useState<Notice|null>(null);
+  const [activation,setActivation]=useState<Activation|null>(null);
+  const [reason,setReason]=useState('');
+  const [confirmed,setConfirmed]=useState(false);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [feedback,setFeedback]=useState('');
+  const lock=useRef(false);
+  const abort=useRef<AbortController|null>(null);
+  const base='/api/super-admin/billing/restaurants/'+encodeURIComponent(String(restaurantId))+'/cycle-realignment';
+  const canRead=!!permissions?.includes('billing:read');
+  const canManage=canRead&&!!permissions?.includes('billing:manage');
+  const paid=invoices.filter(i=>i.status==='paid'&&i.provider==='asaas');
+  const invalidate=()=>{setPreview(null);setNotice(null);setActivation(null);setReason('');setConfirmed(false);setFeedback('');};
+  useEffect(()=>()=>{abort.current?.abort();},[]);
+  async function request(path:string,signal:AbortSignal,payload?:object){
+    const response=await superAdminFetch(path,{signal,...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});
+    return response.json();
+  }
+  async function run(action:(signal:AbortSignal)=>Promise<void>,mutation=false){
+    if(lock.current||disabled)return;
+    lock.current=true;setBusy(true);setError('');setFeedback('');
+    const ctrl=new AbortController();abort.current=ctrl;
+    try{await action(ctrl.signal);}
+    catch(e){if(!ctrl.signal.aborted){
+      invalidate();
+      if(mutation)setStatus(null);
+      setError(superAdminErrorMessage(e)+(mutation?' Confira o estado antes de tentar novamente.':''));
+    }}
+    finally{if(!ctrl.signal.aborted){lock.current=false;setBusy(false);}}
+  }
+  async function readStatus(signal:AbortSignal){
+    const next=parseStatus(await request(base+'/status',signal));
+    if(!signal.aborted)setStatus(next);
+    return next;
+  }
+  function refresh(){
+    invalidate();setStatus(null);setPermissions(null);
+    return run(async signal=>{
+      const r=await request('/api/super-admin/operators/me',signal);
+      if(!Array.isArray(r?.permissions)||r.permissions.some((p:unknown)=>typeof p!=='string'))throw Error('Não foi possível confirmar suas permissões.');
+      setPermissions(r.permissions);
+      if(r.permissions.includes('billing:read'))await readStatus(signal);
+    });
+  }
+  function makePreview(){
+    invalidate();
+    if(!canRead||!status||status.approval||!paid.some(i=>i.id===invoiceId)||!/^\d{4}-\d{2}-\d{2}$/.test(due))return;
+    return run(async signal=>{
+      const p=await request(base+'/preview',signal,{invoice_id:invoiceId,first_due_date:due}) as Preview;
+      if(!p||p.tenant_id!==restaurantId||p.historical_invoice_id!==invoiceId||!rev(p.revision)||p.applied!==false||
+         !date(p.historical_start)||!date(p.historical_end)||!date(p.historical_paid_at)||!date(p.first_due)||
+         !validMonth(p.first_competence)||!validMonth(p.historical_period)||!validMonth(p.historical_commercial_period)||!validMonth(p.first_commercial_period)||
+         !validMoney(p.amount)||!str(p.contract_protocol)||p.grace_days!==5||
+         isoLocalDay(p.first_due)!==due)
+        throw Error('Prévia inconsistente com o restaurante, fatura ou vencimento selecionado.');
+      setPreview(p);
+    });
+  }
+  function makeNotice(){
+    invalidate();const a=status?.approval;
+    if(!canRead||!a||status?.publication)return;
+    return run(async signal=>{
+      const p=await request(base+'/'+encodeURIComponent(a.id)+'/notice-preview',signal) as Notice;
+      if(!p||p.approval_id!==a.id||!rev(p.revision)||!str(p.message)||p.sent!==false)throw Error('Prévia do aviso não confirmada.');
+      setNotice(p);
+    });
+  }
+  function makeActivation(){
+    invalidate();const a=status?.approval;
+    if(!canRead||!a||!status?.publication||status.display?.evidence_type!=='displayed'||status.activation)return;
+    return run(async signal=>{
+      const p=await request(base+'/'+encodeURIComponent(a.id)+'/activation-preview',signal) as Activation;
+      if(!p||p.approval_id!==a.id||!rev(p.revision)||!date(p.notice_at)||!date(p.grace_deadline)||!date(p.first_due)||
+        !validMonth(p.first_competence)||!validMonth(p.commercial_period)||!validMoney(p.amount)||
+        Date.parse(p.notice_at)!==Date.parse(status.display!.at)||Date.parse(p.first_due)!==Date.parse(a.first_due)||
+        p.first_competence!==a.first_competence||Number(p.amount)!==Number(a.amount)||
+        Date.parse(p.grace_deadline)<Date.parse(p.notice_at)+5*86400000)throw Error('Prévia de ativação inconsistente com a evidência registrada.');
+      setActivation(p);
+    });
+  }
+  function confirm(stage:Stage){
+    if(!canManage||!confirmed||reason.trim().length<5||reason.trim().length>500||!status)return;
+    const a=status.approval;
+    const p=stage==='approve'?preview:stage==='publish'?notice:activation;
+    if(!p||(!a&&stage!=='approve')||(a&&stage==='approve')||(stage==='publish'&&status.publication)||
+      (stage==='activate'&&(status.display?.evidence_type!=='displayed'||status.activation)))return;
+    return run(async signal=>{
+      const url=stage==='approve'?base+'/approve':base+'/'+encodeURIComponent(a!.id)+'/'+stage;
+      const body={revision:p.revision,confirm_explicit:true,reason:reason.trim(),...(stage==='approve'?{invoice_id:invoiceId,first_due_date:due}:{})};
+      invalidate();setStatus(null);
+      await request(url,signal,body);
+      const next=await readStatus(signal);
+      if(stage==='approve'&&(!next.approval||next.approval.revision!==p.revision||next.approval.historical_invoice_id!==invoiceId))throw Error('Aprovação não confirmada na releitura.');
+      if(stage==='publish'&&(!next.publication||next.approval?.id!==a?.id))throw Error('Publicação não confirmada na releitura.');
+      if(stage==='activate'&&(!next.activation||next.approval?.id!==a?.id))throw Error('Ativação não confirmada na releitura.');
+      setFeedback(stage==='approve'?'Aprovação registrada. Nenhum aviso ou cobrança enviado.':stage==='publish'?'Aviso publicado no sistema. Exibição ainda depende do administrador da loja.':'Ativação registrada. Nenhuma cobrança emitida por esta ação.');
+      onChanged?.();
+    },true);
+  }
+  const stage:Stage|null=preview?'approve':notice?'publish':activation?'activate':null;
+  const confirmationLabel=stage==='approve'?'Confirmo aprovar este calendário, sem publicar nem alterar o ciclo.':stage==='publish'?'Confirmo publicar este aviso no aplicativo, sem ativar ou cobrar.':'Confirmo ativar o calendário e a carência apresentada, sem emitir cobrança.';
+  return <details data-testid="superadmin-cycle-realignment" className="rounded-xl border border-koma-border bg-koma-page p-3 text-sm min-w-0" open={open} onToggle={e=>{
+    const next=e.currentTarget.open;
+    if(next!==open){setOpen(next);if(next&&!lock.current)void refresh();}
+  }}>
+    <summary className="cursor-pointer font-semibold">Realinhar calendário da mensalidade</summary>
+    {open&&<div className="mt-3 space-y-3 min-w-0">
+      <p className="text-xs text-koma-muted">Restaurante #{restaurantId}. Fluxo separado de aprovação, aviso e ativação. Não emite Pix nem libera emissão.</p>
+      <button type="button" className={button} disabled={busy||disabled} onClick={()=>void refresh()}>Conferir estado do realinhamento</button>
+      {error&&<p role="alert" className="text-xs text-rose-500 break-words">{error}</p>}
+      {feedback&&<p role="status" className="text-xs text-koma-muted">{feedback}</p>}
+      {busy&&<p role="status" className="text-xs text-koma-muted">Conferindo no servidor…</p>}
+      {permissions&&!canRead&&<p role="status">Sem permissão de leitura da cobrança.</p>}
+      {canRead&&!canManage&&<p role="status" className="text-xs text-koma-muted">Somente leitura. Aprovação, publicação e ativação exigem gestão de cobrança.</p>}
+      {canRead&&status&&<>
+        {!status.approval?<div className="space-y-2">
+          <p className="font-semibold">1. Prévia sem alterações</p>
+          {paid.length===0?<p className="text-xs text-koma-muted">Nenhuma fatura Asaas paga disponível. Confira o histórico da assinatura.</p>:<div className="grid gap-2 sm:grid-cols-2">
+            <label className="grid gap-1">Fatura paga de referência<select value={invoiceId} disabled={busy} className={field} onChange={e=>{invalidate();setInvoiceId(e.target.value);}}><option value="">Selecionar fatura paga</option>
+              {paid.map(i=><option key={i.id} value={i.id}>{i.commercialPeriod||i.period} · {money(i.subscriptionAmount)} · paga {formatLocal(i.paidAt.fortalezaDate)}</option>)}</select></label>
+            <label className="grid gap-1">Novo vencimento<input type="date" value={due} disabled={busy} className={field} onChange={e=>{invalidate();setDue(e.target.value);}}/></label>
+            <button type="button" className={button} disabled={busy||disabled||!invoiceId||!due} onClick={()=>void makePreview()}>Conferir prévia do calendário</button>
+          </div>}
+          {preview&&<dl data-testid="cycle-realignment-preview" className="grid gap-2 grid-cols-1 sm:grid-cols-2 rounded-lg border border-koma-border p-3 break-words text-xs">
+            <div><dt className="text-koma-muted">Pagamento preservado · referência comercial {preview.historical_commercial_period} (registro original {preview.historical_period})</dt><dd>{money(preview.amount)} · {day(preview.historical_paid_at)}</dd></div>
+            <div><dt className="text-koma-muted">Cobertura registrada</dt><dd>{day(preview.historical_start)} a {day(preview.historical_end)}</dd></div>
+            <div><dt className="text-koma-muted">Novo vencimento</dt><dd>{day(preview.first_due)}</dd></div>
+            <div><dt className="text-koma-muted">Referência comercial / competência interna</dt><dd>{preview.first_commercial_period} / {preview.first_competence}</dd></div>
+            <div><dt className="text-koma-muted">Contrato</dt><dd className="break-all">{preview.contract_protocol}</dd></div>
+            <div><dt className="text-koma-muted">Carência padrão</dt><dd>{preview.grace_days} dias; transição será calculada após exibição.</dd></div>
+          </dl>}
+        </div>:<div className="space-y-3">
+          <div className="rounded-lg border border-koma-border p-3 space-y-1 text-xs">
+            <strong>1. Aprovação registrada</strong>
+            <p>Vencimento {day(status.approval.first_due)} · competência interna {status.approval.first_competence} · {money(status.approval.amount)}</p>
+            <p className="break-all text-koma-muted">Fatura preservada: {status.approval.historical_invoice_id}</p>
+          </div>
+          <div className="space-y-2">
+            <strong>2. Aviso ao administrador da loja</strong>
+            {status.publication?<p className="text-xs">Publicado em {time(status.publication.published_at)}. Publicação não comprova exibição.</p>:<button type="button" className={button} disabled={busy||disabled} onClick={()=>void makeNotice()}>Conferir texto do aviso</button>}
+            {notice&&<p data-testid="cycle-notice-preview" className="rounded-lg border border-koma-border p-3 text-sm whitespace-pre-wrap break-words">{notice.message}</p>}
+            {status.display?<p role="status" className="text-xs">{status.display.evidence_type==='displayed'?'Exibição registrada em '+time(status.display.at)+'. Não comprova leitura.':'Confirmação anterior registrada; solicite revisão da evidência antes de ativar.'}</p>:status.publication&&<p role="status" className="text-xs">Aguardando exibição registrada. Não é possível ativar ainda.</p>}
+          </div>
+          <div className="space-y-2">
+            <strong>3. Ativação do novo ciclo</strong>
+            {status.activation?<p role="status" className="text-xs">Ativado em {time(status.activation.at)}. Carência até {time(status.activation.grace_until)}.</p>:status.display?.evidence_type==='displayed'&&<button type="button" disabled={busy||disabled} className={button} onClick={()=>void makeActivation()}>Conferir prévia da ativação</button>}
+            {activation&&<dl data-testid="cycle-activation-preview" className="rounded-lg border border-koma-border p-3 grid gap-2 sm:grid-cols-2 text-xs">
+              <div><dt className="text-koma-muted">Exibido em</dt><dd>{time(activation.notice_at)}</dd></div>
+              <div><dt className="text-koma-muted">Carência efetiva até</dt><dd>{time(activation.grace_deadline)}</dd></div>
+              <div><dt className="text-koma-muted">Vencimento</dt><dd>{day(activation.first_due)}</dd></div>
+              <div><dt className="text-koma-muted">Referência / competência</dt><dd>{activation.commercial_period} / {activation.first_competence}</dd></div>
+              <div><dt className="text-koma-muted">Valor mensal</dt><dd>{money(activation.amount)}</dd></div>
+            </dl>}
+            {status.activation&&<p className="text-xs text-koma-muted">{status.release?'Liberação manual registrada fora desta tela.':'Emissão não liberada neste fluxo.'}</p>}
+          </div>
+        </div>}
+        {stage&&canManage&&<div className="space-y-2 rounded-lg border border-koma-border p-3">
+          <label className="grid gap-1 text-xs">Motivo auditável do realinhamento<textarea value={reason} disabled={busy} maxLength={500} rows={2} onChange={e=>setReason(e.target.value)} className={field}/></label>
+          <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>{confirmationLabel}</label>
+          <button type="button" className={button} disabled={disabled||busy||!confirmed||reason.trim().length<5} onClick={()=>void confirm(stage)}>{stage==='approve'?'Aprovar calendário':stage==='publish'?'Publicar aviso no aplicativo':'Ativar novo calendário'}</button>
+        </div>}
+      </>}
+    </div>}
+  </details>;
+}
