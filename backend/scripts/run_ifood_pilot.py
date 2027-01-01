@@ -174,7 +174,10 @@ def main() -> int:
                     try:
                         final = await_test_order(poll_once, verify,
                             lambda msg: print(msg, file=sys.stderr, flush=True), cycles=args.cycles)
-                    except ValueError:
+                    except (IfoodPilotBlocked, IfoodAPIError, SQLAlchemyError, OSError):
+                        raise
+                    except Exception:
+                        # Never leak unexpected details from HTTP readback or provider payload.
                         raise IfoodPilotBlocked("test_window_proof_invalid") from None
                     print(json.dumps(final), flush=True)
                     return 0 if final["estado"] == "pedido_test_comprovado" else 1

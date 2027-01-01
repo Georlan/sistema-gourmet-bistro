@@ -261,7 +261,7 @@ jobs:
           import json, os, sys
           status=int(sys.argv[1])
           data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"ifood-pilot-cycle.json")))
-          summary={key:data.get(key) for key in ("estado","poll","outcomes","created","queue","cycles","kanban_proof")}
+          summary={key:data.get(key) for key in ("estado","poll","outcomes","created","queue","cycles","kanban_proof","stopped","status","reason","retry_after")}
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
               f.write("- Polling TEST: janela limitada, sem presença\n")
               f.write("- Resumo sanitizado: `"+json.dumps(summary,sort_keys=True)+"`\n")
