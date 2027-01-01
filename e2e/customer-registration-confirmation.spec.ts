@@ -14,6 +14,7 @@ test('confirmação em outra aba recupera a sessão via cookie somente no restau
   const profile = {id:'qa-customer',nome:'Cliente QA',telefone:'88999990001',email:'qa@example.test',email_verificado:true};
   const { publicMenuPayload } = await import('./fixtures/menu-parity');
   let confirmed = false;
+  let restoredProfile = profile;
   let restores = 0;
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -26,12 +27,15 @@ test('confirmação em outra aba recupera a sessão via cookie somente no restau
     if (url.pathname.endsWith('/cadastro/solicitar')) return route.fulfill({status:202,json:{}});
     if (url.pathname.endsWith('/cadastro/confirmar')) {
       confirmed=true;
-      return route.fulfill({json:{access_token:'synthetic',restaurante_id:2,cliente:profile}});
+      restoredProfile = route.request().postDataJSON().token.includes('wrong')
+        ? {...profile,id:'other-customer',email:'other@example.test'}
+        : profile;
+      return route.fulfill({json:{access_token:'synthetic',restaurante_id:2,cliente:restoredProfile}});
     }
     if (url.pathname.endsWith('/sessao')) {
       if (confirmed && url.searchParams.get('restaurante_id')==='2') {
         restores++;
-        return route.fulfill({json:{access_token:'synthetic',cliente:profile}});
+        return route.fulfill({json:{access_token:'synthetic',cliente:restoredProfile}});
       }
       return route.fulfill({status:204});
     }
@@ -54,6 +58,11 @@ test('confirmação em outra aba recupera a sessão via cookie somente no restau
   const other=await context.newPage();
   await openMenu(other,3);
   const link=await context.newPage();
+  await link.goto('/confirmar-cadastro#token=2.synthetic-wrong-account-token');
+  await expect(link.getByText('Conta confirmada. Você já pode continuar no cardápio.')).toBeVisible();
+  await expect.poll(()=>restores).toBeGreaterThan(0);
+  await expect(page.locator('#auth-modal-card')).toContainText('Confira seu e-mail');
+  expect(await page.evaluate(()=>sessionStorage.getItem('koma_customer_session:2'))).toBeNull();
   await link.goto('/confirmar-cadastro#token=2.synthetic-registration-token');
   await expect(link.getByText('Conta confirmada. Você já pode continuar no cardápio.')).toBeVisible();
   await expect(page.locator('#auth-modal-card')).toHaveCount(0);
