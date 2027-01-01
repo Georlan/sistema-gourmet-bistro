@@ -2381,6 +2381,7 @@ class MarketplaceMerchantBinding(Base):
     authorized_modules = Column(JSON, nullable=True)
     last_event_at = Column(DateTime(timezone=True), nullable=True)
     last_sync_error = Column(Text, nullable=True)
+    merchant_hours_receipt = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
 

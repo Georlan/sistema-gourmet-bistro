@@ -461,3 +461,87 @@ def test_ready_for_sandbox_requires_exact_scope_and_open_shift_without_extra_mod
         db.query(CaixaTurno).filter_by(restaurante_id=rid).one().status = "fechado"
         db.commit()
     assert ready() is False
+
+
+@pytest.mark.parametrize("later", ["target", "conflict", "old"])
+def test_merchant_hours_accepted_waits_for_durable_authenticated_readback(channel_env, monkeypatch, later):
+    import httpx
+    import json
+    from app.services.ifood_readiness import _TEST_APP
+
+    client = TestClient(app)
+    path = "/api/integracoes/canais/ifood/merchant"
+    merchant = str(uuid.uuid4())
+    headers, rid = channel_env["headers_a"], channel_env["rid_a"]
+    for key, val in dict(PILOT_ENVIRONMENT="test", PILOT_RESTAURANT_ID=str(rid), PILOT_MERCHANT_ID=merchant,
+                         CLIENT_ID=str(_TEST_APP), CLIENT_SECRET="fixture", PILOT_ENABLED="0",
+                         PILOT_PRESENCE="0", MERCHANT_WRITES="sandbox").items():
+        monkeypatch.setenv("KOMA_IFOOD_" + key, val)
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(BindingRow(restaurante_id=rid, provider="ifood", merchant_id=merchant, environment="test",
+                          active=True, auto_accept=False, authorization_status="authorized",
+                          authorized_modules={"events": True, "order": True, "merchant": True}))
+        db.commit()
+
+    original_send = httpx.Client._send_single_request
+    writes, observed, claims = [], [], []
+
+    def send(self, req, **kw):
+        nonlocal observed
+        if self is client:
+            return original_send(self, req, **kw)
+        resource = req.url.path.rsplit("/", 1)[-1]
+        if req.method == "PUT":
+            # Verify claim really committed before the external send.
+            with SessionLocal(restaurante_id=rid) as db:
+                row = db.query(BindingRow).filter_by(merchant_id=merchant).one()
+                claims.append(getattr(row, "merchant_hours_receipt", None))
+            writes.append(json.loads(req.content)["shifts"])
+            return httpx.Response(201)
+        return httpx.Response(200, json={
+            "token": dict(accessToken="fixture", type="bearer", expiresIn=3600),
+            merchant: {"id": merchant}, "status": [], "interruptions": [],
+            "opening-hours": {"shifts": observed},
+        }[resource])
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", send)
+    before = client.get(path, headers=headers).json()
+    request = dict(action="hours", revision=before["revision"], confirm="sandbox", day="SATURDAY",
+                   shifts=[dict(dayOfWeek="SATURDAY", start="10:00", duration=540)])
+    pending = client.post(path, headers=headers, json=request)
+    assert pending.status_code == 202
+    assert claims[0]["status"] == "sending"
+    body = pending.json()
+    assert body["hours"] == [] and body["hours_reconciliation"]["status"] == "pending"
+    assert body["can_edit"] is False
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(BindingRow).filter_by(merchant_id=merchant).one()
+        assert row.merchant_hours_receipt["status"] == "pending"
+        assert row.merchant_hours_receipt["target"] == writes[0]
+        assert row.merchant_hours_receipt["expected"] == []
+    assert client.get(path, headers=channel_env["headers_b"]).status_code == 403
+    # Replay and a different request must not send another PUT.
+    assert client.post(path, headers=headers, json=request).status_code == 202
+    different = {**request, "day": "SUNDAY", "shifts": [{"dayOfWeek": "SUNDAY", "start": "09:00", "duration": 180}]}
+    assert client.post(path, headers=headers, json=different).status_code == 409
+    if later == "target":
+        observed = writes[0]
+    elif later == "conflict":
+        observed = [{"dayOfWeek": "SATURDAY", "start": "12:00:00", "duration": 30}]
+    refreshed = client.get(path, headers=headers)
+    assert refreshed.status_code == 200
+    assert refreshed.json()["hours"] == observed
+    state = {"target": "matched", "conflict": "conflict", "old": "pending"}[later]
+    assert refreshed.json()["hours_reconciliation"]["status"] == state
+    assert refreshed.json()["can_edit"] == (later == "target")
+    assert len(writes) == 1
+    if later == "target":
+        # A legitimate reversal can restore the same remote snapshot as the
+        # original request; that old revision must still not replay its PUT.
+        reversal = {**request, "revision": refreshed.json()["revision"], "shifts": []}
+        assert client.post(path, headers=headers, json=reversal).status_code == 202
+        observed = []
+        reversed_state = client.get(path, headers=headers).json()
+        assert reversed_state["hours_reconciliation"]["status"] == "matched"
+        assert client.post(path, headers=headers, json=request).status_code == 409
+        assert len(writes) == 2

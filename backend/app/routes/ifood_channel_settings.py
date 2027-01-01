@@ -137,7 +137,11 @@ def _raise_merchant_api_error(exc: IfoodAPIError) -> None:
 def _merchant_request(response, db, change=None):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return snapshot(db, require_tenant_id(), change)
+        result = snapshot(db, require_tenant_id(), change)
+        receipt = result.get("hours_reconciliation")
+        if change is not None and receipt and receipt["status"] == "pending":
+            response.status_code = 202
+        return result
     except ValueError:
         raise HTTPException(409, "Atualize a agenda e confira o intervalo antes de confirmar.") from None
     except IfoodPilotBlocked:
