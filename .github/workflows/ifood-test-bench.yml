@@ -1,0 +1,265 @@
+name: iFood TEST bench (manual, ephemeral)
+
+on:
+  workflow_dispatch:
+    inputs:
+      merchant_id:
+        description: UUID da loja iFood TEST
+        required: true
+        default: 27ce3e14-4ad9-410c-a258-23a939a17f37
+        type: string
+      restaurant_id:
+        description: Tenant sintético efêmero (nunca 1 ou 6)
+        required: true
+        default: '808001'
+        type: string
+      confirm_portal_test_permission:
+        description: Confirmei no Developer Portal o app Teste C, a loja TEST e Order/Events/Merchant/Catalog
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ifood-test-bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    name: PostgreSQL 17 + ativador TEST + um ciclo polling
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ifood-homologacao
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: pg-ci-test-only-password
+          POSTGRES_DB: koma_pg_base
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d koma_pg_base"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ENVIRONMENT: test
+      SECRET_KEY: ifood-test-bench-ephemeral-secret
+      ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      PYTHONPATH: backend
+      RUN_MIGRATIONS_ON_STARTUP: 'false'
+      MERCHANT_ID: ${{ inputs.merchant_id }}
+      RESTAURANT_ID: ${{ inputs.restaurant_id }}
+      CONFIRM_PORTAL: ${{ inputs.confirm_portal_test_permission }}
+      MIGRATION_DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_ifood_homologacao_test
+      DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_ifood_homologacao_test
+      KOMA_IFOOD_PILOT_RESTAURANT_ID: ${{ inputs.restaurant_id }}
+      KOMA_IFOOD_PILOT_MERCHANT_ID: ${{ inputs.merchant_id }}
+      KOMA_IFOOD_PILOT_ENVIRONMENT: test
+      KOMA_IFOOD_PILOT_PRESENCE: '0'
+    steps:
+      - name: Guard main, inputs and secret names
+        env:
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$CONFIRM_PORTAL" = "true"
+          python - <<'PY'
+          import os
+          from uuid import UUID
+          rid = int(os.environ["RESTAURANT_ID"])
+          if rid <= 0 or rid in {1, 6}:
+              raise SystemExit("restaurant_id protegido ou invalido")
+          UUID(os.environ["MERCHANT_ID"])
+          missing = [
+              name for name in (
+                  "KOMA_IFOOD_CLIENT_ID",
+                  "KOMA_IFOOD_CLIENT_SECRET",
+                  "KOMA_IFOOD_APPROVED_CLIENT_ID",
+              ) if not os.environ.get(name)
+          ]
+          if missing:
+              raise SystemExit("secrets ausentes no environment ifood-homologacao: " + ", ".join(missing))
+          PY
+          {
+            echo "## iFood TEST bench"
+            echo "- Ref: main"
+            echo "- Environment: ifood-homologacao"
+            echo "- Tenant sintético: $RESTAURANT_ID"
+            echo "- Merchant TEST: $MERCHANT_ID"
+            echo "- Presença: desligada"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.15'
+
+      - name: Install backend dependencies
+        run: |
+          python -m venv /tmp/koma-ifood-bench-venv
+          /tmp/koma-ifood-bench-venv/bin/python -m pip install --no-cache-dir -r backend/requirements-dev.txt
+          echo "/tmp/koma-ifood-bench-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Create ephemeral PostgreSQL 17 database and run migrations
+        env:
+          PGPASSWORD: pg-ci-test-only-password
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d koma_pg_base -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE DATABASE koma_ifood_homologacao_test;
+          SQL
+          cd backend
+          DATABASE_URL="$MIGRATION_DATABASE_URL" python -m alembic -c alembic.ini upgrade head
+          cd ..
+          psql -h 127.0.0.1 -U postgres -d koma_ifood_homologacao_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE worker_test LOGIN PASSWORD 'pg-ci-test-only-password';
+          GRANT koma_app TO worker_test;
+          SQL
+          echo "- PostgreSQL 17 efêmero + migrations: ok" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Bootstrap synthetic tenant, operator, menu and pending binding
+        id: bootstrap
+        env:
+          KOMA_IFOOD_PILOT_ENABLED: '0'
+        shell: bash
+        run: |
+          set -uo pipefail
+          args=(--restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID")
+          set +e
+          output="$(cd backend && python -m scripts.bootstrap_ifood_test_bench "${args[@]}")"
+          status=$?
+          set -e
+          printf '%s\n' "$output" > "$RUNNER_TEMP/ifood-bootstrap.json"
+          python - "$status" <<'PY'
+          import json, os, sys
+          status = int(sys.argv[1])
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-bootstrap.json")))
+          except Exception:
+              data = {"estado": "bootstrap_sem_json"}
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"- Bootstrap: {data.get('estado', 'desconhecido')}\n")
+              if data.get("proxima_etapa"):
+                  f.write(f"- Etapa faltante: {data['proxima_etapa']}\n")
+          if status != 0:
+              raise SystemExit(status)
+          PY
+
+      - name: Activate TEST binding with dry-run revision
+        env:
+          KOMA_IFOOD_PILOT_ENABLED: '0'
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd backend
+          python -m scripts.activate_ifood_test_binding \
+            --restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID" \
+            > "$RUNNER_TEMP/ifood-activate-dry-run.json"
+          revision="$(python -c 'import json,os; print(json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"ifood-activate-dry-run.json")))["revisao"])')"
+          python -m scripts.activate_ifood_test_binding \
+            --restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID" \
+            --confirm-test-order-events-merchant-catalog "$revision" \
+            > "$RUNNER_TEMP/ifood-activate-applied.json"
+          python - <<'PY'
+          import json, os
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-activate-applied.json")))
+          after = data["depois"]
+          assert after["active"] is True
+          assert after["authorization_status"] == "authorized"
+          assert after["auto_accept"] is False
+          assert after["authorized_modules"]["events"] is True
+          assert after["authorized_modules"]["order"] is True
+          assert after["authorized_modules"]["merchant"] is True
+          assert after["authorized_modules"]["catalog"] is True
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("- Ativador TEST: dry-run + revisão exata aplicados; piloto desligado\n")
+          PY
+
+      - name: Import remote TEST catalog and activate synthetic mirrors
+        env:
+          KOMA_IFOOD_PILOT_ENABLED: '0'
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          output="$(cd backend && python -m scripts.import_ifood_test_catalog --restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID")"
+          status=$?
+          set -e
+          printf '%s\n' "$output" > "$RUNNER_TEMP/ifood-catalog-import.json"
+          python - "$status" <<'PY'
+          import json, os, sys
+          status = int(sys.argv[1])
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-catalog-import.json")))
+          except Exception:
+              data = {"estado": "catalogo_sem_json"}
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"- Catálogo remoto TEST: {data.get('estado', 'desconhecido')}\n")
+              f.write("- Contagens: `" + json.dumps(data.get("contagens", {}), sort_keys=True) + "`\n")
+              for blocker in data.get("bloqueios", []):
+                  f.write(f"- Bloqueio catálogo: {blocker.get('bucket')} {blocker.get('name')} {blocker.get('reason')}\n")
+              if data.get("readiness_blocker"):
+                  f.write(f"- Bloqueio readiness: {data['readiness_blocker']}\n")
+          if status != 0:
+              raise SystemExit(status)
+          PY
+
+      - name: Run exactly one polling cycle without presence
+        env:
+          KOMA_IFOOD_PILOT_ENABLED: '1'
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd backend
+          python -m scripts.run_ifood_pilot \
+            --catalogo-da-bancada \
+            --lock-file "$RUNNER_TEMP/ifood-pilot.lock" \
+            --cycles 1 \
+            > "$RUNNER_TEMP/ifood-pilot-cycle.json"
+          python - <<'PY'
+          import json, os
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-pilot-cycle.json")))
+          poll = data.get("poll", {})
+          summary = {
+              "poll": {k: poll.get(k) for k in ("received", "inserted", "duplicates", "rejected")},
+              "outcomes": data.get("outcomes", {}),
+              "created": data.get("created", 0),
+              "deduplicated_orders": data.get("deduplicated_orders", 0),
+              "queue": data.get("queue", {}),
+          }
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("- Polling: 1 ciclo, sem presença\n")
+              f.write("- Resumo sanitizado: `" + json.dumps(summary, sort_keys=True) + "`\n")
+          if not poll.get("received"):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("- Etapa faltante: nenhum evento TEST retido; gerar novo pedido TEST e rerodar dentro da janela/retenção\n")
+              raise SystemExit("nenhum evento TEST recebido no ciclo")
+          PY
