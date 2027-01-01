@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPIError
 from ..adapters.orders.ifood_catalog_c1 import build_image_upload, build_simple_item, validate_upload_path
+from ..adapters.orders.ifood_catalog_c2 import ChoiceDraft, GroupDraft, build_grouped_item, verify_grouped_flat
 from ..adapters.orders.ifood_catalog_option_patch import find_option, option_preview, option_readback
 from ..adapters.orders.ifood_catalog_publish import (
     BatchChange,
@@ -268,17 +269,19 @@ def _prepare_action_plan(
             "conflicts": conflicts,
         }
 
-    if action == "create_simple_item":
+    if action in {"create_simple_item", "create_grouped_item"}:
+        grouped = action == "create_grouped_item"
         # Create-only: no overwrite, no dropping add-ons or other contexts.
         if scope.contexts != ("DEFAULT",):
             raise PermissionError("Criação simples disponível apenas no catálogo padrão de teste.")
-        if set(payload) - {"local_product_id", "category_name", "price", "image_data"}:
-            raise ValueError("Campos inesperados para criar produto simples.")
+        allowed = {"local_product_id", "category_name", "price", "image_data"} | ({"option_photos"} if grouped else set())
+        if set(payload) - allowed:
+            raise ValueError("Campos inesperados para criar produto.")
         pid = str(payload.get("local_product_id") or "")
         prod = db.query(Produto).filter_by(restaurante_id=rid, id=pid, ativo=True).first()
         if not prod:
             raise CatalogItemNotFound("Selecione um produto local ativo neste restaurante.")
-        if db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=pid).first():
+        if not grouped and db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=pid).first():
             raise CatalogPublishConflict("O produto tem complementos. Não é possível omiti-los neste fluxo.")
         if db.query(MarketplaceCatalogLink).filter_by(
             restaurante_id=rid, provider="ifood", merchant_id=str(scope.merchant_id),
@@ -307,20 +310,66 @@ def _prepare_action_plan(
             raise CatalogPublishConflict("Item já encontrado no iFood. Confira o vínculo antes de repetir.")
         upload = build_image_upload(scope, payload.get("image_data"))
         raw_price = payload.get("price") if payload.get("price") not in (None, "") else prod.preco
-        validated = build_simple_item(scope, category_id or iid, iid, product_uid, str(prod.nome),
-            str(prod.descricao or ""), raw_price, pid, f"{scope.merchant_id}/validation.png")
+        group_draft = None
+        option_uploads = {}
+        if grouped:
+            local_groups = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=pid).all()
+            if len(local_groups) != 1:
+                raise CatalogPublishConflict("Escolha um produto novo com exatamente um grupo de complementos.")
+            link = local_groups[0]
+            grp = db.query(GrupoModificador).filter_by(restaurante_id=rid, id=link.grupo_id).first()
+            if (not grp or grp.grupo_origem_id or grp.tipo not in {"opcional", "obrigatorio"}
+                    or link.modo_selecao not in (None, "tipos")
+                    or db.query(GrupoModificador).filter_by(restaurante_id=rid, grupo_origem_id=grp.id).first()
+                    or db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, grupo_id=grp.id).count()!=1):
+                raise CatalogPublishConflict("Grupo compartilhado ou estrutura especial exige revisão.")
+            opts = db.query(OpcaoModificador).filter_by(restaurante_id=rid, grupo_id=grp.id, arquivada=False).order_by(OpcaoModificador.id).all()
+            if len(opts)!=2 or any(o.opcao_origem_id for o in opts):
+                raise CatalogPublishConflict("O grupo precisa ter exatamente dois complementos não compartilhados.")
+            ids = {str(o.id) for o in opts}
+            if db.query(OpcaoModificador).filter(OpcaoModificador.restaurante_id==rid, OpcaoModificador.opcao_origem_id.in_(ids)).first():
+                raise CatalogPublishConflict("Um complemento é compartilhado por origem.")
+            if db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, provider="ifood", merchant_id=str(scope.merchant_id)).filter(
+                MarketplaceCatalogLink.local_id.in_(ids), MarketplaceCatalogLink.item_kind.in_(["option","customization"])
+            ).first():
+                raise CatalogPublishConflict("Um complemento já está vinculado no iFood.")
+            photos = payload.get("option_photos")
+            if not isinstance(photos, dict) or set(photos)!=ids:
+                raise ValueError("Selecione as fotos dos dois complementos exatos do grupo.")
+            if sum(len(str(v)) for v in [payload.get("image_data"), *photos.values()]) > 10_000_000:
+                raise ValueError("As três fotos excedem o limite conjunto; reduza o tamanho.")
+            option_uploads = {oid: build_image_upload(scope, photos[oid]) for oid in sorted(ids)}
+            group_draft = GroupDraft(stable_id("group:"+str(grp.id)), str(grp.nome),
+                link.min_selecoes if link.min_selecoes is not None else grp.min_selecoes,
+                link.max_selecoes if link.max_selecoes is not None else grp.max_selecoes,
+                tuple(ChoiceDraft(str(o.id), stable_id("option:"+str(o.id)), stable_id("option-product:"+str(o.id)),
+                    str(o.nome), Decimal(str(o.preco_adicional or 0)), "AVAILABLE" if o.ativo else "UNAVAILABLE") for o in opts))
+            graph_ids = [group_draft.group_id, *[gid for o in group_draft.options for gid in (o.option_id,o.product_id)]]
+            remote_material = json.dumps(categories, ensure_ascii=False, default=str)
+            if any(str(gid) in remote_material for gid in graph_ids):
+                raise CatalogPublishConflict("O grafo já está presente no iFood. Não sobrescreva.")
+            validated = build_grouped_item(scope, category_id or iid, iid, product_uid, str(prod.nome),
+                str(prod.descricao or ""), raw_price, pid, f"{scope.merchant_id}/validation.png", group_draft,
+                {oid:f"{scope.merchant_id}/validation.png" for oid in ids})
+        else:
+            validated = build_simple_item(scope, category_id or iid, iid, product_uid, str(prod.nome),
+                str(prod.descricao or ""), raw_price, pid, f"{scope.merchant_id}/validation.png")
         price = validated["json"]["item"]["price"]["value"]
         photo_hash = sha256(upload["json"]["image"].encode()).hexdigest()
-        rev = _hash_plan([scope.binding_revision, str(cid), action, cat_spec, category_id, validated, photo_hash])
+        option_hashes = {oid: sha256(v["json"]["image"].encode()).hexdigest() for oid,v in option_uploads.items()}
+        rev = _hash_plan([scope.binding_revision, str(cid), action, cat_spec, category_id, validated, photo_hash] + ([option_hashes] if grouped else []))
         return {
             "action": action, "catalog_id": str(cid), "environment": scope.environment,
             "preview_id": rev, "noop": False, "scope": scope, "category_spec": cat_spec,
             "category_id": category_id, "upload": upload, "item_id": iid, "product_id": product_uid,
+            "group_draft": group_draft, "option_uploads": option_uploads,
             "local_product_id": pid, "description": str(prod.descricao or ""),
             "summary": {"name": str(prod.nome), "category_name": name,
                 "create_category": category_id is None, "ifood_price": price,
                 "local_price": float(prod.preco or 0), "status": "AVAILABLE",
-                "photo_sha256": photo_hash, "local_menu_unchanged": True},
+                "photo_sha256": photo_hash, "local_menu_unchanged": True,
+                **({"group": {"name":group_draft.name, "min":group_draft.minimum, "max":group_draft.maximum,
+                    "options":[{"name":o.name,"price":float(o.price),"status":o.status,"photo_sha256":option_hashes[o.local_id]} for o in group_draft.options]}} if group_draft else {})},
             "conflicts": [],
         }
 
@@ -494,7 +543,7 @@ def preview_catalog_publish(
     if binding.environment != "test":
         raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
     def fetch_state(api, mid):
-        if action in {"create_simple_item", "update_option_price", "update_option_status"}:
+        if action in {"create_simple_item", "create_grouped_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
         return _fetch_remote_catalog_state(api, mid)
     cid, contexts, categories, items_by_id = read_scoped(
@@ -553,7 +602,7 @@ def apply_catalog_publish(
         return response
 
     def _execute(api, mid: UUID) -> dict[str, Any]:
-        if action in {"create_simple_item", "update_option_price", "update_option_status"}:
+        if action in {"create_simple_item", "create_grouped_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
         cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
         prepared = _prepare_action_plan(
@@ -623,7 +672,7 @@ def apply_catalog_publish(
                 "summary": prepared["summary"],
             }
 
-        if action == "create_simple_item":
+        if action in {"create_simple_item", "create_grouped_item"}:
             scope = prepared["scope"]
             summary = prepared["summary"]
             category_id = prepared["category_id"]
@@ -643,14 +692,33 @@ def apply_catalog_publish(
             uploaded = _send(api, prepared["upload"], "catalog_image_upload")
             image_path = validate_upload_path(scope, uploaded)
             iid, product_uid = prepared["item_id"], prepared["product_id"]
-            spec = build_simple_item(scope, category_id, iid, product_uid, summary["name"],
-                prepared["description"], summary["ifood_price"], prepared["local_product_id"], image_path)
-            _send(api, spec, "catalog_create_simple_item")
+            group_draft = prepared["group_draft"]
+            if group_draft:
+                paths = {}
+                for oid, upload in prepared["option_uploads"].items():
+                    paths[oid] = validate_upload_path(scope, _send(api, upload, "catalog_option_image_upload"))
+                spec = build_grouped_item(scope, category_id, iid, product_uid, summary["name"],
+                    prepared["description"], summary["ifood_price"], prepared["local_product_id"], image_path,
+                    group_draft, paths)
+            else:
+                spec = build_simple_item(scope, category_id, iid, product_uid, summary["name"],
+                    prepared["description"], summary["ifood_price"], prepared["local_product_id"], image_path)
+            _send(api, spec, f"catalog_{action}")
             after_cid, after_contexts, after_categories, after_items = _fetch_remote_catalog_state(api, mid)
             observed = after_items.get(iid)
             category_ok = any(cat.get("id") == str(category_id) and cat.get("name") == summary["category_name"]
                 and cat.get("status") == "AVAILABLE" and cat.get("template") == "DEFAULT"
                 and observed in (cat.get("items") or []) for cat in after_categories)
+            if group_draft:
+                flat_path=f"/catalog/v2.0/merchants/{mid}/items/{iid}/flat"
+                flat = api._json(api._get_response(flat_path, "catalog_grouped_flat"), "catalog_grouped_flat")
+                if not (after_cid==cid and after_contexts==contexts and observed and category_ok
+                        and observed.get("productId")==str(product_uid) and verify_grouped_flat(spec,flat)):
+                    raise IfoodAPIError("catalog_create_grouped_item", "readback_mismatch")
+                return {"action": action, "applied":True, "noop":False, "readback_status":"matched",
+                    "external_item_id":str(iid), "local_product_id":prepared["local_product_id"],
+                    "option_links":[{"local_id":o.local_id,"option_id":str(o.option_id),"name":o.name} for o in group_draft.options],
+                    "summary":{**summary,"category_id":str(category_id),"image_uploaded":True}}
             if not (after_cid == cid and after_contexts == contexts and observed and category_ok
                     and observed.get("productId") == str(product_uid)
                     and observed.get("type", "DEFAULT") == "DEFAULT"
@@ -736,7 +804,7 @@ def apply_catalog_publish(
         raise IfoodAPIError("catalog", "unconfirmed", retry_after=getattr(exc, "retry_after", None)) from None
 
     # Persistir/atualizar de-para MarketplaceCatalogLink quando item foi criado/atualizado com ID externo
-    if action in {"upsert_item", "create_simple_item"} and result.get("applied") and result.get("external_item_id"):
+    if action in {"upsert_item", "create_simple_item", "create_grouped_item"} and result.get("applied") and result.get("external_item_id"):
         ext_key = str(UUID(result["external_item_id"]))
         local_pid = str(result["local_product_id"])
         clean_mid = str(merchant_id).strip()
@@ -774,6 +842,17 @@ def apply_catalog_publish(
             existing.external_name = str(result["summary"].get("name") or existing.external_name or "")[:200]
             existing.confirmed_by_operator_id = str(operator_id) if operator_id is not None else existing.confirmed_by_operator_id
             existing.updated_at = now
+        if action == "create_grouped_item":
+            for option in result["option_links"]:
+                opt_path = f"{ext_key}/{UUID(option['option_id'])}"
+                if db.query(MarketplaceCatalogLink).filter_by(restaurante_id=restaurant_id, provider="ifood",
+                    merchant_id=clean_mid, external_path_key=opt_path).first():
+                    raise IfoodAPIError("catalog_create_grouped_item", "link_changed")
+                db.add(MarketplaceCatalogLink(id=str(uuid.uuid4()), restaurante_id=restaurant_id,
+                    provider="ifood", merchant_id=clean_mid, external_path_key=opt_path, item_kind="option",
+                    local_id=option["local_id"], external_name=option["name"][:200],
+                    confirmed_by_operator_id=str(operator_id) if operator_id is not None else None,
+                    created_at=now, updated_at=now))
         db.flush()
 
     return result

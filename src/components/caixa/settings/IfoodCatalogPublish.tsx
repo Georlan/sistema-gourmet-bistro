@@ -13,6 +13,7 @@ interface LocalProduct {
   id: string;
   nome: string;
   preco?: number;
+  grouped_options?: Array<{ nome: string; options: Array<{ id: string; nome: string; preco: number; ativo: boolean }> }>;
 }
 
 interface PublishPreviewResponse {
@@ -35,7 +36,7 @@ interface Props {
   onPublished: () => Promise<void>;
 }
 
-type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item' | 'update_option_price' | 'update_option_status';
+type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item' | 'create_grouped_item' | 'update_option_price' | 'update_option_status';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -58,8 +59,17 @@ export default function IfoodCatalogPublish({
   const [categoryName, setCategoryName] = useState('');
   const [photoData, setPhotoData] = useState('');
   const photoRevision = useRef(0);
-  const isSimpleCreate = mode === 'create_simple_item';
-  const isProductMode = mode === 'upsert_item' || isSimpleCreate;
+  const isGroupedCreate = mode === 'create_grouped_item';
+  const isPhotoCreate = mode === 'create_simple_item' || isGroupedCreate;
+  const isProductMode = mode === 'upsert_item' || isPhotoCreate;
+  const [optionPhotos, setOptionPhotos] = useState<Record<string,string>>({});
+  const optionPhotoRevision = useRef(0);
+  const optionReadVersions = useRef<Record<string,number>>({});
+  const groups = localProducts.find(p => p.id === selectedLocalProduct)?.grouped_options || [];
+  const group = groups.length === 1 && groups[0].options.length === 2 ? groups[0] : null;
+  const groupedReady = !!group && group.options.every(o => !!optionPhotos[o.id])
+    && photoData.length + Object.values(optionPhotos).reduce((sum, value) => sum + value.length,0) <= 10000000;
+
   const [context, setContext] = useState<'DEFAULT' | 'WHITELABEL' | 'INDOOR'>('DEFAULT');
   const [priceInput, setPriceInput] = useState('');
   const [statusInput, setStatusInput] = useState<'AVAILABLE' | 'UNAVAILABLE'>('AVAILABLE');
@@ -114,11 +124,12 @@ export default function IfoodCatalogPublish({
         status: statusInput,
       };
     }
-    if (mode === 'create_simple_item') {
+    if (isPhotoCreate) {
       return {
         local_product_id: selectedLocalProduct,
         category_name: categoryName.trim(),
         image_data: photoData,
+        ...(isGroupedCreate ? { option_photos: Object.fromEntries((group?.options || []).map(o => [o.id, optionPhotos[o.id]])) } : {}),
         ...(priceInput.trim() ? { price: priceInput.replace(',', '.').trim() } : {}),
       };
     }
@@ -266,6 +277,7 @@ export default function IfoodCatalogPublish({
     );
   }
 
+  const groupSummary = preview?.summary.group as {name:string;min:number;max:number;options:Array<{name:string;price:number;status:string}>} | undefined;
   const beforeSummary = preview?.summary?.before as { price?: number; status?: string } | undefined;
   const afterSummary = preview?.summary?.after as { price?: number; status?: string } | undefined;
 
@@ -296,6 +308,7 @@ export default function IfoodCatalogPublish({
               setMode(e.target.value as PublishMode);
               photoRevision.current += 1;
               setPhotoData('');
+              optionPhotoRevision.current += 1; setOptionPhotos({});
               setPreview(null);
               setConfirmed(false);
               setError('');
@@ -307,12 +320,13 @@ export default function IfoodCatalogPublish({
             <option value="update_status">Pausar ou ativar item no iFood</option>
             <option value="upsert_item">Enviar produto do KÔMA para o iFood</option>
             <option value="create_simple_item">Criar produto simples com foto no iFood</option>
+            <option value="create_grouped_item">Criar produto com dois complementos e fotos</option>
             <option value="update_option_price">Atualizar preço de complemento no iFood</option>
             <option value="update_option_status">Pausar ou ativar complemento no iFood</option>
           </select>
         </label>
 
-        {!isSimpleCreate && !isOptionMode && <label className="space-y-1 text-xs font-medium text-koma-foreground">
+        {!isPhotoCreate && !isOptionMode && <label className="space-y-1 text-xs font-medium text-koma-foreground">
           <span>Canal / Contexto</span>
           <select
             aria-label="Contexto do catálogo iFood"
@@ -392,7 +406,7 @@ export default function IfoodCatalogPublish({
                 )}
               </select>
             </label>
-            {isSimpleCreate ? <>
+            {isPhotoCreate ? <>
               <label className="space-y-1 text-xs font-medium text-koma-foreground">
                 <span>Nome da categoria (vai criar se ainda não existir)</span>
                 <input aria-label="Nome da categoria no iFood" value={categoryName} maxLength={120}
@@ -418,7 +432,39 @@ export default function IfoodCatalogPublish({
                   className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
                 {photoData && <img src={photoData} alt="Foto selecionada para envio" className="max-h-32 rounded-lg object-contain" />}
               </label>
-              <p className="text-xs text-koma-muted sm:col-span-2">Somente produto local ativo, sem complementos, para catálogo de teste padrão.</p>
+              {isGroupedCreate ? (
+                <div className="sm:col-span-2 space-y-2">
+                  {!group ? <p role="alert" className="text-xs text-koma-foreground">Escolha produto local com um grupo e dois complementos.</p> : <>
+                    <p className="font-semibold text-sm text-koma-foreground">{group.nome}</p>
+                    {group.options.map(option => (
+                      <label key={option.id} className="block space-y-1 text-xs text-koma-foreground">
+                        <span>{option.nome} · {currency.format(option.preco)} · {option.ativo ? 'Ativo' : 'Pausado'}</span>
+                        <input aria-label={'Foto do complemento '+option.nome} type="file" accept="image/png,image/jpeg" disabled={busy}
+                          onChange={e => {
+                            const file=e.target.files?.[0], revision=optionPhotoRevision.current;
+                            const readVersion=(optionReadVersions.current[option.id] || 0)+1;
+                            optionReadVersions.current[option.id]=readVersion;
+                            setOptionPhotos(old => { const next={...old}; delete next[option.id]; return next; });
+                            setPreview(null); setConfirmed(false); setError('');
+                            if (!file) return;
+                            if (!['image/png','image/jpeg'].includes(file.type) || file.size>5000000) {
+                              setError('Selecione PNG ou JPEG de até 5 MB.'); return;
+                            }
+                            const reader=new FileReader();
+                            reader.onload=() => {if (revision===optionPhotoRevision.current && optionReadVersions.current[option.id]===readVersion && typeof reader.result==='string') {
+                              const value=reader.result;setOptionPhotos(old=>({...old,[option.id]:value}));
+                            }};
+                            reader.onerror=() => {if (revision===optionPhotoRevision.current && optionReadVersions.current[option.id]===readVersion) setError('Não foi possível ler a foto do complemento.');};
+                            reader.readAsDataURL(file);
+                          }}
+                          className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"/>
+                        {optionPhotos[option.id] && <img src={optionPhotos[option.id]} alt={'Foto de '+option.nome} className="max-h-24 rounded-lg object-contain"/>}
+                      </label>
+                    ))}
+                    <p className="text-xs text-koma-muted">Três fotos, até 5 MB cada e limite conjunto de 7,5 MB. Grupo e complementos não compartilhados.</p>
+                  </>}
+                </div>
+              ) : <p className="text-xs text-koma-muted sm:col-span-2">Somente produto local ativo, sem complementos, para catálogo de teste padrão.</p>}
             </> : <label className="space-y-1 text-xs font-medium text-koma-foreground">
               <span>UUID da categoria no iFood</span>
               <input
@@ -479,7 +525,7 @@ export default function IfoodCatalogPublish({
       {!conflictNotice && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || (!isProductMode && !isOptionMode && !selectedExternalItem) || (isOptionMode && !optionLinks.some(l => l.external_path_key === selectedOptionPath)) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isSimpleCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData))}
+          disabled={busy || (!isProductMode && !isOptionMode && !selectedExternalItem) || (isOptionMode && !optionLinks.some(l => l.external_path_key === selectedOptionPath)) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isPhotoCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData)) || (isGroupedCreate && !groupedReady)}
           onClick={() => void requestPreview()}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50"
         >
@@ -544,6 +590,10 @@ export default function IfoodCatalogPublish({
                 <p>Categoria: {String(preview.summary.category_name)} · {preview.summary.create_category ? 'Criar categoria' : 'Usar categoria existente'}</p>
               )}
               {preview.summary.photo_sha256 != null && <p>Foto selecionada · envio somente após confirmação.</p>}
+              {groupSummary && <div className="space-y-1">
+                <p>{groupSummary.name} · {groupSummary.min} a {groupSummary.max} escolhas</p>
+                {groupSummary.options.map(o => <p key={o.name}>{o.name} · {currency.format(o.price)} · {o.status} · foto selecionada</p>)}
+              </div>}
               {preview.summary.ifood_price != null && (
                 <p>Preço no canal iFood: {currency.format(Number(preview.summary.ifood_price))}</p>
               )}
