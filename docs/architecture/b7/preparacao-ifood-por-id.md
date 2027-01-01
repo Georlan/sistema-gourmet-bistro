@@ -1,0 +1,24 @@
+# Preparação iFood por ID (candidata local, não operacional)
+
+## Fronteira
+
+O onboarding comercial registra autorização manual Order/Events e vínculo inativo. A rota de liberação operacional rejeita qualquer solicitação. Importação comercial não homologada permanece bloqueada. O de-para operacional exige binding ativo e, pela interface, itens da fila de pedidos recebidos; o preflight comercial exige vínculo de catálogo anterior ao primeiro polling. Não resolver esse impasse ativando unidade real, usando credencial TEST em produção, inventando IDs ou lendo uma API não homologada.
+
+## Fatia entregue: preview sem efeitos
+
+- Recebe ID do restaurante (escopo da sessão), merchant UUID, ID da solicitação verificada, ID do vínculo, manifesto de caminhos UUID (1–3 níveis) e IDs locais exatos, fonte declarada e referência de evidência. A origem deve ser material autorizado pelo responsável; a função não valida autenticidade externa. Não receber credenciais.
+- Confere solicitação verificada e único vínculo inativo, autorizado, comercial, de aceite manual, Order/Events e merchant exatamente iguais, recusando IDs protegidos.
+- Reutiliza projeção canônica do de-para: produtos ativos, opções ativas/não arquivadas, grupo efetivo, conflitos/duplicatas, sem overwrite; exige pais no manifesto. Projeção não prova completude do catálogo externo.
+- Devolve revisão determinística da solicitação/vínculo e preview, hash da referência, resultados e motivos; promotion=blocked, commercial_ready=false, applied=false. Nenhum vínculo, evento, receipt, credencial ou autorização gravados; nenhum HTTP externo.
+- Sem rota, UI ou botão de ativação. Guard do de-para operacional inalterado. Antes de eventual exposição, exigir manifesto validado, escopo autenticado e permissão RBAC específica.
+
+## Etapas futuras, sujeitas a aprovação e provas independentes
+
+1. Prévia administrativa/tenant com permissão específica, identificação da unidade e indicação explícita de origem do manifesto. Não fazer leitura de Catalog de produção antes de homologação/permissão; manifesto deve vir de fonte autorizada com UUIDs oficiais (sem inferir por nome/externalCode).
+2. Confirmação do operador/superadmin sobre preview ID e revisão, releitura dos dados locais e evidências. Persistir rascunho de preparação separado dos vínculos operacionais, com histórico auditável de ator, escopo, origem, revisão e resultado. Nunca converter automaticamente prévia em vínculo operacional.
+3. Promoção supervisionada somente após autorização operacional explícita, credenciais de produção por canal seguro, revisão da unidade, permissão iFood oficial, validação do catálogo/links e política de recovery. Provar deny cross-tenant/RLS, resposta antiga inaplicável, revogação, concorrência e atomicidade. Pinagem do merchant, teste oficial, caixa/Kanban, impressão e monitoramento continuam distintos. Preservar integrador atual, piloto desligado em qualquer falha.
+4. Estado do operador: autorização manual → preparação de catálogo → pendências → readiness local → prova oficial → operação liberada. Nenhuma etapa anterior significa recebimento confirmado.
+
+## Aceite da fatia
+
+Testes fixture SQLite: preparação válida, bloqueio de promoção e ausência de mutação, manutenção do guard operacional, identidade divergente e outro tenant, IDs protegidos, binding ativado/revogado, grupo alterado, pai ausente, produto alheio, schema sem credencial e origem explicitamente não verificada. Antes de integração: revisão independente, PG17 restrito/RLS, checks no SHA final e rebase após #2098. Nenhuma execução contra loja real.

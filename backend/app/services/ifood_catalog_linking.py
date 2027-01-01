@@ -381,7 +381,17 @@ def preview_batch_catalog_links(
         raise ValueError("merchant_id é obrigatório para prévia de vínculos.")
 
     _require_link_scope(db, restaurant_id, provider, clean_merchant, write=_lock_for_apply)
+    return _preview_catalog_links_for_checked_scope(
+        db, restaurant_id=restaurant_id, clean_merchant=clean_merchant, entries=entries,
+        provider=provider, allow_overwrite=allow_overwrite,
+    )
 
+
+def _preview_catalog_links_for_checked_scope(
+    db: Session, *, restaurant_id: int, clean_merchant: str,
+    entries: list[dict[str, Any]], provider: str, allow_overwrite: bool,
+) -> dict[str, Any]:
+    """Read-only projection. The service caller must independently authorize and lock the exact scope."""
     existing_links = {
         row.external_path_key: row
         for row in db.query(MarketplaceCatalogLink).filter(
