@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   bench:
-    name: PostgreSQL 17 + ativador TEST + um ciclo polling
+    name: PostgreSQL 17 + ativador TEST + janela limitada
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -79,7 +79,8 @@ jobs:
           rid = int(os.environ["RESTAURANT_ID"])
           if rid <= 0 or rid in {1, 6}:
               raise SystemExit("restaurant_id protegido ou invalido")
-          UUID(os.environ["MERCHANT_ID"])
+          if UUID(os.environ["MERCHANT_ID"]) != UUID("27ce3e14-4ad9-410c-a258-23a939a17f37"):
+              raise SystemExit("Merchant fora do escopo Food TEST autorizado.")
           missing = [
               name for name in (
                   "KOMA_IFOOD_CLIENT_ID",
@@ -237,7 +238,8 @@ jobs:
               raise SystemExit(status)
           PY
 
-      - name: Run exactly one polling cycle without presence
+      - name: READY and bounded TEST polling without presence
+        timeout-minutes: 7
         env:
           KOMA_IFOOD_PILOT_ENABLED: '1'
           KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
@@ -247,37 +249,25 @@ jobs:
         run: |
           set -euo pipefail
           cd backend
+          set +e
           python -m scripts.run_ifood_pilot \
-            --catalogo-da-bancada \
+            --catalogo-da-bancada --aguardar-pedido-teste \
             --lock-file "$RUNNER_TEMP/ifood-pilot.lock" \
-            --cycles 1 \
+            --cycles 10 \
             > "$RUNNER_TEMP/ifood-pilot-cycle.json"
-          python - <<'PY'
-          import json, os
-          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "ifood-pilot-cycle.json")))
-          poll = data.get("poll", {})
-          summary = {
-              "poll": {k: poll.get(k) for k in ("received", "inserted", "duplicates", "rejected")},
-              "outcomes": data.get("outcomes", {}),
-              "created": data.get("created", 0),
-              "deduplicated_orders": data.get("deduplicated_orders", 0),
-              "queue": data.get("queue", {}),
-          }
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("- Polling: 1 ciclo, sem presença\n")
-              f.write("- Resumo sanitizado: `" + json.dumps(summary, sort_keys=True) + "`\n")
-          if not poll.get("received"):
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  f.write("- Etapa faltante: nenhum evento TEST retido; gerar novo pedido TEST e rerodar dentro da janela/retenção\n")
-              raise SystemExit("nenhum evento TEST recebido no ciclo")
-          if not data.get("created") or data.get("queue"):
-              raise SystemExit("pedido TEST não comprovado ou fila não resolvida")
-          PY
-          python -m scripts.verify_ifood_test_bench --restaurant-id "$RESTAURANT_ID" --merchant-id "$MERCHANT_ID" \
-            --poll-result "$RUNNER_TEMP/ifood-pilot-cycle.json" > "$RUNNER_TEMP/ifood-kanban-proof.json"
-          python - <<'PY'
-          import json, os
-          data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"ifood-kanban-proof.json")))
+          status=$?
+          set -e
+          python - "$status" <<'PY'
+          import json, os, sys
+          status=int(sys.argv[1])
+          data=json.load(open(os.path.join(os.environ["RUNNER_TEMP"],"ifood-pilot-cycle.json")))
+          summary={key:data.get(key) for key in ("estado","poll","outcomes","created","queue","cycles","kanban_proof","stopped","status","reason","retry_after")}
           with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
-              f.write("- Kanban/DB TEST: "+json.dumps(data,sort_keys=True)+"\n")
+              f.write("- Polling TEST: janela limitada, sem presença\n")
+              f.write("- Resumo sanitizado: `"+json.dumps(summary,sort_keys=True)+"`\n")
+          if status or data.get("estado")!="pedido_test_comprovado" or not data.get("created") or data.get("queue"):
+              raise SystemExit("janela TEST sem pedido comprovado; conferir o resumo antes de tentar novamente")
+          proof=data.get("kanban_proof",{})
+          if proof.get("estado")!="kanban_pendente_confirmado" or proof.get("kanban_http")!=200 or not proof.get("pedidos_novos"):
+              raise SystemExit("releitura Kanban não comprovada")
           PY

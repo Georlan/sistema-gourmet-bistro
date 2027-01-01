@@ -25,6 +25,8 @@ def test_setup_pins_distinct_public_application_ids(monkeypatch, capsys):
     from app.services.ifood_readiness import _COMMERCIAL_APP, _TEST_APP
     from scripts.validate_ifood_test_bench_config import main
 
+    monkeypatch.setenv("MERCHANT_ID", "27ce3e14-4ad9-410c-a258-23a939a17f37")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", "27ce3e14-4ad9-410c-a258-23a939a17f37")
     monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", str(_TEST_APP))
     monkeypatch.setenv("KOMA_IFOOD_APPROVED_CLIENT_ID", str(_COMMERCIAL_APP))
     monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "opaque-local-qa")
