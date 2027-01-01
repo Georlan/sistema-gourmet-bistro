@@ -61,7 +61,7 @@ jobs:
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|marketplace_inbox_consumer|online_order_types|online_sales_channel_boundary|presential_operation_model|super_admin_profile_onboarding)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
+          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_.*(saas_cycle|subscription_admin).*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|marketplace_inbox_consumer|online_order_types|online_sales_channel_boundary|presential_operation_model|super_admin_profile_onboarding)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
             echo "run_pg=true" >> "$GITHUB_OUTPUT"
           else
             echo "No PostgreSQL-critical backend files changed; skipping suite cleanly."
@@ -152,6 +152,7 @@ jobs:
               "security": r'(security|permissions|cearatech|whatsapp|meta_webhook|multistore|onboarding|team_invite|client_ip|http_limits|logging_security|security_route_allowlist)',
               "payments": r'(direct_pix|saas_pix|online_payments|payment_item|caixa|orders/service|test_b1_cancel_payment_guard|test_critical_pdv_caixa_flow)',
               "saas_billing": r"(saas_(asaas|billing|tariff|pricing)|super_admin_finance|super_admin_billing_v5)",
+              "saas_cycle": r"(saas_cycle|subscription_admin|saas_(asaas|billing|pricing|tariff)|direct_pix|super_admin_billing|routes/(subscription|contracts)\.py$|security|permissions)",
               "inventory": r'(inventory|estoque|orders/service|routes/orders|schemas\.py|test_b1_cancel_payment_guard)',
               "orders": r'(atendimentos|transfer|online_order_control|web_adapter|orders/service|operational_models|test_online_order_reasoned_rejection)',
               "channel_policy": r'(webmodes|operational_modes|online_order_control|online_order_types|online_sales_channel_boundary|online_channel_policy_postgres|presential_operation_model|super_admin_profile_onboarding|web_adapter|waiter_adapter|waiter_modifiers_adapter|cardapio_digital|routes/(caixa|onboarding|orders_core|super_admin_onboarding)|services/atendimentos|schemas\.py)',
@@ -167,7 +168,7 @@ jobs:
           }
 
           for key, pat in patterns.items():
-              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog", "channel_policy"})
+              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog", "channel_policy", "saas_cycle"})
               print(f"{key}={'true' if enabled else 'false'}")
           PY
 
@@ -211,7 +212,7 @@ jobs:
           SQL
           DATABASE_URL="$BASE_PG_URL" MIGRATION_DATABASE_URL="$BASE_PG_URL" python -m alembic -c backend/alembic.ini upgrade head
           psql -h 127.0.0.1 -U postgres -d koma_pg_migrated <<'SQL'
-          CREATE ROLE worker_test LOGIN PASSWORD 'pg-ci-test-only-password';
+          CREATE ROLE worker_test LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'pg-ci-test-only-password';
           GRANT koma_app TO worker_test;
           SQL
           psql -h 127.0.0.1 -U postgres -d koma_pg_base <<'SQL'
@@ -220,6 +221,7 @@ jobs:
           CREATE DATABASE koma_operator_browser_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_payments_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_saas_billing_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_saas_cycle_realign_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_inventory_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_orders_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_channel_policy_test TEMPLATE koma_pg_migrated;
@@ -334,6 +336,32 @@ jobs:
           python -m pytest -q -x backend/tests/test_saas_tariff_revisions.py
           DATABASE_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test \
             python -m pytest -q -x backend/tests/test_saas_asaas_billing_v5.py -k '(refund and not webhook_security) or rollback_sweep'
+
+      - name: Verify SaaS cycle realignment on isolated PostgreSQL with restricted role
+        if: steps.pg_domains.outputs.saas_cycle == 'true'
+        env:
+          DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_cycle_realign_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+          REALIGNMENT_PG_BOOTSTRAP_TEST_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_cycle_realign_test
+        run: |
+          set -euo pipefail
+          # Runtime tests must use a non-superuser without RLS bypass. Bootstrap
+          # URL is used only by the rollback test and never by application code.
+          test "$(psql "$DATABASE_URL" -Atc "SELECT current_user = 'worker_test' AND NOT rolsuper AND NOT rolbypassrls AND pg_has_role(current_user, 'koma_app', 'MEMBER') FROM pg_roles WHERE rolname = current_user")" = t
+          python -m pytest -q -ra -x \
+            backend/tests/test_saas_cycle_competence_selector.py \
+            backend/tests/test_saas_cycle_realign.py \
+            backend/tests/test_saas_cycle_realign_activation.py \
+            backend/tests/test_saas_cycle_realign_guards.py \
+            backend/tests/test_saas_cycle_realign_persistence.py \
+            backend/tests/test_saas_cycle_realign_routes.py \
+            --junitxml=/tmp/koma-saas-cycle-pg.xml | tee /tmp/koma-saas-cycle-pg.log
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = ET.parse('/tmp/koma-saas-cycle-pg.xml').findall('.//testcase')
+          assert cases, 'SaaS cycle PostgreSQL gate collected no tests'
+          assert all(c.find('skipped') is None for c in cases), 'SaaS cycle PostgreSQL gate forbids skips'
+          PY
 
       - name: Verify Asaas incident tenant isolation and capped visibility
         if: steps.pg_domains.outputs.saas_billing == 'true'

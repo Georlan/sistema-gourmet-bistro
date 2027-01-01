@@ -74,7 +74,7 @@ def test_pg_force_rls_downgrade_cannot_hide_existing_history(seeded):
     publish_notice(rid,a["id"],revision=notice["revision"],confirm_explicit=True,
         actor="qa",reason="Publicação sintética",now=date(2027,1,2))
     url=make_url(os.environ["REALIGNMENT_PG_BOOTSTRAP_TEST_URL"])
-    assert url.host in {"127.0.0.1","localhost"} and url.database=="koma_cycle_realign_test"
+    assert url.host in {"127.0.0.1","localhost"} and url.database=="koma_saas_cycle_realign_test"
     assert engine.url.host==url.host and engine.url.port==url.port and engine.url.database==url.database
     db=create_engine(url)
     try:
