@@ -2,9 +2,10 @@
 
 import argparse
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 import fcntl
 import json
+import sys
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import UUID, uuid4
@@ -16,13 +17,13 @@ from scripts.ifood_bench_guards import validate_json_cli_runtime_role, require_v
 from app.adapters.orders.ifood_api import IfoodAPIError
 from app.adapters.orders.ifood_catalog_mapping import IfoodCatalogLink, IfoodCatalogMapping
 from app.database import SessionLocal, engine
-from app.models import IfoodInboxEvent, Restaurante
+from app.models import ExternalOrderReference, IfoodInboxEvent, Restaurante
 from app.config import is_homologation_environment
 from app.services.ifood_readiness import _TEST_APP, pilot_credentials
 from app.services.ifood_cancellation import application_api
-from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
+from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle, _require_only_binding
 from app.services.ifood_pilot_lock import exclusive_ifood_poller
-from app.services.ifood_readiness import verify_preflight
+from app.services.ifood_readiness import verify_preflight, _operation_blocker
 
 
 def load_mapping(path: Path, config: IfoodPilotConfig) -> IfoodCatalogMapping:
@@ -86,7 +87,10 @@ def main() -> int:
     parser.add_argument("--lock-file", type=Path, required=True,
                         help="Lock local adicional. Todos os hosts precisam compartilhar o mesmo PostgreSQL.")
     parser.add_argument("--cycles", type=int, default=1, choices=range(1, 61), metavar="1..60")
+    parser.add_argument("--aguardar-pedido-teste", action="store_true", help="Janela TEST limitada; para ao provar pedido no Kanban.")
     args = parser.parse_args()
+    if args.aguardar_pedido_teste and (not args.catalogo_da_bancada or not 2 <= args.cycles <= 10):
+        parser.error("--aguardar-pedido-teste exige --catalogo-da-bancada e 2..10 ciclos")
     try:
         cfg = IfoodPilotConfig.from_environment()
         if cfg is None:
@@ -107,21 +111,57 @@ def main() -> int:
                 exclusive_ifood_poller(engine, cfg.merchant_id) as check_lock,
                 closing(application_api(before_request=check_lock)) as api,
             ):
-                for idx in range(args.cycles):
+                first_marker_verified = False
+
+                def poll_once():
+                    nonlocal first_marker_verified
                     started = monotonic()
-                    if args.catalogo_da_bancada:
+                    if args.catalogo_da_bancada and not first_marker_verified:
                         require_verified_test_merchant(api,cfg)
+                    first_marker_verified = False
                     poll, outcomes = run_ifood_pilot_cycle(
                         SessionLocal, config=cfg, mapping=mapping, api=api, worker_id=worker_id,
                         production_database_catalog=args.catalogo_do_piloto, check_lock=check_lock,
                     )
-                    print(json.dumps({
+                    return {
                         "poll": vars(poll), "outcomes": Counter(r.status for r in outcomes),
                         "created": sum(r.created for r in outcomes),
                         "deduplicated_orders": sum(r.deduplicated for r in outcomes),
                         "elapsed_ms": round((monotonic() - started) * 1000, 2),
                         "queue": queue_snapshot(cfg),
-                    }), flush=True)
+                    }
+                if args.aguardar_pedido_teste:
+                    from scripts.ifood_test_order_window import await_test_order
+                    from scripts.verify_ifood_test_bench import verify_result
+                    # READY is valid only for an empty, verified ephemeral TEST bench.
+                    with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
+                        _require_only_binding(db, cfg, verified_environment="test")
+                        if blocker := _operation_blocker(db, cfg):
+                            raise IfoodPilotBlocked(blocker)
+                        if db.query(ExternalOrderReference).filter_by(
+                            restaurante_id=cfg.restaurant_id, provider="ifood", merchant_id=str(cfg.merchant_id)
+                        ).first() is not None:
+                            raise IfoodPilotBlocked("fresh_test_bench_required")
+                    if queue_snapshot(cfg):
+                        raise IfoodPilotBlocked("fresh_test_bench_queue_required")
+                    require_verified_test_merchant(api,cfg)
+                    first_marker_verified = True
+                    check_lock()
+
+                    def verify(result):
+                        with redirect_stdout(sys.stderr):
+                            return verify_result(cfg,result)
+
+                    try:
+                        final = await_test_order(poll_once, verify,
+                            lambda msg: print(msg, file=sys.stderr, flush=True), cycles=args.cycles)
+                    except ValueError:
+                        raise IfoodPilotBlocked("test_window_proof_invalid") from None
+                    print(json.dumps(final), flush=True)
+                    return 0 if final["estado"] == "pedido_test_comprovado" else 1
+                for idx in range(args.cycles):
+                    started = monotonic()
+                    print(json.dumps(poll_once()), flush=True)
                     if idx + 1 < args.cycles:
                         sleep(max(0, 30 - (monotonic() - started)))
     except (IfoodPilotBlocked, IfoodAPIError, OSError, SQLAlchemyError) as exc:
