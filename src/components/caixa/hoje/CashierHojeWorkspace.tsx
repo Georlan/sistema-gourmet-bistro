@@ -14,7 +14,6 @@ import { useAvailabilityContext, useOnlineStatus } from '../online-menu/OnlineOr
 import { persistSharedReportPeriod } from '../../relatorios/useSharedReportPeriod';
 import { resolveActiveTenantId } from '../../../utils/tenantStorageScope';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
-import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 import { CashierHojeAgora, type CashierHojeAgoraProps } from './CashierHojeAgora';
 import { CashierHojeWaiting } from './CashierHojeWaiting';
 import { readDismissedAdvisories, snoozeAdvisory } from './hojeStorage';
@@ -109,7 +108,6 @@ export function CashierHojeWorkspace({
   const analytics = useInicioAnalyticsState(apiBaseUrl, authorization, hasAdvancedReports, finance?.corte_local, finance ? summary.readAt : undefined);
   const availability = useAvailabilityContext();
   const store = useOnlineStatus(finance?.corte_local);
-  const [channelBusy, setChannelBusy] = useState(false);
   const workspaceRef = useRef<HTMLDivElement>(null);
 
   // Preserve scroll position on browser Back/Forward return to Início.
@@ -211,32 +209,6 @@ export function CashierHojeWorkspace({
     snoozeAdvisory(id, effectiveTenantId);
   };
 
-  const toggleOnlineChannel = async (nextPaused: boolean) => {
-    if (!apiBaseUrl || channelBusy) return;
-    setChannelBusy(true);
-    try {
-      const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
-      const body = nextPaused
-        ? JSON.stringify({ reason: 'Pausa manual', duration_minutes: null })
-        : JSON.stringify({ reason: 'Reabertura manual' });
-      const res = await fetch(`${apiBaseUrl}${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authorization ? { Authorization: authorization } : {}),
-        },
-        body,
-      });
-      if (!res.ok) throw new Error('CHANNEL_TOGGLE_FAILED');
-      invalidateOnlineOrdersControlCache();
-      window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
-    } catch {
-      // silent revert handled by authoritative provider
-    } finally {
-      setChannelBusy(false);
-    }
-  };
-
   const openReports = () => {
     persistSharedReportPeriod(analytics.query.inicio, analytics.query.fim, effectiveTenantId);
     onNavigate('relatorios_visao_geral');
@@ -303,7 +275,6 @@ export function CashierHojeWorkspace({
           pendingAcceptanceCount={pendingCount}
           onNavigate={onNavigate}
           canNavigate={canNavigate}
-          hideInlineStoreToggle={onlineMenu}
         />
 
         {shiftShortcuts.length > 0 && (
@@ -367,8 +338,8 @@ export function CashierHojeWorkspace({
             apiBaseUrl={apiBaseUrl}
             authorization={authorization}
             canToggleStore={canToggleStore}
-            storeBusy={channelBusy}
-            onToggleStore={(nextPaused) => void toggleOnlineChannel(nextPaused)}
+            storeBusy={false}
+            onToggleStore={(nextPaused) => agora.onOpenStoreControl ? agora.onOpenStoreControl(nextPaused ? 'pause' : 'resume') : onNavigate('online_pedidos')}
             onOrderTypesUpdated={onOrderTypesUpdated}
             onStatusUpdate={availability?.applyStatusUpdate}
             onRefreshStatus={availability ? () => availability.loadStatus(true) : undefined}
