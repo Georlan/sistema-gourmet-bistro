@@ -575,6 +575,16 @@ class OrderApplicationService:
             )
             if not caps.requires_customer_phone_for_delivery:
                 val_context = replace(val_context, require_delivery_phone=False)
+            if (
+                cmd.channel == OrderChannel.IFOOD
+                and cmd.external_reference is not None
+                and cmd.external_reference.provider.strip().lower() == "ifood"
+            ):
+                # A verified iFood order is not a sale from the KÔMA storefront.
+                # Switching the local menu must not strand an already-sold
+                # external item. Active product/modifier, tenant, de-para and
+                # selection/group validations remain unchanged.
+                val_context = replace(val_context, active_cardapio_id=None, additional_cardapio_ids=())
 
         validated_input = OrderValidationService.validate(
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))

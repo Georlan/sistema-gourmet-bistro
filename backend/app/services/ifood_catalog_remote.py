@@ -35,13 +35,16 @@ def read_catalog(api, mid):
                 rows.append({
                     "external_path_key": key, "item_id": key, "product_id": item.get("productId"),
                     "name": item["name"], "category_name": category["name"],
-                    "status": item["status"], "available": category["status"] == "AVAILABLE",
+                    "status": normalized["status"] if normalized else item["status"],
+                    "available": category["status"] == "AVAILABLE",
                     "price": normalized["price"] if normalized else None,
                     "description": item.get("description") or "", "external_code": item.get("externalCode"),
                     "image_url": normalized["image_url"] if normalized else None,
                     "type": "DEFAULT" if normalized else template,
                     "structure_type": normalized["structure_type"] if normalized else template,
-                    "options": not normalized,
+                    # Do not create a flattened local draft for a structure
+                    # whose pricing or nested selections cannot be represented.
+                    "options": not normalized or normalized["requires_manual_review"],
                     "groups": normalized["groups"] if normalized else [],
                     "shifts": normalized["shifts"] if normalized else [],
                     "channel_contexts": normalized["channel_contexts"] if normalized else [],
@@ -73,7 +76,7 @@ def import_food(db, rid, merchant_id, *, selection=None, operator_id=None):
     version = [binding.environment, binding.id, binding.updated_at.isoformat()]
     preview = preview_authorized_catalog_import(db, **scope, items=rows)
     by_path = {r["external_path_key"]: r for r in rows}
-    for bucket in ("new", "updates", "existing"):
+    for bucket in ("new", "updates", "existing", "unlinked", "unavailable"):
         for item in preview[bucket]:
             src = by_path.get(item["external_path_key"])
             if src:

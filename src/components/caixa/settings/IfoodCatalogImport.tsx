@@ -136,7 +136,7 @@ export default function IfoodCatalogImport({ apiBaseUrl, authHeaders, merchantId
         Importar do iFood · Teste
       </h3>
       <p className="text-sm text-koma-muted">
-        Os produtos novos ficam pausados para revisão, com fotos, complementos, pizzas, combos e horários preservados. Os preços atuais do KÔMA e o cardápio do iFood permanecem iguais.
+        Os produtos compatíveis são criados pausados, com fotos e complementos representáveis. Horários, preços por canal e estruturas complexas aparecem na prévia para revisão; não são regras replicadas automaticamente. Os preços atuais do KÔMA e o cardápio do iFood permanecem iguais.
       </p>
       <button type="button" disabled={busy} onClick={() => void run(false)}
         className="min-h-11 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50">
@@ -212,7 +212,7 @@ export default function IfoodCatalogImport({ apiBaseUrl, authHeaders, merchantId
 
                 {row.pizza_fractions && (
                   <p className="ml-6 text-xs text-koma-muted">
-                    Frações: até {row.pizza_fractions.max_flavors} sabores ({row.pizza_fractions.matrix.length} combinações de preço preservadas)
+                    Frações: até {row.pizza_fractions.max_flavors} sabores ({row.pizza_fractions.matrix.length} combinações de preço na prévia)
                   </p>
                 )}
 
@@ -226,7 +226,7 @@ export default function IfoodCatalogImport({ apiBaseUrl, authHeaders, merchantId
 
                 {row.nested_groups_review && row.nested_groups_review.length > 0 && (
                   <div className="ml-6 rounded-lg border border-koma-border bg-koma-card px-2.5 py-2 text-xs text-koma-muted">
-                    Subopções em múltiplos níveis preservadas para revisão ({row.nested_groups_review.length})
+                    Subopções em múltiplos níveis visíveis na prévia para revisão ({row.nested_groups_review.length})
                   </div>
                 )}
 

@@ -92,3 +92,10 @@ Para reverter o código, preservar a tabela de solicitações, os recibos e os v
 - [ ] Revisar candidata local Merchant horários `f4cbe6b09`, migration aditiva e registro durável de envio pendente. Não integrar sem review/gates; produção ainda sem esta correção.
 - [ ] Ticket 38822232: reativar acesso ao Portal Parceiro da loja TEST. Ticket 38571169: anexar seis provas oficiais apenas após completá-las e conferir permissão de acesso; pacote parcial serve a diagnóstico.
 - [ ] DNS dedicado API no Railway/Cloudflare e prova HTTPS isolada; não usar credencial de teste em produção nem habilitar piloto/presença.
+
+## Candidata #2096 — 01/01/2027 (sem merge/deploy)
+
+- [x] Provar e corrigir rascunho inexato (pizza 40/44 e 55/65 cujo modelo aditivo chegava a 59, combos e subopções) e divergência DEFAULT (base 10, preço efetivo 13; status DEFAULT pausado). Estruturas incompatíveis ficam em revisão manual, não são importadas nem ativadas pela bancada.
+- [x] Provar pedido Pix iFood já vendido após troca da vitrine própria: produto de-parado ativo, valor externo 40 versus local 99; comanda no Caixa, Pix aprovado sem pagamento local. Vitrine local e produto globalmente pausado ainda bloqueiam a venda nos respectivos fluxos.
+- [x] Evidência local: 63 Python SQLite, incluindo quatro regressões RED/GREEN de regras de opção (contexto/horário/customização/preço promocional), 17 PG17 restrito, 87 assinatura/ACK/dedupe/recuperação com PG17, 4 Playwright e TypeScript. Base `171a111445af`, commits `3f167da18` e `d49270755`.
+- [ ] Gates e revisão da #2096, integração/deploy em etapa própria. Não há novas provas oficiais de homologação, não aciona piloto/comercial. Revisar de-para de opção fora do grupo e preservar plano #2093 sem afrouxar seus bloqueios.
