@@ -47,14 +47,18 @@ def _rows(rid):
 
 def test_disabled_route_fails_closed(monkeypatch):
     monkeypatch.setenv('KOMA_IFOOD_PILOT_ENABLED', '0')
-    assert TestClient(app).post(PATH, content=b'{}').status_code == 503
+    response = TestClient(app).post(PATH, content=b'{}')
+    assert response.status_code == 503
+    assert response.json() == {'error': 'Webhook iFood indisponível.'}
 
 
 def test_signed_webhook_commits_before_202_dedupes_and_projects_kanban(monkeypatch, sim_env, authorized_pilot):
     client = _client(monkeypatch, sim_env)
     payload = _event(sim_env)
     rid = sim_env['rid']
-    assert _post(client, payload, valid=False).status_code == 401
+    response = _post(client, payload, valid=False)
+    assert response.status_code == 401
+    assert response.json() == {'error': 'Assinatura iFood inválida.'}
     assert not _rows(rid)
     assert _post(client, payload).status_code == 202
     assert [r.event_id for r in _rows(rid)] == [payload['id']]
@@ -119,7 +123,9 @@ def test_storage_failure_is_not_acknowledged(monkeypatch, sim_env, authorized_pi
         raise OperationalError('synthetic', {}, Exception('synthetic'))
     monkeypatch.setattr(ifood_event_ingress, 'store_ifood_events', fail_after_insert)
     payload = _event(sim_env)
-    assert _post(client, payload).status_code == 503
+    response = _post(client, payload)
+    assert response.status_code == 503
+    assert response.json() == {'error': 'Não foi possível persistir o evento iFood.'}
     assert not _rows(sim_env['rid'])
     monkeypatch.setattr(ifood_event_ingress, 'store_ifood_events', original)
     assert _post(client, payload).status_code == 202
@@ -157,6 +163,43 @@ def test_pg17_signed_replay_and_tenant_isolation(monkeypatch, pg17_envs):
     with sessions(restaurante_id=other) as db:
         assert not db.scalars(select(IfoodInboxEvent.event_id)).all()
 
+
+
+def test_pg17_webhook_aborts_contended_binding_and_retries(monkeypatch, pg17_envs):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.routes import ifood_webhook
+    from test_marketplace_inbox_consumer import _seed_tenant, _new_rid
+
+    sessions = pg17_envs['runtime_sessions']
+    rid, merchant = _new_rid(), uuid4()
+    seed = _seed_tenant(pg17_envs['owner_sessions'], rid=rid, merchant_id=str(merchant))
+    with sessions(restaurante_id=rid) as db:
+        binding = db.get(MarketplaceMerchantBinding, seed['binding_id'])
+        binding.authorization_status = 'authorized'
+        binding.authorized_modules = {'events': True, 'order': True}
+        db.commit()
+    monkeypatch.setattr(ifood_webhook, 'SessionLocal', sessions)
+    monkeypatch.setenv('KOMA_IFOOD_PILOT_ENABLED', '1')
+    monkeypatch.setenv('KOMA_IFOOD_PILOT_ENVIRONMENT', 'test')
+    monkeypatch.setenv('KOMA_IFOOD_PILOT_RESTAURANT_ID', str(rid))
+    monkeypatch.setenv('KOMA_IFOOD_PILOT_MERCHANT_ID', str(merchant))
+    client = _client(monkeypatch, {'client': TestClient(app)})
+    event = _event({'merchant_uuid': merchant})
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sessions(restaurante_id=rid) as db:
+            db.scalars(select(MarketplaceMerchantBinding)
+                       .where(MarketplaceMerchantBinding.merchant_id == str(merchant))
+                       .with_for_update()).one()
+            try:
+                response = pool.submit(_post, client, event).result(timeout=4)
+                assert response.status_code == 503
+                assert response.json() == {'error': 'Não foi possível persistir o evento iFood.'}
+                assert not db.scalars(select(IfoodInboxEvent.event_id)).all()
+            finally:
+                db.rollback()  # release lock even if timeout/regression occurs
+    assert _post(client, event).status_code == 202
+    with sessions(restaurante_id=rid) as db:
+        assert db.scalars(select(IfoodInboxEvent.event_id)).all() == [event['id']]
 
 
 def test_missing_secret_and_wrong_environment_fail_before_database(monkeypatch, sim_env, authorized_pilot):

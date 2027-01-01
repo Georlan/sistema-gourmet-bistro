@@ -9,6 +9,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
@@ -40,6 +41,12 @@ def _accept(body: bytes, signature: str | None) -> dict[str, list[str]] | None:
 
     try:
         with SessionLocal(restaurante_id=config.restaurant_id) as db:
+            # Bound PostgreSQL lock/statement waits in this intake transaction.
+            # SET LOCAL preserves the RLS tenant and resets at commit/rollback.
+            # This is not an end-to-end deadline (pool/network waits are separate).
+            if db.get_bind().dialect.name == 'postgresql':
+                db.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+                db.execute(text("SET LOCAL statement_timeout = '1500ms'"))
             # Same tenant transaction/lock covers authorization and the insert.
             # Revocation cannot interleave with a successful acknowledgment.
             _require_only_binding(db, config, lock=True)
@@ -66,12 +73,17 @@ def _accept(body: bytes, signature: str | None) -> dict[str, list[str]] | None:
 
 @router.post('', status_code=202)
 async def receive(request: Request):
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > _MAX_WEBHOOK_BODY_BYTES:
-            raise HTTPException(413, 'Evento iFood excede o limite permitido.')
-        body.extend(chunk)
-    result = await run_in_threadpool(_accept, bytes(body), request.headers.get('X-IFood-Signature'))
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > _MAX_WEBHOOK_BODY_BYTES:
+                raise HTTPException(413, 'Evento iFood excede o limite permitido.')
+            body.extend(chunk)
+        result = await run_in_threadpool(_accept, bytes(body), request.headers.get('X-IFood-Signature'))
+    except HTTPException as exc:
+        # iFood's webhook error contract uses "error", not FastAPI's "detail".
+        # Keep the adaptation local to this route.
+        return JSONResponse(status_code=exc.status_code, content={'error': exc.detail}, headers=exc.headers)
     if result is not None:
         return JSONResponse(status_code=200, content=result)
     return Response(status_code=202)
