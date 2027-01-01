@@ -103,5 +103,5 @@ Para reverter o código, preservar a tabela de solicitações, os recibos e os v
 ## Candidata separada: de-para de complemento — 01/01/2027
 
 - [x] Reproduzir complemento errado de outro grupo do mesmo tenant aceito/resolvido, mas rejeitado pelo domínio do pedido. Corrigir preview/apply e sugestão com os mesmos grupos efetivos do domínio, verificar raiz no lote/vínculo existente, revalidar no apply e negar remapeamento de raiz que invalide filhos.
-- [x] Testar retenção da pendência após tentativa errada, aplicação correta, herança de grupo, opção arquivada, drift e remapeamento explícito coerente; PG17 restrito com escrita concorrente e isolamento de outro tenant. 50 testes verdes, zero skips.
+- [x] Testar retenção da pendência após tentativa errada, aplicação correta, herança de grupo, opção arquivada, drift e remapeamento explícito coerente; PG17 restrito com escrita concorrente e isolamento de outro tenant. 51 testes verdes, zero skips; suíte focal incluída no gate PostgreSQL crítico, que falha em skip.
 - [ ] Revisão independente e gates, decidir tratamento supervisionado dos vínculos preexistentes incoerentes e confirmar integração sem misturar #2093/#2096. Nenhuma operação real nem homologação externa nesta etapa.
