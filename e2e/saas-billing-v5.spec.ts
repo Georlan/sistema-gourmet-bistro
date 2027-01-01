@@ -179,13 +179,30 @@ test('funcionário não-admin não vê valores financeiros nem botão de cobran�
   );
 
   await page.goto('/?view=caixa');
+  const operational = page.getByTestId('koma-sales-restriction');
   const notice = page.getByTestId('koma-billing-notice');
-  await expect(notice).toBeVisible();
-  await page.getByTestId('koma-billing-trigger').click();
-  const details = page.getByTestId('koma-billing-details');
-  await expect(details).toContainText('Novas vendas temporariamente restringidas');
-  await expect(details).not.toContainText('79,90');
-  await expect(details.getByRole('button', { name: /Meu Plano/ })).toHaveCount(0);
+  if (page.viewportSize()!.width >= 1024) {
+    // The operational restriction banner is the desktop source of truth;
+    // the duplicate chip is intentionally hidden on the orders workspace.
+    await expect(operational).toBeVisible({timeout:15000});
+    await expect(operational).toContainText('Novas vendas bloqueadas por falta de pagamento');
+    await expect(operational).toContainText('Pedidos em andamento, recebimentos e fechamento de caixa continuam disponíveis');
+    await expect(operational).toContainText('Procure o administrador do restaurante');
+    await expect(operational).not.toContainText('79,90');
+    await expect(operational.getByRole('button', { name: /Conta & assinatura|Meu Plano/ })).toHaveCount(0);
+    await expect(notice).toHaveCount(0);
+    await expect(page.getByTestId('koma-billing-trigger')).toHaveCount(0);
+  } else {
+    // Mobile keeps the compact expandable notice and hides redundant banner.
+    await expect(notice).toBeVisible({timeout:15000});
+    await expect(notice).toContainText('Novas vendas bloqueadas · Avise o admin');
+    await expect(operational).toBeHidden();
+    await page.getByTestId('koma-billing-trigger').click();
+    const details = page.getByTestId('koma-billing-details');
+    await expect(details).toContainText('Novas vendas temporariamente restringidas');
+    await expect(details).not.toContainText('79,90');
+    await expect(details.getByRole('button', { name: /Meu Plano|Conta & assinatura/ })).toHaveCount(0);
+  }
 });
 
 test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webhooks', async ({ page }, testInfo) => {
