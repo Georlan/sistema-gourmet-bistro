@@ -210,3 +210,93 @@ def test_polling_presence_requires_explicit_optin_and_a_single_merchant():
         assert api.poll_events([MERCHANT_ID], signal_presence=True) == []
         with pytest.raises(ValueError, match="exatamente uma loja"):
             api.poll_events([MERCHANT_ID, ORDER_ID], signal_presence=True)
+
+
+def test_catalog_rejection_emits_bounded_support_evidence_without_payload(caplog):
+    import hashlib
+    from logging import WARNING
+
+    calls = []
+    request_id = "e33daebf-9024-42bd-84d6-af1fbdc61b30"
+    response_body = {
+        "code": "VALIDATION_ERROR",
+        "message": "customer@example.invalid secret-token-123",
+        "errors": [
+            {"field": "products[0].imagePath", "code": "INVALID_FIELD", "message": "a-private-image-url"},
+            {"field": "item.price.value", "code": "MISSING_REQUIRED_FIELD"},
+            {"field": "private-customer-id", "code": "secret-token-123"},
+        ],
+        "secret": "do-not-log",
+    }
+    raw = json.dumps(response_body).encode()
+
+    def handler(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        calls.append(request.method)
+        return httpx.Response(400, content=raw, headers={
+            "Content-Type": "application/json",
+            "X-Request-ID": request_id,
+            "X-Trace-ID": "private-untrusted-trace-value",
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with caplog.at_level(WARNING):
+            with pytest.raises(IfoodAPIError) as error:
+                IfoodAPI(client, CREDENTIALS).execute_catalog_write({
+                    "method": "PUT", "path": f"/catalog/v2.0/merchants/{MERCHANT_ID}/items",
+                    "json": {"secret": "private-submitted-payload"},
+                })
+    assert error.value.status == 400 and error.value.reason == "bad_request"
+    assert calls == ["PUT"]
+    assert "ifood_catalog_rejection" in caplog.text
+    for safe in (request_id, hashlib.sha256(raw).hexdigest(), "VALIDATION_ERROR",
+                 "products.imagePath", "item.price.value", "MISSING_REQUIRED_FIELD"):
+        assert safe in caplog.text
+    for unsafe in ("customer@example.invalid", "secret-token-123", "a-private-image-url",
+                   "private-customer-id", "do-not-log", "private-untrusted-trace-value",
+                   "private-submitted-payload", str(MERCHANT_ID), "synthetic-token"):
+        assert unsafe not in caplog.text
+
+
+def test_catalog_rejection_large_or_invalid_body_has_no_untrusted_values(caplog):
+    from logging import WARNING
+
+    for body in (b"some-private-html", b"private-oversized" * 2000):
+        def handler(request):
+            if request.url.path == AUTH_PATH:
+                return token_response()
+            return httpx.Response(422, content=body, headers={"X-Request-ID": "untrusted-secret-id"})
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            with caplog.at_level(WARNING):
+                with pytest.raises(IfoodAPIError) as error:
+                    IfoodAPI(client, CREDENTIALS).execute_catalog_write({
+                        "method": "PATCH", "path": f"/catalog/v2.0/merchants/{MERCHANT_ID}/items/price",
+                        "json": {},
+                    })
+        assert error.value.status == 422
+    assert caplog.text.count("ifood_catalog_rejection") == 2
+    assert "some-private-html" not in caplog.text
+    assert "private-oversized" not in caplog.text
+    assert "untrusted-secret-id" not in caplog.text
+
+
+def test_catalog_rejection_handles_nested_error_envelopes_without_logging_messages(caplog):
+    from logging import WARNING
+
+    def handler(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        return httpx.Response(400, json={"error": {"code": "VALIDATION_ERROR",
+            "details": [{"path": "item.categoryId", "code": "INVALID_VALUE",
+                         "message": "private nested content"}]}})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with caplog.at_level(WARNING):
+            with pytest.raises(IfoodAPIError):
+                IfoodAPI(client, CREDENTIALS).execute_catalog_write({
+                    "method": "PUT", "path": f"/catalog/v2.0/merchants/{MERCHANT_ID}/items",
+                    "json": {},
+                })
+    assert "item.categoryId" in caplog.text
+    assert "INVALID_VALUE" in caplog.text
+    assert "private nested content" not in caplog.text

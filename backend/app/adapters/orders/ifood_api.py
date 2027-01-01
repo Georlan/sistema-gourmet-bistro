@@ -2,6 +2,10 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+import logging
+import re
 from threading import Lock
 from time import monotonic
 from typing import Any
@@ -14,6 +18,88 @@ from .ifood_event_payload import IfoodOrderEvent
 
 _BASE_URL = "https://merchant-api.ifood.com.br"
 _TIMEOUT = httpx.Timeout(5, connect=2)
+_LOG = logging.getLogger(__name__)
+_CATALOG_ERROR_LIMIT = 16_384
+# Only fixed, non-user-controlled schema vocabulary is safe for service logs.
+_CATALOG_FIELDS = frozenset({
+    "item", "id", "type", "categoryId", "status", "price", "value",
+    "originalValue", "externalCode", "products", "productId", "name",
+    "description", "imagePath", "optionGroups", "options", "optionGroupId",
+    "optionId", "min", "max", "catalogContext", "contextModifiers",
+    "availability", "shifts", "sequence", "additionalPrice", "template",
+})
+_GENERIC_VALIDATION_CODES = frozenset({
+    "VALIDATION_ERROR", "INVALID_REQUEST", "BAD_REQUEST", "INVALID_FIELD",
+    "MISSING_REQUIRED_FIELD", "INVALID_ARGUMENT", "UNPROCESSABLE_ENTITY",
+    "INVALID_VALUE", "REQUIRED_FIELD", "NOT_FOUND", "CONFLICT",
+})
+
+
+def _safe_catalog_field(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 160:
+        return None
+    # Array indexes are not useful for identifying a schema-level issue.
+    path = re.sub(r"\[\d{1,5}\]", "", value)
+    fields = path.split(".")
+    if 1 <= len(fields) <= 8 and all(field in _CATALOG_FIELDS for field in fields):
+        return ".".join(fields)
+    return None
+
+
+def _catalog_rejection_evidence(response: httpx.Response) -> dict[str, Any]:
+    """Correlation metadata only; never persist response text, submitted JSON or auth."""
+    body = response.content
+    prefix = body[:_CATALOG_ERROR_LIMIT]
+    diagnostic: dict[str, Any] = {
+        "status": response.status_code,
+        "body_bytes": len(body),
+        "body_prefix_sha256": sha256(prefix).hexdigest(),
+        "body_truncated": len(body) > len(prefix),
+    }
+    for header in ("X-Request-ID", "X-Correlation-ID", "X-Trace-ID"):
+        value = response.headers.get(header, "")
+        if len(value) == 36:
+            try:
+                diagnostic["request_id"] = str(UUID(value))
+                break
+            except ValueError:
+                pass
+    if len(body) > len(prefix):
+        return diagnostic
+    try:
+        parsed = json.loads(prefix)
+    except (ValueError, RecursionError):
+        return diagnostic
+    # Providers differ in error shape. Inspect only bounded conventional
+    # envelopes, allowlisted codes and schema field paths; no arbitrary keys.
+    envelopes = [(parsed, 0)] if isinstance(parsed, dict) else []
+    codes: set[str] = set()
+    fields: set[str] = set()
+    # Bounded depth and node count even for hostile or malformed upstream JSON.
+    visited = 0
+    while envelopes and visited < 32:
+        row, depth = envelopes.pop(0)
+        visited += 1
+        if not isinstance(row, dict):
+            continue
+        if depth < 3:
+            for key in ("error", "errors", "details", "violations"):
+                nested = row.get(key)
+                if isinstance(nested, dict):
+                    envelopes.append((nested, depth + 1))
+                elif isinstance(nested, list):
+                    envelopes.extend((item, depth + 1) for item in nested[:16])
+        code = row.get("code")
+        if isinstance(code, str) and code in _GENERIC_VALIDATION_CODES:
+            codes.add(code)
+        for key in ("field", "path", "property"):
+            field_path = _safe_catalog_field(row.get(key))
+            if field_path:
+                fields.add(field_path)
+    diagnostic["codes"] = sorted(codes)
+    diagnostic["fields"] = sorted(fields)
+    return diagnostic
+
 
 
 class IfoodAPIError(RuntimeError):
@@ -259,6 +345,10 @@ class IfoodAPI:
             raise ValueError("Requisição de catálogo inválida.")
         expected = (200, 202, 204) if method == "PATCH" else (200, 201, 202)
         response = self._authorized_request(method, path, operation, json=payload, retry_unauthorized=False)
+        if response.status_code in (400, 422):
+            # Preserve support correlation even when a later layer converts
+            # a rejected write/readback into a generic "unconfirmed" outcome.
+            _LOG.warning("ifood_catalog_rejection %s", _catalog_rejection_evidence(response))
         self._require_status(response, operation, expected=expected)
         if response.status_code == 204 or not response.content:
             return None
