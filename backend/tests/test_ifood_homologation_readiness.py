@@ -57,6 +57,7 @@ from app.services.marketplace_inbox_consumer import (
     run_inbox_cycle,
 )
 from app.services.marketplace_outbound_sync import IfoodOutboundSyncService
+from test_marketplace_inbox_consumer import pg17_envs  # noqa: F401
 
 
 MERCHANT_UUID = UUID_MERCHANT = uuid.UUID("11111111-1111-4111-8111-111111111111")
@@ -1098,3 +1099,63 @@ def _exercise_verified_database_catalog(
             assert ref.internal_order_id
             comanda = db.query(Comanda).filter_by(restaurante_id=rid).one()
             assert comanda.delivery_forma_pagamento == ("credit" if prepaid else "cash")
+
+
+def test_pg17_link_guard_rejects_wrong_group_and_cross_tenant_under_concurrent_apply(pg17_envs):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.models import MarketplaceCatalogLink, MarketplaceCatalogPendingItem
+    from app.services.ifood_catalog_linking import apply_batch_catalog_links, record_pending_catalog_item
+
+    owner, runtime = pg17_envs["owner_sessions"], pg17_envs["runtime_sessions"]
+    a, b = _make_sim_env(owner), _make_sim_env(owner)
+    rid, mid = a["rid"], str(a["merchant_uuid"])
+    root, ext_option = str(uuid.uuid4()), str(uuid.uuid4())
+    path = f"{root}/{ext_option}"
+    wrong_group, wrong_option = str(uuid.uuid4()), str(uuid.uuid4())
+    with runtime(restaurante_id=rid) as db:
+        binding = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=mid).one()
+        binding.authorization_status = "authorized"
+        binding.authorized_modules = {"events": True, "order": True}
+        binding.environment = "test"
+        db.add(GrupoModificador(id=wrong_group, restaurante_id=rid, nome="Outro grupo", tipo="opcional"))
+        db.flush()
+        db.add(OpcaoModificador(id=wrong_option, restaurante_id=rid, grupo_id=wrong_group, nome="Bacon", preco_adicional=4, ativo=True))
+        db.commit()
+        apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[
+            {"external_path_key": root, "local_id": a["prod_id"]},
+        ])
+        record_pending_catalog_item(db, restaurant_id=rid, merchant_id=mid,
+                                    external_path_key=path, external_name="Bacon")
+        db.commit()
+        with pytest.raises(ValueError):
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[
+                {"external_path_key": path, "local_id": b["opt_id"]},
+            ])
+        db.rollback()
+
+    barrier = Barrier(2)
+
+    def try_link(local_id):
+        with runtime(restaurante_id=rid) as db:
+            barrier.wait(timeout=5)
+            try:
+                result = apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[
+                    {"external_path_key": path, "local_id": local_id},
+                ])
+                db.commit()
+                return result["applied"]
+            except ValueError:
+                db.rollback()
+                return 0
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        applied = list(pool.map(try_link, [wrong_option, a["opt_id"]]))
+    assert applied == [0, 1]
+    with runtime(restaurante_id=rid) as db:
+        link = db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=path).one()
+        assert link.local_id == a["opt_id"]
+        assert db.query(MarketplaceCatalogPendingItem).filter_by(restaurante_id=rid, external_path_key=path).one().status == "resolved"
+    with runtime(restaurante_id=b["rid"]) as db:
+        assert db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=path).count() == 0

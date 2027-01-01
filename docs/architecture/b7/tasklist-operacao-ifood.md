@@ -93,9 +93,15 @@ Para reverter o código, preservar a tabela de solicitações, os recibos e os v
 - [ ] Ticket 38822232: reativar acesso ao Portal Parceiro da loja TEST. Ticket 38571169: anexar seis provas oficiais apenas após completá-las e conferir permissão de acesso; pacote parcial serve a diagnóstico.
 - [ ] DNS dedicado API no Railway/Cloudflare e prova HTTPS isolada; não usar credencial de teste em produção nem habilitar piloto/presença.
 
-## Candidata #2096 — 01/01/2027 (sem merge/deploy)
+## #2096 integrada — 01/01/2027 (main `df8fdb04da5d`)
 
 - [x] Provar e corrigir rascunho inexato (pizza 40/44 e 55/65 cujo modelo aditivo chegava a 59, combos e subopções) e divergência DEFAULT (base 10, preço efetivo 13; status DEFAULT pausado). Estruturas incompatíveis ficam em revisão manual, não são importadas nem ativadas pela bancada.
 - [x] Provar pedido Pix iFood já vendido após troca da vitrine própria: produto de-parado ativo, valor externo 40 versus local 99; comanda no Caixa, Pix aprovado sem pagamento local. Vitrine local e produto globalmente pausado ainda bloqueiam a venda nos respectivos fluxos.
 - [x] Evidência local: 63 Python SQLite, incluindo quatro regressões RED/GREEN de regras de opção (contexto/horário/customização/preço promocional), 17 PG17 restrito, 87 assinatura/ACK/dedupe/recuperação com PG17, 4 Playwright e TypeScript. Base `171a111445af`, commits `3f167da18` e `d49270755`.
-- [ ] Gates e revisão da #2096, integração/deploy em etapa própria. Não há novas provas oficiais de homologação, não aciona piloto/comercial. Revisar de-para de opção fora do grupo e preservar plano #2093 sem afrouxar seus bloqueios.
+- [x] Gates verdes, revisão e integração da #2096 na main `df8fdb04da5d`; deploy e homologação são provas separadas. Não há novas provas oficiais de homologação, não aciona piloto/comercial. Revisar de-para de opção fora do grupo e preservar plano #2093 sem afrouxar seus bloqueios.
+
+## Candidata separada: de-para de complemento — 01/01/2027
+
+- [x] Reproduzir complemento errado de outro grupo do mesmo tenant aceito/resolvido, mas rejeitado pelo domínio do pedido. Corrigir preview/apply e sugestão com os mesmos grupos efetivos do domínio, verificar raiz no lote/vínculo existente, revalidar no apply e negar remapeamento de raiz que invalide filhos.
+- [x] Testar retenção da pendência após tentativa errada, aplicação correta, herança de grupo, opção arquivada, drift e remapeamento explícito coerente; PG17 restrito com escrita concorrente e isolamento de outro tenant. 51 testes verdes, zero skips; suíte focal incluída no gate PostgreSQL crítico, que falha em skip.
+- [ ] Revisão independente e gates, decidir tratamento supervisionado dos vínculos preexistentes incoerentes e confirmar integração sem misturar #2093/#2096. Nenhuma operação real nem homologação externa nesta etapa.
