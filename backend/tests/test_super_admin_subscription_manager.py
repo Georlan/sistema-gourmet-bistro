@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import uuid
 from decimal import Decimal
+from functools import partial
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from app.crypt import encrypt_field
 from app.database import SessionLocal, engine, tenant_session_scope
 from app.main import app
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
+from app.routes import super_admin_billing_v5
 from app.routes.super_admin import get_current_admin
 from app.saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
@@ -775,6 +777,19 @@ def test_lifecycle_transitions_and_worker_schedule_rules(monkeypatch):
             )
             db.commit()
             assert new_sales_allowed(db, legacy_tid, now=dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)) is True
+
+    # O avanço de período acima foi exercitado sem commit; o escopo de tenant
+    # reverte essa transação ao sair. As rotas operam sobre o ciclo persistido,
+    # com vencimento em 10/12. Use um instante entre a elegibilidade e o
+    # vencimento, em vez de deixar o relógio real mudar o resultado de reativar.
+    monkeypatch.setattr(
+        super_admin_billing_v5,
+        "transition_subscription_lifecycle",
+        partial(
+            transition_subscription_lifecycle,
+            now=dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc),
+        ),
+    )
 
     # Transições de ciclo de vida via rota HTTP Super Admin
     for action, expected_status in (
