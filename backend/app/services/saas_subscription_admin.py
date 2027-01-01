@@ -327,7 +327,9 @@ def get_restaurant_subscription_detail(
             last_paid_invoice.paid_at if last_paid_invoice is not None else None
         )
 
-    serialized_invoices = [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices]
+    from .saas_cycle_competence import invoice_commercial_reference
+    serialized_invoices = [{**_serialize_invoice(inv, price_conflict=price_conflict),
+                            **invoice_commercial_reference(db, restaurant_id, inv)} for inv in invoices]
     from .saas_nfse_preview import previews
 
     fiscal = previews(invoices, terms, restaurant_id, price_conflict)

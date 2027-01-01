@@ -42,6 +42,8 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         app.dependency_overrides[get_current_admin]=lambda:{"user":"qa-admin"}
         r=client.post(f"{base}/preview",json=payload);assert r.status_code==200,r.text
         p=r.json()
+        assert p["historical_period"]=="2026-12" and p["historical_commercial_period"]=="2026-11"
+        assert p["first_competence"]=="2027-01" and p["first_commercial_period"]=="2026-12"
         confirm={"confirm_explicit":True,"reason":"Realinhamento sintético","revision":p["revision"]}
         wrong=f"/api/super-admin/billing/restaurants/{rid+999999}/cycle-realignment"
         assert client.post(f"{wrong}/approve",json={**payload,**confirm}).status_code==409
@@ -49,6 +51,9 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         a=client.post(f"{base}/approve",json={**payload,**confirm});assert a.status_code==200,a.text
         aid=a.json()["id"]
         n=client.get(f"{base}/{aid}/notice-preview");assert n.status_code==200,n.text
+        assert "11/2026" in n.json()["message"] and "30/11/2026" in n.json()["message"]
+        assert "12/2026" in n.json()["message"] and "30/12/2026" in n.json()["message"]
+        assert "competência 2027-01" not in n.json()["message"]
         pub=client.post(f"{base}/{aid}/publish",json={**confirm,"revision":n.json()["revision"]})
         assert pub.status_code==200,pub.text
         pid=pub.json()["id"];assert pub.json()["delivered"] is False
@@ -76,6 +81,11 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         ac=client.post(f"{base}/{aid}/activate",json={**confirm,"revision":ap.json()["revision"]})
         assert ac.status_code==200,ac.text
         assert ac.json()["emission_released"] is False
+        current=client.get("/api/subscription",headers=tenant_headers)
+        assert current.status_code==200,current.text
+        invoice=current.json()["subscription"]["currentInvoice"]
+        assert invoice["period"]=="2026-12" and invoice["commercialPeriod"]=="2026-11"
+        assert invoice["commercialDueAt"].startswith("2026-11-30")
         retry=client.post(f"{tenant}/{pid}/displayed",headers=tenant_headers,json={"revision":got["revision"],"displayed":True})
         assert retry.status_code==200 and retry.json()["seen_at"]==first.json()["seen_at"]
         activated_notice=client.get(tenant,headers=tenant_headers).json()["notice"]

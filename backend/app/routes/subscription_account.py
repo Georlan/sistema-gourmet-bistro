@@ -15,6 +15,7 @@ from ..services.billing_service import (
 )
 from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
 from ..services.saas_asaas_billing import derive_invoice_operator_state
+from ..services.saas_cycle_competence import invoice_commercial_reference
 from ..services.saas_billing_policy import (
     is_recurring_trial_payment_method,
     is_trial_eligible_payment_method,
@@ -210,6 +211,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
                 {
                     'id': latest_invoice.id,
                     'period': latest_invoice.period,
+                    **invoice_commercial_reference(db, int(user.restaurante_id), latest_invoice),
                     'status': latest_invoice.status,
                     'provider': latest_invoice.provider,
                     'providerStatus': latest_invoice.provider_status,

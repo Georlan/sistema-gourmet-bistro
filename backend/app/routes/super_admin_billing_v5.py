@@ -245,6 +245,7 @@ def super_admin_approve_tariff_revision(
 @router.get("/overview")
 def super_admin_billing_overview(admin: dict = Depends(require_super_admin_permission("billing:read"))):
     del admin
+    from ..services.saas_cycle_competence import invoice_commercial_reference
     now = dt.datetime.now(dt.timezone.utc)
     with SessionLocal() as db:
         tenants: list[dict[str, Any]] = []
@@ -321,6 +322,7 @@ def super_admin_billing_overview(admin: dict = Depends(require_super_admin_permi
                             {
                                 "id": latest_invoice.id,
                                 "period": latest_invoice.period,
+                                **invoice_commercial_reference(db, tenant_id, latest_invoice),
                                 "status": latest_invoice.status,
                                 "provider": latest_invoice.provider,
                                 "providerStatus": latest_invoice.provider_status,

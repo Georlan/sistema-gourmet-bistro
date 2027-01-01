@@ -213,3 +213,15 @@ destrutiva é bloqueada. Não remover schema/histórico após registros reais.
   competência histórica). Conciliar em leitura e monitorar proteção de acesso.
   Nenhum teste com tenant real ou provider oficial. Rollback somente por
   correção forward e procedimento auditado após histórico persistido.
+
+
+### Referência comercial e chave técnica
+A proposta explícita para o calendário inicial aprovado separa o vencimento
+comercial anterior (30/11/2026, quitação reconhecida em 16/12) do vencimento
+original armazenado no provedor (01/12/2026, chave 2026-12). A mensalidade
+comercial de dezembro venceu em 30/12 e usa chave técnica 2027-01 para evitar
+colisão. Não reescrever recibo, `period`, `externalReference` nem payload
+histórico. A interface usa `commercialPeriod/commercialDueAt` somente após
+ativação; a futura descrição Asaas usa mês comercial e vencimento original.
+A chave técnica continua disponível para reconciliação, e aprovação/aviso
+exibem a referência comercial proposta antes de qualquer modificação.

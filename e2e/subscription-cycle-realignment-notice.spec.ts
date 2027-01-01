@@ -6,7 +6,7 @@ const revision='a'.repeat(64);
 const seenAt='2027-01-01T15:00:00Z';
 const notice = {
   publication_id:publicationId,approval_id:'190e98b4-e2ba-4cef-b262-b941bbf68c65',
-  message:'Correção do calendário da mensalidade. O pagamento anterior permanece registrado. O próximo vencimento é 30/12/2026, competência 2026-12, valor R$ 79,90. Você terá cinco dias após a confirmação da apresentação deste aviso, sem cobrança automática. A carência dos próximos ciclos permanece cinco dias.',
+  message:'Correção do calendário da mensalidade. O pagamento anterior de 16/12/2026 permanece reconhecido para a referência comercial de 11/2026, vencimento de 30/11/2026. A mensalidade de 12/2026 venceu em 30/12/2026, valor R$ 79,90. Você terá cinco dias após a confirmação da apresentação deste aviso, sem cobrança automática. A carência dos próximos ciclos permanece cinco dias.',
   revision,published_at:'2027-01-01T14:00:00Z',displayed_at:null,evidence_type:null,activated_at:null,grace_until:null
 };
 
@@ -86,4 +86,34 @@ test('usuário caixa não lê nem registra aviso reservado ao administrador',asy
   await expect(page.locator('.cashier-topbar')).toBeVisible();
   await expect(page.getByTestId('koma-cycle-realignment-notice')).toHaveCount(0);
   expect(reads).toBe(0);expect(writes).toBe(0);
+});
+
+test('Meu Plano apresenta mensalidade comercial de dezembro, não chave interna de janeiro',async({page})=>{
+  await mockCashierBackend(page);await seedAdmin(page);
+  let chargeCalls=0;
+  const due='2026-12-30T03:00:00Z';
+  await page.route('**/payments/direct-pix/billing-status',route=>route.fulfill({json:{
+    status:'overdue',open_total:'79.90',due_at:due,grace_until:'2027-01-06T03:00:00Z',
+    new_sales_allowed:true,can_manage_billing:true,plan_label:'KÔMA Founders',expected_amount:'79.90',
+    is_founder:true,payment_provider:'asaas',payment_state:'pending',invoice_id:'qa-realinhada'
+  }}));
+  await page.route('**/api/subscription',route=>route.fulfill({json:{contractAccepted:true,subscription:{
+    status:'past_due',provider:'asaas',billingCycle:'monthly',paymentMethodType:'pix',
+    paidUntil:due,trialEndsAt:'2026-12-01T03:00:00Z',trialStartsAfterSetup:false,canCancel:true,
+    nextDueAt:due,graceDays:5,graceUntil:'2027-01-06T03:00:00Z',planLabel:'KÔMA Founders',
+    expectedAmount:'79.90',isFounder:true,hasPayerTaxId:true,currentInvoice:{
+      id:'qa-realinhada',period:'2027-01',commercialPeriod:'2026-12',commercialDueAt:due,
+      dueAt:'2027-01-01T03:00:00Z',status:'open',provider:'asaas',amount:'79.90'
+    }
+  }}}));
+  await page.route('**/api/subscription/access-policy',route=>route.fulfill({json:{delinquency:{restricted:false,restricted_scopes:[]}}}));
+  await page.route('**/api/subscription/asaas/charge',route=>{chargeCalls++;return route.fulfill({json:{status:'blocked'}})});
+  await page.goto('/?view=caixa');
+  await page.getByTestId('koma-billing-trigger').click();
+  await page.getByTestId('koma-billing-details').getByRole('button',{name:'Ir para Meu Plano'}).click();
+  const panel=page.getByTestId('subscription-control-panel');
+  await expect(panel).toContainText('Fatura 2026-12 em aberto');
+  await expect(panel).toContainText('com vencimento em 30/12/2026');
+  await expect(panel).not.toContainText('Fatura 2027-01 em aberto');
+  expect(chargeCalls).toBe(0);
 });

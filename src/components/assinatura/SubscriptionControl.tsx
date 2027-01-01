@@ -11,6 +11,8 @@ const PendingContractOfferForm = React.lazy(() => import('./PendingContractOffer
 type CurrentInvoice = {
   id: string;
   period: string;
+  commercialPeriod?: string | null;
+  commercialDueAt?: string | null;
   status: string;
   provider?: string | null;
   providerStatus?: string | null;
@@ -841,7 +843,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="uppercase tracking-wider">{currentInv.operatorStatus}</strong>
-            <span className="text-[11px] text-koma-muted">Competência {currentInv.period}</span>
+            <span className="text-[11px] text-koma-muted">{currentInv.commercialPeriod ? `Referência comercial ${currentInv.commercialPeriod}` : `Competência ${currentInv.period}`}</span>
           </div>
           {currentInv.operatorNextStep && <p className="mt-1">{currentInv.operatorNextStep}</p>}
         </div>
@@ -851,8 +853,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
           <span>
             <strong className="uppercase mr-1.5">{currentInv.operatorStatus || 'pendente'}</strong>
-            Fatura {currentInv.period} em aberto ({brl(currentInv.amount)})
-            {currentInv.dueAt ? ` com vencimento em ${brtDate(currentInv.dueAt)}` : ''}.
+            Fatura {currentInv.commercialPeriod || currentInv.period} em aberto ({brl(currentInv.amount)})
+            {(currentInv.commercialDueAt || currentInv.dueAt) ? ` com vencimento em ${brtDate(currentInv.commercialDueAt || currentInv.dueAt)}` : ''}.
             {' '}{requiresAcceptance
               ? 'Aceite os termos para continuar para o pagamento.'
               : currentInv.operatorNextStep || 'Clique em Ver ou pagar cobrança para exibir o QR Code / Pix Copia e Cola.'}
@@ -885,7 +887,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <span className="uppercase">{currentInv.operatorStatus || 'pago'}</span>
-            {' · '}Fatura {currentInv.period} quitada ({brl(currentInv.amount)})
+            {' · '}Fatura {currentInv.commercialPeriod || currentInv.period} quitada ({brl(currentInv.amount)})
             {currentInv.paidAt ? ` em ${brtDate(currentInv.paidAt)}` : ''}.
             {currentInv.operatorNextStep ? ` ${currentInv.operatorNextStep}` : ''}
           </span>

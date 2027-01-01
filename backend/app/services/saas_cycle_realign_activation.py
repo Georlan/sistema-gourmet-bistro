@@ -43,9 +43,11 @@ def _notice(a):
     end=dt.datetime.fromisoformat(p["historical_end"]).astimezone(FORTALEZA)
     paid=dt.datetime.fromisoformat(p["historical_paid_at"]).astimezone(FORTALEZA)
     amount=p["amount"].replace(".",",")
+    previous=dt.datetime.fromisoformat(p["historical_commercial_due"]).astimezone(FORTALEZA)
     return (f"Correção do calendário da mensalidade: seu pagamento de R$ {amount} em {paid:%d/%m/%Y} "
-        "continua reconhecido, com comprovante original preservado. "
-        f"O novo ciclo vai de {due:%d/%m/%Y} a {end:%d/%m/%Y}, competência {p['first_competence']}, "
+        f"permanece reconhecido para a referência comercial de {previous:%m/%Y}, vencimento de {previous:%d/%m/%Y}, "
+        "com comprovante original preservado. "
+        f"A mensalidade de {due:%m/%Y}, vencida em {due:%d/%m/%Y}, corresponde ao novo ciclo até {end:%d/%m/%Y}, "
         f"no valor de R$ {amount}. Não haverá cobrança duplicada nem bloqueio antes de cinco dias "
         f"contados da exibição deste aviso. Nenhuma nova cobrança foi emitida por este aviso. "
         f"Os próximos ciclos seguem o dia {p['anchor_day']} e carência padrão de cinco dias.")
@@ -113,7 +115,7 @@ def _activation_plan(db,rid,a,now,lock):
         raise CycleRealignmentConflict("Carência de transição expirada antes da ativação.")
     plan={"approval_id":a.id,"approval_revision":a.revision,"notice_id":notice.id,
           "notice_at":seen.isoformat(),"first_due":due.isoformat(),"grace_deadline":deadline.isoformat(),
-          "first_competence":a.plan["first_competence"],"amount":a.plan["amount"]}
+          "first_competence":a.plan["first_competence"],"commercial_period":a.plan["first_commercial_period"],"amount":a.plan["amount"]}
     plan["revision"]=_digest(plan)
     return plan
 
@@ -183,7 +185,7 @@ def _release_plan(db,rid,now):
         raise CycleRealignmentConflict("Competência já contém fatura; revise antes de liberar.")
     a=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=rid).one()
     p={"approval_id":a.approval_id,"first_due":mapping["first_due"].isoformat(),
-       "competence":period,"amount":mapping["plan"]["amount"],"notice_id":a.notice_reference,
+       "competence":period,"commercial_period":mapping["plan"]["first_commercial_period"],"amount":mapping["plan"]["amount"],"notice_id":a.notice_reference,
        "grace_deadline":mapping["transition_grace_until"].isoformat(),
        "subscription_updated_at":_utc(sub.updated_at).isoformat()}
     p["revision"]=_digest(p)

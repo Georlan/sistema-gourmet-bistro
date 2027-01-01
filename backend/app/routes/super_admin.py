@@ -698,6 +698,7 @@ def update_tenant(
 def restaurant_billing_history(restaurant_id: int, admin=Depends(require_super_admin_permission("billing:read"))):
     from ..models import DirectPixFeeInvoice
     from ..services.direct_pix_billing import billing_summary
+    from ..services.saas_cycle_competence import invoice_commercial_reference
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
             if db.query(Restaurante.id).filter(Restaurante.id == restaurant_id).scalar() is None:
@@ -705,7 +706,7 @@ def restaurant_billing_history(restaurant_id: int, admin=Depends(require_super_a
             rows = db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == restaurant_id).order_by(
                 DirectPixFeeInvoice.period.desc()).limit(24).all()
             return {'billing': billing_summary(db, restaurant_id), 'invoices': [
-                {'id': row.id, 'period': row.period, 'fees': str(row.fees),
+                {'id': row.id, 'period': row.period, **invoice_commercial_reference(db, restaurant_id, row), 'fees': str(row.fees),
                  'subscription_amount': str(row.subscription_amount),
                  'total': str(row.fees + row.subscription_amount), 'status': row.status,
                  'due_at': row.due_at.isoformat() if row.due_at else None,

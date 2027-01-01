@@ -48,6 +48,9 @@ class RealignmentPreview:
     historical_period: str
     historical_start: dt.datetime
     historical_end: dt.datetime
+    historical_commercial_due: dt.datetime
+    historical_commercial_period: str
+    first_commercial_period: str
     corrected_end: dt.datetime
     first_due: dt.datetime
     first_competence: str
@@ -117,7 +120,9 @@ def preview_monthly_realign(paid: PaidCycle, *, anchor_day: int, current_start: 
               anchor_day,grace_days,competence,
               sorted((x.invoice_id,x.period,_utc(x.due_at).isoformat(),x.status) for x in invoices)]
     revision=sha256(json.dumps(material,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+    previous_anchor = _anchor_in_month(first_due, anchor_day, -1)
     return RealignmentPreview(paid.tenant_id,paid.invoice_id,paid.period,start,end,
+        previous_anchor,_month_key(previous_anchor),_month_key(first_due),
         first_due,first_due,competence,1,anchor_day,grace_days,
         first_due+dt.timedelta(days=grace_days),paid.amount,revision)
 

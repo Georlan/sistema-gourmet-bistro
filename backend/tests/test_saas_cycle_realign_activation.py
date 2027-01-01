@@ -92,6 +92,10 @@ def test_explicit_release_fake_provider_settlement_and_refund_preserve_historica
         new=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid,period="2027-01").one()
         assert new.id!=iid and new.subscription_due_at.replace(tzinfo=dt.timezone.utc)==date(2026,12,30)
         payment=fake.payments[response["paymentId"]]
+        assert payment["description"]=="QA — mensalidade 12/2026, vencimento 30/12/2026"
+        from app.services.saas_cycle_competence import invoice_commercial_reference
+        assert invoice_commercial_reference(db,rid,new)=={"commercialPeriod":"2026-12","commercialDueAt":date(2026,12,30).isoformat()}
+        assert invoice_commercial_reference(db,rid,original)["commercialPeriod"]=="2026-11"
         payment.update(status="RECEIVED",paymentDate="2027-01-03",confirmedDate="2027-01-03",creditDate="2027-01-03")
         for _ in range(2):
             service.reconcile_asaas_invoice_status(db,restaurant_id=rid,invoice_id=new.id,asaas_service=fake.service())

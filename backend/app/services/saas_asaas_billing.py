@@ -1107,7 +1107,10 @@ def _ensure_asaas_invoice_charge_locked(
     due_local_date = due_at.astimezone(BILLING_TIMEZONE).date()
     today_local_date = now.astimezone(BILLING_TIMEZONE).date()
     effective_due_date = max(due_local_date, today_local_date)
-    description = f"{resolved_price.plan_label} — competência {invoice.period}"
+    # The realigned period is an internal uniqueness key, not the commercial
+    # month displayed by Asaas. Preserve externalReference and historical payload.
+    description = (f"{resolved_price.plan_label} — mensalidade {due_local_date:%m/%Y}, vencimento {due_local_date:%d/%m/%Y}"
+                   if mapping else f"{resolved_price.plan_label} — competência {invoice.period}")
 
     # Persistir a tentativa ANTES do POST externo para sobreviver a timeout/reinício/concorrência.
     attempt_number = int(invoice.payment_attempt or 0) + 1

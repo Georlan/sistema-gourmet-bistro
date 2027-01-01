@@ -39,6 +39,9 @@ def active_cycle_mapping(db, restaurant_id: int) -> dict[str, Any] | None:
                 or notice>_utc(activation.activated_at) or not activation.notice_reference
                 or _utc(activation.transition_grace_until)!=deadline
                 or p["first_competence"]!=_month_key(first,1)
+                or p["first_commercial_period"]!=_month_key(first)
+                or _utc(dt.datetime.fromisoformat(p["historical_commercial_due"]))!=_anchor_in_month(first,p["anchor_day"],-1)
+                or p["historical_commercial_period"]!=_month_key(first,-1)
                 or first!=_anchor_in_month(first,p["anchor_day"])):
             raise ValueError
     except (KeyError,TypeError,ValueError,AttributeError) as exc:
@@ -58,3 +61,24 @@ def subscription_competence(db, restaurant_id: int, due_at: dt.datetime) -> str:
     if due!=_anchor_in_month(due,mapping["anchor_day"]):
         raise CycleRealignmentConflict("Vencimento fora do calendário realinhado.")
     return _month_key(due,mapping["offset"])
+
+
+def invoice_commercial_reference(db, restaurant_id: int, invoice) -> dict:
+    """Display-only reference; never mutate period/provider payload or receipt.
+
+    An approved realignment distinguishes the prior contractual anchor from
+    the historical provider due date. Future invoices display their original
+    contractual due date, not an internal shifted key or a reissued Pix date.
+    """
+    mapping=active_cycle_mapping(db,restaurant_id)
+    if not mapping:
+        return {}
+    if invoice.id==mapping["historical_invoice_id"]:
+        due=_utc(dt.datetime.fromisoformat(mapping["plan"]["historical_commercial_due"]))
+    else:
+        if invoice.subscription_due_at is None:
+            return {}
+        due=_utc(invoice.subscription_due_at)
+        if due<mapping["first_due"] or subscription_competence(db,restaurant_id,due)!=invoice.period:
+            return {}
+    return {"commercialPeriod":_month_key(due),"commercialDueAt":due.isoformat()}
