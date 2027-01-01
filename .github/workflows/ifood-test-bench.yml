@@ -105,6 +105,14 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
 
+      - name: Guard exact TEST and commercial reference IDs before OAuth or database setup
+        env:
+          KOMA_IFOOD_CLIENT_ID: ${{ secrets.KOMA_IFOOD_CLIENT_ID }}
+          KOMA_IFOOD_CLIENT_SECRET: ${{ secrets.KOMA_IFOOD_CLIENT_SECRET }}
+          KOMA_IFOOD_APPROVED_CLIENT_ID: ${{ secrets.KOMA_IFOOD_APPROVED_CLIENT_ID }}
+        shell: bash
+        run: python3 backend/scripts/validate_ifood_test_bench_config.py
+
       - name: Setup Python
         uses: actions/setup-python@v6
         with:

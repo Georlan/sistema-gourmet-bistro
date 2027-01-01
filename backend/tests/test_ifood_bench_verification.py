@@ -19,3 +19,35 @@ def test_ambiguous_cycle_never_claims_kanban_proof(result):
 
 def test_positive_empty_queue_cycle_can_proceed_to_readback():
     require_successful_poll({"poll":{"received":1}, "created":1, "queue":{}})
+
+
+def test_setup_pins_distinct_public_application_ids(monkeypatch, capsys):
+    from app.services.ifood_readiness import _COMMERCIAL_APP, _TEST_APP
+    from scripts.validate_ifood_test_bench_config import main
+
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", str(_TEST_APP))
+    monkeypatch.setenv("KOMA_IFOOD_APPROVED_CLIENT_ID", str(_COMMERCIAL_APP))
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "opaque-local-qa")
+    assert main() == 0
+    result = capsys.readouterr()
+    assert "Identidades" in result.out
+    assert str(_TEST_APP) not in result.out and str(_COMMERCIAL_APP) not in result.out
+    assert "opaque-local-qa" not in result.out
+
+    monkeypatch.setenv("KOMA_IFOOD_APPROVED_CLIENT_ID", str(_TEST_APP))
+    assert main() == 1
+    result = capsys.readouterr()
+    assert "ID público do aplicativo comercial" in result.err
+    assert str(_TEST_APP) not in result.err
+
+    monkeypatch.setenv("KOMA_IFOOD_APPROVED_CLIENT_ID", str(_COMMERCIAL_APP))
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", str(_COMMERCIAL_APP))
+    assert main() == 1
+    result = capsys.readouterr()
+    assert "Teste C" in result.err
+    assert str(_COMMERCIAL_APP) not in result.err
+
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", str(_TEST_APP))
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", " ")
+    assert main() == 1
+    assert "KOMA_IFOOD_CLIENT_SECRET" in capsys.readouterr().err
