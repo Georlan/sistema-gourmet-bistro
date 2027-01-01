@@ -559,3 +559,168 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
   expect(publishAttempts).toBe(3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
+
+test('prepara produto simples com foto e categoria sem publicar candidato (fixture)', async ({ page }) => {
+  await mockCashierBackend(page);
+  const merchant = randomUUID();
+  const base = '**/api/integracoes/canais/ifood';
+  let previewBody: unknown;
+  let applyCalls = 0;
+  await page.route(base + '/onboarding', route => route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({ json: {
+    provider: 'ifood', connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant,
+      merchant_name: 'Loja QA', environment: 'test', authorization_status: 'authorized',
+      authorized_modules: { events: true, order: true, merchant: true, catalog: true },
+      catalog_query_enabled: true, module_limitations: [], auto_accept: false, server_managed_credentials: true,
+    }, payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route(base + '/catalogo/pendencias?merchant_id=' + merchant, route => route.fulfill({ json: {
+    pending_items: [], links: [], local_products: [{ id: 'local-1', nome: 'Produto Teste', preco: 9.9 }], local_modifiers: [],
+  } }));
+  await page.route(base + '/catalogo/publicacao/previa', route => {
+    previewBody = route.request().postDataJSON();
+    return route.fulfill({ json: {
+      action: 'create_simple_item', catalog_id: 'c1', environment: 'test', preview_id: 'a'.repeat(64),
+      noop: false, requires_explicit_confirmation: true, conflicts: [],
+      summary: { name: 'Produto Teste', category_name: 'Teste Homologação', create_category: true,
+        ifood_price: 9.9, local_price: 9.9, photo_sha256: 'b'.repeat(64) },
+    } });
+  });
+  await page.route(base + '/catalogo/publicacao/aplicar', route => {
+    applyCalls++;
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ ...previewBody as object, confirm_explicit: true, preview_id: 'a'.repeat(64) });
+    return route.fulfill({ json: { action: 'create_simple_item', applied: true, noop: false, readback_status: 'matched' } });
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  const region = page.getByRole('region', { name: 'Publicar no iFood' });
+  await region.getByLabel('Operação de publicação iFood').selectOption('create_simple_item');
+  await region.getByLabel('Nome da categoria no iFood').fill('Teste Homologação');
+  await region.getByLabel('Novo preço no iFood').fill('9,90');
+  await expect(region.getByRole('button', { name: 'Gerar prévia de publicação' })).toBeDisabled();
+  // Original synthetic PNG of an apple, no external source.
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAIAAABMXPacAAADhUlEQVR42u2dLU8dURCGl+FaLAYECH4Aoj+ilfiKGgxJDbmShKSS1DSpwVTgke2PqGhSiyiiiNZWVbSp2GRzcz+2e8+Z7/O+igC5mXmfmdndc3LP7vz+8bWD7ESwAAAAAAIAAIAAAAAgAAAACAAAAAIAAIAAAAAgAEivWVPZvrq73vSnDy+vTULaSb8jNmK6BxiZARRYr4+B4L7cJzQH4Or1Ja93CgxSjaAewPdne7wfKzqLKF/54zkAag9A0PLP2QGHn39FuQCkHUFcDBQeBTIAWDt/6hnoPIhlXgvqHXS+FJEWwJt3b1fddLgYFx7AVvc/Vi7jOQC3obrlP8wfAIDaAxCo/GMDiLv8gBHkSMH2A75czIef73f/rv7D2R/quu70/Q0A8Du+qLXuDwCW5JmHUwCbfC8D4JmEOwD/tb7YfZ8YvACY4jsXAFckXADYyv1NJLZ13wkDYwDF1q+SKANgjsEMAJf1jDLBQHDfNiqC+7axEdy3jVD1GrCY2/GL5/0P3z5+cohB7XqgB2Bwf7B+UQ4x6DCglH0dKGZSzmRt+Y/8Pj0D8uB+ywwoQReHZoAdMWORWuFMmTA+p5BoE1DEts3EACMo4wjKV/5yeaED0nVA1vIXyg4dkPc2FDIAMNKhU9Y7fS5Ni04hdABGEACoaXzChJg/rgFMGY6bXI7lPuNlACPIWAZfU+2L3fmmfGYA8B0jCAAgAAAACAAAAAKARAACfT3aT6boAIwgAIDyAGjhMsCbIzoAIwgAMIUMs0MHpOuAp8eH/fl5SrP25+dPjw+8nznjtb6Fmu3TPDg68dUBS+7na4KljLiqjeRqPxODtbmwMCAh9xtRfe4kGkGOJhjPopIBSfOPzmBK/DUMSKH74jKYHnkxA/KWSUT3DUZQAfBYDAqiLWsCyldTseKkxLmFiJDSZ+g8NmokT7dRzWyz/Xlz26z1vcoP7WNcgTDEwGh92footVyAHiZh1bGVEstwCt0g4Xvx9kDtuaFCS6FCGIRKvmZzhuHgVtHlaBYSoqOmcmuM5+RctS2BiTzUhnv9xiTb0cUNbsuwbAuTq2hac7+TOLw7fSvwlho5jy+3+53o8fXJWkGosDTeHxCahHRD673AIRwGnVlq8Bor5ySUr2HGL3JzAsPwxsHXyzzVePi5VQvwQudKKs5vi4O9UTuf8A0ZAAAACAAAAAIAAIAM9A9jAJI0QP8nQwAAAABJRU5ErkJggg==', 'base64');
+  await region.getByLabel('Foto do produto no iFood').setInputFiles({ name: 'teste.png', mimeType: 'image/png', buffer: bytes });
+  await region.getByRole('button', { name: 'Gerar prévia de publicação' }).click();
+  expect(previewBody).toMatchObject({
+    action: 'create_simple_item', merchant_id: merchant,
+    payload: { local_product_id: 'local-1', category_name: 'Teste Homologação', price: '9.90',
+      image_data: 'data:image/png;base64,' + bytes.toString('base64') },
+  });
+  await expect(region.getByText(/Categoria: Teste Homologação/)).toBeVisible();
+  await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+  await expect(region.getByRole('button', { name: 'Confirmar e publicar no iFood' })).toHaveCount(0);
+  expect(applyCalls).toBe(0);
+});
+
+test('prepara preço e pausa de complemento vinculado sem publicar candidato (fixture)', async ({ page }) => {
+  await mockCashierBackend(page);
+  const merchant = randomUUID(), item = randomUUID(), option = randomUUID();
+  const base = '**/api/integracoes/canais/ifood';
+  let pending: any;
+  let attempts = 0;
+  await page.route(base + '/onboarding', route => route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({ json: {
+    provider: 'ifood', connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant, merchant_name: 'Loja QA',
+      environment: 'test', authorization_status: 'authorized', authorized_modules: { events: true, order: true, merchant: true, catalog: true },
+      catalog_query_enabled: true, module_limitations: [], auto_accept: false, server_managed_credentials: true,
+    }, payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route(base + '/catalogo/pendencias?merchant_id=' + merchant, route => route.fulfill({json:{
+    pending_items: [], links: [
+      { id:'option-1', item_kind:'option', local_id:'modifier-1', external_path_key:item+'/'+option, external_name:'Complemento Teste' }
+    ], local_products:[], local_modifiers:[],
+  }}));
+  await page.route(base + '/catalogo/publicacao/previa', route => {
+    pending=route.request().postDataJSON();
+    const price=pending.action==='update_option_price';
+    expect(pending.merchant_id).toBe(merchant);
+    expect(pending.payload).toMatchObject({ external_item_id:item, external_option_id:option, context:'DEFAULT' });
+    expect(pending.payload[price?'price':'status']).toBe(price?'3.25':'UNAVAILABLE');
+    return route.fulfill({json:{action:pending.action, catalog_id:'c1', environment:'test', preview_id:'c'.repeat(64),
+      noop:false, conflicts:[], requires_explicit_confirmation:true, summary:{item_name:'Complemento Teste', context:'DEFAULT',
+        before:{price:0,status:'AVAILABLE'}, after:{price:price?3.25:0,status:price?'AVAILABLE':'UNAVAILABLE'}}}});
+  });
+  await page.route(base + '/catalogo/publicacao/aplicar', route => {
+    attempts++;
+    expect(route.request().postDataJSON()).toMatchObject({...pending,preview_id:'c'.repeat(64),confirm_explicit:true});
+    return route.fulfill({json:{applied:true,noop:false,readback_status:'matched'}});
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  const region=page.getByRole('region',{name:'Publicar no iFood'});
+  for (const action of ['update_option_price','update_option_status']) {
+    await region.getByLabel('Operação de publicação iFood').selectOption(action);
+    await region.getByLabel('Complemento vinculado no iFood').selectOption(item+'/'+option);
+    if (action==='update_option_price') await region.getByLabel('Novo preço no iFood').fill('3,25');
+    else await region.getByLabel('Disponibilidade no iFood').selectOption('UNAVAILABLE');
+    await region.getByRole('button',{name:'Gerar prévia de publicação'}).click();
+    await expect(region.getByText('Complemento Teste',{exact:true}).last()).toBeVisible();
+    await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+    await expect(region.getByRole('button',{name:'Confirmar e publicar no iFood'})).toHaveCount(0);
+  }
+  expect(attempts).toBe(0);
+});
+
+test('prepara grupo e dois complementos com fotos sem IDs manuais (fixture C2)', async ({ page }) => {
+  await mockCashierBackend(page);
+  const merchant=randomUUID(),base='**/api/integracoes/canais/ifood';
+  let pending: any;let applyCount=0;
+  await page.route(base+'/onboarding',r=>r.fulfill({json:{status:'not_started',id:null,binding:null}}));
+  await page.route(base,r=>r.fulfill({json:{provider:'ifood',connection:{
+    state:'conectado',activity_state:'idle_no_orders',merchant_id:merchant,merchant_name:'Loja QA',environment:'test',
+    authorization_status:'authorized',authorized_modules:{events:true,order:true,merchant:true,catalog:true},
+    catalog_query_enabled:true,module_limitations:[],auto_accept:false,server_managed_credentials:true
+  },payment_mappings:{prepaid:[],collect_on_delivery:[],review:[]},internal_methods:[]}}));
+  await page.route(base+'/catalogo/pendencias?merchant_id='+merchant,r=>r.fulfill({json:{
+    pending_items:[],links:[],local_products:[{id:'prod-c2',nome:'Produto Teste',preco:9.90,
+      grouped_options:[{nome:'Grupo Teste',options:[
+        {id:'opt-local-a',nome:'Complemento A',preco:1,ativo:true},
+        {id:'opt-local-b',nome:'Complemento B',preco:0,ativo:false}
+      ]}]}],local_modifiers:[],
+  }}));
+  await page.route(base+'/catalogo/publicacao/previa',r=>{
+    pending=r.request().postDataJSON();
+    expect(pending).toMatchObject({merchant_id:merchant,action:'create_grouped_item',payload:{
+      category_name:'Teste Homologação',local_product_id:'prod-c2',
+    }});
+    expect(Object.keys(pending.payload.option_photos).sort()).toEqual(['opt-local-a','opt-local-b']);
+    expect(Object.values(pending.payload.option_photos).every(v=>String(v).startsWith('data:image/png;base64,'))).toBe(true);
+    return r.fulfill({json:{action:'create_grouped_item',catalog_id:'c2',environment:'test',preview_id:'e'.repeat(64),
+      noop:false,conflicts:[],requires_explicit_confirmation:true,summary:{name:'Produto Teste',
+      category_name:'Teste Homologação',ifood_price:9.90,photo_sha256:'a'.repeat(64),
+      group:{name:'Grupo Teste',min:0,max:2,options:[
+        {name:'Complemento A',price:1,status:'AVAILABLE'},
+        {name:'Complemento B',price:0,status:'UNAVAILABLE'}]}}}});
+  });
+  await page.route(base+'/catalogo/publicacao/aplicar',r=>{
+    applyCount++;expect(r.request().postDataJSON()).toMatchObject({...pending,preview_id:'e'.repeat(64),confirm_explicit:true});
+    return r.fulfill({json:{applied:true,noop:false,readback_status:'matched'}});
+  });
+  await seedCashierSession(page);await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab',{name:'Canais'}).click();
+  await page.getByRole('navigation',{name:'Configurações do iFood'}).getByRole('button',{name:'Produtos'}).click();
+  const region=page.getByRole('region',{name:'Publicar no iFood'});
+  await region.getByLabel('Operação de publicação iFood').selectOption('create_grouped_item');
+  await region.getByLabel('Nome da categoria no iFood').fill('Teste Homologação');
+  const buffer=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAIAAAABc2X6AAABgElEQVR42u3cPWrDQBCGYWvwNQIBQ27hu7hN6QOkygFcps1d0vgMBkMguUJ6d2YbOav52d1B71YCw848+rSSjGRPf7/nzZqGbFY2AAMGDBgwYMCAAUeNbctiX4fj3Ef7z1ObHqboLw8PkF3wgWAFtQE7BGykhrJlZK37bM4JuzcXEbWk0DrOLym0jlUki9arliTSulTkXnrseO11JZ3WWJ1DOkO8lh5IOEm86k5IGPDaweMsYF0/JAwYMGDAgAEnAjd76hXUDwkDBjzQMlZ0QsJ5Qtb1QMJJQlZXly5Ve2k5pDOEbKwo3TtoXMv0Usv39XLf/nn/iNY+vb3et593L+3ApbMcoeZSW46l8mXgOWooe46qY4uvtrI/X219bwsSrp/RK2rFjqvJuQqs0FrYlmPkX3P4+9Jl9w/wvguhJ7iLynrSUl/0Go+aPsVxrvG1yy5LI5vre/O80xqc6nwvPbjTB9wY77KmYn/Go94LceeLiT89AAwYMGDAgAEDBuwzboKboy+iU8MYAAAAAElFTkSuQmCC','base64');
+  const bufferA=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAIAAAABc2X6AAABG0lEQVR42u3cu23DMBAAUJPIIAYCZJq0GcATZIAUgYsM4AkyQNoMkRkCGEjhFdK7cGMIMMyfJAp616kQj088UipEhv/Tz2ZNETcrC2BgYGBgYOD54qG+id3hY8oef76+zTnCE2vrM8ZlaevzxsVpK7NbpYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGbRsnPpX/H3x66funG9vEp666QtW9pQN1/f82lfX9+ub5MZ8eagR1knUubVXSxsoynN9/KmGhOKulOJm1K3K1tryXggqW/23rOGOH+zYk9jM1b7Fmb/eHR4aI97pdWP/LicguttsRPgG8yp8KoZwAUP4Xx1ovg0ANgYGBgYGBgYOA2cQafs01YBd9VpgAAAABJRU5ErkJggg==','base64');
+  const bufferB=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAIAAAABc2X6AAABQElEQVR42u2cy40CMRAF7RZ5sBISqREA+XEmBqRFHEiBOwcS8KfdH7kcgLtr6o3HPnjq530vOw0pmw2AAQYYYIABBnhD4OftuhHwj9aFmUjbhtleMobN1ypjyRj2+BRZShZ3WmNmIu23r7KRjGHXbbOBZAx7n4pWS5ZQtAbMRDrGEX+dZAwH0LtUMoZj6F0nWcLSLmIm0vFCqDsnhuN9SHRnlvi0uvMT6ZB6FatgOKperVoYDqxXpaLkop2vS6TD652sjuEMemd6wHASvcOdSF7asX6IdCq9A11hOJve3t4wnFBvV4eH1gdzvGxk+PX/SAHT0ifvMMCllL/TOQVMS5+iOFd82r5IR2Zu760OXJgOtWj3aqgzN8QdyYfjVrWuxBvAq7xTdek/AIafwrr1ovLTA4ABBhhggAEGGGCAdcYXC+mVyEsZE68AAAAASUVORK5CYII=','base64');
+  await region.getByLabel('Foto do produto no iFood').setInputFiles({name:'produto.png',mimeType:'image/png',buffer});
+  await region.getByLabel('Foto do complemento Complemento A').setInputFiles({name:'a.png',mimeType:'image/png',buffer:bufferA});
+  const preview=region.getByRole('button',{name:'Gerar prévia de publicação'});
+  await expect(preview).toBeDisabled();
+  await region.getByLabel('Foto do complemento Complemento B').setInputFiles({name:'b.png',mimeType:'image/png',buffer:bufferB});
+  await preview.click();
+  await expect(region.getByText(/Complemento B · R.*0,00 · UNAVAILABLE/)).toBeVisible();
+  await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+  await expect(region.getByRole('button',{name:'Confirmar e publicar no iFood'})).toHaveCount(0);
+  expect(applyCount).toBe(0);
+});
