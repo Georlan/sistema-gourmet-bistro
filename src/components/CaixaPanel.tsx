@@ -3,6 +3,7 @@ import { usePresencialControl } from './caixa/settings/usePresencialControl';
 import { AvailabilityProvider } from './caixa/online-menu/OnlineOrderEmergencyControl';
 import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
+import { useQuickStoreControl } from './caixa/online-menu/useQuickStoreControl';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
@@ -321,6 +322,15 @@ export function CaixaPanel({
   const handleSidebarNavigation = (id: string, closeMobile = false) => {
     if (paymentBlock && id === 'vendas_novo_pedido') return;
     navigateCashier(id, closeMobile);
+  };
+
+  const { quickStoreControl, requestQuickStoreControl, consumeQuickStoreControl } = useQuickStoreControl(
+    billingIdentity, activeTab === 'cardapio_digital' && activeSubTab === 'cardapio_pedidos',
+  );
+  const openQuickStoreControl = (action: 'pause' | 'resume') => {
+    if (paymentBlock || !canAccessSection('online_pedidos')) return;
+    requestQuickStoreControl(action);
+    handleSidebarNavigation('online_pedidos');
   };
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
@@ -1190,6 +1200,7 @@ export function CaixaPanel({
                 pendingOrders={pendingAcceptanceOrders}
                 onNavigate={(id) => { if (id === 'hoje_conversas') setIsChatDrawerOpen(true); else if(id==='hoje_fila'){handleSidebarNavigation('vendas_pedidos');setIsDrawerOpen(true);} else handleSidebarNavigation(id); }}
                 canNavigate={(id) => id === 'hoje_conversas' || (!setupMode && getCashierSidebarGroupsForPlan(currentPlanId, planEntitlements, showSalon, presencialEnabled).some(group => group.items.some(item => item.id === (id==='hoje_fila'?'vendas_pedidos':id) || item.children?.some(child => child.id === (id==='hoje_fila'?'vendas_pedidos':id)))))}
+                onOpenStoreControl={openQuickStoreControl}
                 onRetry={() => { void fetchTurno(); void fetchTurnoResumo(); void fetchDeliveryOrders(); void refreshChatUnreadCount(); }}
               />
               </React.Suspense>
@@ -1724,7 +1735,7 @@ export function CaixaPanel({
               label="Cardápio online"
               retainInactiveProps
               load={loadCashierOnlineMenu}
-              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons, subscriptionBlocked: Boolean(paymentBlock) }}
+              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons, subscriptionBlocked: Boolean(paymentBlock), quickStoreControl, onQuickStoreControlConsumed: consumeQuickStoreControl }}
             />
           </div>
         </main>

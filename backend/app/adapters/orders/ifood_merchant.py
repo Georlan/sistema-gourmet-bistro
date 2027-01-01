@@ -1,6 +1,7 @@
 """Food Merchant v1.0. Entire-week writes need a fresh comparison and readback."""
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from time import sleep
+from typing import Any, Callable, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator, model_validator
@@ -9,6 +10,8 @@ from .ifood_api import IfoodAPI, IfoodAPIError
 
 DAYS = "MONDAY TUESDAY WEDNESDAY THURSDAY FRIDAY SATURDAY SUNDAY".split()
 MIN_STATUS_POLL_INTERVAL_SECONDS = 30
+# Food interruption changes may be accepted before becoming visible in GET.
+_PAUSE_READBACK_DELAYS_SECONDS = (1.5, 2.5)
 
 
 def _utc_seconds(value: datetime) -> datetime:
@@ -141,6 +144,10 @@ class ExistingPause(BaseModel):
         return self
 
 
+def _pause_snapshot(rows: list[ExistingPause]):
+    return sorted((row.id, row.start, row.end, row.description) for row in rows)
+
+
 class Message(BaseModel):
     model_config = ConfigDict(extra="ignore")
     title: str = ""
@@ -257,12 +264,32 @@ class Merchant:
                 raise IfoodAPIError("opening-hours", "readback_mismatch")
         return target
 
+    def _confirm_pause_readback(
+        self, now: datetime, before: list[ExistingPause],
+        matches: Callable[[list[ExistingPause]], bool],
+    ) -> list[ExistingPause]:
+        baseline = _pause_snapshot(before)
+        rows = self.pauses(now)
+        for delay in _PAUSE_READBACK_DELAYS_SECONDS:
+            if matches(rows):
+                return rows
+            # Retry a GET only for the exact prior state, never an unexpected
+            # conflicting change. Upstream errors (including 429) propagate.
+            if _pause_snapshot(rows) != baseline:
+                raise IfoodAPIError("interruptions", "readback_mismatch")
+            sleep(delay)
+            rows = self.pauses(now)
+        if not matches(rows):
+            raise IfoodAPIError("interruptions", "readback_mismatch")
+        return rows
+
     def pause(self, proposed: Pause, now: datetime):
         description = proposed.description.strip()
         if (proposed.start < now or not description
                 or not timedelta(minutes=1) <= proposed.end - proposed.start <= timedelta(days=7)):
             raise ValueError("Confira o motivo e a duração da pausa.")
-        if any(p.start < proposed.end and proposed.start < p.end for p in self.pauses(now)):
+        before = self.pauses(now)
+        if any(p.start < proposed.end and proposed.start < p.end for p in before):
             raise ValueError("Já existe pausa neste intervalo.")
         payload = {
             "description": description,
@@ -281,21 +308,26 @@ class Merchant:
             created_id = created.get("id")
         start_norm = _utc_seconds(proposed.start)
         end_norm = _utc_seconds(proposed.end)
-        rows = self.pauses(now)
-        matched = sum(
-            (created_id is None or p.id == created_id)
-            and (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip()) == (start_norm, end_norm, description)
-            for p in rows
-        )
-        if matched != 1:
-            raise IfoodAPIError("interruptions", "readback_mismatch")
-        return rows
+        baseline = _pause_snapshot(before)
+
+        def matches(rows: list[ExistingPause]) -> bool:
+            candidates = [
+                i for i, p in enumerate(rows)
+                if (created_id is None or p.id == created_id)
+                and (_utc_seconds(p.start), _utc_seconds(p.end), p.description.strip())
+                == (start_norm, end_norm, description)
+            ]
+            if len(candidates) != 1:
+                return False
+            i = candidates[0]
+            return _pause_snapshot(rows[:i] + rows[i + 1:]) == baseline
+
+        return self._confirm_pause_readback(now, before, matches)
 
     def remove(self, pause_id: str, now: datetime):
-        if not any(p.id == pause_id for p in self.pauses(now)):
+        before = self.pauses(now)
+        if not any(p.id == pause_id for p in before):
             raise ValueError("Pausa não encontrada ou vencida.")
         self._write("DELETE", "interruptions/" + pause_id, 204)
-        rows = self.pauses(now)
-        if any(p.id == pause_id for p in rows):
-            raise IfoodAPIError("interruptions", "readback_mismatch")
-        return rows
+        expected = _pause_snapshot([p for p in before if p.id != pause_id])
+        return self._confirm_pause_readback(now, before, lambda rows: _pause_snapshot(rows) == expected)

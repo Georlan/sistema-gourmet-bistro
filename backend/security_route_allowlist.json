@@ -80,6 +80,7 @@
     "POST /api/provisioning/public/start": "public_intentional",
     "POST /api/signups": "public_intentional",
     "POST /api/super-admin/token": "public_intentional",
+    "POST /api/webhooks/ifood": "public_signed_webhook",
     "POST /api/webhooks/resend": "public_signed_webhook",
     "POST /api/whatsapp/webhook": "public_signed_webhook",
     "POST /auth/ativar": "public_intentional",

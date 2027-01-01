@@ -895,7 +895,11 @@ def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db, enf
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
     charge = _new_refund_test_charge(db, due=due, svc=svc)
     payment = fake.payments[charge["paymentId"]]
-    payment["status"] = "RECEIVED"
+    # Simulate the historic payment on the invoice due date, not the real clock.
+    # Without provider dates this becomes a late shifted cycle after January 1,
+    # for which legacy access backfill must intentionally fail closed.
+    payment.update(status="RECEIVED", confirmedDate=due.isoformat(),
+                   paymentDate=due.isoformat(), creditDate=due.isoformat())
     assert reconcile_asaas_payment_event(
         db, event_id="evt_legacy_paid", event_type="PAYMENT_RECEIVED",
         payment_payload=payment, asaas_service=svc,
@@ -930,7 +934,9 @@ def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db, en
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
     charge = _new_refund_test_charge(db, due=due, svc=svc)
     pid = charge["paymentId"]
-    fake.payments[pid]["status"] = "RECEIVED"
+    # This scenario represents payment on the due date, independent of CI date.
+    fake.payments[pid].update(status="RECEIVED", confirmedDate=due.isoformat(),
+                              paymentDate=due.isoformat(), creditDate=due.isoformat())
     def webhook(event_id, event_type):
         return reconcile_asaas_payment_event(
             db, event_id=event_id, event_type=event_type,

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   AlertTriangle,
   ChevronRight,
@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { OnlineAvailabilityState } from '../../../domain/onlineAvailability';
 import { formatShiftDuration } from '../shift/formatShiftDuration';
-import { invalidateOnlineOrdersControlCache } from '../online-menu/onlineOrdersControlClient';
 
 export type StoreInfo = (OnlineAvailabilityState & {
   opening: string | null;
@@ -39,7 +38,7 @@ export interface CashierHojeAgoraProps {
   onRetry: () => void;
   onOpenShift?: () => void;
   onNewOrder?: () => void;
-  hideInlineStoreToggle?: boolean;
+  onOpenStoreControl?: (action: 'pause' | 'resume') => void;
 }
 
 type ExceptionItem = {
@@ -56,8 +55,6 @@ type ExceptionItem = {
 export function CashierHojeAgora({
   onlineMenu = false,
   store,
-  apiBaseUrl,
-  authorization,
   nowTimestamp,
   shiftState,
   shiftOperator,
@@ -74,21 +71,9 @@ export function CashierHojeAgora({
   onRetry,
   onOpenShift,
   onNewOrder,
-  hideInlineStoreToggle = false,
+  onOpenStoreControl,
 }: CashierHojeAgoraProps) {
-  const [storeBusy, setStoreBusy] = useState(false);
-  const [optimisticPaused, setOptimisticPaused] = useState<boolean | null>(null);
-  const [undoState, setUndoState] = useState<{ previousPaused: boolean; message: string } | null>(null);
-  const [storeError, setStoreError] = useState<string | null>(null);
-  const storeSeqRef = useRef(0);
-
-  const serverPaused = store?.status === 'pausada';
-  useEffect(() => {
-    if (optimisticPaused !== null && store && serverPaused === optimisticPaused) {
-      setOptimisticPaused(null);
-    }
-  }, [optimisticPaused, serverPaused, store]);
-  const paused = optimisticPaused ?? serverPaused;
+  const paused = store?.status === 'pausada';
   const duration = formatShiftDuration(shiftDurationMinutes);
   const waitingMinutes = chatHealth === 'healthy' && waitingSince != null && nowTimestamp != null && Number.isFinite(waitingSince) && waitingSince <= nowTimestamp ? (nowTimestamp - waitingSince) / 60000 : null;
   const waitingAge = waitingMinutes != null && waitingMinutes >= 4 ? formatShiftDuration(waitingMinutes) : undefined;
@@ -100,47 +85,9 @@ export function CashierHojeAgora({
     return formatShiftDuration((nowTimestamp - ts) / 60000);
   })();
 
-  const canToggleStore = Boolean(onlineMenu && apiBaseUrl && canNavigate('online_pedidos'));
-
-  const toggleStore = async (nextPaused: boolean, isUndo = false) => {
-    if (!apiBaseUrl) return;
-    const seq = ++storeSeqRef.current;
-    setStoreBusy(true);
-    setStoreError(null);
-    const prevPaused = paused;
-    setOptimisticPaused(nextPaused);
-    try {
-      const endpoint = nextPaused ? '/api/online-orders/pause' : '/api/online-orders/resume';
-      const body = nextPaused
-        ? JSON.stringify({ reason: 'Pausa manual', duration_minutes: null })
-        : JSON.stringify({ reason: 'Reabertura manual' });
-      const res = await fetch(`${apiBaseUrl}${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authorization ? { Authorization: authorization } : {}),
-        },
-        body,
-      });
-      if (!res.ok) throw new Error('STORE_TOGGLE_FAILED');
-      if (seq !== storeSeqRef.current) return;
-      invalidateOnlineOrdersControlCache();
-      window.dispatchEvent(new CustomEvent('koma_online_order_control_updated'));
-      if (isUndo) {
-        setUndoState(null);
-      } else {
-        setUndoState({
-          previousPaused: prevPaused,
-          message: nextPaused ? 'Loja pausada' : 'Loja reaberta',
-        });
-      }
-    } catch {
-      if (seq !== storeSeqRef.current) return;
-      setOptimisticPaused(null);
-      setStoreError('Não foi possível atualizar o estado da loja.');
-    } finally {
-      if (seq === storeSeqRef.current) setStoreBusy(false);
-    }
+  const openStoreControl = (action: 'pause' | 'resume') => {
+    if (onOpenStoreControl) onOpenStoreControl(action);
+    else onNavigate('online_pedidos');
   };
 
   // Single primary emerald button (never duplicated with exception action destination)
@@ -150,7 +97,7 @@ export function CashierHojeAgora({
           label: 'Reabrir loja',
           dest: 'online_pedidos',
           icon: <Play size={16} aria-hidden="true" />,
-          run: () => (canToggleStore ? void toggleStore(false) : onNavigate('online_pedidos')),
+          run: () => openStoreControl('resume'),
         }
       : shiftState === 'closed' && canNavigate('caixa_turno_atual')
         ? {
@@ -238,7 +185,7 @@ export function CashierHojeAgora({
       ? `Abre às ${store.opening}`
       : null;
 
-  const storeButtonVisible = canToggleStore && !paused && !hideInlineStoreToggle;
+  const storeButtonVisible = Boolean(onlineMenu && store?.status === 'aberta' && store.acceptingOrders && canNavigate('online_pedidos'));
 
   return (
     <div className="koma-hoje__col">
@@ -297,11 +244,11 @@ export function CashierHojeAgora({
             <button
               type="button"
               className="koma-hoje__store-btn"
-              disabled={storeBusy}
-              onClick={() => void toggleStore(true)}
+              title="Pausar apenas os pedidos do cardápio online"
+              onClick={() => openStoreControl('pause')}
             >
               <Pause size={14} aria-hidden="true" />
-              <span>Pausar loja</span>
+              <span>Pausar cardápio</span>
             </button>
           )}
         </div>
@@ -337,24 +284,6 @@ export function CashierHojeAgora({
           <ChevronRight size={16} className="koma-hoje__row-icon" aria-hidden="true" />
         </button>
 
-        {undoState && (
-          <div className="koma-hoje__undo" role="status" aria-live="polite">
-            <span>{undoState.message}</span>
-            <button
-              type="button"
-              className="koma-hoje__undo-btn"
-              disabled={storeBusy}
-              onClick={() => void toggleStore(undoState.previousPaused, true)}
-            >
-              Desfazer
-            </button>
-          </div>
-        )}
-        {storeError && (
-          <div className="koma-hoje__undo" role="alert">
-            <span>{storeError}</span>
-          </div>
-        )}
       </section>
 
       {primary && (
@@ -362,7 +291,6 @@ export function CashierHojeAgora({
           <button
             type="button"
             className="koma-hoje__primary"
-            disabled={storeBusy && primary.dest === 'online_pedidos'}
             onClick={primary.run}
           >
             {primary.icon}

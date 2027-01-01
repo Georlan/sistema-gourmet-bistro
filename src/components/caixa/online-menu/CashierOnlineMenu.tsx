@@ -21,6 +21,8 @@ interface Props {
   hasLoyalty: boolean;
   hasCoupons: boolean;
   subscriptionBlocked?: boolean;
+  quickStoreControl?: 'pause' | 'resume' | null;
+  onQuickStoreControlConsumed?: (action: 'pause' | 'resume') => boolean;
 }
 
 const readRestaurantIdFromAuthorization = (authorization?: string): number | null => {
@@ -54,7 +56,7 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, subscriptionBlocked = false,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, subscriptionBlocked = false, quickStoreControl, onQuickStoreControlConsumed,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
@@ -115,10 +117,13 @@ export default function CashierOnlineMenu({
   contents.pedidos = (
       <div className="space-y-4">
         <OnlineMenuOrdersSettings
+          key={authorization}
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
           subscriptionBlocked={subscriptionBlocked}
+          quickStoreControl={activeKey === 'pedidos' ? quickStoreControl : null}
+          onQuickStoreControlConsumed={onQuickStoreControlConsumed}
         />
 
         <details
