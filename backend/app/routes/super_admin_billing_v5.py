@@ -1192,3 +1192,123 @@ def delegated_agent_billing_mcp_rpc(
 ):
     """Endpoint MCP delegado para agentes autorizados (permissões granulares, limites e auditoria)."""
     return _execute_billing_mcp_rpc(payload, admin)
+
+
+# Separate preview, approval, publication, activation and manual release.
+# No endpoint in this group sends a provider charge.
+class CycleRealignPreviewPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    invoice_id: str = Field(min_length=1,max_length=36)
+    first_due_date: dt.date
+
+
+class CycleRealignConfirmPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    confirm_explicit: Literal[True]
+    reason: str = Field(min_length=5,max_length=500)
+
+
+class CycleRealignApprovePayload(CycleRealignPreviewPayload,CycleRealignConfirmPayload):
+    pass
+
+
+def _realign_domain(fn, *args, **kwargs):
+    from ..services.saas_cycle_realign import CycleRealignmentConflict
+    try:
+        return fn(*args,**kwargs)
+    except CycleRealignmentConflict as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
+def _realign_due(value):
+    from ..services.saas_cycle_realign import FORTALEZA
+    return dt.datetime.combine(value,dt.time.min,tzinfo=FORTALEZA).astimezone(dt.timezone.utc)
+
+
+def _realign_actor(admin):
+    return str(admin.get("user") or admin.get("email") or "superadmin")
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/preview")
+def cycle_realign_preview(restaurant_id:int,payload:CycleRealignPreviewPayload,
+                           admin:dict=Depends(require_super_admin_permission("billing:read"))):
+    from ..services.saas_cycle_realign_persistence import preview_confirmation
+    return _realign_domain(preview_confirmation,restaurant_id,payload.invoice_id,
+        first_due=_realign_due(payload.first_due_date))
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/approve")
+def cycle_realign_approve(restaurant_id:int,payload:CycleRealignApprovePayload,
+                           admin:dict=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_realign_persistence import confirm_realignment
+    return _realign_domain(confirm_realignment,restaurant_id,payload.invoice_id,
+        first_due=_realign_due(payload.first_due_date),revision=payload.revision,
+        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason)
+
+
+@router.get("/restaurants/{restaurant_id}/cycle-realignment/{approval_id}/notice-preview")
+def cycle_realign_notice_preview(restaurant_id:int,approval_id:str,
+                                  admin:dict=Depends(require_super_admin_permission("billing:read"))):
+    from ..services.saas_cycle_realign_activation import preview_notice
+    return _realign_domain(preview_notice,restaurant_id,approval_id)
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/{approval_id}/publish")
+def cycle_realign_publish(restaurant_id:int,approval_id:str,payload:CycleRealignConfirmPayload,
+                           admin:dict=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_realign_activation import publish_notice
+    return _realign_domain(publish_notice,restaurant_id,approval_id,revision=payload.revision,
+        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason)
+
+
+@router.get("/restaurants/{restaurant_id}/cycle-realignment/{approval_id}/activation-preview")
+def cycle_realign_activation_preview(restaurant_id:int,approval_id:str,
+                                      admin:dict=Depends(require_super_admin_permission("billing:read"))):
+    from ..services.saas_cycle_realign_activation import preview_activation
+    return _realign_domain(preview_activation,restaurant_id,approval_id)
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/{approval_id}/activate")
+def cycle_realign_activate(restaurant_id:int,approval_id:str,payload:CycleRealignConfirmPayload,
+                            admin:dict=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_realign_activation import activate_realignment
+    return _realign_domain(activate_realignment,restaurant_id,approval_id,revision=payload.revision,
+        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason)
+
+
+@router.get("/restaurants/{restaurant_id}/cycle-realignment/release-preview")
+def cycle_realign_release_preview(restaurant_id:int,
+                                   admin:dict=Depends(require_super_admin_permission("billing:read"))):
+    from ..services.saas_cycle_realign_activation import preview_release
+    return _realign_domain(preview_release,restaurant_id)
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/release")
+def cycle_realign_release(restaurant_id:int,payload:CycleRealignConfirmPayload,
+                           admin:dict=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_realign_activation import release_manual_emission
+    return _realign_domain(release_manual_emission,restaurant_id,revision=payload.revision,
+        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason)
+
+
+@router.get("/restaurants/{restaurant_id}/cycle-realignment/status")
+def cycle_realign_status(restaurant_id:int,
+                          admin:dict=Depends(require_super_admin_permission("billing:read"))):
+    from ..saas_billing_models import (SaaSCycleRealignment,SaaSCycleRealignmentActivation,
+        SaaSCycleRealignmentPublication,SaaSCycleRealignmentNotice,SaaSCycleRealignmentRelease)
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        a=db.query(SaaSCycleRealignment).filter_by(restaurante_id=restaurant_id).order_by(
+            SaaSCycleRealignment.approved_at.desc()).first()
+        if not a:
+            return {"approval":None}
+        pub=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
+        notice=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
+        act=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
+        release=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
+        return {"approval":{"id":a.id,"revision":a.revision,"historical_invoice_id":a.historical_invoice_id,
+                "first_due":a.plan.get("first_due"),"first_competence":a.plan.get("first_competence"),"amount":a.plan.get("amount")},
+                "publication":{"id":pub.id,"published_at":pub.published_at} if pub else None,
+                "display":{"at":notice.seen_at,"evidence_type":notice.evidence_type} if notice else None,
+                "activation":{"at":act.activated_at,"grace_until":act.transition_grace_until} if act else None,
+                "release":{"at":release.released_at,"manual_only":True} if release else None}

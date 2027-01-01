@@ -368,6 +368,7 @@ class SaaSCycleRealignmentNotice(Base):
     revision = Column(String(64), nullable=False)
     message = Column(Text, nullable=False)
     acknowledged_by = Column(String(36), nullable=False)
+    evidence_type = Column(String(16), nullable=False, default="ack", server_default="ack")
     seen_at = Column(DateTime(timezone=True), nullable=False)
 
 
@@ -396,3 +397,21 @@ class SaaSCycleRealignmentRelease(Base):
 @event.listens_for(SaaSCycleRealignmentRelease, "before_delete")
 def _preserve_cycle_realignment_release(mapper, connection, target):
     raise PermissionError("A liberação de emissão é imutável.")
+
+
+class SaaSCycleRealignmentPublication(Base):
+    """Immutable in-app publication. Publication is NOT evidence of display/read."""
+    __tablename__ = "saas_cycle_realignment_publications"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    revision = Column(String(64), nullable=False)
+    message = Column(Text, nullable=False)
+    published_at = Column(DateTime(timezone=True), nullable=False)
+    published_by = Column(String(255), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentPublication, "before_update")
+@event.listens_for(SaaSCycleRealignmentPublication, "before_delete")
+def _preserve_cycle_realignment_publication(mapper, connection, target):
+    raise PermissionError("A publicação do aviso é imutável.")

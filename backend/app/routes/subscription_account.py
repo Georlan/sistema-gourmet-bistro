@@ -476,3 +476,64 @@ def subscription_payment_options(
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+# Tenant admin may retrieve a publication and report its actual presentation.
+# No tenant id is accepted from the client; authenticated session owns scope.
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+
+class CycleRealignDisplayedPayload(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    revision: str=Field(pattern=r"^[0-9a-f]{64}$")
+    displayed: Literal[True]
+
+
+def _realign_notice_admin(user=Depends(get_current_user)):
+    if (str(getattr(user,"cargo","") or "").lower()!="admin"
+            or getattr(user,"qa_access_expires_at",None) is not None
+            or getattr(user,"is_support_mode",False)):
+        raise HTTPException(403,"Aviso restrito ao administrador do restaurante.")
+    return user
+
+
+@router.get("/cycle-realignment/notice")
+def current_realign_notice(user=Depends(_realign_notice_admin)):
+    from ..services.saas_cycle_realign_activation import pending_publication
+    return {"notice":pending_publication(int(user.restaurante_id))}
+
+
+@router.post("/cycle-realignment/notice/{publication_id}/displayed")
+def report_realign_notice_displayed(publication_id:str,payload:CycleRealignDisplayedPayload,
+                                    user=Depends(_realign_notice_admin)):
+    from ..services.saas_cycle_realign_activation import pending_publication, acknowledge_notice
+    from ..services.saas_cycle_realign import CycleRealignmentConflict
+    rid=int(user.restaurante_id)
+    publication=pending_publication(rid)
+    if not publication or publication["publication_id"]!=publication_id:
+        raise HTTPException(404,"Aviso não encontrado.")
+    try:
+        return acknowledge_notice(rid,publication["approval_id"],user_id=user.id,
+            revision=payload.revision,confirm_seen=payload.displayed,publication_id=publication_id,
+            evidence_type="displayed")
+    except CycleRealignmentConflict as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
+class CycleRealignAckPayload(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    revision: str=Field(pattern=r"^[0-9a-f]{64}$")
+    acknowledged: Literal[True]
+
+
+@router.post("/cycle-realignment/notice/{publication_id}/acknowledged")
+def acknowledge_realign_notice(publication_id:str,payload:CycleRealignAckPayload,
+                                user=Depends(_realign_notice_admin)):
+    from ..services.saas_cycle_realign_activation import acknowledge_published_notice
+    from ..services.saas_cycle_realign import CycleRealignmentConflict
+    try:
+        return acknowledge_published_notice(int(user.restaurante_id),publication_id,user_id=user.id,
+            revision=payload.revision,confirm_ack=payload.acknowledged)
+    except CycleRealignmentConflict as exc:
+        raise HTTPException(409,str(exc)) from None

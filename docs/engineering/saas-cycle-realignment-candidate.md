@@ -141,3 +141,22 @@ Antes de produção: integrar RBAC e rotas autenticadas, UI de aviso/ACK,
 revisões separadas de admin, prova de canal real (sem emitir antes de
 autorizar), revisar todos os efeitos externos, CI/migrações e operação
 gradual. Os registros append-only impedem downgrade destrutivo.
+
+## Contrato HTTP candidato (nenhuma chamada de produção)
+Admin prefix `/api/super-admin/billing/restaurants/{id}/cycle-realignment`:
+`POST /preview` com invoice_id e first_due_date, `POST /approve` com os
+mesmos + revision, confirm_explicit=true, reason; GET /{approval_id}/notice-preview,
+POST /{approval_id}/publish (envelope de confirmação); GET /{approval_id}/activation-preview,
+POST /{approval_id}/activate; GET /release-preview e POST /release; GET /status.
+Leituras exigem billing:read, alterações billing:manage. Não há emissão de
+provider nesses endpoints.
+
+Tenant: GET `/api/subscription/cycle-realignment/notice` retorna publicação
+visível ou null e não registra entrega. POST `/notice/{publication_id}/displayed`
+com revision, displayed=true deve ser chamado pela interface autenticada
+somente após apresentação realmente visível do banner; resposta id/seen_at/
+evidence_type. É relato de apresentação, não prova de leitura. POST
+`/notice/{publication_id}/acknowledged` opcional registra ciência separada e
+não redefine prazo. Tenant vem da sessão, user admin ativo, sem QA/suporte.
+A primeira apresentação idempotente fixa o início da carência de transição.
+Não há envio de mensagem externa nem aviso real nesta validação.

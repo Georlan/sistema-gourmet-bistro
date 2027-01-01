@@ -11,7 +11,7 @@ from hashlib import sha256
 from ..database import SessionLocal
 from ..models import Restaurante, Usuario, SuperAdminAuditLog
 from ..saas_billing_models import (SaaSSubscription,SaaSCycleRealignment,
-    SaaSCycleRealignmentNotice,SaaSCycleRealignmentActivation)
+    SaaSCycleRealignmentNotice,SaaSCycleRealignmentActivation,SaaSCycleRealignmentPublication)
 from .saas_cycle_realign import CycleRealignmentConflict,FORTALEZA
 from .saas_cycle_realign_persistence import _compute,_utc
 
@@ -43,7 +43,7 @@ def _notice(a):
     return (f"Correção do calendário da mensalidade. O pagamento anterior permanece registrado. "
         f"O próximo vencimento é {due:%d/%m/%Y}, competência {p['first_competence']}, "
         f"valor R$ {p['amount'].replace('.',',')}. Você terá cinco dias após a confirmação "
-        "deste aviso, sem cobrança automática. A carência dos próximos ciclos permanece cinco dias.")
+        "da apresentação deste aviso, sem cobrança automática. A carência dos próximos ciclos permanece cinco dias.")
 
 
 def preview_notice(restaurant_id,approval_id,*,now=None):
@@ -56,29 +56,41 @@ def preview_notice(restaurant_id,approval_id,*,now=None):
                 "revision":_digest([a.revision,message]),"sent":False}
 
 
-def acknowledge_notice(restaurant_id,approval_id,*,user_id,revision,confirm_seen,now=None):
+def acknowledge_notice(restaurant_id,approval_id,*,user_id,revision,confirm_seen,now=None,
+                       publication_id=None,evidence_type="ack"):
     now=_utc(now or dt.datetime.now(dt.timezone.utc))
-    if confirm_seen is not True:
-        raise CycleRealignmentConflict("Confirme a leitura do aviso.")
+    if confirm_seen is not True or evidence_type not in {"ack","displayed"}:
+        raise CycleRealignmentConflict("Confirme a apresentação do aviso.")
+    if evidence_type=="displayed" and not publication_id:
+        raise CycleRealignmentConflict("Apresentação exige publicação registrada.")
     with SessionLocal(restaurante_id=restaurant_id) as db:
+        db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().one_or_none()
         a=_approval(db,restaurant_id,approval_id)
-        _revalidate(db,restaurant_id,a,now,True)
         actor=db.query(Usuario).filter_by(restaurante_id=restaurant_id,id=user_id,cargo="admin",status="ativo").one_or_none()
         if not actor:
             raise CycleRealignmentConflict("Aviso disponível ao administrador autenticado.")
         message=_notice(a)
         if revision!=_digest([a.revision,message]):
             raise CycleRealignmentConflict("Aviso alterado; confirme novamente.")
+        if publication_id:
+            publication=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id,
+                approval_id=a.id,id=publication_id,revision=revision).one_or_none()
+            if not publication or publication.message!=message or _utc(publication.published_at)>now:
+                raise CycleRealignmentConflict("Publicação não encontrada ou desatualizada.")
         existing=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
         if existing:
-            return {"id":existing.id,"seen_at":_utc(existing.seen_at).isoformat()}
+            return {"id":existing.id,"seen_at":_utc(existing.seen_at).isoformat(),
+                    "evidence_type":existing.evidence_type}
+        _revalidate(db,restaurant_id,a,now,True)
         notice=SaaSCycleRealignmentNotice(restaurante_id=restaurant_id,approval_id=a.id,
-            revision=revision,message=message,acknowledged_by=actor.id,seen_at=now)
+            revision=revision,message=message,acknowledged_by=actor.id,evidence_type=evidence_type,seen_at=now)
         db.add(notice);db.flush()
         db.add(SuperAdminAuditLog(restaurante_id=restaurant_id,actor=actor.id,
-            action="SAAS_CYCLE_REALIGNMENT_NOTICE_ACK",reason="Confirmação explícita da leitura do aviso no aplicativo",
+            action=("SAAS_CYCLE_REALIGNMENT_NOTICE_ACK" if evidence_type=="ack" else "SAAS_CYCLE_REALIGNMENT_NOTICE_DISPLAYED"),
+            reason=("Confirmação explícita da leitura do aviso no aplicativo" if evidence_type=="ack"
+                    else "Interface autenticada registrou apresentação do aviso; leitura não inferida"),
             before_data=None,after_data={"notice_id":notice.id,"approval_id":a.id,"revision":revision,"seen_at":now.isoformat()}))
-        result={"id":notice.id,"seen_at":now.isoformat()}
+        result={"id":notice.id,"seen_at":now.isoformat(),"evidence_type":evidence_type}
         db.commit()
         return result
 
@@ -86,8 +98,8 @@ def acknowledge_notice(restaurant_id,approval_id,*,user_id,revision,confirm_seen
 def _activation_plan(db,rid,a,now,lock):
     due=_revalidate(db,rid,a,now,lock)
     notice=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=rid,approval_id=a.id).one_or_none()
-    if not notice or notice.revision!=_digest([a.revision,_notice(a)]):
-        raise CycleRealignmentConflict("Confirmação de leitura do aviso ainda não registrada.")
+    if not notice or notice.revision!=_digest([a.revision,_notice(a)]) or notice.evidence_type not in {"ack","displayed"}:
+        raise CycleRealignmentConflict("Apresentação auditável do aviso ainda não registrada.")
     seen=_utc(notice.seen_at)
     if seen<due or seen>now:
         raise CycleRealignmentConflict("Horário de confirmação do aviso inválido.")
@@ -193,3 +205,77 @@ def release_manual_emission(restaurant_id,*,revision,confirm_explicit,actor,reas
             before_data=None,after_data={**plan,"manual_only":True,"invoice_created":False}))
         db.commit()
         return {"released":True,"manual_only":True,"competence":plan["competence"]}
+
+
+def publish_notice(restaurant_id,approval_id,*,revision,confirm_explicit,actor,reason,now=None):
+    """Create an in-app publication, not evidence of delivery."""
+    now=_utc(now or dt.datetime.now(dt.timezone.utc))
+    if confirm_explicit is not True or not actor or len(actor)>255 or len(str(reason or "").strip())<5:
+        raise CycleRealignmentConflict("Confirme publicação e motivo.")
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        a=_approval(db,restaurant_id,approval_id)
+        _revalidate(db,restaurant_id,a,now,True)
+        message=_notice(a)
+        if revision!=_digest([a.revision,message]):
+            raise CycleRealignmentConflict("Prévia do aviso alterada.")
+        existing=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
+        if existing:
+            return {"id":existing.id,"published_at":_utc(existing.published_at).isoformat(),"delivered":False}
+        row=SaaSCycleRealignmentPublication(restaurante_id=restaurant_id,approval_id=a.id,
+            revision=revision,message=message,published_at=now,published_by=actor)
+        db.add(row);db.flush()
+        db.add(SuperAdminAuditLog(restaurante_id=restaurant_id,actor=actor,
+            action="SAAS_CYCLE_NOTICE_PUBLISHED",reason=str(reason).strip(),before_data=None,
+            after_data={"publication_id":row.id,"approval_id":a.id,"revision":revision,"delivered":False}))
+        result={"id":row.id,"published_at":now.isoformat(),"delivered":False}
+        db.commit()
+        return result
+
+
+def pending_publication(restaurant_id):
+    """Pure read; GET never counts as a display or starts grace."""
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id).order_by(
+            SaaSCycleRealignmentPublication.published_at.desc()).first()
+        if not row:
+            return None
+        displayed=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
+        activation=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
+        return {"publication_id":row.id,"approval_id":row.approval_id,"message":row.message,
+                "revision":row.revision,"published_at":_utc(row.published_at).isoformat(),
+                "displayed_at":_utc(displayed.seen_at).isoformat() if displayed else None,
+                "evidence_type":displayed.evidence_type if displayed else None,
+                "activated_at":_utc(activation.activated_at).isoformat() if activation else None,
+                "grace_until":_utc(activation.transition_grace_until).isoformat() if activation else None}
+
+
+def acknowledge_published_notice(restaurant_id,publication_id,*,user_id,revision,confirm_ack,now=None):
+    """Optional explicit ACK; never resets the original presentation timestamp."""
+    now=_utc(now or dt.datetime.now(dt.timezone.utc))
+    if confirm_ack is not True:
+        raise CycleRealignmentConflict("Confirme a ciência do aviso.")
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().one_or_none()
+        row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id,id=publication_id,
+            revision=revision).one_or_none()
+        user=db.query(Usuario).filter_by(restaurante_id=restaurant_id,id=user_id,cargo="admin",status="ativo").one_or_none()
+        if not row or not user:
+            raise CycleRealignmentConflict("Aviso ou administrador inválido.")
+        display=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
+        if not display:
+            raise CycleRealignmentConflict("Registre primeiro a apresentação do aviso.")
+        prior=db.query(SuperAdminAuditLog).filter(
+            SuperAdminAuditLog.restaurante_id==restaurant_id,SuperAdminAuditLog.actor==user_id,
+            SuperAdminAuditLog.action=="SAAS_CYCLE_NOTICE_ACK_OPTIONAL",
+            SuperAdminAuditLog.after_data["publication_id"].as_string()==publication_id).first()
+        if prior:
+            return {"acknowledged":True,"acknowledged_at":_utc(prior.created_at).isoformat(),
+                    "displayed_at":_utc(display.seen_at).isoformat()}
+        db.add(SuperAdminAuditLog(restaurante_id=restaurant_id,actor=user_id,
+            action="SAAS_CYCLE_NOTICE_ACK_OPTIONAL",reason="Ciência opcional confirmada pelo administrador",
+            before_data=None,after_data={"publication_id":publication_id,"displayed_at":_utc(display.seen_at).isoformat()},
+            created_at=now))
+        result={"acknowledged":True,"acknowledged_at":now.isoformat(),
+                "displayed_at":_utc(display.seen_at).isoformat()}
+        db.commit()
+        return result
