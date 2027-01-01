@@ -3039,6 +3039,18 @@ def process_auto_billing_for_tenant(
             except Exception:
                 pass
 
+    # A cycle realignment is manual-only, even after release. Dry-run must
+    # report the same barrier as execution before evaluating payer identity.
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db, restaurant_id):
+        return {
+            "restaurantId": restaurant_id,
+            "action": "skipped",
+            "reason": "realigned_cycle_emission_not_authorized",
+            "period": period_key,
+            "manualRequired": True,
+        }
+
     email, name, tax_id = _resolve_auto_billing_payer(
         db,
         restaurant_id=restaurant_id,
@@ -3073,11 +3085,6 @@ def process_auto_billing_for_tenant(
             "existingInvoiceId": existing_invoice.id if existing_invoice else None,
             "hasProviderPaymentId": bool(existing_invoice and existing_invoice.provider_payment_id),
         }
-
-    from .saas_cycle_competence import active_cycle_mapping
-    if active_cycle_mapping(db, restaurant_id):
-        return {"restaurantId":restaurant_id,"action":"skipped",
-                "reason":"realigned_cycle_emission_not_authorized","period":period_key}
 
     billing_type = _cycle_billing_type(method)
     last_exc: Exception | None = None

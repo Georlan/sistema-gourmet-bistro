@@ -68,7 +68,15 @@ def test_worker_dry_run_uses_service_competence_and_refund_maps_original_cycle(a
         monkeypatch.setattr(service,"is_subscription_eligible_for_auto_billing",lambda *a,**k:(True,"eligible",meta))
         monkeypatch.setattr(service,"_resolve_auto_billing_payer",lambda *a,**k:("qa@example.test","qa","synthetic"))
         result=service.process_auto_billing_for_tenant(db,rid,now=date(2027,1,2),dry_run=True)
-        assert result["action"]=="would_emit" and result["period"]=="2027-01"
+        assert result["action"]=="skipped" and result["period"]=="2027-01"
+        assert result["reason"]=="realigned_cycle_emission_not_authorized"
+        assert result["manualRequired"] is True
+        def forbidden(*args, **kwargs):
+            pytest.fail("realigned cycle must never dispatch automatically")
+        monkeypatch.setattr(service,"ensure_asaas_invoice_charge",forbidden)
+        executed=service.process_auto_billing_for_tenant(db,rid,now=date(2027,1,2),
+            dry_run=False,respect_auto_billing_gate=False)
+        assert executed==result
         assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).count()==1
         with pytest.raises(ValueError):close_month(db,restaurant_id=rid,period="2026-12")
 

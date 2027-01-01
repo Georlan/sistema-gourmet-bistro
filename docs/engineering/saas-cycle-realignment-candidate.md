@@ -181,3 +181,35 @@ Nas cinco migrations, downgrade com histórico é proibido. PostgreSQL
 interpretar uma contagem filtrada como ausência de dados. Teste usa owner
 NOSUPERUSER/NOBYPASSRLS, demonstra count=0 sob RLS e confirma que a operação
 destrutiva é bloqueada. Não remover schema/histórico após registros reais.
+
+
+## Gate B6: checklist de integração e operação
+
+- [x] Candidato backend: propostas/approval imutáveis, revisão e RBAC, seletor
+  de competência por serviço, preservação da quitação anterior, migrations
+  append-only com RLS, publisher e ativação/release independentes.
+- [x] QA local com relógio fixo, PostgreSQL 17 e role runtime sem BYPASSRLS:
+  replays, concorrência, escopo entre tenants, checkout fake, conciliação e
+  estorno (sem alterar histórico). Downgrade com registros falha fechado.
+- [x] Dry-run do worker usa a mesma barreira da execução automática:
+  `action=skipped`, `reason=realigned_cycle_emission_not_authorized`,
+  `manualRequired=true`, `period` da competência de serviço. Preview de
+  realinhamento/liberação admin permanece independente. A liberação manual
+  não autoriza o worker automático; apenas o fluxo explicitamente liberado.
+- [ ] Integrar UI em branch de revisão e provar jornada autenticada completa
+  (banner efetivamente visível; sem evento em documento oculto/overlay),
+  superadmin separado da sessão tenant, leitura após reload sem duplicação.
+- [ ] Revisar CI e migration chain na main atual; deploy e homologação
+  são gates diferentes. Não aplicar migrations ou avisos a cliente real
+  durante QA; não habilitar emissão automática para testar.
+- [ ] Se o responsável autorizar operação real, prévia somente leitura,
+  conferir termos/valor/vencimento, histórico quitado, nenhum conflito e
+  revisão atual. Aprovação/publicação separadas, aguardar apresentação
+  efetiva registrada (não inventar ciência), ativar com revisão explícita,
+  verificar período corrigido, prazo de transição, quitação preservada e
+  ausência de cobrança nova. Se houver drift/conflito, parar.
+- [ ] Release manual posterior e autorização de cobrança específicos; verificar
+  que uma eventual nova fatura corresponde ao ciclo novo (nunca duplicar a
+  competência histórica). Conciliar em leitura e monitorar proteção de acesso.
+  Nenhum teste com tenant real ou provider oficial. Rollback somente por
+  correção forward e procedimento auditado após histórico persistido.
