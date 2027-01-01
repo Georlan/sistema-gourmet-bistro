@@ -110,7 +110,7 @@ test('Meu Plano apresenta mensalidade comercial de dezembro, não chave interna 
   await page.route('**/api/subscription/asaas/charge',route=>{chargeCalls++;return route.fulfill({json:{status:'blocked'}})});
   await page.goto('/?view=caixa');
   await page.getByTestId('koma-billing-trigger').click();
-  await page.getByTestId('koma-billing-details').getByRole('button',{name:'Ir para Meu Plano'}).click();
+  await page.getByTestId('koma-billing-details').getByRole('button',{name:'Ver pagamento'}).click();
   const panel=page.getByTestId('subscription-control-panel');
   await expect(panel).toContainText('Fatura 2026-12 em aberto');
   await expect(panel).toContainText('com vencimento em 30/12/2026');
