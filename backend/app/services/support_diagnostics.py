@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     CaixaTurno,
+    Comanda,
     ConfiguracaoRestaurante,
     Mesa,
     PrintAgentToken,
@@ -43,6 +44,7 @@ _STAFF_SAFE_ISSUE_CODES = {
     "STORE_FORCED_CLOSED",
     "PRINT_AGENT_OFFLINE",
     "PRINT_JOBS_STUCK",
+    "FIRST_PRINT_NOT_QUEUED",
     "DINE_IN_TABLES_MISSING",
 }
 
@@ -64,7 +66,7 @@ _DOMAIN_RELATED_ISSUE_CODES: dict[str, set[str]] = {
         "HOURS_NOT_CONFIGURED",
         "TENANT_SUSPENDED",
     },
-    "impressao": {"PRINT_AGENT_OFFLINE", "PRINT_JOBS_STUCK"},
+    "impressao": {"PRINT_AGENT_OFFLINE", "PRINT_JOBS_STUCK", "FIRST_PRINT_NOT_QUEUED"},
     "pagamentos": {"MERCADO_PAGO_ERROR", "MERCADO_PAGO_DISCONNECTED"},
     "caixa": {"CASH_SHIFT_CLOSED", "CASH_SHIFT_STALE_24H"},
     "mesas": {"DINE_IN_TABLES_MISSING", "OPERATION_READINESS_INCOMPLETE"},
@@ -82,6 +84,7 @@ _DOMAIN_RELATED_ISSUE_CODES: dict[str, set[str]] = {
         "ONLINE_ORDERS_PAUSED",
         "STORE_FORCED_CLOSED",
         "PRINT_AGENT_OFFLINE",
+        "FIRST_PRINT_NOT_QUEUED",
         "DINE_IN_TABLES_MISSING",
     },
     "acesso": {"TENANT_SUSPENDED"},
@@ -533,6 +536,29 @@ def build_tenant_self_diagnosis(
         stored_plan=getattr(restaurant, "plano", None),
     )
     if printing_enabled:
+        # A failed enqueue creates no job and can predate agent registration.
+        from ..application.printing.acceptance import load_unqueued_first_prints
+
+        active_ids = [
+            order_id for (order_id,) in db.query(Comanda.id).filter(
+                Comanda.restaurante_id == restaurante_id,
+                Comanda.fechada.is_(False),
+                Comanda.delivery_status.in_(("aceito", "producao", "pronto", "transito")),
+            )
+        ]
+        if load_unqueued_first_prints(db, restaurante_id, active_ids):
+            issues.append(
+                _issue(
+                    code="FIRST_PRINT_NOT_QUEUED",
+                    severity="error",
+                    domain="impressao",
+                    title="Pedido ativo sem via de produção na fila",
+                    description="O envio à fila falhou. Confira com a cozinha antes de recuperar a via no pedido.",
+                    action_label="Conferir pedidos",
+                    go_id="online_pedidos",
+                )
+            )
+
         active_agents = (
             db.query(PrintAgentToken)
             .filter(

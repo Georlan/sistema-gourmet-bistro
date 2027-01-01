@@ -92,7 +92,13 @@ def try_first_accept_print(
         except UniversalPrintingError as exc:
             if attempt == 0 and 500 <= exc.status_code < 600:
                 continue
-            logger.warning("Falha no Core Universal de Impressão ao aceitar pedido %s: %s", comanda_id, exc)
+            # Falhas de SQL/renderer podem incluir dados do cliente no texto.
+            logger.warning(
+                "Falha no Core Universal de Impressão ao aceitar pedido %s "
+                "restaurant_id=%s status=%s attempt=%s cause=%s",
+                comanda_id, restaurant_id, exc.status_code, attempt + 1,
+                type(exc.__cause__ if exc.__cause__ is not None else exc).__name__,
+            )
             # A scheduled order may already have queued its first production print.
             if _canonical_jobs(db, restaurant_id, [comanda_id]).with_entities(PrintJob.id).first():
                 return True

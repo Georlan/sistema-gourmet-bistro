@@ -311,12 +311,20 @@ async def webhook(account_id: str, request: Request, tasks: BackgroundTasks, db:
     product_origin = safe_product_origin(request.headers.get('x-product-origin'))
     if not authenticity_token and not payload_signature:
         cf_ray = request.headers.get('cf-ray', '')
+        # Diagnostic only. A product ID or media type never authenticates a webhook.
+        media_type = request.headers.get('content-type', '').partition(';')[0].strip().lower()
+        body_format = {
+            'application/json': 'json',
+            'application/x-www-form-urlencoded': 'form',
+            '': 'absent',
+        }.get(media_type, 'other')
         logger.warning(
             'PagBank webhook rejected missing_signature product_origin=%s '
-            'product_id_present=%s legacy_header_present=%s ecdsa_header_present=%s cf_ray=%s',
+            'product_id_present=%s legacy_header_present=%s ecdsa_header_present=%s cf_ray=%s body_format=%s',
             product_origin, 'x-product-id' in request.headers,
             'x-authenticity-token' in request.headers, 'x-payload-signature' in request.headers,
             cf_ray if re.fullmatch(r'[0-9a-fA-F]{16}-[A-Z]{3}', cf_ray) else 'unavailable',
+            body_format,
         )
         raise HTTPException(401, 'Assinatura ausente.')
 

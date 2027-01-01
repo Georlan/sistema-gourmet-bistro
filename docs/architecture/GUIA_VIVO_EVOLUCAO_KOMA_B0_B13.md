@@ -1116,6 +1116,26 @@ Fixar SHA de origin/main, confrontar PRs abertos/merges, scale-up-tracker, Produ
 
 ---
 
+## Confiabilidade de pedidos digitais e impressão (01/01/2027)
+
+Em validação de branch sobre 419a15278. Produção consultada em a0255d5a0. Sem migração, mudança de planos ou alteração no iFood B7. O teste de campo e a publicação permanecem pendentes.
+
+| Evidência sintética | Ajuste | Como verificar |
+| --- | --- | --- |
+| Checkout aceito com HTTP 201, zero jobs e AttributeError no caminho de impressão | O snapshot reduzido do checkout usa o cache de validação de pedidos. O Core de Impressão carrega a configuração completa. O log da falha final registra classe, pedido, loja e tentativa sem imprimir o texto da exceção. | Em PostgreSQL 17 migrado, dinheiro e cartão nas três modalidades deixam um único job original após replay. Cliques concorrentes de recuperação compartilham o job. |
+| Falha anterior à fila ausente do diagnóstico | O suporte consulta a auditoria canônica de primeira via dos pedidos ativos com direito a impressão. FIRST_PRINT_NOT_QUEUED exige falha ainda aberta e ausência de job canônico. | Confirmar isolamento A/B e desaparecimento do aviso após recuperação ou fechamento. A ausência isolada de job não autoriza reimpressão. |
+| Caixa com socket conectado, aviso perdido e uma leitura 503 | Operação e Início visíveis reutilizam o relógio e a leitura serializada após 60 s sem tentativa. A checagem ocorre a cada 30 s em condições normais. | Playwright cashier-silent-snapshot em 360, 390 e 1366 px com relógio simulado. Antes falhou nas três larguras. Depois o mesmo pedido apareceu uma vez após 503 e 200. |
+| Pix PAID com devolução parcial era tratado como integral | A conciliação envia divergência para revisão, preservando a cobrança. Notificações sem assinatura continuam em 401. O diagnóstico classifica o tipo declarado do corpo sem armazená-lo. | Testar valor parcial, moeda, estorno, resumo malformado, reconsulta e recuperação integral. Referências da Order e da Charge podem diferir. |
+
+### Verificação pós-publicação e suporte
+
+1. Engenharia confere SHA servido pelo backend e versão do frontend. Em QA descartável, repetir checkout com cliente fechado, perder um aviso e conferir estado financeiro separado do operacional no DOM. Verificar um recebimento e uma intenção original por destino.
+2. Suporte usa somente leitura na loja afetada. Fixar janela e fuso. Cruzar por restaurante e pedido as intenções, pagamentos, auditoria de aceite, jobs originais e ACK. Separar reimpressões. Conferir filtros, aba e versão do dispositivo. HTTP 200 não confirma renderização e ACK não confirma papel.
+3. Pagamentos compara 401 por origem e formato com a configuração do provedor. Enquanto faltar assinatura, manter rejeição e acompanhar conciliação. Investigar pendências envelhecidas no provedor autenticado. Não gerar nova cobrança para resolver divergência.
+4. Operação confere a cozinha antes de recuperar uma via. Em resultado incerto, interromper a ação automática. Não repetir jobs antigos durante rollout. Se houver regressão, reverter o PR e validar as versões anteriores sem apagar fila, auditoria ou baixas.
+
+Permanecem sem prova a origem dos cabeçalhos ausentes e a tela exibida durante o incidente. A cobertura focal não homologa todos os provedores, dispositivos, impressoras, KDS, marketplaces ou cenários offline. Acompanhamento de infraestrutura, divergências API/DOM e alertas de sequência exigem validação separada.
+
 ## Painel de situação B0–B18 (28/12/2026)
 
 Corte de 28/12 às 22h02 BRT: `72544fbc727eb8e5fbd4a3d73ddabac315380b28`, 221 commits desde o painel de 21/12. [Reconciliação documentada](./guia-vivo-reconciliacao-2026-12-28.md): 179 PRs integrados entre 17–28/12 (157 desde 22/12), evidência e limite por bloco, índice completo com links e dois PRs abertos. As notas da Seção N e o JSON de 16/12 permanecem históricos; **não recalculados**.

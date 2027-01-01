@@ -25,6 +25,8 @@ type Props = Pick<
   CaixaPanelProps,
   'initialDigitalSnapshot' | 'orders' | 'apiBaseUrl' | 'authHeaders' | 'onRefreshOrders' | 'onOptimisticUpdateItemStatus'
 > & {
+  nowTimestamp: number;
+  reconcileDigital: boolean;
   showToast: CashierNotice;
   isLoading: boolean;
   setIsLoading: (value: boolean) => void;
@@ -43,6 +45,8 @@ type PendingCourierAssignment = {
 
 /** Owns orders state, effects and actions; composition supplies only cross-feature dependencies. */
 export function useCashierOrders({
+  nowTimestamp,
+  reconcileDigital,
   initialDigitalSnapshot,
   orders,
   apiBaseUrl,
@@ -519,7 +523,9 @@ export function useCashierOrders({
   };
 
   const digitalHintRef = useRef(0);
+  const lastDigitalReadAt = useRef(Date.now());
   const readDeliveryOrders = async (trailing: boolean) => {
+    lastDigitalReadAt.current = Date.now();
     const hintAtStart = digitalHintRef.current;
     const requestId = ++deliveryOrdersRequestRef.current;
     setDeliveryOrdersLoadState((current) => current === 'loaded' ? current : 'loading');
@@ -586,6 +592,15 @@ export function useCashierOrders({
   const deliveryRefreshRef = useRef<ReturnType<typeof createCoalescedRefresh> | null>(null);
   if (!deliveryRefreshRef.current) deliveryRefreshRef.current = createCoalescedRefresh(trailing => deliveryReadRef.current(trailing));
   const fetchDeliveryOrders = deliveryRefreshRef.current;
+
+  // A connected socket cannot prove that every order event arrived. Reuse the
+  // SLA clock and serialized reader. The disconnected fallback has its own owner.
+  useEffect(() => {
+    if (!reconcileDigital || document.hidden || !navigator.onLine) return;
+    const age = Date.now() - lastDigitalReadAt.current;
+    if (age >= 0 && age < 60_000) return;
+    void fetchDeliveryOrders();
+  }, [nowTimestamp, reconcileDigital, fetchDeliveryOrders]);
 
   const handleAssociateTableToOrder = async (order: any) => {
     const targetMesaId = Number(tableTransferTargetId || 0);

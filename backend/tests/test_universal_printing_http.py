@@ -469,6 +469,19 @@ def test_failed_first_accept_print_is_explicit_but_order_continues(
     assert len(calls) == expected_attempts, "Replay must not print an already accepted order."
 
 
+def test_first_print_failure_logs_cause_without_private_messages(monkeypatch, caplog):
+    _pending_pickup(monkeypatch)
+
+    def unavailable(db, intent):
+        raise UniversalPrintingError("private-render", status_code=500) from AttributeError("private-data")
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(unavailable))
+    assert _accept().json()["impressao_primeira_via_falhou"] is True
+    assert f"restaurant_id={TENANT_ID} status=500 attempt=2 cause=AttributeError" in caplog.text
+    assert "private-render" not in caplog.text
+    assert "private-data" not in caplog.text
+
+
 def _active_print_failure():
     active = client.get("/comandas/delivery/ativos", headers=_headers())
     assert active.status_code == 200, active.text

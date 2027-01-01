@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, SessionLocal, engine
 from app.main import app
+from app.online_order_control_models import OnlineOrderOperationalAudit
 from app.models import (
     CaixaTurno,
+    Comanda,
     Categoria,
     ConfiguracaoRestaurante,
     Mesa,
@@ -46,6 +48,8 @@ def _cleanup(db):
         db.query(SupportInvestigation).filter(SupportInvestigation.restaurante_id == tid).delete()
         db.query(CustomerSupportFeedback).filter(CustomerSupportFeedback.restaurante_id == tid).delete()
         db.query(PrintJob).filter(PrintJob.restaurante_id == tid).delete()
+        db.query(OnlineOrderOperationalAudit).filter(OnlineOrderOperationalAudit.restaurante_id == tid).delete()
+        db.query(Comanda).filter(Comanda.restaurante_id == tid).delete()
         db.query(PrintAgentToken).filter(PrintAgentToken.restaurante_id == tid).delete()
         db.query(RestaurantPaymentAccount).filter(RestaurantPaymentAccount.restaurante_id == tid).delete()
         db.query(CaixaTurno).filter(CaixaTurno.restaurante_id == tid).delete()
@@ -620,3 +624,33 @@ def test_support_assistant_separates_unrelated_alerts_respects_role_and_escalate
     assert f"npm run ops:triage -- --tenant {TENANT_A}" in enqueued[0]["message"]
     assert "suspeita_bug=sim" in enqueued[0]["message"]
 
+
+
+def test_first_print_diagnosis_follows_tenant_and_recovery_without_agent():
+
+    with SessionLocal() as db:
+        order = Comanda(id="diag-first", restaurante_id=TENANT_A, numero_pedido=1,
+                        garcom_id=f"u-admin-{TENANT_A}", tipo="Retirada", delivery_status="producao")
+        db.add(order)
+
+        def record(tenant, action):
+            db.add(OnlineOrderOperationalAudit(
+                restaurante_id=tenant, action=action, reason="test", after_data={"comanda_id": order.id},
+            ))
+            db.commit()
+
+        def flagged():
+            db.commit()
+            result = build_tenant_self_diagnosis(db, TENANT_A, user_role="admin")
+            return any(i["code"] == "FIRST_PRINT_NOT_QUEUED" for i in result["issues"])
+
+        record(TENANT_B, "first_production_print_failed")
+        assert not flagged()
+        record(TENANT_A, "first_production_print_failed")
+        assert flagged()
+        order.fechada = True
+        assert not flagged()
+        order.fechada = False
+        record(TENANT_A, "first_production_print_recovered")
+        assert not flagged()
+        db.rollback()
