@@ -361,6 +361,7 @@ export function CaixaPanel({
     },
   });
   const { setSmartPosRecoveryError, getSmartPosCardState } = smartPos;
+  const { nowTimestamp } = useCashierClock();
   const {
     selectedKanbanOrder,
     setSelectedKanbanOrder,
@@ -421,6 +422,8 @@ export function CaixaPanel({
     handleCancelSelectedKanbanConsumption,
     handleCancelSelectedKanbanOrder,
   } = useCashierOrders({
+    nowTimestamp,
+    reconcileDigital: isWsConnected && (activeTab === 'operacao' || activeTab === 'inicio'),
     initialDigitalSnapshot,
     orders,
     apiBaseUrl,
@@ -449,8 +452,6 @@ export function CaixaPanel({
     hasDeliverySnapshot,
     restaurantId: Number.isFinite(restId) ? restId : undefined,
   });
-
-  const { nowTimestamp } = useCashierClock();
 
   const { tableOrdersInProduction, tableOrdersReady } = useMemo(
     () => projectCashierTableSlices(orders, salonTables, Date.now()),

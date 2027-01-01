@@ -70,6 +70,28 @@ def test_webhook_rejection_diagnostics_do_not_return_untrusted_header_data():
     assert authenticity_signature_format('private-token-or-email@example.com') == 'other'
 
 
+@pytest.mark.parametrize('media_type, body_format', [
+    ('application/json; charset=utf-8', 'json'),
+    ('application/x-www-form-urlencoded', 'form'),
+    ('application/private-marker', 'other'),
+    ('', 'absent'),
+])
+def test_unsigned_pagbank_product_headers_never_trigger_lookup(monkeypatch, caplog, media_type, body_format):
+    lookup = MagicMock()
+    monkeypatch.setattr('app.routes.pagbank_payments._process_webhook', lookup)
+    headers = {'x-product-origin': 'ORDER', 'x-product-id': 'ORDE_private-marker'}
+    if media_type:
+        headers['content-type'] = media_type
+    res = TestClient(app, base_url='https://testserver').post(
+        '/payments/webhooks/pagbank/synthetic', headers=headers, content=b'private-marker',
+    )
+    assert res.status_code == 401
+    lookup.assert_not_called()
+    assert 'missing_signature product_origin=ORDER product_id_present=True' in caplog.text
+    assert f'body_format={body_format}' in caplog.text
+    assert 'private-marker' not in caplog.text
+
+
 def test_extract_webhook_identifiers():
     # 1. Top-level Order format
     p1 = {"id": "ORDE_12345", "reference_id": "intent-ref-1"}
@@ -479,6 +501,33 @@ def test_autonomous_reconciliation_worker_sweep(monkeypatch, caplog):
         )
 
         from dataclasses import replace
+
+        # A partial refund retains PAID at PagBank. The worker may only
+        # reconcile the existing charge, never issue a second Pix.
+        create = MagicMock(side_effect=AssertionError("unexpected Pix creation"))
+        monkeypatch.setattr(PagBankProvider, "create_pix", create)
+
+        def partially_refunded(self, pid):
+            return PagBankProvider._map({
+                "id": pid, "reference_id": "intent-worker-sweep",
+                "charges": [{
+                    "status": "PAID", "payment_method": {"type": "PIX"},
+                    "amount": {"currency": "BRL", "value": 5000,
+                               "summary": {"total": 5000, "paid": 5000, "refunded": 500}},
+                }],
+            })
+
+        monkeypatch.setattr(PagBankProvider, "get_payment", partially_refunded)
+        assert reconcile_pending_intents(max_per_tenant=5) == 0
+        db.refresh(intent)
+        db.refresh(comanda)
+        assert intent.status == comanda.online_payment_status == "pending"
+        assert intent.pagamento_id is None
+        assert intent.external_payment_id == "ORDE_WORKER_SWEEP_50"
+        assert "Divergência financeira" in intent.last_error
+        create.assert_not_called()
+        intent.reconciliation_attempted_at = None
+        db.commit()
 
         wrong_order = replace(fake_payment, external_id="ORDE_DIFFERENT")
         monkeypatch.setattr(PagBankProvider, "get_payment", lambda self, pid: wrong_order)

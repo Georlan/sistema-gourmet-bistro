@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ from app.models import (
     ConfiguracaoRestaurante,
     GrupoModificador,
     OpcaoModificador,
+    PrintJob,
     Produto,
     ProdutoGrupoModificador,
     Restaurante,
@@ -296,6 +298,41 @@ def test_public_checkout_auto_accept_reuses_capacity_gate_control_without_extra_
         comanda = db.get(Comanda, comanda_id)
         assert comanda is not None
         assert comanda.delivery_status == "aceito"
+        # O snapshot parcial do checkout não pode substituir as preferências
+        # de impressão na mesma sessão do autoaceite em dinheiro.
+        jobs = db.query(PrintJob).filter_by(
+            restaurante_id=ctx["restaurante_id"], source_id=comanda_id, document_type="producao",
+        ).all()
+        assert len(jobs) == 1
+        assert jobs[0].idempotency_key == f"aceite:pedido:{comanda_id}:producao:cozinha"
+        assert jobs[0].status == "pending"
+
+
+@pytest.mark.parametrize("mode", ["delivery", "retirada", "consumo_local"])
+@pytest.mark.parametrize("method", ["dinheiro", "cartao_credito"])
+def test_checkout_auto_accept_retry_keeps_one_original_production_job(mode, method):
+    ctx = _seed_checkout_tenant(auto_accept=True)
+    rid = ctx["restaurante_id"]
+    with SessionLocal(restaurante_id=rid) as db:
+        db.get(Restaurante, rid).formas_pagamento_aceitas = ["dinheiro", "cartao_credito"]
+        db.commit()
+    client = TestClient(app)
+    headers = {"X-Idempotency-Key": str(uuid.uuid4())}
+    payload = _checkout_payload(ctx, items_count=1)
+    payload.update(tipo_pedido=mode, forma_pagamento_detalhe=method)
+    if mode == "delivery":
+        payload["endereco_entrega"] = "Rua de Testes, 123"
+    response = client.post("/cardapio/pedidos", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    order_id = response.json()["comanda_id"]
+    replay = client.post("/cardapio/pedidos", json=payload, headers=headers)
+    assert replay.status_code in (200, 201), replay.text
+    assert replay.json()["comanda_id"] == order_id
+    with SessionLocal(restaurante_id=rid) as db:
+        [job] = db.query(PrintJob).filter_by(restaurante_id=rid, document_type="producao").all()
+        assert job.source_id == order_id
+        assert job.idempotency_key == f"aceite:pedido:{order_id}:producao:cozinha"
+        assert job.status == "pending"
 
 
 def test_public_checkout_blocks_provisional_tenant_and_cleans_session_cache():

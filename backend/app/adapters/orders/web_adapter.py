@@ -549,7 +549,9 @@ class CardapioWebAdapter:
                     if isinstance(getattr(db, "info", None), dict):
                         # Snapshot plain imune ao expire_on_commit do rate limiter, evitando
                         # lazy-reload completo de configuracoes_restaurante no ValidationDataLoader.
-                        db.info.setdefault("_koma_config_by_rid", {})[rest_id] = (
+                        # Somente validação do pedido. O Core de Impressão precisa
+                        # da configuração completa durante o autoaceite nesta sessão.
+                        db.info.setdefault("_koma_order_config_by_rid", {})[rest_id] = (
                             SimpleNamespace(
                                 pedido_minimo=configuracao.pedido_minimo,
                                 pedido_minimo_retirada=bool(getattr(configuracao, "pedido_minimo_retirada", False)),
@@ -982,7 +984,7 @@ class CardapioWebAdapter:
                     db.rollback()
                     db_info = getattr(db, "info", None)
                     if isinstance(db_info, dict):
-                        cached_configs = db_info.get("_koma_config_by_rid")
+                        cached_configs = db_info.get("_koma_order_config_by_rid")
                         if isinstance(cached_configs, dict):
                             cached_configs.pop(rest_id, None)
                         cached_provisional = db_info.get("_koma_provisional_by_rid")
@@ -1013,7 +1015,7 @@ class CardapioWebAdapter:
         finally:
             db_info = getattr(db, "info", None)
             if isinstance(db_info, dict):
-                cached_configs = db_info.get("_koma_config_by_rid")
+                cached_configs = db_info.get("_koma_order_config_by_rid")
                 if isinstance(cached_configs, dict):
                     cached_configs.pop(rest_id, None)
                 cached_provisional = db_info.get("_koma_provisional_by_rid")

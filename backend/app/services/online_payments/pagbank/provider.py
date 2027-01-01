@@ -232,17 +232,32 @@ class PagBankProvider:
         if len(charges) != 1 or charges[0].get('payment_method', {}).get('type') != 'PIX':
             raise PagBankError('Cobrança PagBank não corresponde a um Pix único.')
         charge = charges[0]
-        amount = charge.get('amount') or {}
-        if amount.get('currency') != 'BRL' or not isinstance(amount.get('value'), int):
-            raise PagBankError('Moeda ou valor PagBank inválido.')
+        amount = charge.get('amount')
+        if not isinstance(amount, dict):
+            raise PagBankError('Valor PagBank inválido.', reason='paid_amount_mismatch')
+        value = amount.get('value')
+        if amount.get('currency') != 'BRL' or type(value) is not int or value <= 0:
+            raise PagBankError('Moeda ou valor PagBank inválido.', reason='paid_amount_mismatch')
         status = {'PAID': 'approved', 'WAITING': 'pending', 'IN_ANALYSIS': 'pending',
                   'DECLINED': 'rejected', 'CANCELED': 'cancelled'}.get(charge.get('status'), 'pending')
-        summary = amount.get('summary') or {}
-        if status == 'approved' and 'paid' in summary and summary['paid'] != amount['value']:
+        # PagBank keeps PAID on partial refunds. Neither approve the gross
+        # amount nor trigger the full-refund workflow on ambiguous evidence.
+        summary = amount.get('summary', {})
+        if not isinstance(summary, dict) or any(
+            type(summary[key]) is not int or not 0 <= summary[key] <= value
+            for key in ('total', 'paid', 'refunded') if key in summary
+        ):
+            raise PagBankError('Resumo financeiro PagBank inválido.', reason='paid_amount_mismatch')
+        refunded = summary.get('refunded', 0)
+        if (
+            summary.get('total', value) != value
+            or refunded not in (0, value)
+            or ((status == 'approved' or refunded) and summary.get('paid', value) != value)
+        ):
             raise PagBankError(
                 'PagBank não confirmou o valor integral do Pix.', reason='paid_amount_mismatch',
             )
-        if summary.get('refunded', 0) >= amount['value']:
+        if refunded == value:
             status = 'refunded'
         expiry = charge.get('payment_method', {}).get('pix', {}).get('expiration_date')
         qr = charge.get('qr_code') or {}
