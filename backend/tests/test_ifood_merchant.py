@@ -445,3 +445,76 @@ def test_catalog_does_not_repeat_mutation_on_401(method):
     with pytest.raises(IfoodAPIError):
         store.api.execute_catalog_write({"method": method, "path": f"/catalog/v2.0/merchants/{store.mid}/items", "json": {}})
     assert writes == [method]
+
+
+@pytest.mark.parametrize("action", ["create", "delete"])
+def test_pause_reconciles_stale_readback_with_one_mutation(monkeypatch, action):
+    from app.adapters.orders import ifood_merchant as module
+
+    monkeypatch.setattr(module, "sleep", lambda seconds: None, raising=False)
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    proposed = dict(description="QA", start="2026-12-28T12:00:00Z", end="2026-12-28T13:00:00Z")
+    target = dict(id="qa", **proposed)
+    other = dict(id="other", description="Outro", start="2026-12-29T12:00:00Z", end="2026-12-29T13:00:00Z")
+    before, after = ([other], [target, other]) if action == "create" else ([target, other], [other])
+    writes, reads = [], 0
+
+    def handler(req):
+        nonlocal reads
+        if req.method in ("POST", "DELETE"):
+            writes.append(req.method)
+            return httpx.Response(201, json=target) if action == "create" else httpx.Response(204)
+        reads += 1
+        # Two successful GETs after the accepted write still expose the old state.
+        return httpx.Response(200, json=before if reads < 4 else after)
+
+    store = adapter(handler)
+    result = store.pause(Pause(**proposed), now) if action == "create" else store.remove("qa", now)
+    assert sorted(r.id for r in result) == sorted(r["id"] for r in after)
+    assert writes == ["POST" if action == "create" else "DELETE"]
+    assert reads == 4
+
+
+@pytest.mark.parametrize("action", ["create", "delete"])
+@pytest.mark.parametrize("failure", ["stale", "conflict", "rate_limit", "timeout"])
+def test_pause_readback_does_not_mask_uncertainty_or_repeat_write(monkeypatch, action, failure):
+    from app.adapters.orders import ifood_merchant as module
+
+    monkeypatch.setattr(module, "sleep", lambda seconds: None, raising=False)
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    proposed = dict(description="QA", start="2026-12-28T12:00:00Z", end="2026-12-28T13:00:00Z")
+    target = dict(id="qa", **proposed)
+    changed = dict(id="qa", **{**proposed, "end": "2026-12-28T14:00:00Z"})
+    before = [] if action == "create" else [target]
+    writes, reads = [], 0
+
+    def handler(req):
+        nonlocal reads
+        if req.method in ("POST", "DELETE"):
+            writes.append(req.method)
+            return httpx.Response(201, json=target) if action == "create" else httpx.Response(204)
+        reads += 1
+        if not writes or failure == "stale":
+            return httpx.Response(200, json=before)
+        if failure == "conflict":
+            return httpx.Response(200, json=[changed])
+        if failure == "rate_limit":
+            return httpx.Response(429, headers={"Retry-After": "17"})
+        raise httpx.ReadTimeout("fixture")
+
+    store = adapter(handler)
+    with pytest.raises(IfoodAPIError) as err:
+        if action == "create":
+            store.pause(Pause(**proposed), now)
+        else:
+            store.remove("qa", now)
+    assert writes == ["POST" if action == "create" else "DELETE"]
+    assert reads == (4 if failure == "stale" else 2)
+    assert store.write_accepted is True
+    if failure in ("stale", "conflict"):
+        assert err.value.reason == "readback_mismatch"
+    elif failure == "rate_limit":
+        assert err.value.status == 429
+        assert err.value.retry_after == "17"
+    else:
+        assert err.value.reason == "timeout"
