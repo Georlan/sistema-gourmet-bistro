@@ -58,7 +58,7 @@ test('aviso inicia registro somente após renderização visível e não bloquei
     overlay.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#000;';
     document.body.appendChild(overlay);
   });
-  await hiddenStyle.evaluate(el=>el.remove());
+  await hiddenStyle.evaluate(el=>el.parentNode?.removeChild(el));
   await expect(banner).toBeVisible();
   await page.waitForTimeout(1250);
   expect(postBodies).toEqual([]);
