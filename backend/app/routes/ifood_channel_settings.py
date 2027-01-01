@@ -152,12 +152,15 @@ def _merchant_request(response, db, change=None):
     try:
         result = snapshot(db, require_tenant_id(), change)
         receipt = result.get("hours_reconciliation")
-        if change is not None and receipt and receipt["status"] == "pending":
+        pause_receipt = result.get("pause_reconciliation")
+        if change is not None and any(r and r["status"] == "pending" for r in (receipt, pause_receipt)):
             response.status_code = 202
         return result
     except ValueError:
         raise HTTPException(409, "Atualize a agenda e confira o intervalo antes de confirmar.") from None
-    except IfoodPilotBlocked:
+    except IfoodPilotBlocked as exc:
+        if str(exc) == "merchant_historical_receipt_unresolved":
+            raise HTTPException(409, "Há alteração de agenda sem confirmação em vínculo anterior. Solicite revisão; não reenvie.") from None
         raise HTTPException(403, "Confira o vínculo e a permissão de dados da loja.") from None
     except IfoodAPIError as exc:
         if change is not None and exc.reason in _UNCERTAIN_CHANGES:

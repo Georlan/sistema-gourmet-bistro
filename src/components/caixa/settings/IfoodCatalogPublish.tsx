@@ -13,6 +13,7 @@ interface LocalProduct {
   id: string;
   nome: string;
   preco?: number;
+  grouped_options?: Array<{ nome: string; options: Array<{ id: string; nome: string; preco: number; ativo: boolean }> }>;
 }
 
 interface PublishPreviewResponse {
@@ -24,6 +25,8 @@ interface PublishPreviewResponse {
   summary: Record<string, unknown>;
   conflicts: Array<{ reason: string; name?: string }>;
   requires_explicit_confirmation: boolean;
+  execution_blocked?: boolean;
+  execution_block_reason?: string;
 }
 
 interface Props {
@@ -35,7 +38,7 @@ interface Props {
   onPublished: () => Promise<void>;
 }
 
-type PublishMode = 'update_price' | 'update_status' | 'upsert_item';
+type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item' | 'create_grouped_item' | 'update_option_price' | 'update_option_status';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -48,10 +51,28 @@ export default function IfoodCatalogPublish({
   onPublished,
 }: Props) {
   const productLinks = links.filter(l => l.item_kind === 'product');
+  const optionLinks = links.filter(l => l.item_kind === 'option' && l.external_path_key.split('/').length === 2);
   const [mode, setMode] = useState<PublishMode>('update_price');
+  const [selectedOptionPath, setSelectedOptionPath] = useState(optionLinks[0]?.external_path_key || '');
+  const isOptionMode = mode === 'update_option_price' || mode === 'update_option_status';
   const [selectedExternalItem, setSelectedExternalItem] = useState(productLinks[0]?.external_path_key || '');
   const [selectedLocalProduct, setSelectedLocalProduct] = useState(localProducts[0]?.id || '');
   const [externalCategoryId, setExternalCategoryId] = useState('');
+  const [categoryName, setCategoryName] = useState('');
+  const [photoData, setPhotoData] = useState('');
+  const photoRevision = useRef(0);
+  const isGroupedCreate = mode === 'create_grouped_item';
+  const isPhotoCreate = mode === 'create_simple_item' || isGroupedCreate;
+  const isProductMode = mode === 'upsert_item' || isPhotoCreate;
+  const isDraftMode = isPhotoCreate || isOptionMode;
+  const [optionPhotos, setOptionPhotos] = useState<Record<string,string>>({});
+  const optionPhotoRevision = useRef(0);
+  const optionReadVersions = useRef<Record<string,number>>({});
+  const groups = localProducts.find(p => p.id === selectedLocalProduct)?.grouped_options || [];
+  const group = groups.length === 1 && groups[0].options.length === 2 ? groups[0] : null;
+  const groupedReady = !!group && group.options.every(o => !!optionPhotos[o.id])
+    && photoData.length + Object.values(optionPhotos).reduce((sum, value) => sum + value.length,0) <= 10000000;
+
   const [context, setContext] = useState<'DEFAULT' | 'WHITELABEL' | 'INDOOR'>('DEFAULT');
   const [priceInput, setPriceInput] = useState('');
   const [statusInput, setStatusInput] = useState<'AVAILABLE' | 'UNAVAILABLE'>('AVAILABLE');
@@ -87,6 +108,11 @@ export default function IfoodCatalogPublish({
   }, [localProducts, selectedLocalProduct]);
 
   function buildPayload(): Record<string, unknown> {
+    if (isOptionMode) {
+      const [external_item_id, external_option_id] = selectedOptionPath.split('/');
+      return { external_item_id, external_option_id, context: 'DEFAULT',
+        ...(mode === 'update_option_price' ? { price: priceInput.replace(',', '.').trim() } : { status: statusInput }) };
+    }
     if (mode === 'update_price') {
       return {
         external_item_id: selectedExternalItem,
@@ -99,6 +125,15 @@ export default function IfoodCatalogPublish({
         external_item_id: selectedExternalItem,
         context,
         status: statusInput,
+      };
+    }
+    if (isPhotoCreate) {
+      return {
+        local_product_id: selectedLocalProduct,
+        category_name: categoryName.trim(),
+        image_data: photoData,
+        ...(isGroupedCreate ? { option_photos: Object.fromEntries((group?.options || []).map(o => [o.id, optionPhotos[o.id]])) } : {}),
+        ...(priceInput.trim() ? { price: priceInput.replace(',', '.').trim() } : {}),
       };
     }
     return {
@@ -164,7 +199,7 @@ export default function IfoodCatalogPublish({
   }
 
   async function applyPublish() {
-    if (busy || uncertain || abortRef.current || !preview || !confirmed) return;
+    if (busy || uncertain || abortRef.current || !preview || !confirmed || isDraftMode || preview.execution_blocked) return;
     setPreview(null);
     setConfirmed(false);
     const ctrl = new AbortController();
@@ -245,6 +280,7 @@ export default function IfoodCatalogPublish({
     );
   }
 
+  const groupSummary = preview?.summary.group as {name:string;min:number;max:number;options:Array<{name:string;price:number;status:string}>} | undefined;
   const beforeSummary = preview?.summary?.before as { price?: number; status?: string } | undefined;
   const afterSummary = preview?.summary?.after as { price?: number; status?: string } | undefined;
 
@@ -273,6 +309,9 @@ export default function IfoodCatalogPublish({
             disabled={busy}
             onChange={e => {
               setMode(e.target.value as PublishMode);
+              photoRevision.current += 1;
+              setPhotoData('');
+              optionPhotoRevision.current += 1; setOptionPhotos({});
               setPreview(null);
               setConfirmed(false);
               setError('');
@@ -283,10 +322,14 @@ export default function IfoodCatalogPublish({
             <option value="update_price">Atualizar preço no canal iFood</option>
             <option value="update_status">Pausar ou ativar item no iFood</option>
             <option value="upsert_item">Enviar produto do KÔMA para o iFood</option>
+            <option value="create_simple_item">Criar produto simples com foto no iFood</option>
+            <option value="create_grouped_item">Criar produto com dois complementos e fotos</option>
+            <option value="update_option_price">Atualizar preço de complemento no iFood</option>
+            <option value="update_option_status">Pausar ou ativar complemento no iFood</option>
           </select>
         </label>
 
-        <label className="space-y-1 text-xs font-medium text-koma-foreground">
+        {!isPhotoCreate && !isOptionMode && <label className="space-y-1 text-xs font-medium text-koma-foreground">
           <span>Canal / Contexto</span>
           <select
             aria-label="Contexto do catálogo iFood"
@@ -302,9 +345,22 @@ export default function IfoodCatalogPublish({
             <option value="WHITELABEL">WHITELABEL (Cardápio Digital iFood)</option>
             <option value="INDOOR">INDOOR (Consumo local iFood)</option>
           </select>
-        </label>
+        </label>}
 
-        {mode !== 'upsert_item' ? (
+        {isOptionMode ? (
+          <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
+            <span>Complemento vinculado no iFood (catálogo padrão)</span>
+            <select aria-label="Complemento vinculado no iFood" value={selectedOptionPath}
+              disabled={busy || optionLinks.length === 0} onChange={e => {
+                setSelectedOptionPath(e.target.value); setPreview(null); setConfirmed(false);
+              }} className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground">
+              <option value="">Selecione um complemento</option>
+              {optionLinks.map(link => <option key={link.external_path_key} value={link.external_path_key}>
+                {link.external_name || link.external_path_key}
+              </option>)}
+            </select>
+          </label>
+        ) : !isProductMode ? (
           <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
             <span>Item vinculado no iFood</span>
             <select
@@ -353,7 +409,66 @@ export default function IfoodCatalogPublish({
                 )}
               </select>
             </label>
-            <label className="space-y-1 text-xs font-medium text-koma-foreground">
+            {isPhotoCreate ? <>
+              <label className="space-y-1 text-xs font-medium text-koma-foreground">
+                <span>Nome da categoria (vai criar se ainda não existir)</span>
+                <input aria-label="Nome da categoria no iFood" value={categoryName} maxLength={120}
+                  disabled={busy} onChange={e => { setCategoryName(e.target.value); setPreview(null); setConfirmed(false); }}
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+              </label>
+              <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
+                <span>Foto própria do produto (PNG ou JPEG, até 5 MB)</span>
+                <input aria-label="Foto do produto no iFood" type="file" accept="image/png,image/jpeg" disabled={busy}
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    const revision = ++photoRevision.current;
+                    setPhotoData(''); setPreview(null); setConfirmed(false); setError('');
+                    if (!file) return;
+                    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 5000000) {
+                      setError('Selecione uma foto PNG ou JPEG de até 5 MB.'); return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => { if (revision === photoRevision.current && typeof reader.result === 'string') setPhotoData(reader.result); };
+                    reader.onerror = () => { if (revision === photoRevision.current) setError('Não foi possível ler a foto.'); };
+                    reader.readAsDataURL(file);
+                  }}
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+                {photoData && <img src={photoData} alt="Foto selecionada para envio" className="max-h-32 rounded-lg object-contain" />}
+              </label>
+              {isGroupedCreate ? (
+                <div className="sm:col-span-2 space-y-2">
+                  {!group ? <p role="alert" className="text-xs text-koma-foreground">Escolha produto local com um grupo e dois complementos.</p> : <>
+                    <p className="font-semibold text-sm text-koma-foreground">{group.nome}</p>
+                    {group.options.map(option => (
+                      <label key={option.id} className="block space-y-1 text-xs text-koma-foreground">
+                        <span>{option.nome} · {currency.format(option.preco)} · {option.ativo ? 'Ativo' : 'Pausado'}</span>
+                        <input aria-label={'Foto do complemento '+option.nome} type="file" accept="image/png,image/jpeg" disabled={busy}
+                          onChange={e => {
+                            const file=e.target.files?.[0], revision=optionPhotoRevision.current;
+                            const readVersion=(optionReadVersions.current[option.id] || 0)+1;
+                            optionReadVersions.current[option.id]=readVersion;
+                            setOptionPhotos(old => { const next={...old}; delete next[option.id]; return next; });
+                            setPreview(null); setConfirmed(false); setError('');
+                            if (!file) return;
+                            if (!['image/png','image/jpeg'].includes(file.type) || file.size>5000000) {
+                              setError('Selecione PNG ou JPEG de até 5 MB.'); return;
+                            }
+                            const reader=new FileReader();
+                            reader.onload=() => {if (revision===optionPhotoRevision.current && optionReadVersions.current[option.id]===readVersion && typeof reader.result==='string') {
+                              const value=reader.result;setOptionPhotos(old=>({...old,[option.id]:value}));
+                            }};
+                            reader.onerror=() => {if (revision===optionPhotoRevision.current && optionReadVersions.current[option.id]===readVersion) setError('Não foi possível ler a foto do complemento.');};
+                            reader.readAsDataURL(file);
+                          }}
+                          className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"/>
+                        {optionPhotos[option.id] && <img src={optionPhotos[option.id]} alt={'Foto de '+option.nome} className="max-h-24 rounded-lg object-contain"/>}
+                      </label>
+                    ))}
+                    <p className="text-xs text-koma-muted">Três fotos, até 5 MB cada e limite conjunto de 7,5 MB. Grupo e complementos não compartilhados.</p>
+                  </>}
+                </div>
+              ) : <p className="text-xs text-koma-muted sm:col-span-2">Somente produto local ativo, sem complementos, para catálogo de teste padrão.</p>}
+            </> : <label className="space-y-1 text-xs font-medium text-koma-foreground">
               <span>UUID da categoria no iFood</span>
               <input
                 type="text"
@@ -367,13 +482,13 @@ export default function IfoodCatalogPublish({
                 }}
                 className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground"
               />
-            </label>
+            </label>}
           </>
         )}
 
-        {(mode === 'update_price' || mode === 'upsert_item') && (
+        {(mode === 'update_price' || mode === 'update_option_price' || isProductMode) && (
           <label className="space-y-1 text-xs font-medium text-koma-foreground">
-            <span>{mode === 'upsert_item' ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
+            <span>{isProductMode ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
             <input
               type="text"
               inputMode="decimal"
@@ -390,7 +505,7 @@ export default function IfoodCatalogPublish({
           </label>
         )}
 
-        {(mode === 'update_status' || mode === 'upsert_item') && (
+        {(mode === 'update_status' || mode === 'update_option_status' || mode === 'upsert_item') && (
           <label className="space-y-1 text-xs font-medium text-koma-foreground">
             <span>Disponibilidade no iFood</span>
             <select
@@ -413,7 +528,7 @@ export default function IfoodCatalogPublish({
       {!conflictNotice && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || (mode !== 'upsert_item' && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim()))}
+          disabled={busy || (!isProductMode && !isOptionMode && !selectedExternalItem) || (isOptionMode && !optionLinks.some(l => l.external_path_key === selectedOptionPath)) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isPhotoCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData)) || (isGroupedCreate && !groupedReady)}
           onClick={() => void requestPreview()}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50"
         >
@@ -474,6 +589,14 @@ export default function IfoodCatalogPublish({
               <p>
                 Produto: <strong className="text-koma-foreground">{String(preview.summary.name || '')}</strong>
               </p>
+              {preview.summary.category_name != null && (
+                <p>Categoria: {String(preview.summary.category_name)} · {preview.summary.create_category ? 'Criar categoria' : 'Usar categoria existente'}</p>
+              )}
+              {preview.summary.photo_sha256 != null && <p>Foto selecionada para revisão.</p>}
+              {groupSummary && <div className="space-y-1">
+                <p>{groupSummary.name} · {groupSummary.min} a {groupSummary.max} escolhas</p>
+                {groupSummary.options.map(o => <p key={o.name}>{o.name} · {currency.format(o.price)} · {o.status} · foto selecionada</p>)}
+              </div>}
               {preview.summary.ifood_price != null && (
                 <p>Preço no canal iFood: {currency.format(Number(preview.summary.ifood_price))}</p>
               )}
@@ -489,7 +612,11 @@ export default function IfoodCatalogPublish({
             </p>
           )}
 
-          {preview.noop ? (
+          {isDraftMode || preview.execution_blocked ? (
+            <p role="status" className="text-xs font-medium text-koma-foreground">
+              {preview.execution_block_reason || 'Rascunho de homologação. Escrita bloqueada até comprovar o contrato oficial e a reconciliação durável. Nada foi enviado ao iFood.'}
+            </p>
+          ) : preview.noop ? (
             <p className="text-xs text-koma-muted">O valor informado já está igual no iFood. Nenhuma escrita necessária.</p>
           ) : (
             <>

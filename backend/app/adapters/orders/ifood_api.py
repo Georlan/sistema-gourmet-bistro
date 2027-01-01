@@ -89,9 +89,13 @@ def _catalog_rejection_evidence(response: httpx.Response) -> dict[str, Any]:
                     envelopes.append((nested, depth + 1))
                 elif isinstance(nested, list):
                     envelopes.extend((item, depth + 1) for item in nested[:16])
-        code = row.get("code")
-        if isinstance(code, str) and code in _GENERIC_VALIDATION_CODES:
-            codes.add(code)
+        # Food Catalog homologation mentions error_code; providers also use
+        # code/errorCode. Only the fixed vocabulary is ever emitted, regardless
+        # of spelling or nested envelope. Never log the untrusted raw value.
+        for key in ("code", "error_code", "errorCode"):
+            code = row.get(key)
+            if isinstance(code, str) and code in _GENERIC_VALIDATION_CODES:
+                codes.add(code)
         for key in ("field", "path", "property"):
             field_path = _safe_catalog_field(row.get(key))
             if field_path:
@@ -340,15 +344,10 @@ class IfoodAPI:
         """Executa uma mutação de catálogo já validada pela camada pura (POST/PUT/PATCH)."""
         method = str(spec.get("method", "")).upper()
         path = str(spec.get("path", ""))
-        payload = spec.get("json")
         if method not in {"POST", "PUT", "PATCH"} or not path.startswith("/catalog/v2.0/merchants/"):
             raise ValueError("Requisição de catálogo inválida.")
         expected = (200, 202, 204) if method == "PATCH" else (200, 201, 202)
-        response = self._authorized_request(method, path, operation, json=payload, retry_unauthorized=False)
-        if response.status_code in (400, 422):
-            # Preserve support correlation even when a later layer converts
-            # a rejected write/readback into a generic "unconfirmed" outcome.
-            _LOG.warning("ifood_catalog_rejection %s", _catalog_rejection_evidence(response))
+        response = self.execute_catalog_write_response(spec, operation)
         self._require_status(response, operation, expected=expected)
         if response.status_code == 204 or not response.content:
             return None
@@ -356,6 +355,19 @@ class IfoodAPI:
             return response.json()
         except ValueError:
             return None
+
+    def execute_catalog_write_response(self, spec: dict[str, Any], operation: str = "catalog_write") -> httpx.Response:
+        """Trusted receipt port: preserve actual status, no automatic write retry."""
+        method = str(spec.get("method", "")).upper()
+        path = str(spec.get("path", ""))
+        if method not in {"POST", "PUT", "PATCH"} or not path.startswith("/catalog/v2.0/merchants/"):
+            raise ValueError("Requisição de catálogo inválida.")
+        response = self._authorized_request(method, path, operation, json=spec.get("json"), retry_unauthorized=False)
+        if response.status_code in (400, 422):
+            # Preserve support correlation even when a later layer converts
+            # a rejected write/readback into a generic "unconfirmed" outcome.
+            _LOG.warning("ifood_catalog_rejection %s", _catalog_rejection_evidence(response))
+        return response
 
     def _authorized_request(
         self, method: str, path: str, operation: str, *, headers: dict[str, str] | None = None,

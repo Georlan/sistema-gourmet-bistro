@@ -14,6 +14,7 @@ from pydantic import TypeAdapter, ValidationError
 from ..adapters.orders.ifood_merchant import Shift, week
 
 from ..database import SessionLocal
+from ..models import MarketplaceMerchantBinding
 from .ifood_channel_settings import _channel_bindings
 from .ifood_pilot import IfoodPilotBlocked
 from .ifood_sandbox import _scope
@@ -36,6 +37,28 @@ def public_receipt(receipt):
     return {name: receipt[name] for name in ("id", "status", "updated_at")}
 
 
+def guard_historical_receipts(db, scope, current):
+    """Revocation stays possible, but re-pairing cannot erase an uncertain send.
+
+    The current binding is already locked; the historical rows are scoped to
+    the exact same tenant, provider, TEST merchant, never another unit.
+    """
+    from .ifood_pause_receipt import PauseReceiptRepository, blocked as pause_blocked
+    historical = db.query(MarketplaceMerchantBinding).filter(
+        MarketplaceMerchantBinding.restaurante_id == scope.config.restaurant_id,
+        MarketplaceMerchantBinding.provider == "ifood",
+        MarketplaceMerchantBinding.merchant_id == str(scope.config.merchant_id),
+        MarketplaceMerchantBinding.environment == "test",
+        MarketplaceMerchantBinding.id != current.id,
+    ).with_for_update().all()
+    for row in historical:
+        # Unknown or malformed receipts fail closed as on the current binding.
+        hours = HoursReceiptRepository(scope)._validate(row.merchant_hours_receipt)
+        pause = PauseReceiptRepository(scope).validate(row.merchant_pause_receipt)
+        if blocked(hours) or pause_blocked(pause):
+            raise IfoodPilotBlocked("merchant_historical_receipt_unresolved")
+
+
 class HoursReceiptRepository:
     def __init__(self, scope):
         self.scope = scope
@@ -50,6 +73,7 @@ class HoursReceiptRepository:
             rows = _channel_bindings(db, rid, lock=True)
             if len(rows) != 1 or _scope("merchant", rid, rows[0]) != self.scope:
                 raise IfoodPilotBlocked("merchant_binding_changed")
+            guard_historical_receipts(db, self.scope, rows[0])
             yield rows[0]
             db.commit()
 
@@ -77,11 +101,15 @@ class HoursReceiptRepository:
             raise IfoodPilotBlocked("merchant_hours_receipt_invalid") from None
         return receipt
 
-    def claim(self, fingerprint, expected, target, *, previous_id=None):
+    def claim(self, fingerprint, expected, target, *, previous_id=None, pause_previous_id=None):
         with self._binding() as row:
             current = self._validate(row.merchant_hours_receipt)
             if (current["id"] if current else None) != previous_id or blocked(current):
                 raise ValueError("Há uma alteração de horário sem confirmação.")
+            from .ifood_pause_receipt import PauseReceiptRepository, blocked as pause_blocked
+            pause = PauseReceiptRepository(self.scope).validate(row.merchant_pause_receipt)
+            if (pause["id"] if pause else None) != pause_previous_id or pause_blocked(pause):
+                raise ValueError("O recibo da pausa mudou ou há uma pausa sem confirmação.")
             receipt = {
                 "version": 1, "id": str(uuid4()), "merchant_id": str(self.scope.config.merchant_id),
                 "binding_revision": self.scope.revision.isoformat(), "fingerprint": fingerprint,

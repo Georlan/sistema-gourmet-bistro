@@ -1,5 +1,6 @@
 """Food Merchant v1.0. Entire-week writes need a fresh comparison and readback."""
 from datetime import datetime, timedelta, timezone
+import re
 from time import sleep
 from typing import Any, Callable, Literal
 from uuid import UUID
@@ -211,6 +212,8 @@ class Merchant:
 
     def pauses(self, now: datetime):
         rows = TypeAdapter(list[ExistingPause]).validate_python(self.read("interruptions"))
+        if len({p.id for p in rows}) != len(rows):
+            raise IfoodAPIError("interruptions", "invalid_response")
         return [p for p in rows if p.end > now]
 
     def status(self):
@@ -296,12 +299,15 @@ class Merchant:
             raise IfoodAPIError("interruptions", "readback_mismatch")
         return rows
 
-    def pause(self, proposed: Pause, now: datetime):
+    def submit_pause(self, proposed: Pause, now: datetime, *, expected=None):
+        """Send once after exact fresh comparison; durable receipt belongs to caller."""
         description = proposed.description.strip()
         if (proposed.start < now or not description
                 or not timedelta(minutes=1) <= proposed.end - proposed.start <= timedelta(days=7)):
             raise ValueError("Confira o motivo e a duração da pausa.")
         before = self.pauses(now)
+        if expected is not None and _pause_snapshot(before) != _pause_snapshot(expected):
+            raise ValueError("Pausas alteradas. Confira a nova prévia.")
         if any(p.start < proposed.end and proposed.start < p.end for p in before):
             raise ValueError("Já existe pausa neste intervalo.")
         payload = {
@@ -316,9 +322,14 @@ class Merchant:
                 created = response.json()
             except ValueError:
                 raise IfoodAPIError("interruptions", "readback_mismatch") from None
-            if not isinstance(created, dict) or ("id" in created and not isinstance(created["id"], str)):
+            if not isinstance(created, dict) or ("id" in created and (not isinstance(created["id"], str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", created["id"]))):
                 raise IfoodAPIError("interruptions", "readback_mismatch")
             created_id = created.get("id")
+        return before, created_id
+
+    def pause(self, proposed: Pause, now: datetime):
+        before, created_id = self.submit_pause(proposed, now)
+        description = proposed.description.strip()
         start_norm = _utc_seconds(proposed.start)
         end_norm = _utc_seconds(proposed.end)
         baseline = _pause_snapshot(before)
@@ -337,10 +348,17 @@ class Merchant:
 
         return self._confirm_pause_readback(now, before, matches)
 
-    def remove(self, pause_id: str, now: datetime):
+    def submit_remove(self, pause_id: str, now: datetime, *, expected=None):
+        """Send once after fresh comparison; durable receipt belongs to caller."""
         before = self.pauses(now)
+        if expected is not None and _pause_snapshot(before) != _pause_snapshot(expected):
+            raise ValueError("Pausas alteradas. Confira a nova prévia.")
         if not any(p.id == pause_id for p in before):
             raise ValueError("Pausa não encontrada ou vencida.")
         self._write("DELETE", "interruptions/" + pause_id, 204)
+        return before
+
+    def remove(self, pause_id: str, now: datetime):
+        before = self.submit_remove(pause_id, now)
         expected = _pause_snapshot([p for p in before if p.id != pause_id])
         return self._confirm_pause_readback(now, before, lambda rows: _pause_snapshot(rows) == expected)

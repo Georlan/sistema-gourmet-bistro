@@ -61,7 +61,7 @@ jobs:
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_.*(saas_cycle|subscription_admin).*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|marketplace_inbox_consumer|online_order_types|online_sales_channel_boundary|presential_operation_model|super_admin_profile_onboarding)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
+          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/app/adapters/orders/ifood_merchant\.py$|scripts/check-ifood-pause-downgrade\.py$|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_.*(saas_cycle|subscription_admin).*\.py$|backend/(tests/test_ifood_(catalog|c1_consent)|scripts/ifood_(catalog_c1|c1_consent|bench_guards)|app/adapters/orders/ifood_(catalog|api))[^/]*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox|ifood_pause_receipt|ifood_hours_receipt|marketplace_inbox_consumer|online_order_types|online_sales_channel_boundary|presential_operation_model|super_admin_profile_onboarding)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
             echo "run_pg=true" >> "$GITHUB_OUTPUT"
           else
             echo "No PostgreSQL-critical backend files changed; skipping suite cleanly."
@@ -149,7 +149,7 @@ jobs:
 
           patterns = {
               "alembic": r'(backend/alembic/|backend/app/.*models\.py$)',
-              "security": r'(security|permissions|cearatech|whatsapp|meta_webhook|multistore|onboarding|team_invite|client_ip|http_limits|logging_security|security_route_allowlist)',
+              "security": r'(security|permissions|cearatech|whatsapp|meta_webhook|multistore|onboarding|team_invite|client_ip|http_limits|logging_security|security_route_allowlist|ifood_(pause|hours)_receipt|ifood_merchant|ifood_channel_settings|ifood_sandbox|check-ifood-pause-downgrade)',
               "payments": r'(direct_pix|saas_pix|online_payments|payment_item|caixa|orders/service|test_b1_cancel_payment_guard|test_critical_pdv_caixa_flow)',
               "saas_billing": r"(saas_(asaas|billing|tariff|pricing)|super_admin_finance|super_admin_billing_v5)",
               "saas_cycle": r"(saas_cycle|subscription_admin|saas_(asaas|billing|pricing|tariff)|direct_pix|super_admin_billing|routes/(subscription|contracts)\.py$|security|permissions)",
@@ -161,6 +161,7 @@ jobs:
               "catalog": r'(marmitaria|modificadores|modifier_create_intent|products|catalog_addons|linked_complements|product_image|storage_paths|cardapio_digital|catalog_assistance|catalog_draft_import)',
               "mcp": r"(backend/app/mcp[^/]*\.py$|backend/tests/test_engineering_mcp.*\.py$)",
               "mcp_catalog": r"(backend/app/(mcp[^/]*|catalog_addons)\.py$|backend/tests/test_(engineering_mcp|mcp_catalog_anomalies_postgres)\.py$)",
+              "ifood_catalog_c1": r'(ifood_(catalog|c1_consent|api|bench_guards|pilot|readiness)|catalog_addons|marketplace.*binding|security|permissions)',
               "workers": r'(outbox|scheduled_orders|signup_notifications|routes/cardapio\.py|test_worker|ifood_|marketplace_inbox|tenant_deprovisioning|tenant_first_day_reset)',
               "staff_push": r'(staff_push)',
               "operator_browser": r'(operator.browser|operatorBrowser|komaHost)',
@@ -168,7 +169,7 @@ jobs:
           }
 
           for key, pat in patterns.items():
-              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog", "channel_policy", "saas_cycle"})
+              enabled = full or any(re.search(pat, f) for f in files) or (ci_self and key in {"alembic", "security", "mcp", "mcp_catalog", "channel_policy", "ifood_catalog_c1", "saas_cycle"})
               print(f"{key}={'true' if enabled else 'false'}")
           PY
 
@@ -227,6 +228,7 @@ jobs:
           CREATE DATABASE koma_channel_policy_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_channel_rls_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_catalog_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_catalog_receipt_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_mcp_boundary_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_mcp_catalog_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_outbox_test TEMPLATE koma_pg_migrated;
@@ -293,12 +295,14 @@ jobs:
           set -euo pipefail
           psql -h 127.0.0.1 -U postgres -d koma_ifood_test -v ON_ERROR_STOP=1 \
             -c "SELECT setval(pg_get_serial_sequence('public.restaurantes', 'id'), 820000)"
-          python -m pytest -q -ra -x backend/tests/test_ifood_onboarding_postgres.py backend/tests/test_ifood_hours_receipt_postgres.py | tee /tmp/koma-ifood-onboarding.log
+          python -m pytest -q -ra -x backend/tests/test_ifood_onboarding_postgres.py backend/tests/test_ifood_hours_receipt_postgres.py backend/tests/test_ifood_pause_receipt.py backend/tests/test_ifood_pause_receipt_postgres.py | tee /tmp/koma-ifood-onboarding.log
           if grep -Eq '[0-9]+ skipped' /tmp/koma-ifood-onboarding.log; then
             echo "iFood onboarding PostgreSQL tests must run without skips."
             exit 1
           fi
           test "$(psql -h 127.0.0.1 -U postgres -d koma_ifood_test -Atc 'SELECT count(*) FROM saas_billing_setups')" = 0
+          KOMA_PAUSE_MIGRATION_ADMIN_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_ifood_test \
+            python scripts/check-ifood-pause-downgrade.py
 
       - name: Verify trusted browser login on PostgreSQL
         if: steps.pg_domains.outputs.operator_browser == 'true'
@@ -372,6 +376,31 @@ jobs:
           set -euo pipefail
           python -m pytest -q -ra -x backend/tests/test_saas_asaas_postgres_security.py::test_postgres_asaas_incident_window_preserves_open_tenant_alert | tee /tmp/koma-asaas-incidents-pg.log
           grep -Eq '^1 passed' /tmp/koma-asaas-incidents-pg.log
+
+      - name: Verify C1 receipt, consent and isolated iFood catalog executor on PG17
+        if: steps.pg_domains.outputs.ifood_catalog_c1 == 'true'
+        env:
+          DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_catalog_receipt_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+          CATALOG_RECEIPT_PG_BOOTSTRAP_TEST_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_catalog_receipt_test
+        run: |
+          set -euo pipefail
+          test "$(psql "$DATABASE_URL" -Atc "SELECT current_user = 'worker_test' AND NOT rolsuper AND NOT rolbypassrls AND pg_has_role(current_user, 'koma_app', 'MEMBER') FROM pg_roles WHERE rolname = current_user")" = t
+          python -m pytest -q -ra -x \
+            backend/tests/test_ifood_catalog_c1.py \
+            backend/tests/test_ifood_catalog_c1_executor.py \
+            backend/tests/test_ifood_catalog_c1_recovery.py \
+            backend/tests/test_ifood_catalog_c1_trusted_test.py \
+            backend/tests/test_ifood_c1_consent.py \
+            backend/tests/test_ifood_catalog_receipt_guards.py \
+            backend/tests/test_ifood_catalog_receipt_postgres.py \
+            --junitxml=/tmp/koma-ifood-c1-pg.xml | tee /tmp/koma-ifood-c1-pg.log
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = ET.parse('/tmp/koma-ifood-c1-pg.xml').findall('.//testcase')
+          assert cases, 'C1 PostgreSQL gate collected no tests'
+          assert all(c.find('skipped') is None for c in cases), 'C1 PostgreSQL gate forbids skips'
+          PY
 
       - name: Verify inventory concurrency races
         if: steps.pg_domains.outputs.inventory == 'true'
