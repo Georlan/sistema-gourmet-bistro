@@ -9,9 +9,17 @@ import sys
 
 _TEST_ID = "8bc6826f-3cef-4738-a04c-7dfa57214f07"
 _COMMERCIAL_REFERENCE_ID = "cf78fb43-f763-4af8-8076-6766953784f0"
+_AUTHORIZED_TEST_MERCHANT = "27ce3e14-4ad9-410c-a258-23a939a17f37"
+
+
+def require_authorized_merchant(merchant):
+    if str(merchant) != _AUTHORIZED_TEST_MERCHANT:
+        raise ValueError("Merchant fora do escopo Food TEST autorizado.")
 
 
 def validate_setup(env):
+    require_authorized_merchant(env.get("MERCHANT_ID"))
+    require_authorized_merchant(env.get("KOMA_IFOOD_PILOT_MERCHANT_ID"))
     if env.get("KOMA_IFOOD_CLIENT_ID") != _TEST_ID:
         raise ValueError("KOMA_IFOOD_CLIENT_ID deve ser o ID do aplicativo Teste C.")
     if env.get("KOMA_IFOOD_APPROVED_CLIENT_ID") != _COMMERCIAL_REFERENCE_ID:

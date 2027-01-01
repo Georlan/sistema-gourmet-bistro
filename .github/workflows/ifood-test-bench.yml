@@ -79,7 +79,8 @@ jobs:
           rid = int(os.environ["RESTAURANT_ID"])
           if rid <= 0 or rid in {1, 6}:
               raise SystemExit("restaurant_id protegido ou invalido")
-          UUID(os.environ["MERCHANT_ID"])
+          if UUID(os.environ["MERCHANT_ID"]) != UUID("27ce3e14-4ad9-410c-a258-23a939a17f37"):
+              raise SystemExit("Merchant fora do escopo Food TEST autorizado.")
           missing = [
               name for name in (
                   "KOMA_IFOOD_CLIENT_ID",
@@ -267,6 +268,6 @@ jobs:
           if status or data.get("estado")!="pedido_test_comprovado" or not data.get("created") or data.get("queue"):
               raise SystemExit("janela TEST sem pedido comprovado; conferir o resumo antes de tentar novamente")
           proof=data.get("kanban_proof",{})
-          if proof.get("estado")!="kanban_pendente_confirmado" or proof.get("kanban_http")!=200:
+          if proof.get("estado")!="kanban_pendente_confirmado" or proof.get("kanban_http")!=200 or not proof.get("pedidos_novos"):
               raise SystemExit("releitura Kanban não comprovada")
           PY

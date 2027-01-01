@@ -12,7 +12,8 @@ def event(*, received=0, inserted=0, rejected=0, created=0, queue=None):
 
 def proof(total):
     assert total["created"]>0 and not total["queue"]
-    return {"estado":"kanban_pendente_confirmado", "kanban_http":200, "pedidos":total["created"]}
+    return {"estado":"kanban_pendente_confirmado", "kanban_http":200, "pedidos":total["created"],
+            "pedidos_novos":total["created"],"pedidos_retidos":0,"pedidos_sem_data":0}
 
 
 def harness(results, *, cycles=10, verify=proof):
@@ -90,3 +91,61 @@ def test_invalid_window_is_rejected():
     with pytest.raises(ValueError):
         run()
     assert history==[]
+
+
+def test_retained_order_timestamp_not_new_and_keeps_window_open():
+    def classified(total):
+        result=proof(total)
+        result.update(pedidos_novos=0 if total["created"]==1 else 1,
+                      pedidos_retidos=1, pedidos_sem_data=0)
+        return result
+    run,history=harness([event(received=1,created=1),event(received=1,created=1)],verify=classified)
+    result=run()
+    assert result["estado"]=="pedido_test_comprovado" and result["cycles"]==2
+    assert result["kanban_proof"]["pedidos_novos"]==1
+
+
+def test_unknown_timestamp_cannot_complete_new_order_proof():
+    def classified(total):
+        result=proof(total)
+        result.update(pedidos_novos=0,pedidos_retidos=0,pedidos_sem_data=1)
+        return result
+    run,_=harness([event(received=1,created=1),event()],cycles=2,verify=classified)
+    result=run()
+    assert result["estado"]=="janela_encerrada_sem_prova"
+
+
+def test_authorized_test_merchant_pin():
+    from scripts.validate_ifood_test_bench_config import require_authorized_merchant
+    require_authorized_merchant("27ce3e14-4ad9-410c-a258-23a939a17f37")
+    with pytest.raises(ValueError,match="fora do escopo"):
+        require_authorized_merchant("11111111-1111-4111-8111-111111111111")
+
+
+def test_provider_creation_time_is_exactly_scoped_and_conservative():
+    from datetime import datetime, timezone, timedelta
+    from scripts.ifood_test_order_window import ProviderOrderAgeRecorder
+    ready=datetime.now(timezone.utc)-timedelta(seconds=10)
+    mid="27ce3e14-4ad9-410c-a258-23a939a17f37"
+    class API:
+        def get_order(self, order_id, *, merchant_id):
+            stamps={"retained":ready-timedelta(seconds=1), "fresh":ready+timedelta(seconds=1),
+                    "future":datetime.now(timezone.utc)+timedelta(days=1)}
+            raw={"id":order_id, "merchant":{"id":mid}, "isTest":True,
+                 "createdAt":stamps[order_id].isoformat() if order_id in stamps else (ready+timedelta(seconds=1)).isoformat()}
+            if order_id=="unknown":
+                raw["createdAt"]="unknown"
+            if order_id=="missing_test":
+                raw.pop("isTest")
+            if order_id=="wrong_merchant":
+                raw["merchant"]["id"]="wrong"
+            if order_id=="naive":
+                raw["createdAt"]=ready.replace(tzinfo=None).isoformat()
+            return raw
+    api=ProviderOrderAgeRecorder(API(),mid,ready)
+    for oid in ["retained","fresh","future","unknown","missing_test","wrong_merchant","naive"]:
+        api.get_order(oid,merchant_id=mid)
+    assert api.classify(["retained","fresh","future","unknown","absent","missing_test","wrong_merchant","naive"])=={
+        "pedidos_novos":1,"pedidos_retidos":1,"pedidos_sem_data":6}
+    api.get_order("fresh",merchant_id="wrong")
+    assert api.classify(["fresh"])["pedidos_novos"]==1  # valid observation retained, wrong call ignored

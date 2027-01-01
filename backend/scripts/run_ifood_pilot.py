@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
 import fcntl
 import json
 import sys
@@ -95,6 +96,12 @@ def main() -> int:
         cfg = IfoodPilotConfig.from_environment()
         if cfg is None:
             raise IfoodPilotBlocked("pilot_not_enabled")
+        if args.aguardar_pedido_teste:
+            from scripts.validate_ifood_test_bench_config import require_authorized_merchant
+            try:
+                require_authorized_merchant(cfg.merchant_id)
+            except ValueError:
+                raise IfoodPilotBlocked("test_merchant_outside_authorized_scope") from None
         if cfg.environment == "production" and not args.catalogo_do_piloto:
             raise IfoodPilotBlocked("production_database_catalog_required")
         mapping = load_mapping(args.catalog, cfg) if args.catalog else None
@@ -112,6 +119,7 @@ def main() -> int:
                 closing(application_api(before_request=check_lock)) as api,
             ):
                 first_marker_verified = False
+                cycle_api = api
 
                 def poll_once():
                     nonlocal first_marker_verified
@@ -120,7 +128,7 @@ def main() -> int:
                         require_verified_test_merchant(api,cfg)
                     first_marker_verified = False
                     poll, outcomes = run_ifood_pilot_cycle(
-                        SessionLocal, config=cfg, mapping=mapping, api=api, worker_id=worker_id,
+                        SessionLocal, config=cfg, mapping=mapping, api=cycle_api, worker_id=worker_id,
                         production_database_catalog=args.catalogo_do_piloto, check_lock=check_lock,
                     )
                     return {
@@ -131,7 +139,7 @@ def main() -> int:
                         "queue": queue_snapshot(cfg),
                     }
                 if args.aguardar_pedido_teste:
-                    from scripts.ifood_test_order_window import await_test_order
+                    from scripts.ifood_test_order_window import ProviderOrderAgeRecorder, await_test_order
                     from scripts.verify_ifood_test_bench import verify_result
                     # READY is valid only for an empty, verified ephemeral TEST bench.
                     with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
@@ -147,10 +155,21 @@ def main() -> int:
                     require_verified_test_merchant(api,cfg)
                     first_marker_verified = True
                     check_lock()
+                    # Capture the conservative threshold immediately before READY. No
+                    # extra order-detail fetch and no provider payload persisted here.
+                    ready_at = datetime.now(timezone.utc)
+                    cycle_api = ProviderOrderAgeRecorder(api, cfg.merchant_id, ready_at)
 
                     def verify(result):
                         with redirect_stdout(sys.stderr):
-                            return verify_result(cfg,result)
+                            proof = verify_result(cfg,result)
+                            with SessionLocal(restaurante_id=cfg.restaurant_id) as db:
+                                order_ids = [row.external_order_id for row in db.query(ExternalOrderReference).filter_by(
+                                    restaurante_id=cfg.restaurant_id,provider="ifood",merchant_id=str(cfg.merchant_id)
+                                ).all()]
+                            proof.update(cycle_api.classify(order_ids))
+                            proof["ready_at_utc"] = ready_at.isoformat()
+                            return proof
 
                     try:
                         final = await_test_order(poll_once, verify,
