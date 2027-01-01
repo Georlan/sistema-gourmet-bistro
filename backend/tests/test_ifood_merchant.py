@@ -441,6 +441,25 @@ def test_merchant_route_distinguishes_rejection_from_failed_confirmation(monkeyp
             assert result.headers["Retry-After"] == "17"
     assert result.status_code == status
     assert writes == ([] if failure == "preflight" else ["PUT"])
+    # The error response alone cannot establish whether replay is safe.
+    # Assert the durable state using a fresh tenant-scoped session.
+    with SessionLocal(restaurante_id=rid) as db:
+        receipt = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(store.mid)).one().merchant_hours_receipt
+    if failure == "preflight":
+        assert receipt is None
+    elif failure in ("write_401", "write_409", "write_429"):
+        assert receipt["status"] == "rejected"
+    elif failure in ("write_timeout", "write_503"):
+        assert receipt["status"] == "uncertain"
+        from app.services.ifood_hours_receipt import HoursReceiptRepository
+        repo = HoursReceiptRepository(scope)
+        assert repo.reconcile(receipt, receipt["target"])["status"] == "uncertain"
+        with pytest.raises(ValueError):
+            repo.claim(receipt["fingerprint"], receipt["expected"], receipt["target"], previous_id=receipt["id"])
+    elif failure in ("final_status", "revoked"):
+        assert receipt["status"] == "matched"
+    else:
+        assert receipt["status"] == "pending"
 
 
 @pytest.mark.parametrize("response", [{"id": "A"}, {"id": None}, {}])

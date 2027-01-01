@@ -93,6 +93,11 @@ function formatAddress(addr?: MerchantAddress | null) {
   return [line1, line2].filter(Boolean).join(' — ');
 }
 
+// Compare the entire intended week, ignoring only ordering and optional :00.
+function hoursKey(hours: Status['hours']) {
+  return JSON.stringify(hours.map(h => [h.dayOfWeek, h.start.slice(0, 5), h.duration]).sort());
+}
+
 function endTime(start: string, duration: number) {
   const minutes = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + duration;
   const hh = String(Math.floor(minutes / 60) % 24).padStart(2, '0');
@@ -137,7 +142,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
   const pendingHours = data?.hours_reconciliation;
   const hoursBlocked = pendingHours && ['sending', 'pending', 'uncertain', 'conflict'].includes(pendingHours.status);
   const pending = useRef<AbortController | null>(null);
-  const uncertainHoursAfter = useRef<string | null | undefined>(undefined);
+  const uncertainHoursAfter = useRef<{ previousId: string | null; target: string } | undefined>(undefined);
 
   useEffect(() => {
     setData(undefined);
@@ -151,6 +156,15 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
   async function refresh(proposal?: Proposal) {
     if (pending.current && !pending.current.signal.aborted) return;
     if (proposal && (writeUncertain || hoursBlocked)) return;
+    const rememberUncertainHours = () => {
+      if (!data || !proposal || !Array.isArray(proposal.payload.shifts)) return;
+      const { action, day, shifts } = proposal.payload;
+      if (action !== 'hours' && action !== 'week_hours') return;
+      const target = action === 'hours'
+        ? [...data.hours.filter(h => h.dayOfWeek !== day), ...shifts as Status['hours']]
+        : shifts as Status['hours'];
+      uncertainHoursAfter.current = { previousId: pendingHours?.id ?? null, target: hoursKey(target) };
+    };
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -190,16 +204,19 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         if (!proposal) setError('Não foi possível consultar a agenda.');
         else if (body?.code === 'preflight_failed') setError('Falha ao consultar a loja. Nada foi enviado.');
         else {
-          if (proposal.payload.action === 'hours' || proposal.payload.action === 'week_hours') uncertainHoursAfter.current = pendingHours?.id ?? null;
+          rememberUncertainHours();
           setWriteUncertain(writeWarning(body?.code, body?.retry_after_seconds));
         }
       } else {
         const result = await response.json();
         if (!controller.signal.aborted) {
           setData(result);
-          // Only a durable hours receipt can clear uncertainty from this flow.
-          if (uncertainHoursAfter.current !== undefined && result.hours_reconciliation?.status === 'matched'
-            && result.hours_reconciliation.id !== uncertainHoursAfter.current) {
+          // A different operator may have reconciled a different schedule.
+          // Require both a newer confirmed receipt and the intended week.
+          const uncertain = uncertainHoursAfter.current;
+          if (uncertain && result.hours_reconciliation?.status === 'matched'
+            && result.hours_reconciliation.id !== uncertain.previousId
+            && hoursKey(result.hours) === uncertain.target) {
             setWriteUncertain('');
             uncertainHoursAfter.current = undefined;
           }
@@ -208,7 +225,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
     } catch {
       if (!controller.signal.aborted) {
         if (proposal) {
-          if (proposal.payload.action === 'hours' || proposal.payload.action === 'week_hours') uncertainHoursAfter.current = pendingHours?.id ?? null;
+          rememberUncertainHours();
           setWriteUncertain(writeWarning());
         }
         else setError('Sem resposta do iFood. Confira a conexão.');
