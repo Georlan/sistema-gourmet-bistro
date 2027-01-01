@@ -229,6 +229,7 @@ jobs:
           CREATE DATABASE koma_mcp_catalog_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_outbox_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_marketplace_inbox_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_ifood_preparation_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_workers_mp_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_staff_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_lineage_test TEMPLATE koma_pg_migrated;
@@ -489,6 +490,21 @@ jobs:
           fi
           DATABASE_URL="$KOMA_WORKER_TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$KOMA_WORKER_TEST_DATABASE_URL" \
             python -m pytest -q -ra -x backend/tests/test_workers_multiprocess.py
+
+      - name: Verify iFood inactive preparation route with restricted role
+        if: steps.pg_domains.outputs.workers == 'true'
+        env:
+          DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_ifood_preparation_test
+          MIGRATION_DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_ifood_preparation_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+        run: |
+          set -o pipefail
+          python -m pytest -q -ra -x backend/tests/test_ifood_preparation_preview.py -k preparation_route | tee /tmp/koma-ifood-preparation-pg.log
+          grep -Eq '^([2-9]|[1-9][0-9]+) passed' /tmp/koma-ifood-preparation-pg.log
+          if grep -Eq '[0-9]+ skipped' /tmp/koma-ifood-preparation-pg.log; then
+            echo 'iFood preparation route critical tests must run without skips.'
+            exit 1
+          fi
 
       - name: Verify staff push isolation
         if: steps.pg_domains.outputs.staff_push == 'true'

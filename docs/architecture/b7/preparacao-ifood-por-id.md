@@ -10,7 +10,7 @@ O onboarding comercial registra autorização manual Order/Events e vínculo ina
 - Confere solicitação verificada e único vínculo inativo, autorizado, comercial, de aceite manual, Order/Events e merchant exatamente iguais, recusando IDs protegidos.
 - Reutiliza projeção canônica do de-para: produtos ativos, opções ativas/não arquivadas, grupo efetivo, conflitos/duplicatas, sem overwrite; exige pais no manifesto. Projeção não prova completude do catálogo externo.
 - Devolve revisão determinística da solicitação/vínculo e preview, hash da referência, resultados e motivos; promotion=blocked, commercial_ready=false, applied=false. Nenhum vínculo, evento, receipt, credencial ou autorização gravados; nenhum HTTP externo.
-- Sem rota, UI ou botão de ativação. Guard do de-para operacional inalterado. Antes de eventual exposição, exigir manifesto validado, escopo autenticado e permissão RBAC específica.
+- Endpoint de prévia autenticado POST /api/integracoes/canais/ifood/onboarding/preparacao/previa usa permissão existente configuracoes:administrar e tenant da sessão. Schema fechado aceita só merchant/onboarding/binding UUID exatos, source owner_authorized_manifest, ticket de 5–18 dígitos ou SHA256 de 64 hex como referência, lista path UUID/ID local. Sem corpo arbitrário, credencial, PII ou texto livre de evidência. Erros de validação não ecoam inputs; no-store. Sem promoção, UI de ativação ou escrita. Guard operacional inalterado.
 
 ## Etapas futuras, sujeitas a aprovação e provas independentes
 
@@ -21,4 +21,4 @@ O onboarding comercial registra autorização manual Order/Events e vínculo ina
 
 ## Aceite da fatia
 
-Testes fixture SQLite: preparação válida, bloqueio de promoção e ausência de mutação, manutenção do guard operacional, identidade divergente e outro tenant, IDs protegidos, binding ativado/revogado, grupo alterado, pai ausente, produto alheio, schema sem credencial e origem explicitamente não verificada. Antes de integração: revisão independente, PG17 restrito/RLS, checks no SHA final e rebase após #2098. Nenhuma execução contra loja real.
+Testes: 23 SQLite de preparação + regressão de vínculo; duas provas FastAPI em PostgreSQL 17 migrado e role runtime sem SUPERUSER/BYPASSRLS com FORCE RLS, ambas verdes, zero skips. Preparação válida, bloqueio de promoção e ausência de mutação, manutenção do guard operacional, identidade divergente e outro tenant, IDs protegidos, binding ativado/revogado, grupo alterado, pai ausente, produto alheio, schema sem credencial e origem explicitamente não verificada. Antes de integração: revisão independente, checks no SHA final; rebase sobre main 57fd9bb9 após #2098/#2099/#2100. Gate focal PG em banco efêmero separado recusa skips. Nenhuma execução contra loja real.

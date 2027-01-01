@@ -29,7 +29,7 @@ def prepared(catalog_env):
         db.commit()
         manifest = PreparationManifest(
             merchant_id=merchant, onboarding_id=request.id, binding_id=binding.id,
-            source="owner_authorized_manifest", evidence_reference="fixture evidence no real account",
+            source="owner_authorized_manifest", evidence_reference="ticket:123456",
             entries=(PreparationEntry(external_path_key=root, local_id=catalog_env["prod_a"]),
                      PreparationEntry(external_path_key=f"{root}/{option}", local_id=catalog_env["mod_a"])),
         )
@@ -114,3 +114,125 @@ def test_preparation_schema_requires_exact_path_and_declared_provenance(prepared
         PreparationManifest.model_validate({**manifest.model_dump(), "source": "unknown"})
     with pytest.raises(ValidationError):
         PreparationManifest.model_validate({**manifest.model_dump(), "credential": "fixture"})
+
+
+PREVIEW_ROUTE = "/api/integracoes/canais/ifood/onboarding/preparacao/previa"
+
+
+def _seed_route_case(rid=None):
+    from app.models import Categoria, GrupoModificador, OpcaoModificador, Restaurante, Usuario
+    from app.security import create_access_token
+
+    rid = rid if rid is not None else 920000 + int(uuid4().hex[:6], 16)
+    suffix = uuid4().hex
+    merchant, request_id, binding_id, root = (str(uuid4()) for _ in range(4))
+    product = "prod-" + suffix
+    option = "opt-" + suffix
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(Restaurante(id=rid, nome="Preparação QA", slug="prep-" + suffix, plano="premium", account_type="test"))
+        db.flush()
+        users = {}
+        for role in ("admin", "garcom"):
+            user = Usuario(id=str(uuid4()), restaurante_id=rid, nome="Fixture",
+                           email=f"{role}-{suffix}@example.invalid", cargo=role, role=role, status="ativo")
+            db.add(user)
+            users[role] = user.id
+        category, group = ("cat-" + suffix, "grp-" + suffix)
+        db.add(Categoria(id=category, restaurante_id=rid, nome="Fixture"))
+        db.add(GrupoModificador(id=group, restaurante_id=rid, nome="Fixture", tipo="opcional"))
+        db.flush()
+        db.add(Produto(id=product, restaurante_id=rid, categoria_id=category, nome="Fixture", preco=10, ativo=True))
+        db.add(OpcaoModificador(id=option, restaurante_id=rid, grupo_id=group, nome="Fixture", preco_adicional=1, ativo=True))
+        db.flush()
+        db.add(ProdutoGrupoModificador(restaurante_id=rid, produto_id=product, grupo_id=group))
+        db.add(MarketplaceMerchantBinding(id=binding_id, restaurante_id=rid, provider="ifood", merchant_id=merchant,
+                                          environment="production", active=False, auto_accept=False,
+                                          authorization_status="authorized", authorized_modules={"events": True, "order": True}))
+        db.flush()
+        db.add(IfoodOnboardingRequest(id=request_id, restaurante_id=rid, source="existing", contact_name="Fixture",
+                                      contact_email="qa@example.invalid", contact_phone="85999999999", restaurant_name="Fixture",
+                                      cnpj="00000000000000", merchant_id=merchant, binding_id=binding_id, status=STATUS_VERIFIED))
+        db.commit()
+    manifest = {"merchant_id": merchant, "onboarding_id": request_id, "binding_id": binding_id,
+                "source": "owner_authorized_manifest", "evidence_reference": "ticket:123456",
+                "entries": [{"external_path_key": root, "local_id": product},
+                            {"external_path_key": f"{root}/{uuid4()}", "local_id": option}]}
+    return rid, manifest, {role: {"Authorization": "Bearer " + create_access_token(uid, rid, role=role)}
+                          for role, uid in users.items()}
+
+
+def test_preparation_route_full_scope_rbac_and_privacy(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.adapters.orders.ifood_api import IfoodAPI
+    from app.main import app
+    from app.database import engine
+    from sqlalchemy import text
+
+    if engine.dialect.name == "postgresql":
+        with engine.connect() as conn:
+            assert int(conn.scalar(text("SHOW server_version_num"))) // 10000 == 17
+            assert conn.execute(text("""
+                SELECT rolsuper, rolbypassrls, pg_has_role(current_user, 'koma_app', 'member')
+                  FROM pg_roles WHERE rolname = current_user
+            """)).one() == (False, False, True)
+            assert conn.scalar(text("""
+                SELECT relrowsecurity AND relforcerowsecurity
+                FROM pg_class WHERE oid='public.ifood_onboarding_requests'::regclass
+            """))
+    def never_call(*args, **kwargs):
+        pytest.fail("provider request forbidden in structural preview")
+    monkeypatch.setattr(IfoodAPI, "_request", never_call)
+    rid, manifest, auth = _seed_route_case()
+    other, other_manifest, other_auth = _seed_route_case()
+    client = TestClient(app)
+    valid = client.post(PREVIEW_ROUTE, headers=auth["admin"], json=manifest)
+    assert valid.status_code == 200, valid.text
+    data = valid.json()
+    assert valid.headers["Cache-Control"] == "no-store"
+    assert data["scope"]["restaurant_id"] == rid and len(data["new"]) == 2
+    assert data["promotion"] == "blocked" and not data["commercial_ready"] and not data["applied"]
+    assert "operational_release_blocked" in data["blockers"] and "não ativada" in data["message"]
+    assert manifest["evidence_reference"] not in valid.text
+    assert client.post(PREVIEW_ROUTE, json=manifest).status_code == 401
+    assert client.post(PREVIEW_ROUTE, headers=auth["garcom"], json=manifest).status_code == 403
+    assert client.post(PREVIEW_ROUTE, headers=other_auth["admin"], json=manifest).status_code == 409
+    assert client.post(PREVIEW_ROUTE, headers=auth["admin"], json=other_manifest).status_code == 409
+    for malformed in ({**manifest, "client_secret": "do-not-reflect"},
+                      {**manifest, "customer": {"phone": "do-not-reflect"}},
+                      {**manifest, "evidence_reference": "do-not-reflect@example.invalid"},
+                      {**manifest, "entries": [{"external_path_key": manifest["merchant_id"], "local_id": "id",
+                                                "external_payload": "do-not-reflect"}]}):
+        response = client.post(PREVIEW_ROUTE, headers=auth["admin"], json=malformed)
+        assert response.status_code == 422 and "do-not-reflect" not in response.text
+        assert response.headers["Cache-Control"] == "no-store"
+    wrong = {**manifest, "entries": [{**manifest["entries"][0], "local_id": other_manifest["entries"][0]["local_id"]}]}
+    response = client.post(PREVIEW_ROUTE, headers=auth["admin"], json=wrong)
+    assert response.status_code == 200 and response.json()["state"] == "preparacao_com_conflitos"
+    assert other_manifest["entries"][0]["local_id"] not in response.text
+    with SessionLocal(restaurante_id=rid) as db:
+        assert db.get(MarketplaceMerchantBinding, manifest["binding_id"]).active is False
+        assert db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid).count() == 0
+        db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=manifest["entries"][0]["local_id"]).delete()
+        db.commit()
+    drift = client.post(PREVIEW_ROUTE, headers=auth["admin"], json=manifest)
+    assert drift.status_code == 200 and drift.json()["preview_id"] != data["preview_id"]
+    assert drift.json()["state"] == "preparacao_com_conflitos"
+    with SessionLocal(restaurante_id=rid) as db:
+        binding = db.get(MarketplaceMerchantBinding, manifest["binding_id"])
+        binding.authorization_status = "action_required"
+        db.commit()
+    assert client.post(PREVIEW_ROUTE, headers=auth["admin"], json=manifest).status_code == 409
+    with SessionLocal(restaurante_id=other) as db:
+        assert db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=rid).count() == 0
+
+
+def test_preparation_route_protected_scope_is_rejected():
+    # Explicit synthetic protected-ID fixture in the disposable database only.
+    from fastapi.testclient import TestClient
+    from app.main import app
+    rid, manifest, auth = _seed_route_case(rid=6)
+    response = TestClient(app).post(PREVIEW_ROUTE, headers=auth["admin"], json=manifest)
+    assert response.status_code == 409
+    with SessionLocal(restaurante_id=rid) as db:
+        assert not db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid).count()
+        assert db.get(MarketplaceMerchantBinding, manifest["binding_id"]).active is False

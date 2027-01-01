@@ -24,6 +24,7 @@ from ..database import current_restaurante_id, get_db, require_tenant_id, tenant
 from ..models import Usuario
 from ..security import IPRateLimiter, require_permission
 from ..services import ifood_onboarding as service
+from ..services.ifood_preparation_preview import PreparationManifest, preview_preparation
 from ..services.super_admin_rbac import require_super_admin_permission
 
 
@@ -278,6 +279,31 @@ def create_tenant_onboarding(
     return service.tenant_view(
         db, row, prefill_cnpj=service.prefill_cnpj_for_restaurant(db, rid)
     )
+
+
+# Separate route class so existing onboarding validation behavior is unchanged.
+preparation_router = APIRouter(route_class=_PrivateValidationRoute)
+
+
+@preparation_router.post("/preparacao/previa")
+def preview_tenant_preparation(
+    payload: PreparationManifest,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Read-only structural preparation; no operational activation or provider access."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return preview_preparation(db, restaurant_id=require_tenant_id(), manifest=payload)
+    except ValueError:
+        raise HTTPException(
+            status_code=409, detail="Confira a solicitação e o vínculo autorizado e inativo da unidade.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+
+
+tenant_router.include_router(preparation_router)
 
 
 # --------------------------------------------------------------------------

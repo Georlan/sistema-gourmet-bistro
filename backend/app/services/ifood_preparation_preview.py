@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
+from ..database import _effective_tenant_id
 from ..models import IfoodOnboardingRequest, MarketplaceMerchantBinding
 from .ifood_catalog_linking import _normalize_path_key, _preview_catalog_links_for_checked_scope
 from .ifood_onboarding import STATUS_VERIFIED
@@ -21,7 +22,7 @@ from .ifood_onboarding import STATUS_VERIFIED
 class PreparationEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     external_path_key: str = Field(min_length=36, max_length=110)
-    local_id: str = Field(min_length=1, max_length=64)
+    local_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
     @field_validator("external_path_key")
     @classmethod
@@ -41,17 +42,17 @@ class PreparationEntry(BaseModel):
 class PreparationManifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     merchant_id: str = Field(min_length=36, max_length=36)
-    onboarding_id: str = Field(min_length=1, max_length=64)
-    binding_id: str = Field(min_length=1, max_length=64)
+    onboarding_id: str = Field(min_length=36, max_length=36)
+    binding_id: str = Field(min_length=36, max_length=36)
     source: Literal["owner_authorized_manifest"]
-    evidence_reference: str = Field(min_length=10, max_length=200)
-    entries: tuple[PreparationEntry, ...] = Field(min_length=1, max_length=500)
+    evidence_reference: str = Field(pattern=r"^(?:ticket:[0-9]{5,18}|sha256:[0-9a-f]{64})$")
+    entries: tuple[PreparationEntry, ...] = Field(min_length=1, max_length=500, strict=False)
 
-    @field_validator("merchant_id")
+    @field_validator("merchant_id", "onboarding_id", "binding_id")
     @classmethod
     def canonical_merchant(cls, value):
         if str(UUID(value)) != value or not UUID(value).int:
-            raise ValueError("Merchant inválido.")
+            raise ValueError("Identidade inválida.")
         return value
 
     @field_validator("evidence_reference")
@@ -68,7 +69,8 @@ def _digest(value):
 
 def preview_preparation(db: Session, *, restaurant_id: int, manifest: PreparationManifest):
     """Verify the exact inactive binding and project de-para without mutating any record."""
-    if type(restaurant_id) is not int or restaurant_id <= 0 or restaurant_id in {1, 6}:
+    if (type(restaurant_id) is not int or restaurant_id <= 0 or restaurant_id in {1, 6}
+            or _effective_tenant_id(db) != restaurant_id):
         raise ValueError("Restaurante não elegível para preparação.")
     with db.no_autoflush:
         # Same lock order as onboarding revocation: request, then binding.
@@ -108,6 +110,10 @@ def preview_preparation(db: Session, *, restaurant_id: int, manifest: Preparatio
         evidence_digest = _digest(manifest.evidence_reference)
         material = [restaurant_id, request.id, manifest.merchant_id, revision, request.updated_at.isoformat(),
                     manifest.source, evidence_digest, entries, projection]
+        # Unknown local IDs are untrusted inputs. Keep the path/reason but do
+        # not reflect arbitrary strings from a malformed manifest in responses.
+        for conflict in projection["conflicts"]:
+            conflict.pop("local_id", None)
         return {
             "state": "preparacao_com_conflitos" if projection["conflicts"] else "preparacao_estrutural_previa",
             "scope": {"restaurant_id": restaurant_id, "merchant_id": manifest.merchant_id,
@@ -116,5 +122,8 @@ def preview_preparation(db: Session, *, restaurant_id: int, manifest: Preparatio
             "source_verification": "declarada_nao_verificada_no_ifood",
             "evidence_digest": evidence_digest,
             "promotion": "blocked", "commercial_ready": False, "applied": False,
+            "message": "Preparação local; integração comercial não ativada.",
+            "blockers": ["manifest_source_unverified", "catalog_completeness_unverified", "operational_release_blocked"]
+                        + (["mapping_conflicts"] if projection["conflicts"] else []),
             **projection,
         }
