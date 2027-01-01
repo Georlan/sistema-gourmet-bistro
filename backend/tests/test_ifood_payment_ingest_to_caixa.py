@@ -742,3 +742,64 @@ def test_acknowledged_order_recovers_via_cashier_without_redelivery(qa_ifood_env
         poll, results = cycle()
         assert poll.duplicates == (2 if outcome == "cancelled" else 1) and not results
         assert (effects(), calls) == before
+
+
+def test_ifood_order_keeps_source_price_when_local_public_menu_changes(qa_ifood_env):
+    from app.application.orders.validation_loader import ValidationDataLoader
+    from app.domain.orders.errors import ProductInactiveError, ProductMenuInactiveError
+    from app.domain.orders.types import FulfillmentType
+    from app.domain.orders.validation import OrderValidationService
+    from app.models import Cardapio, ConfiguracaoRestaurante, Item
+
+    rid = qa_ifood_env["rid"]
+    local_menu, public_menu = str(uuid.uuid4()), str(uuid.uuid4())
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add_all([
+            Cardapio(id=local_menu, restaurante_id=rid, nome="Mercado externo", identificador="externo"),
+            Cardapio(id=public_menu, restaurante_id=rid, nome="Vitrine própria", identificador="proprio"),
+        ])
+        db.flush()
+        product = db.query(Produto).filter_by(restaurante_id=rid, id=qa_ifood_env["prod_id"]).one()
+        product.cardapio_id = local_menu
+        product.preco = 99.0  # Local price must not replace the iFood price.
+        db.add(ConfiguracaoRestaurante(restaurante_id=rid, cardapio_ativo_id=public_menu))
+        db.commit()
+
+    # The local ordering rule remains unchanged: this product is not on
+    # the current KÔMA menu. A paid external order is independently mapped.
+    with SessionLocal(restaurante_id=rid) as db:
+        context = ValidationDataLoader.build_validation_context(
+            db=db, restaurante_id=rid, fulfillment=FulfillmentType.PICKUP,
+            itens_solicitados=[{"produto_id": qa_ifood_env["prod_id"], "quantidade": 1}],
+        )
+        with pytest.raises(ProductMenuInactiveError):
+            OrderValidationService.validate(context)
+
+    def raw():
+        return _build_raw_ifood_order(
+            order_id=uuid.uuid4(), merchant_uuid=qa_ifood_env["merchant_uuid"],
+            prod_ext_uuid=qa_ifood_env["prod_ext_uuid"],
+            methods=[{"type": "ONLINE", "method": "PIX", "prepaid": True, "value": 48.0}],
+            prepaid=48.0, pending=0.0,
+        )
+
+    with SessionLocal(restaurante_id=rid) as db:
+        first = _ingest_raw_order(db, qa_ifood_env, raw())
+        db.commit()
+        assert first.created
+        item = db.query(Item).filter_by(restaurante_id=rid, comanda_id=first.order.check_id).one()
+        # Closed remote snapshot, not the local product price.
+        assert float(item.preco_unit) == pytest.approx(40.0)
+        assert db.query(Pagamento).filter_by(comanda_id=first.order.check_id).count() == 0
+
+    entry = _fetch_pending_entry(TestClient(app), qa_ifood_env["headers"], first.order.check_id)
+    assert entry["online_payment_status"] == "approved"
+
+    # A globally paused/unavailable product remains an operational block.
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, id=qa_ifood_env["prod_id"]).one()
+        product.ativo = False
+        db.commit()
+    with SessionLocal(restaurante_id=rid) as db:
+        with pytest.raises(ProductInactiveError):
+            _ingest_raw_order(db, qa_ifood_env, raw())
