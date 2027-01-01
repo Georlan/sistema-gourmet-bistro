@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
-from ..models import Comanda, ExternalOrderReference, IfoodInboxEvent, MarketplaceMerchantBinding
+from ..models import Comanda, ExternalOrderReference, IfoodInboxEvent, Lancamento, MarketplaceMerchantBinding
 from .ifood_channel_settings import _channel_bindings, _normalize_modules, _utc_now
 from .marketplace_inbox_consumer import _require_tenant_scope, summarize_inbox_metrics
 
@@ -90,10 +90,24 @@ def operational_snapshot(
         ExternalOrderReference.merchant_id == binding.merchant_id,
     )
     last_reference = references.with_entities(func.max(ExternalOrderReference.created_at)).scalar()
-    last_order = references.join(
+    # Current marketplace references target the launch ID, not the check ID.
+    # Preserve explicitly supported legacy direct check references only when
+    # there is no matching launch in the tenant. Both joins require same tenant.
+    last_order = references.outerjoin(
+        Lancamento,
+        and_(
+            Lancamento.id == ExternalOrderReference.internal_order_id,
+            Lancamento.restaurante_id == ExternalOrderReference.restaurante_id,
+        ),
+    ).join(
         Comanda,
-        and_(Comanda.id == ExternalOrderReference.internal_order_id,
-             Comanda.restaurante_id == ExternalOrderReference.restaurante_id),
+        and_(
+            Comanda.restaurante_id == ExternalOrderReference.restaurante_id,
+            or_(
+                Comanda.id == Lancamento.comanda_id,
+                and_(Lancamento.id.is_(None), Comanda.id == ExternalOrderReference.internal_order_id),
+            ),
+        ),
     ).with_entities(func.max(Comanda.criado_em)).scalar()
     metrics = summarize_inbox_metrics(
         db, restaurant_id=restaurant_id, merchant_id=binding.merchant_id, now=moment,

@@ -8,7 +8,7 @@ from sqlalchemy import func
 from app.database import SessionLocal, TenantScopeError
 from app.main import app
 from app.models import (
-    Comanda, ExternalOrderReference, IfoodInboxEvent, MarketplaceMerchantBinding,
+    Comanda, ExternalOrderReference, IfoodInboxEvent, Lancamento, MarketplaceMerchantBinding,
     MarketplacePaymentMapping, Restaurante, Usuario,
 )
 from app.security import create_access_token
@@ -47,14 +47,21 @@ def add_event(db, rid, mid, status, age, attempts=0, ack=False):
         completed_at=ts + timedelta(seconds=4) if status == "completed" else None))
 
 
-def add_reference(db, rid, mid, aid, *, with_order=True):
-    oid = str(uuid.uuid4())
-    if with_order:
-        db.add(Comanda(id=oid, restaurante_id=rid, garcom_id=aid, numero_pedido=1,
-                       criado_em=NOW - timedelta(hours=1), onboarding_test=True))
+def add_reference(db, rid, mid, aid, *, legacy=False):
+    order_id = str(uuid.uuid4())
+    launch_id = str(uuid.uuid4())
+    created = NOW - timedelta(hours=5 if legacy else 1)
+    db.add(Comanda(id=order_id, restaurante_id=rid, garcom_id=aid, numero_pedido=2 if legacy else 1,
+                   criado_em=created, onboarding_test=True))
+    db.flush()
+    if not legacy:
+        db.add(Lancamento(id=launch_id, restaurante_id=rid, comanda_id=order_id, garcom_id=aid,
+                          timestamp=created, status="aceito", origem="caixa"))
+        db.flush()
     db.add(ExternalOrderReference(restaurante_id=rid, provider="ifood", merchant_id=mid,
-        external_order_id="private-reference", internal_order_id=oid,
-        raw_payload={"pii": "should-not-be-returned"}, created_at=NOW - timedelta(minutes=20 if not with_order else 30)))
+        external_order_id="legacy-private-reference" if legacy else "private-reference",
+        internal_order_id=order_id if legacy else launch_id,
+        raw_payload={"pii": "should-not-be-returned"}, created_at=NOW - timedelta(minutes=60 if legacy else 30)))
 
 
 def prepare(sessions):
@@ -70,13 +77,27 @@ def prepare(sessions):
             add_event(db, rid, mid, status, age, attempts, ack)
         add_event(db, rid, str(uuid.uuid4()), "dead_letter", 0)
         add_reference(db, rid, mid, aid)
+        add_reference(db, rid, mid, aid, legacy=True)
         # A newer reference without a corresponding order must not prove a comanda.
         db.add(ExternalOrderReference(restaurante_id=rid, provider="ifood", merchant_id=mid,
             external_order_id="orphan-private-reference", internal_order_id=str(uuid.uuid4()),
             created_at=NOW - timedelta(minutes=20)))
         db.commit()
+    foreign_comanda = str(uuid.uuid4())
+    foreign_launch = str(uuid.uuid4())
     with sessions(restaurante_id=b[0]) as db:
         add_event(db, b[0], b[1], "dead_letter", 0)
+        db.add(Comanda(id=foreign_comanda, restaurante_id=b[0], garcom_id=b[2],
+                       numero_pedido=1, criado_em=NOW, onboarding_test=True))
+        db.flush()
+        db.add(Lancamento(id=foreign_launch, restaurante_id=b[0], comanda_id=foreign_comanda,
+                          garcom_id=b[2], timestamp=NOW, status="aceito", origem="caixa"))
+        db.commit()
+    with sessions(restaurante_id=rid) as db:
+        for other_id in (foreign_launch, foreign_comanda):
+            db.add(ExternalOrderReference(restaurante_id=rid, provider="ifood", merchant_id=mid,
+                external_order_id=str(uuid.uuid4()), internal_order_id=other_id,
+                created_at=NOW-timedelta(minutes=25)))
         db.commit()
     return a, b
 
