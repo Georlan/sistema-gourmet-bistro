@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 import json
 import re
@@ -600,6 +601,23 @@ def format_ineligible_id_detail(report: dict[str, Any]) -> str:
     )
 
 
+def _candidate_reports(
+    db: Session,
+    occupied_map: dict[int, dict[str, Any]],
+    excluded: set[int],
+    *,
+    limit: int,
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    # Mesmo horizonte para sugestão e reserva. Quem só precisa de um ID
+    # interrompe o percurso sem inspecionar histórico de lojas extras.
+    upper_scan = max(max(occupied_map, default=0) + limit + 5, limit + 10)
+    for candidate in range(1, upper_scan + 1):
+        if candidate not in excluded:
+            yield candidate, inspect_tenant_id_eligibility(
+                db, candidate, occupied_map=occupied_map, preserve_transaction=False,
+            )
+
+
 def suggest_reusable_tenant_ids(
     db: Session,
     *,
@@ -616,29 +634,19 @@ def suggest_reusable_tenant_ids(
     excluded = set(excluded_ids or set())
     occupied_map = _list_occupied_restaurants(db, preserve_transaction=False)
     max_occupied = max(occupied_map.keys(), default=0)
-    upper_scan = max(max_occupied + safe_limit + 5, safe_limit + 10)
 
     eligible_ids: list[int] = []
     candidates: list[dict[str, Any]] = []
     reports_by_id: dict[int, dict[str, Any]] = {}
 
-    current_id = 1
-    while current_id <= upper_scan and len(eligible_ids) < safe_limit:
-        if current_id in excluded:
-            current_id += 1
-            continue
-        report = inspect_tenant_id_eligibility(
-            db,
-            current_id,
-            occupied_map=occupied_map,
-            preserve_transaction=False,
-        )
+    for current_id, report in _candidate_reports(db, occupied_map, excluded, limit=safe_limit):
         reports_by_id[current_id] = report
         if current_id <= max(max_occupied + 2, 10) or report["eligible"]:
             candidates.append(report)
         if report["eligible"]:
             eligible_ids.append(current_id)
-        current_id += 1
+            if len(eligible_ids) == safe_limit:
+                break
 
     # Garante que se o ID prioritário (1) for elegível, ele seja sempre o primeiro sugerido.
     priority_report = reports_by_id.get(preferred_id) or inspect_tenant_id_eligibility(
@@ -716,19 +724,13 @@ def reserve_superadmin_tenant_id(
             )
         return target_id, "manual"
 
-    suggestion = suggest_reusable_tenant_ids(
-        db,
-        limit=5,
-        preferred_id=1,
-        excluded_ids=excluded,
+    for candidate, report in _candidate_reports(db, occupied_map, excluded, limit=5):
+        if report["eligible"]:
+            return candidate, "auto_lowest_eligible"
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Não foi possível encontrar um ID elegível livre para o novo restaurante.",
     )
-    suggested_id = suggestion.get("suggested_id")
-    if suggested_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Não foi possível encontrar um ID elegível livre para o novo restaurante.",
-        )
-    return int(suggested_id), "auto_lowest_eligible"
 
 
 def assert_tenant_id_eligible_in_locked_tx(
