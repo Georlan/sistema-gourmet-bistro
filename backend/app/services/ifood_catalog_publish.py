@@ -285,7 +285,8 @@ def _prepare_action_plan(
             raise CatalogPublishConflict("Este produto já está vinculado no iFood.")
         name = str(payload.get("category_name") or "").strip()
         cat_spec = build_create_category_request(scope, cid, CategoryDraft(name=name))
-        cat_spec["path"] = f"/catalog/v2.0/merchants/{scope.merchant_id}/categories"
+        # Use the catalog-specific path already defined by KÔMA. The merchant-only
+        # POST shown in the current guide returned 404 in the official sandbox.
         matches = [cat for cat in categories if str(cat.get("name") or "").strip().casefold() == name.casefold()]
         if len(matches) > 1 or (matches and (matches[0].get("template") != "DEFAULT" or matches[0].get("status") != "AVAILABLE")):
             raise CatalogPublishConflict("Categoria existente ambígua, pausada ou de outro tipo.")

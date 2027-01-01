@@ -83,6 +83,7 @@ def test_c1_full_confirmed_route_and_readback(bidir_env, monkeypatch, failure):
     def write(spec, operation):
         writes.append(spec)
         if spec["path"].endswith("/categories"):
+            assert spec["path"] == f"/catalog/v2.0/merchants/{mid}/catalogs/{cid}/categories"
             c = {"id": category, **spec["json"], "items": []}
             if failure != "no_category":
                 categories.append(c)

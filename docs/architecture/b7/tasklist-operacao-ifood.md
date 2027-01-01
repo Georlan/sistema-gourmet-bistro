@@ -2,6 +2,15 @@
 
 O [B7 no Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood) é a única leitura de estado vigente. Esta página guarda as provas e o roteiro operacional; checkboxes só mudam com evidência anexada.
 
+## Candidato C1 de Catalog · 01/01/2027
+
+- [x] Loja Food de teste 4374668, merchant `27ce3e14-4ad9-410c-a258-23a939a17f37`, app teste `8bc6826f-3cef-4738-a04c-7dfa57214f07`, OAuth e leitura de Merchant/Catalog 200, marcador TEST confirmado. 1 catálogo DEFAULT disponível, 3 categorias, 6 itens; os alvos Teste Homologação e Produto Teste ainda não existiam.
+- [x] Candidato local `292c3a537`, base `01f71ffbb`: modo produto simples com categoria por nome, foto PNG/JPEG real, preço e confirmação com hash. Guarda do marcador remoto adicional à ACL/vínculo de teste. Releitura de categoria, ID de produto e item, foto, preço, status e nome antes de gerar vínculo. 45 testes backend, 4 Playwright em desktop1366/mobile390, TypeScript verde; transporte de escrita simulado, vídeos internos com tarja sintética.
+- [x] Prova externa parcial às 14h23 Ceará: rota HTTP local KÔMA /publicacao/previa 200, /publicacao/aplicar 404, originada em POST `/catalog/v2.0/merchants/{merchantId}/categories` oficial 404 às 14:23:27. Nenhum upload ou PUT enviado; consulta imediata 200 manteve três categorias, zero alvos; sem repetição de write. O contrato merchant-level documentado não funcionou no ambiente. A candidata volta ao caminho já definido no código KÔMA `/catalogs/{catalogId}/categories`; ainda não validado externamente.
+- [ ] Provar, na mesma loja de teste e em nova tentativa explicitamente autorizada, POST categoria catalog-specific, upload original, PUT do item ativo e releitura do iFood e Portal Parceiro. Registrar data, IDs e logs HTTP Requests do Developer Portal. Não confundir a tentativa já rejeitada e os mocks com sucesso.
+- [ ] C2: grafo item/produto/grupo/opção, fotografia dos complementos, validação de estado remoto e UI canônica. C3: alterar nome/foto/preço/pausa, incluindo PATCH opções e releitura. Não usar dados reais.
+- [ ] Gravar 3 cenários Merchant + 3 Catalog efetivamente externos, com links liberados; Portal Parceiro e exportação HTTP Requests ainda pendentes. Não declarar homologação sem avaliação oficial de tickets.
+
 ## Verificação de 28/12/2026
 
 - [x] #2075 integrada em `4ffd270e3`. A [#2079](https://github.com/Georlan/sistema-gourmet-bistro/pull/2079) preservou o catálogo bidirecional, integrou às 17h54 BRT e foi publicada em `72544fbc727eb8e5fbd4a3d73ddabac315380b28`. [CI da candidata](https://github.com/Georlan/sistema-gourmet-bistro/pull/2079/checks), [convergência](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643617) (API e frontend confirmados no SHA às 17h56 BRT, smoke sem falhas) e [Safety Gate](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/52383643431) verdes. Não é liberação do piloto.
