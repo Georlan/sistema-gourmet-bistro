@@ -20,6 +20,7 @@ import {
   formatCnpj,
   IFOOD_ONBOARDING_NEXT_STEPS,
   IFOOD_ONBOARDING_STATUS_LABELS,
+  IFOOD_PARTNER_PORTAL_URL,
   ifoodOnboardingErrorMessage,
   isIfoodOnboardingTerminal,
   isValidMerchantId,
@@ -680,6 +681,12 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 {inactive ? 'Concluir pareamento' : hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
               </h3>
               <p className="max-w-prose text-sm text-koma-secondary">{nextStep}</p>
+              {status === 'awaiting_store_approval' && !blocked && !hasLegacy && !inactive && (
+                <a href={IFOOD_PARTNER_PORTAL_URL} target="_blank" rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)]">
+                  Abrir Portal do Parceiro
+                </a>
+              )}
               {onboarding?.merchant_id && pending && !canRequest && (
                 <p className="text-sm text-koma-muted">Unidade • {onboarding.merchant_id}</p>
               )}

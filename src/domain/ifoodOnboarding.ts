@@ -15,6 +15,8 @@
  *   POST /api/super-admin/ifood-onboarding/{id}/transitions.
  */
 
+export const IFOOD_PARTNER_PORTAL_URL = 'https://portal.ifood.com.br/';
+
 export const IFOOD_ONBOARDING_RESUME_TOKEN_KEY = 'koma_ifood_onboarding_resume_token';
 
 export type IfoodOnboardingStatus =
