@@ -18,7 +18,7 @@ from ..adapters.orders.ifood_catalog_mapping import (
     resolve_ifood_catalog,
 )
 from ..adapters.orders.ifood_order_payload import IfoodOrder
-from ..catalog_addons import normalize_catalog_name
+from ..catalog_addons import effective_modifier_rules_and_groups_for_validation, normalize_catalog_name
 from .catalog_draft_import import save_draft
 from ..models import (
     Categoria,
@@ -250,13 +250,13 @@ def record_pending_catalog_item(
     return row
 
 
-def _require_link_scope(db: Session, restaurant_id: int, provider: str, clean_merchant: str) -> None:
+def _require_link_scope(db: Session, restaurant_id: int, provider: str, clean_merchant: str, *, write: bool = False) -> None:
     # Recheck even when the operator already previewed the batch. A local
     # link can resume a pending order, but it does not import a catalog.
     if provider == "ifood":
         bindings = db.query(MarketplaceMerchantBinding).filter_by(
             restaurante_id=restaurant_id, provider=provider, active=True,
-        ).populate_existing().with_for_update(read=True).limit(2).all()
+        ).populate_existing().with_for_update(read=not write).limit(2).all()
         if not clean_merchant or len(bindings) != 1 or bindings[0].merchant_id != clean_merchant:
             raise ValueError("Confirme a loja iFood vinculada a este restaurante antes de mapear os itens.")
         binding = bindings[0]
@@ -288,7 +288,8 @@ def list_catalog_linking_state(
     )
     modifiers = (
         db.query(OpcaoModificador)
-        .filter(OpcaoModificador.restaurante_id == restaurant_id, OpcaoModificador.ativo.is_(True))
+        .filter(OpcaoModificador.restaurante_id == restaurant_id, OpcaoModificador.ativo.is_(True),
+                OpcaoModificador.arquivada.is_(False))
         .order_by(OpcaoModificador.nome.asc())
         .all()
     )
@@ -310,14 +311,24 @@ def list_catalog_linking_state(
     pending_rows = pending_q.order_by(MarketplaceCatalogPendingItem.updated_at.desc()).all()
     link_rows = links_q.order_by(MarketplaceCatalogLink.updated_at.desc()).all()
 
+    # Reuse the exact product/group inheritance used by order validation.
+    roots = {link.external_path_key: str(link.local_id) for link in link_rows if link.item_kind == "product"}
+    root_products = {roots.get(row.external_path_key.split("/")[0]) for row in pending_rows if row.item_kind != "product"}
+    allowed_groups, _, _ = effective_modifier_rules_and_groups_for_validation(
+        db, restaurant_id, [product for product in products if str(product.id) in root_products],
+    )
     pending_payload = []
     for row in pending_rows:
+        allowed_modifiers = [
+            mod for mod in modifiers
+            if str(mod.grupo_id) in allowed_groups.get(roots.get(row.external_path_key.split("/")[0]), ())
+        ] if row.item_kind != "product" else modifiers
         sug_id, sug_reason, sug_score = _suggest_local_match(
             external_name=row.external_name,
             external_code=row.external_code,
             item_kind=row.item_kind,
             products=products,
-            modifiers=modifiers,
+            modifiers=allowed_modifiers,
         )
         pending_payload.append({
             "id": row.id,
@@ -362,12 +373,14 @@ def preview_batch_catalog_links(
     merchant_id: str,
     entries: list[dict[str, Any]],
     provider: str = "ifood",
+    allow_overwrite: bool = False,
+    _lock_for_apply: bool = False,
 ) -> dict[str, Any]:
     clean_merchant = str(merchant_id or "").strip()
     if not clean_merchant:
         raise ValueError("merchant_id é obrigatório para prévia de vínculos.")
 
-    _require_link_scope(db, restaurant_id, provider, clean_merchant)
+    _require_link_scope(db, restaurant_id, provider, clean_merchant, write=_lock_for_apply)
 
     existing_links = {
         row.external_path_key: row
@@ -375,15 +388,18 @@ def preview_batch_catalog_links(
             MarketplaceCatalogLink.restaurante_id == restaurant_id,
             MarketplaceCatalogLink.provider == provider,
             MarketplaceCatalogLink.merchant_id == clean_merchant,
-        ).all()
+        ).populate_existing().all()
     }
-    valid_product_ids = {
-        str(r[0]) for r in db.query(Produto.id).filter(Produto.restaurante_id == restaurant_id, Produto.ativo.is_(True)).all()
+    valid_products = {
+        str(row.id): row for row in db.query(Produto).filter(
+            Produto.restaurante_id == restaurant_id, Produto.ativo.is_(True),
+        ).populate_existing().all()
     }
-    valid_modifier_ids = {
-        str(r[0]) for r in db.query(OpcaoModificador.id).filter(
+    valid_modifiers = {
+        str(row.id): row for row in db.query(OpcaoModificador).filter(
             OpcaoModificador.restaurante_id == restaurant_id, OpcaoModificador.ativo.is_(True),
-        ).all()
+            OpcaoModificador.arquivada.is_(False),
+        ).populate_existing().all()
     }
 
     to_create: list[dict[str, Any]] = []
@@ -403,10 +419,10 @@ def preview_batch_catalog_links(
         if not local_id:
             conflicts.append({"external_path_key": path_key, "reason": "local_id_required"})
             continue
-        if kind == "product" and local_id not in valid_product_ids:
+        if kind == "product" and local_id not in valid_products:
             conflicts.append({"external_path_key": path_key, "local_id": local_id, "reason": "local_product_not_found"})
             continue
-        if kind != "product" and local_id not in valid_modifier_ids:
+        if kind != "product" and local_id not in valid_modifiers:
             conflicts.append({"external_path_key": path_key, "local_id": local_id, "reason": "local_modifier_not_found"})
             continue
         if path_key in seen_paths:
@@ -435,6 +451,58 @@ def preview_batch_catalog_links(
             "external_code": entry.get("external_code"),
         })
 
+    if provider == "ifood":
+        # Project only valid proposed writes, so the order of paths in a
+        # batch does not matter. Existing roots stay authoritative unless an
+        # explicitly allowed overwrite is being previewed.
+        overwrites = [
+            row for row in conflicts
+            if allow_overwrite and row.get("reason") == "already_linked_to_different_local_item"
+        ]
+        proposed = [*to_create, *unchanged, *overwrites]
+        roots = {
+            path: str(link.local_id) for path, link in existing_links.items()
+            if link.item_kind == "product"
+        }
+        root_changes = {
+            row["external_path_key"]: row["local_id"] for row in [*to_create, *overwrites]
+            if _infer_kind(row["external_path_key"]) == "product"
+        }
+        roots.update(root_changes)
+        requested_children = {
+            row["external_path_key"]: row["local_id"] for row in proposed
+            if _infer_kind(row["external_path_key"]) != "product"
+        }
+        # A product overwrite must also preserve every already-linked child.
+        # A same-batch explicit remapping can repair a child's group.
+        existing_children = {
+            path: str(link.local_id) for path, link in existing_links.items()
+            if link.item_kind != "product" and path.split("/")[0] in root_changes
+        }
+        checked_children = {**existing_children, **requested_children}
+        related_roots = {roots.get(path.split("/")[0]) for path in checked_children}
+        groups, _, _ = effective_modifier_rules_and_groups_for_validation(
+            db, restaurant_id, [valid_products[pid] for pid in related_roots if pid in valid_products],
+        )
+        invalid_children = {}
+        for path, local_id in checked_children.items():
+            pid = roots.get(path.split("/")[0])
+            if pid not in valid_products:
+                invalid_children[path] = "parent_product_link_required"
+            elif (
+                local_id not in valid_modifiers
+                or str(valid_modifiers[local_id].grupo_id) not in groups.get(pid, ())
+            ):
+                invalid_children[path] = "modifier_not_in_product_group"
+        if invalid_children:
+            to_create = [row for row in to_create if row["external_path_key"] not in invalid_children]
+            unchanged = [row for row in unchanged if row["external_path_key"] not in invalid_children]
+            conflicts = [row for row in conflicts if row["external_path_key"] not in invalid_children]
+            conflicts.extend(
+                {"external_path_key": path, "local_id": checked_children[path], "reason": reason}
+                for path, reason in invalid_children.items()
+            )
+
     return {"new": to_create, "existing": unchanged, "conflicts": conflicts}
 
 
@@ -454,12 +522,16 @@ def apply_batch_catalog_links(
         merchant_id=merchant_id,
         entries=entries,
         provider=provider,
+        allow_overwrite=allow_overwrite,
+        _lock_for_apply=True,
     )
     blocking = [
         c for c in preview["conflicts"]
         if not (allow_overwrite and c.get("reason") == "already_linked_to_different_local_item")
     ]
     if blocking:
+        if any(c.get("reason") in ("parent_product_link_required", "modifier_not_in_product_group") for c in blocking):
+            raise ValueError("Confira o vínculo do produto e escolha um complemento ativo de um grupo deste produto.")
         raise ValueError(f"Conflitos encontrados na prévia ({len(blocking)}). Resolva antes de aplicar.")
 
     clean_merchant = str(merchant_id).strip()

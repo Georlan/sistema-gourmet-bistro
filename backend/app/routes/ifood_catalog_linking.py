@@ -72,6 +72,7 @@ def preview_catalog_links(
             restaurant_id=rid,
             merchant_id=payload.merchant_id,
             entries=[e.model_dump() for e in payload.entries],
+            allow_overwrite=payload.allow_overwrite,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc

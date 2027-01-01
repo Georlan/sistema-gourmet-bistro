@@ -16,9 +16,12 @@ from app.models import (
     Comanda,
     GrupoModificador,
     MarketplaceMerchantBinding,
+    MarketplaceCatalogLink,
+    MarketplaceCatalogPendingItem,
     OpcaoModificador,
     PrintJob,
     Produto,
+    ProdutoGrupoModificador,
     Restaurante,
     Usuario,
 )
@@ -77,6 +80,7 @@ def catalog_env():
                     ativo=True,
                 )
             )
+            db.add(ProdutoGrupoModificador(restaurante_id=rid, produto_id=f"prod-{label}-{suffix}", grupo_id=grp.id))
             db.add(
                 MarketplaceMerchantBinding(
                     id=str(uuid.uuid4()),
@@ -525,3 +529,145 @@ def test_remote_groups_create_paused_with_option_paths(catalog_env, monkeypatch)
         assert len(remote.import_food(db, rid, mid)["existing"]) == 1
         with pytest.raises(remote.StalePreview):
             remote.import_food(db, rid, mid, selection=selection)
+
+
+def test_modifier_link_must_match_effective_group_and_not_resolve_wrong_pending(catalog_env):
+    from app.services.ifood_catalog_linking import apply_batch_catalog_links, preview_batch_catalog_links
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    root, ext_option, event = (str(uuid.uuid4()) for _ in range(3))
+    wrong_group, wrong_option = str(uuid.uuid4()), str(uuid.uuid4())
+    order = parse_ifood_order(_sample_ifood_order_json(
+        merchant_id=mid, order_id=event, item_id=root, option_id=ext_option),
+        expected_merchant_id=uuid.UUID(mid), expected_order_id=uuid.UUID(event))
+    path = f"{root}/{ext_option}"
+    parent = {"external_path_key": root, "local_id": catalog_env["prod_a"]}
+    wrong = {"external_path_key": path, "local_id": wrong_option}
+    correct = {"external_path_key": path, "local_id": catalog_env["mod_a"]}
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(GrupoModificador(id=wrong_group, restaurante_id=rid, nome="Outro grupo", tipo="opcional"))
+        db.flush()
+        db.add(OpcaoModificador(id=wrong_option, restaurante_id=rid, grupo_id=wrong_group,
+                               nome="Bacon Crocante", preco_adicional=6, ativo=True))
+        db.commit()
+        # Wrong companion must be refused even when the parent appears later in the batch.
+        preview = preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[wrong, parent])
+        assert any(row["reason"] == "modifier_not_in_product_group" for row in preview["conflicts"])
+        with pytest.raises(ValueError, match="complemento"):
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[wrong, parent])
+        db.rollback()
+        assert db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, merchant_id=mid).count() == 0
+
+        assert apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[parent])["applied"] == 1
+        db.commit()
+        with pytest.raises(IfoodCatalogMappingError):
+            resolve_order_or_queue_pending(db, order=order, restaurant_id=rid)
+        db.commit()
+        queue = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=mid)
+        pending = queue["pending_items"][0]
+        assert pending["suggested_local_id"] == catalog_env["mod_a"]
+        assert pending["external_path_key"] == path
+
+        # Through the actual administrative POST; the incorrect mapping must
+        # not mark the pending item resolved or create a local link.
+        client = TestClient(app)
+        payload = {"merchant_id": mid, "entries": [wrong]}
+        response = client.post("/api/integracoes/canais/ifood/catalogo/vinculos/aplicar",
+                               headers=catalog_env["headers_a"], json=payload)
+        assert response.status_code == 422
+        assert "complemento" in response.json()["detail"]
+        db.expire_all()
+        pending = db.query(MarketplaceCatalogPendingItem).filter_by(restaurante_id=rid, external_path_key=path).one()
+        assert pending.status == "pending"
+        assert not db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=path).first()
+        response = client.post("/api/integracoes/canais/ifood/catalogo/vinculos/aplicar",
+                               headers=catalog_env["headers_a"], json={"merchant_id": mid, "entries": [correct]})
+        assert response.status_code == 200
+        db.expire_all()
+        assert db.query(MarketplaceCatalogPendingItem).filter_by(restaurante_id=rid, external_path_key=path).one().status == "resolved"
+        assert resolve_order_or_queue_pending(db, order=order, restaurant_id=rid).items[0].options[0].modifier_id == catalog_env["mod_a"]
+
+
+def test_modifier_link_rechecks_group_drift_and_protects_existing_root_children(catalog_env):
+    from app.services.ifood_catalog_linking import apply_batch_catalog_links, preview_batch_catalog_links
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    root, ext_opt, ext_opt2 = (str(uuid.uuid4()) for _ in range(3))
+    child_path, later_path = f"{root}/{ext_opt}", f"{root}/{ext_opt2}"
+    parent = {"external_path_key": root, "local_id": catalog_env["prod_a"]}
+    child = {"external_path_key": child_path, "local_id": catalog_env["mod_a"]}
+    later = {"external_path_key": later_path, "local_id": catalog_env["mod_a"]}
+    with SessionLocal(restaurante_id=rid) as db:
+        assert not preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[child, parent])["conflicts"]
+        assert apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[child, parent])["applied"] == 2
+        db.commit()
+
+        # Overwriting just the root would orphan the child's valid mapping.
+        product = db.query(Produto).filter_by(restaurante_id=rid, id=catalog_env["prod_a"]).one()
+        other_id = str(uuid.uuid4())
+        db.add(Produto(id=other_id, restaurante_id=rid, categoria_id=product.categoria_id,
+                       nome="Outro produto", preco=11, ativo=True))
+        db.commit()
+        overwrite = {"external_path_key": root, "local_id": other_id}
+        with pytest.raises(ValueError, match="complemento"):
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[overwrite], allow_overwrite=True)
+        db.rollback()
+        assert db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=root).one().local_id == catalog_env["prod_a"]
+
+        # Preview valid, then the relationship changes before confirmation.
+        assert not preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[later])["conflicts"]
+        db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=catalog_env["prod_a"]).delete()
+        db.commit()
+        with pytest.raises(ValueError, match="complemento"):
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[later])
+        db.rollback()
+        assert not db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=later_path).first()
+        # Reconfirming an existing now-invalid association cannot resolve a new pending item.
+        preview = preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[child])
+        assert not preview["existing"]
+        assert preview["conflicts"][0]["reason"] == "modifier_not_in_product_group"
+        assert db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid, external_path_key=child_path).one().local_id == catalog_env["mod_a"]
+
+
+def test_modifier_guard_accepts_inheritance_and_explicit_coherent_overwrite(catalog_env):
+    from app.catalog_addons import CategoriaGrupoModificador
+    from app.services.ifood_catalog_linking import apply_batch_catalog_links, preview_batch_catalog_links
+
+    rid, mid = catalog_env["rid_a"], catalog_env["merchant_a"]
+    root, ext = str(uuid.uuid4()), str(uuid.uuid4())
+    path = f"{root}/{ext}"
+    new_cat, new_prod, new_group, new_mod = (str(uuid.uuid4()) for _ in range(4))
+    with SessionLocal(restaurante_id=rid) as db:
+        product = db.query(Produto).filter_by(restaurante_id=rid, id=catalog_env["prod_a"]).one()
+        option = db.get(OpcaoModificador, catalog_env["mod_a"])
+        db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rid, produto_id=product.id).delete()
+        db.add(CategoriaGrupoModificador(restaurante_id=rid, categoria_id=product.categoria_id,
+                                         grupo_id=option.grupo_id))
+        db.commit()
+        initial = [{"external_path_key": path, "local_id": option.id},
+                   {"external_path_key": root, "local_id": product.id}]
+        assert apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=initial)["applied"] == 2
+        db.commit()
+
+        db.add(Categoria(id=new_cat, restaurante_id=rid, nome="Uma categoria distinta"))
+        db.add(GrupoModificador(id=new_group, restaurante_id=rid, nome="Grupo novo", tipo="opcional"))
+        db.flush()
+        db.add(Produto(id=new_prod, restaurante_id=rid, categoria_id=new_cat, nome="Produto novo", preco=11, ativo=True))
+        db.add(OpcaoModificador(id=new_mod, restaurante_id=rid, grupo_id=new_group, nome="Opção nova", preco_adicional=1, ativo=True))
+        db.flush()
+        db.add(ProdutoGrupoModificador(restaurante_id=rid, produto_id=new_prod, grupo_id=new_group))
+        db.commit()
+        replacement = [{"external_path_key": path, "local_id": new_mod},
+                       {"external_path_key": root, "local_id": new_prod}]
+        preview = preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid,
+                                             entries=replacement, allow_overwrite=True)
+        assert {r["reason"] for r in preview["conflicts"]} == {"already_linked_to_different_local_item"}
+        assert apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid,
+                                         entries=replacement, allow_overwrite=True)["applied"] == 2
+        db.commit()
+        assert {r.external_path_key: r.local_id for r in db.query(MarketplaceCatalogLink).filter_by(
+            restaurante_id=rid, merchant_id=mid)} == {root: new_prod, path: new_mod}
+        archive = db.get(OpcaoModificador, new_mod)
+        archive.arquivada = True
+        db.commit()
+        assert preview_batch_catalog_links(db, restaurant_id=rid, merchant_id=mid, entries=[replacement[0]])["conflicts"][0]["reason"] == "local_modifier_not_found"
