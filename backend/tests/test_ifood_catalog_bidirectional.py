@@ -720,3 +720,78 @@ def test_bidirectional_http_routes_full_lifecycle_and_guards(bidir_env, monkeypa
         json={"merchant_id": mid_a, "action": "update_price", "payload": {"external_item_id": item_uuid, "price": "36.00"}},
     )
     assert r_prod_blocked.status_code == 403
+
+
+def test_import_blocks_unrepresentable_pizza_and_nested_choices_without_losing_preview(bidir_env, monkeypatch):
+    rid, mid = bidir_env["rid_a"], bidir_env["merchant_a"]
+    cid = str(uuid.uuid4())
+
+    def option(name):
+        return {"id": str(uuid.uuid4()), "name": name, "price": {"value": 0}, "status": "AVAILABLE"}
+
+    def group(name, options, maximum=1):
+        return {"id": str(uuid.uuid4()), "name": name, "min": 1, "max": maximum, "status": "AVAILABLE", "options": options}
+
+    sizes, flavors = [option("Média"), option("Grande")], [option("Calabresa"), option("Marguerita")]
+    pizza = {"id": str(uuid.uuid4()), "name": "Pizza de teste", "status": "AVAILABLE", "type": "PIZZA", "price": {"value": 0},
+             "optionGroups": [group("Tamanho", sizes), group("Sabores", flavors, maximum=2)],
+             "customizationModifiers": [
+                 {"parentCustomizationOptionId": size["id"], "customizationOptionId": flavor["id"],
+                  "price": price, "status": "AVAILABLE"}
+                 for size, row in zip(sizes, ((40, 44), (55, 65)), strict=True)
+                 for flavor, price in zip(flavors, row, strict=True)]}
+    parent = option("Bebida")
+    parent["optionGroups"] = [group("Temperatura", [option("Com gelo")])]
+    nested = {"id": str(uuid.uuid4()), "name": "Escolha aninhada", "status": "AVAILABLE", "price": {"value": 12},
+              "optionGroups": [group("Escolha", [parent])]}
+    combo = {"id": str(uuid.uuid4()), "name": "Combo de teste", "type": "COMBO", "status": "AVAILABLE",
+             "price": {"value": 15}, "optionGroups": [group("Escolha", [option("Acompanhamento")])]}
+    paused_choice = option("Pausado")
+    paused_choice["status"] = "UNAVAILABLE"
+    unavailable = {"id": str(uuid.uuid4()), "name": "Com opção pausada", "status": "AVAILABLE", "price": {"value": 12},
+                   "optionGroups": [group("Escolha", [paused_choice])]}
+    categories = [{"template": "DEFAULT", "name": "QA", "status": "AVAILABLE", "items": [pizza, nested, combo, unavailable]}]
+    catalogs = [{"context": ["DEFAULT"], "status": "AVAILABLE", "catalogId": cid}]
+    api = SimpleNamespace(_get_response=lambda path, *a, **k: categories if path.endswith("categories") else catalogs,
+                          _json=lambda obj, *_: obj)
+    monkeypatch.setattr(remote_service, "read_scoped", lambda db, r, m, fn, expected: fn(api, mid))
+    with SessionLocal(restaurante_id=rid) as db:
+        preview = remote_service.import_food(db, rid, mid)
+        assert not preview["new"]
+        manual = {r["external_path_key"]: r for r in preview["unlinked"]}
+        assert set(manual) == {item["id"] for item in (pizza, nested, combo, unavailable)}
+        assert manual[pizza["id"]]["pizza_fractions"]["matrix"][-1]["exact_price"] in (40, 44, 55, 65)
+        assert len(manual[pizza["id"]]["pizza_fractions"]["matrix"]) == 4
+        assert manual[nested["id"]]["nested_groups_review"]
+        assert manual[combo["id"]]["structure_type"] == "COMBO"
+        for item in (pizza, nested, combo, unavailable):
+            selection = SimpleNamespace(catalog_id=cid, preview_id=preview["preview_id"], external_path_keys=[item["id"]])
+            with pytest.raises(remote_service.StalePreview):
+                remote_service.import_food(db, rid, mid, selection=selection)
+        assert not db.query(Produto).filter_by(restaurante_id=rid, nome="Pizza de teste").first()
+
+
+def test_import_respects_effective_default_status_and_price(bidir_env, monkeypatch):
+    rid, mid = bidir_env["rid_a"], bidir_env["merchant_a"]
+    cid = str(uuid.uuid4())
+    paused = {"id": str(uuid.uuid4()), "name": "Canal padrão pausado", "status": "AVAILABLE", "price": {"value": 10},
+              "contextModifiers": [{"catalogContext": "DEFAULT", "price": {"value": 12}, "status": "UNAVAILABLE"}]}
+    changed = {"id": str(uuid.uuid4()), "name": "Canal padrão com preço próprio", "status": "AVAILABLE", "price": {"value": 10},
+               "contextModifiers": [{"catalogContext": "DEFAULT", "price": {"value": 13}, "status": "AVAILABLE"},
+                                    {"catalogContext": "WHITELABEL", "status": "AVAILABLE"}]}
+    categories = [{"template": "DEFAULT", "name": "QA", "status": "AVAILABLE", "items": [paused, changed]}]
+    catalogs = [{"context": ["DEFAULT"], "status": "AVAILABLE", "catalogId": cid}]
+    api = SimpleNamespace(_get_response=lambda path, *a, **k: categories if path.endswith("categories") else catalogs,
+                          _json=lambda obj, *_: obj)
+    monkeypatch.setattr(remote_service, "read_scoped", lambda db, r, m, fn, expected: fn(api, mid))
+    with SessionLocal(restaurante_id=rid) as db:
+        preview = remote_service.import_food(db, rid, mid)
+        assert [r["external_path_key"] for r in preview["unavailable"]] == [paused["id"]]
+        assert [r["external_path_key"] for r in preview["new"]] == [changed["id"]]
+        assert preview["new"][0]["price"] == 13
+        assert {c["context"]: c["price"] for c in preview["new"][0]["channel_contexts"]} == {"DEFAULT": 13, "WHITELABEL": 10}
+        selection = SimpleNamespace(catalog_id=cid, preview_id=preview["preview_id"], external_path_keys=[changed["id"]])
+        result = remote_service.import_food(db, rid, mid, selection=selection)
+        assert result["created"] == 1
+        local = db.query(Produto).filter_by(restaurante_id=rid, nome=changed["name"]).one()
+        assert local.preco == 13 and not local.ativo

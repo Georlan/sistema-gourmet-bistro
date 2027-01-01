@@ -447,8 +447,10 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
       json: {
         catalog_id: 'c1',
         preview_id: previewHash,
-        new: [{
+        new: [],
+        unlinked: [{
           external_path_key: itemPizza,
+          reason: 'structure_requires_review',
           name: 'Pizza Meio a Meio',
           category_name: 'Pizzas',
           price: 45,
@@ -470,7 +472,6 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
         updates: [],
         unavailable: [],
         existing: [],
-        unlinked: [],
         conflicts: [],
       },
     }));
@@ -519,7 +520,10 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
   // 1. Verifica importação rica na UI
   const importRegion = page.getByRole('region', { name: 'Importar do iFood' });
   await importRegion.getByRole('button', { name: 'Consultar cardápio' }).click();
+  await importRegion.getByText('Revisão manual (1)').click();
   await expect(importRegion.getByText('Pizza Meio a Meio')).toBeVisible();
+  await expect(importRegion.getByRole('checkbox', { name: /Pizza Meio a Meio/ })).toHaveCount(0);
+  await expect(importRegion.getByRole('button', { name: /Importar selecionados/ })).toHaveCount(0);
   await expect(importRegion.getByText('Foto validada')).toBeVisible();
   await expect(importRegion.getByText(/Sex, Sáb, Dom 18:00–23:30/)).toBeVisible();
   await expect(importRegion.getByText(/Canais iFood: DEFAULT/)).toBeVisible();

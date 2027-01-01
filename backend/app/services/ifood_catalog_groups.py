@@ -339,7 +339,43 @@ def normalize_catalog_item(
         for option in choices.values():
             option["price"] = float(option["price"])
 
-        channel_contexts = extract_channel_contexts(item, default_price=price)
+        # DEFAULT is the effective context of the selected import catalog,
+        # not necessarily the raw item price/status. Reject ambiguous overrides
+        # instead of silently using the last entry or falling back to base.
+        base_price = price
+        context_modifiers = item.get("contextModifiers") or []
+        _check(isinstance(context_modifiers, list))
+        seen_contexts = set()
+        for mod in context_modifiers:
+            _check(isinstance(mod, dict))
+            context = mod.get("catalogContext")
+            _check(context in _ALLOWED_CONTEXTS and context not in seen_contexts)
+            seen_contexts.add(context)
+            _check("status" not in mod or mod["status"] in ("AVAILABLE", "UNAVAILABLE"))
+            if "price" in mod:
+                _check(isinstance(mod["price"], dict) and "value" in mod["price"])
+                _amount(mod["price"]["value"])
+                if mod["price"].get("originalValue") is not None:
+                    _amount(mod["price"]["originalValue"])
+        default_modifiers = [mod for mod in context_modifiers if mod.get("catalogContext") == "DEFAULT"]
+        default_status = item["status"]
+        manual_review = bool(pizza_fractions or nested_groups_review or effective_template == "COMBO")
+        if default_modifiers:
+            default = default_modifiers[0]
+            default_status = default.get("status", default_status)
+            if "price" in default:
+                _check(isinstance(default["price"], dict) and "value" in default["price"])
+                effective_price = float(_amount(default["price"]["value"]))
+                if effective_template == "DEFAULT":
+                    _check(effective_price > 0)
+                    price = effective_price
+                elif effective_template == "PIZZA" and effective_price != 0:
+                    manual_review = True
+                    review_notes.append("Preço de contexto da pizza exige revisão da matriz.")
+        _check(default_status in ("AVAILABLE", "UNAVAILABLE"))
+        channel_contexts = extract_channel_contexts(item, default_price=base_price)
+        if manual_review:
+            review_notes.append("Estrutura visível apenas na prévia: o rascunho local não representa esta combinação com fidelidade.")
         if len(channel_contexts) > 1 or any(c.get("original_price") is not None for c in channel_contexts):
             review_notes.append(
                 "Preços/disponibilidade por canal iFood preservados sem alterar o preço do cardápio próprio KÔMA."
@@ -347,6 +383,8 @@ def normalize_catalog_item(
 
         return {
             "price": price,
+            "status": default_status,
+            "requires_manual_review": manual_review,
             "groups": groups,
             "image_url": image_url,
             "shifts": shifts,
