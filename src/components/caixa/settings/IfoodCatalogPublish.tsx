@@ -35,7 +35,7 @@ interface Props {
   onPublished: () => Promise<void>;
 }
 
-type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item';
+type PublishMode = 'update_price' | 'update_status' | 'upsert_item' | 'create_simple_item' | 'update_option_price' | 'update_option_status';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -48,7 +48,10 @@ export default function IfoodCatalogPublish({
   onPublished,
 }: Props) {
   const productLinks = links.filter(l => l.item_kind === 'product');
+  const optionLinks = links.filter(l => l.item_kind === 'option' && l.external_path_key.split('/').length === 2);
   const [mode, setMode] = useState<PublishMode>('update_price');
+  const [selectedOptionPath, setSelectedOptionPath] = useState(optionLinks[0]?.external_path_key || '');
+  const isOptionMode = mode === 'update_option_price' || mode === 'update_option_status';
   const [selectedExternalItem, setSelectedExternalItem] = useState(productLinks[0]?.external_path_key || '');
   const [selectedLocalProduct, setSelectedLocalProduct] = useState(localProducts[0]?.id || '');
   const [externalCategoryId, setExternalCategoryId] = useState('');
@@ -92,6 +95,11 @@ export default function IfoodCatalogPublish({
   }, [localProducts, selectedLocalProduct]);
 
   function buildPayload(): Record<string, unknown> {
+    if (isOptionMode) {
+      const [external_item_id, external_option_id] = selectedOptionPath.split('/');
+      return { external_item_id, external_option_id, context: 'DEFAULT',
+        ...(mode === 'update_option_price' ? { price: priceInput.replace(',', '.').trim() } : { status: statusInput }) };
+    }
     if (mode === 'update_price') {
       return {
         external_item_id: selectedExternalItem,
@@ -299,10 +307,12 @@ export default function IfoodCatalogPublish({
             <option value="update_status">Pausar ou ativar item no iFood</option>
             <option value="upsert_item">Enviar produto do KÔMA para o iFood</option>
             <option value="create_simple_item">Criar produto simples com foto no iFood</option>
+            <option value="update_option_price">Atualizar preço de complemento no iFood</option>
+            <option value="update_option_status">Pausar ou ativar complemento no iFood</option>
           </select>
         </label>
 
-        {!isSimpleCreate && <label className="space-y-1 text-xs font-medium text-koma-foreground">
+        {!isSimpleCreate && !isOptionMode && <label className="space-y-1 text-xs font-medium text-koma-foreground">
           <span>Canal / Contexto</span>
           <select
             aria-label="Contexto do catálogo iFood"
@@ -320,7 +330,20 @@ export default function IfoodCatalogPublish({
           </select>
         </label>}
 
-        {!isProductMode ? (
+        {isOptionMode ? (
+          <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
+            <span>Complemento vinculado no iFood (catálogo padrão)</span>
+            <select aria-label="Complemento vinculado no iFood" value={selectedOptionPath}
+              disabled={busy || optionLinks.length === 0} onChange={e => {
+                setSelectedOptionPath(e.target.value); setPreview(null); setConfirmed(false);
+              }} className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground">
+              <option value="">Selecione um complemento</option>
+              {optionLinks.map(link => <option key={link.external_path_key} value={link.external_path_key}>
+                {link.external_name || link.external_path_key}
+              </option>)}
+            </select>
+          </label>
+        ) : !isProductMode ? (
           <label className="space-y-1 text-xs font-medium text-koma-foreground sm:col-span-2">
             <span>Item vinculado no iFood</span>
             <select
@@ -414,7 +437,7 @@ export default function IfoodCatalogPublish({
           </>
         )}
 
-        {(mode === 'update_price' || isProductMode) && (
+        {(mode === 'update_price' || mode === 'update_option_price' || isProductMode) && (
           <label className="space-y-1 text-xs font-medium text-koma-foreground">
             <span>{isProductMode ? 'Preço iFood (opcional)' : 'Novo preço no iFood (R$)'}</span>
             <input
@@ -433,7 +456,7 @@ export default function IfoodCatalogPublish({
           </label>
         )}
 
-        {(mode === 'update_status' || mode === 'upsert_item') && (
+        {(mode === 'update_status' || mode === 'update_option_status' || mode === 'upsert_item') && (
           <label className="space-y-1 text-xs font-medium text-koma-foreground">
             <span>Disponibilidade no iFood</span>
             <select
@@ -456,7 +479,7 @@ export default function IfoodCatalogPublish({
       {!conflictNotice && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || (!isProductMode && !selectedExternalItem) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isSimpleCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData))}
+          disabled={busy || (!isProductMode && !isOptionMode && !selectedExternalItem) || (isOptionMode && !optionLinks.some(l => l.external_path_key === selectedOptionPath)) || (mode === 'upsert_item' && (!selectedLocalProduct || !externalCategoryId.trim())) || (isSimpleCreate && (!selectedLocalProduct || !categoryName.trim() || !photoData))}
           onClick={() => void requestPreview()}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-4 text-sm font-semibold text-koma-foreground disabled:opacity-50"
         >

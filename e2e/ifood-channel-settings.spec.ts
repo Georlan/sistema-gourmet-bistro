@@ -620,3 +620,57 @@ test('cria produto simples com foto e categoria depois de prévia explícita (fi
   await expect(region.getByRole('status')).toContainText('releitura confirmada');
   expect(applyCalls).toBe(1);
 });
+
+test('altera preço e pausa de complemento vinculado somente com revisão (fixture)', async ({ page }) => {
+  await mockCashierBackend(page);
+  const merchant = randomUUID(), item = randomUUID(), option = randomUUID();
+  const base = '**/api/integracoes/canais/ifood';
+  let pending: any;
+  let attempts = 0;
+  await page.route(base + '/onboarding', route => route.fulfill({ json: { status: 'not_started', id: null, binding: null } }));
+  await page.route(base, route => route.fulfill({ json: {
+    provider: 'ifood', connection: {
+      state: 'conectado', activity_state: 'idle_no_orders', merchant_id: merchant, merchant_name: 'Loja QA',
+      environment: 'test', authorization_status: 'authorized', authorized_modules: { events: true, order: true, merchant: true, catalog: true },
+      catalog_query_enabled: true, module_limitations: [], auto_accept: false, server_managed_credentials: true,
+    }, payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.route(base + '/catalogo/pendencias?merchant_id=' + merchant, route => route.fulfill({json:{
+    pending_items: [], links: [
+      { id:'option-1', item_kind:'option', local_id:'modifier-1', external_path_key:item+'/'+option, external_name:'Complemento Teste' }
+    ], local_products:[], local_modifiers:[],
+  }}));
+  await page.route(base + '/catalogo/publicacao/previa', route => {
+    pending=route.request().postDataJSON();
+    const price=pending.action==='update_option_price';
+    expect(pending.merchant_id).toBe(merchant);
+    expect(pending.payload).toMatchObject({ external_item_id:item, external_option_id:option, context:'DEFAULT' });
+    expect(pending.payload[price?'price':'status']).toBe(price?'3.25':'UNAVAILABLE');
+    return route.fulfill({json:{action:pending.action, catalog_id:'c1', environment:'test', preview_id:'c'.repeat(64),
+      noop:false, conflicts:[], requires_explicit_confirmation:true, summary:{item_name:'Complemento Teste', context:'DEFAULT',
+        before:{price:0,status:'AVAILABLE'}, after:{price:price?3.25:0,status:price?'AVAILABLE':'UNAVAILABLE'}}}});
+  });
+  await page.route(base + '/catalogo/publicacao/aplicar', route => {
+    attempts++;
+    expect(route.request().postDataJSON()).toMatchObject({...pending,preview_id:'c'.repeat(64),confirm_explicit:true});
+    return route.fulfill({json:{applied:true,noop:false,readback_status:'matched'}});
+  });
+  await seedCashierSession(page);
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await page.getByRole('navigation', { name: 'Configurações do iFood' }).getByRole('button', { name: 'Produtos' }).click();
+  const region=page.getByRole('region',{name:'Publicar no iFood'});
+  for (const action of ['update_option_price','update_option_status']) {
+    await region.getByLabel('Operação de publicação iFood').selectOption(action);
+    await region.getByLabel('Complemento vinculado no iFood').selectOption(item+'/'+option);
+    if (action==='update_option_price') await region.getByLabel('Novo preço no iFood').fill('3,25');
+    else await region.getByLabel('Disponibilidade no iFood').selectOption('UNAVAILABLE');
+    await region.getByRole('button',{name:'Gerar prévia de publicação'}).click();
+    await expect(region.getByText('Complemento Teste',{exact:true}).last()).toBeVisible();
+    const confirm=region.getByRole('button',{name:'Confirmar e publicar no iFood'});
+    await expect(confirm).toBeDisabled();
+    await region.getByRole('checkbox').check();await confirm.click();
+    await expect(region.getByRole('status')).toContainText('releitura confirmada');
+  }
+  expect(attempts).toBe(2);
+});

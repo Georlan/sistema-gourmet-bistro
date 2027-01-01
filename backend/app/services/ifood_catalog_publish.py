@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPIError
 from ..adapters.orders.ifood_catalog_c1 import build_image_upload, build_simple_item, validate_upload_path
+from ..adapters.orders.ifood_catalog_option_patch import find_option, option_preview, option_readback
 from ..adapters.orders.ifood_catalog_publish import (
     BatchChange,
     CategoryDraft,
@@ -23,7 +24,6 @@ from ..adapters.orders.ifood_catalog_publish import (
     Scope,
     Values,
     build_create_category_request,
-    build_option_patch_request,
     build_upsert_item_request,
     confirmed_batch_requests,
     confirmed_patch,
@@ -215,26 +215,28 @@ def _prepare_action_plan(
         }
 
     if action in {"update_option_price", "update_option_status"}:
+        if context != "DEFAULT":
+            raise PermissionError("Altere complementos somente no catálogo padrão de teste.")
         field = "price" if action == "update_option_price" else "status"
         try:
             opt_uuid = UUID(str(payload["external_option_id"]))
         except (KeyError, ValueError, TypeError):
             raise ValueError("Informe um external_option_id válido (UUID).") from None
-        target_val = payload.get("price") if field == "price" else payload.get("status")
-        req_spec = build_option_patch_request(scope, opt_uuid, context, field, target_val)
-        rev = _hash_plan([scope.binding_revision, str(cid), action, req_spec])
+        before = find_option(scope, categories, opt_uuid)
+        if before is None:
+            raise CatalogItemNotFound("Complemento não encontrado no catálogo autorizado.")
+        if payload.get("external_item_id") is not None and str(before.item_id) != str(payload["external_item_id"]):
+            raise CatalogPublishConflict("O complemento não pertence ao item vinculado.")
+        plan = option_preview(before, field, payload.get("price") if field == "price" else payload.get("status"))
+        rev = _hash_plan([str(cid), action, plan.revision])
         return {
-            "action": action,
-            "catalog_id": str(cid),
-            "environment": scope.environment,
-            "preview_id": rev,
-            "noop": False,
-            "request_spec": req_spec,
+            "action": action, "catalog_id": str(cid), "environment": scope.environment,
+            "preview_id": rev, "noop": before.values == plan.target, "option_plan": plan,
             "summary": {
-                "option_id": str(opt_uuid),
-                "context": context,
-                "field": field,
-                "target": target_val,
+                "option_id": str(opt_uuid), "item_id": str(before.item_id),
+                "item_name": before.name, "context": context, "field": field,
+                "before": {"price": float(before.values.price), "status": before.values.status},
+                "after": {"price": float(plan.target.price), "status": plan.target.status},
                 "local_menu_unchanged": True,
             },
             "conflicts": [],
@@ -492,7 +494,7 @@ def preview_catalog_publish(
     if binding.environment != "test":
         raise PermissionError("Publicação de catálogo permitida apenas em ambiente de teste autorizado.")
     def fetch_state(api, mid):
-        if action == "create_simple_item":
+        if action in {"create_simple_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
         return _fetch_remote_catalog_state(api, mid)
     cid, contexts, categories, items_by_id = read_scoped(
@@ -551,7 +553,7 @@ def apply_catalog_publish(
         return response
 
     def _execute(api, mid: UUID) -> dict[str, Any]:
-        if action == "create_simple_item":
+        if action in {"create_simple_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
         cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
         prepared = _prepare_action_plan(
@@ -599,7 +601,19 @@ def apply_catalog_publish(
                 "summary": prepared["summary"],
             }
 
-        if action in {"update_option_price", "update_option_status", "create_category"}:
+        if action in {"update_option_price", "update_option_status"}:
+            plan = prepared["option_plan"]
+            _send(api, plan.request(), f"catalog_{action}")
+            rb_cid, rb_contexts, rb_categories, _ = _fetch_remote_catalog_state(api, mid)
+            if rb_cid != cid:
+                raise IfoodAPIError("catalog", "catalog_changed")
+            rb_scope = _build_scope(restaurant_id, binding, rb_contexts)
+            observed = find_option(rb_scope, rb_categories, plan.before.option_id)
+            return {"action": action, "applied": True, "noop": False,
+                "readback_status": option_readback(plan, observed),
+                "summary": prepared["summary"]}
+
+        if action == "create_category":
             _send(api, prepared["request_spec"], f"catalog_{action}")
             return {
                 "action": action,
