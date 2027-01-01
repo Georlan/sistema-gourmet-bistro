@@ -795,3 +795,31 @@ def test_import_respects_effective_default_status_and_price(bidir_env, monkeypat
         assert result["created"] == 1
         local = db.query(Produto).filter_by(restaurante_id=rid, nome=changed["name"]).one()
         assert local.preco == 13 and not local.ativo
+
+
+@pytest.mark.parametrize("extra", [
+    {"contextModifiers": [{"catalogContext": "DEFAULT", "price": {"value": 7}, "status": "UNAVAILABLE"}]},
+    {"shifts": [{"startTime": "18:00", "endTime": "23:00", "friday": True}]},
+    {"customizationModifiers": [{"status": "AVAILABLE", "price": 7}]},
+    {"price": {"value": 1, "originalValue": 7}},
+])
+def test_import_option_specific_rules_require_manual_review(bidir_env, monkeypatch, extra):
+    rid, mid = bidir_env["rid_a"], bidir_env["merchant_a"]
+    cid, item_id = str(uuid.uuid4()), str(uuid.uuid4())
+    option = {"id": str(uuid.uuid4()), "name": "Complemento contextual", "status": "AVAILABLE", "price": {"value": 1}, **extra}
+    group = {"id": str(uuid.uuid4()), "name": "Escolha", "status": "AVAILABLE", "min": 1, "max": 1, "options": [option]}
+    item = {"id": item_id, "name": "Produto contextual", "status": "AVAILABLE", "price": {"value": 12}, "optionGroups": [group]}
+    categories = [{"template": "DEFAULT", "name": "QA", "status": "AVAILABLE", "items": [item]}]
+    catalogs = [{"context": ["DEFAULT"], "status": "AVAILABLE", "catalogId": cid}]
+    api = SimpleNamespace(_get_response=lambda path, *a, **k: categories if path.endswith("categories") else catalogs,
+                          _json=lambda obj, *_: obj)
+    monkeypatch.setattr(remote_service, "read_scoped", lambda db, r, m, fn, expected: fn(api, mid))
+    with SessionLocal(restaurante_id=rid) as db:
+        prev = remote_service.import_food(db, rid, mid)
+        assert not prev["new"]
+        assert len(prev["unlinked"]) == 1 and prev["unlinked"][0]["external_path_key"] == item_id
+        assert any("Complementos" in note for note in prev["unlinked"][0]["review_notes"])
+        selection = SimpleNamespace(catalog_id=cid, preview_id=prev["preview_id"], external_path_keys=[item_id])
+        with pytest.raises(remote_service.StalePreview):
+            remote_service.import_food(db, rid, mid, selection=selection)
+        assert not db.query(Produto).filter_by(restaurante_id=rid, nome="Produto contextual").first()

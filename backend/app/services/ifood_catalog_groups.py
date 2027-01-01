@@ -289,7 +289,12 @@ def normalize_catalog_item(
                     raw_groups.extend(combo_entry["optionGroups"])
 
         groups, choices, nested_groups_review = [], {}, []
+        option_rules_review = False
         for source in raw_groups:
+            # The local group has a single rule/availability, not contextual
+            # or scheduled availability for the received external group.
+            if any(source.get(field) for field in ("contextModifiers", "shifts", "customizationModifiers")):
+                option_rules_review = True
             low, high = source["min"], source["max"]
             _check(type(low) is int and type(high) is int and 0 <= low <= high <= 999 and high > 0)
             gid = str(UUID(source["id"]))
@@ -300,6 +305,13 @@ def normalize_catalog_item(
                 code = opt.get("externalCode")
                 _check(code is None or isinstance(code, str) and len(code) <= 128)
                 _check(key not in choices)
+                # iFood Catalog v2 permits price/status/externalCode overrides
+                # on options per context. The local modifier has only one
+                # price and availability. See Catalog Fundamentals:
+                # https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/fundamentals
+                if (any(opt.get(field) for field in ("shifts", "contextModifiers", "customizationModifiers"))
+                        or opt["price"].get("originalValue") is not None):
+                    option_rules_review = True
                 if opt.get("optionGroups") or opt.get("hasOptionGroups"):
                     nested_groups_review.append({
                         "parent_option_id": key,
@@ -313,6 +325,11 @@ def normalize_catalog_item(
 
         if nested_groups_review:
             review_notes.append("Contém subopções em múltiplos níveis preservadas para revisão.")
+        if option_rules_review:
+            review_notes.append(
+                "Complementos têm regras de canal, horário, promoção ou customização que não são replicadas; "
+                "os valores das opções na prévia são de base."
+            )
 
         _check(not item.get("hasOptionGroups") or groups)
 
@@ -359,7 +376,7 @@ def normalize_catalog_item(
                     _amount(mod["price"]["originalValue"])
         default_modifiers = [mod for mod in context_modifiers if mod.get("catalogContext") == "DEFAULT"]
         default_status = item["status"]
-        manual_review = bool(pizza_fractions or nested_groups_review or effective_template == "COMBO")
+        manual_review = bool(pizza_fractions or nested_groups_review or option_rules_review or effective_template == "COMBO")
         if default_modifiers:
             default = default_modifiers[0]
             default_status = default.get("status", default_status)
