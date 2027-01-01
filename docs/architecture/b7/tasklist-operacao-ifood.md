@@ -115,3 +115,10 @@ Para reverter o código, preservar a tabela de solicitações, os recibos e os v
 - [ ] Preparação por ID, promoção comercial e observabilidade completas, com credenciais comerciais protegidas, escopo/autorizações, sem usar lojas reais como testes.
 
 Base de execução `84edc81cc4f7`; main publicada `57fd9bb9d064`. Dados pessoais, identificação exata do pedido e credenciais não entram nesta documentação pública.
+
+## Candidata: observabilidade operacional local — 01/01/2027
+
+- [x] GET /api/integracoes/canais/ifood/operacao, RBAC de configuração, escopo por ID da sessão e merchant atual exato, sem chamar iFood nem executar fila.
+- [x] Backlog completo separado de amostra recente e atrasos; últimas evidências persistidas sem IDs/payload e sem inferir heartbeat, Kanban ou ambiente do histórico.
+- [x] Testes locais 23 verdes sem skips, PG17/RLS e SQLite; gate PG recebe suíte focal.
+- [ ] Revisão independente, integração de interface após aprovação, gates e deploy em etapas separadas; prova de funcionamento TEST/comercial depende evidência oficial futura.

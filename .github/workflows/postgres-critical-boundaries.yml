@@ -482,7 +482,7 @@ jobs:
           KOMA_PYTEST_USE_EXTERNAL_DATABASE=false \
             KOMA_IFOOD_PG_RUNTIME_TEST_URL=postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_marketplace_inbox_test \
             KOMA_IFOOD_PG_TEST_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_marketplace_inbox_test \
-            python -m pytest -q -ra -x backend/tests/test_ifood_catalog_linking_pr2.py backend/tests/test_ifood_homologation_readiness.py backend/tests/test_ifood_payment_ingest_to_caixa.py | tee /tmp/koma-ifood-link-guard-pg.log
+            python -m pytest -q -ra -x backend/tests/test_ifood_catalog_linking_pr2.py backend/tests/test_ifood_homologation_readiness.py backend/tests/test_ifood_payment_ingest_to_caixa.py backend/tests/test_ifood_operational_snapshot.py | tee /tmp/koma-ifood-link-guard-pg.log
           grep -Eq '^[0-9]+ passed' /tmp/koma-ifood-link-guard-pg.log
           if grep -Eq '[0-9]+ skipped' /tmp/koma-ifood-link-guard-pg.log; then
             echo 'iFood catalog linking critical tests must run without skips.'
