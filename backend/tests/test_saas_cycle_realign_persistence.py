@@ -14,7 +14,12 @@ def date(y,m,d):
 
 
 @pytest.fixture
-def seeded():
+def seeded(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import saas_cycle_realign_persistence as service
+    monkeypatch.setattr(service,"resolve_tenant_subscription_price",lambda *a,**k:
+        SimpleNamespace(amount=Decimal("79.90"),billing_cycle="monthly",contract_protocol="synthetic-contract",
+            plan_code="pocket",source="contract_terms",grant_id=None))
     rid=980000+int(uuid4().hex[:5],16)
     iid=str(uuid4());due=date(2026,12,1);end=date(2027,1,30)
     with SessionLocal(restaurante_id=rid) as db:

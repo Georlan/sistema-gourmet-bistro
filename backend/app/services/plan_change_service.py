@@ -187,6 +187,9 @@ def create_plan_change(
     payload: Any,
     request: Request,
 ) -> dict[str, Any]:
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db,tenant_id):
+        raise HTTPException(409,"Mudança de plano requer revisão do calendário realinhado.")
     if payload.signup_token:
         raise HTTPException(422, "Mudança de plano autenticada não usa token de inscrição.")
     if not payload.powers_declared:
@@ -608,6 +611,9 @@ def apply_plan_change(
     user_id: str,
     change_id: str,
 ) -> dict[str, Any]:
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db,tenant_id):
+        raise HTTPException(409,"Mudança de plano requer revisão do calendário realinhado.")
     change = (
         db.query(SaaSPlanChange)
         .filter(

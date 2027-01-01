@@ -867,9 +867,14 @@ def _ensure_asaas_invoice_charge_locked(
         release=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).one_or_none()
         if not release or clean_billing_type!="PIX" or utc(release.due_at)>due_at:
             raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
+        if (subscription.billing_due_day!=mapping["anchor_day"] or subscription.grace_days!=5
+                or int(subscription.payment_term_days or 0)!=0):
+            raise HTTPException(409, "Calendário ou carência divergem da liberação autorizada.")
         if utc(release.due_at)==due_at:
             if (release.competence!=subscription_competence(db,restaurant_id,due_at)
-                    or Decimal(str(release.amount))!=resolved_price.amount):
+                    or Decimal(str(release.amount))!=resolved_price.amount
+                    or resolved_price.contract_protocol!=mapping["plan"]["contract_protocol"]
+                    or utc(subscription.grace_until)!=mapping["transition_grace_until"]):
                 raise HTTPException(409, "Competência ou valor diverge da liberação autorizada.")
         else:
             # Subsequent user-initiated Pix requests return to the recurring

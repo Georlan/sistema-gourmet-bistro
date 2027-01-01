@@ -36,6 +36,11 @@ def upgrade():
 
 
 def downgrade():
+    # FORCE RLS must never hide existing history from an unscoped
+    # migration owner. PostgreSQL raises rather than silently filtering
+    # when row_security=off and the role is subject to RLS.
+    if op.get_bind().dialect.name=="postgresql":
+        op.execute("SET LOCAL row_security=off")
     if op.get_bind().execute(sa.text("SELECT count(*) FROM saas_cycle_realignment_publications")).scalar():
         raise RuntimeError("Preserve publicação de avisos antes de downgrade.")
     op.drop_table("saas_cycle_realignment_publications")

@@ -160,3 +160,24 @@ evidence_type. É relato de apresentação, não prova de leitura. POST
 não redefine prazo. Tenant vem da sessão, user admin ativo, sem QA/suporte.
 A primeira apresentação idempotente fixa o início da carência de transição.
 Não há envio de mensagem externa nem aviso real nesta validação.
+
+### Guardas adicionais de calendário e rollback
+O editor genérico preserva a carência registrada na ativação, inclusive em
+edições inocentes; alterações incompatíveis de âncora, datas, emissão, trial,
+modalidade, carência, plano, estado e restrição são recusadas. Suspensão e
+cancelamento explícitos permanecem pelo lifecycle; reativação/atraso não
+reiniciam arbitrariamente a carência nem emitem Pix. Recorrência nativa,
+mudança de plano e substituição da assinatura exigem revisão específica
+enquanto houver calendário realinhado. A proposta e a liberação vinculam
+termos comerciais atuais (valor, plano, protocolo, origem/grant) à revisão;
+o checkout revalida contrato, âncora e prazo antes da emissão.
+
+A política de proteção de revogação de acesso por estorno para o ID 6 já
+existente permanece inalterada. A prova sintética de estorno não autoriza
+revogar vendas de cliente real.
+
+Nas cinco migrations, downgrade com histórico é proibido. PostgreSQL
+`SET LOCAL row_security=off` faz uma role sujeita a FORCE RLS falhar em vez de
+interpretar uma contagem filtrada como ausência de dados. Teste usa owner
+NOSUPERUSER/NOBYPASSRLS, demonstra count=0 sob RLS e confirma que a operação
+destrutiva é bloqueada. Não remover schema/histórico após registros reais.

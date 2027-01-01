@@ -548,7 +548,8 @@ def preview_or_apply_subscription_config(
 
     divergences: list[str] = []
     warnings: list[str] = []
-    if active_cycle_mapping(db, restaurant_id) and (provider!="asaas" or cycle!="monthly" or payment_method!="pix"):
+    mapping = active_cycle_mapping(db, restaurant_id)
+    if mapping and (provider!="asaas" or cycle!="monthly" or payment_method!="pix"):
         divergences.append("Calendário realinhado requer assinatura Asaas mensal por Pix.")
 
     if is_founder and restaurant_id not in historical_ids and len(historical_ids) >= max_founders:
@@ -664,6 +665,29 @@ def preview_or_apply_subscription_config(
     if target_status == "active":
         grace_until = None
 
+    if mapping:
+        # Generic configuration must neither shorten a notice-derived grace
+        # deadline nor change the immutable recurring calendar. Lifecycle has
+        # its own explicit suspend/cancel/reactivate actions.
+        if (target_status != sub.status or int(billing_due_day or 0) != mapping["anchor_day"]
+                or grace_days != 5 or payment_term_days != int(sub.payment_term_days or 0)
+                or next_due_at != utc(sub.current_period_end)
+                or trial_started_at != utc(sub.trial_started_at)
+                or trial_ends_at != utc(sub.trial_ends_at)
+                or first_charge_eligible_at != utc(sub.first_charge_eligible_at)
+                or next_emission_at != utc(sub.next_emission_at)
+                or onboarding_completed_at != utc(sub.onboarding_completed_at)
+                or plan_code != normalize_subscription_plan(rest.plano)
+                or is_founder != bool(grant and grant.active)):
+            divergences.append("Calendário realinhado não permite editar ciclo, carência, plano ou estado pelo editor genérico.")
+        existing_grace = utc(sub.grace_until)
+        if utc(sub.current_period_end)==mapping["first_due"] and sub.status in {"past_due","suspended"}:
+            existing_grace=mapping["transition_grace_until"]
+        if payload.get("grace_until_date") and grace_until != existing_grace:
+            divergences.append("Carência realinhada deve preservar o prazo auditado.")
+        grace_until=existing_grace
+        next_emission_at=utc(sub.next_emission_at)
+
     delinquency_block_enabled = (
         bool(payload["delinquency_block_enabled"])
         if payload.get("delinquency_block_enabled") is not None
@@ -675,6 +699,10 @@ def preview_or_apply_subscription_config(
         delinquency_block_after_at = _parse_fortaleza_start(payload["delinquency_block_after_date"])
     else:
         delinquency_block_after_at = utc(getattr(sub, "delinquency_block_after_at", None))
+
+    if mapping and (delinquency_block_enabled != bool(sub.delinquency_block_enabled)
+            or delinquency_block_after_at != utc(sub.delinquency_block_after_at)):
+        divergences.append("Liberação operacional do calendário realinhado requer fluxo explícito.")
 
     if not delinquency_block_enabled:
         warnings.append(
@@ -1310,8 +1338,23 @@ def transition_subscription_lifecycle(
 
     grant = tenant_founders_benefit(db, restaurant_id)
     before_data = _snapshot_subscription(sub, rest, grant)
-
-    if clean_action == "suspend":
+    mapping=active_cycle_mapping(db,restaurant_id)
+    if mapping and clean_action in {"reactivate","mark_past_due"}:
+        if grace_days is not None and grace_days!=5:
+            raise HTTPException(409,"Calendário realinhado preserva carência de cinco dias e aviso auditado.")
+        due=utc(sub.current_period_end)
+        if due is None or (clean_action=="mark_past_due" and now<=due):
+            raise HTTPException(409,"Não marque como atrasado um ciclo ainda não vencido.")
+        if sub.status=="canceled":
+            raise HTTPException(409,"Assinatura cancelada exige revisão antes de reativação.")
+        rest.saas_status="active"
+        sub.status="active" if now<=due else "past_due"
+        sub.grace_until=(None if sub.status=="active" else
+            mapping["transition_grace_until"] if due==mapping["first_due"] else due+dt.timedelta(days=5))
+        sub.grace_days=5
+        # These lifecycle actions never authorize a corrective emission.
+        emit_charge=False
+    elif clean_action == "suspend":
         rest.saas_status = "suspended"
         sub.status = "suspended"
         db.info.setdefault("revoked_websocket_sessions", set()).add((restaurant_id, None))
@@ -1724,6 +1767,8 @@ def sync_subscription_with_asaas(
         raise HTTPException(404, "Configure e salve a assinatura antes de sincronizar com o Asaas.")
     if str(sub.provider or "").lower() != "asaas":
         raise HTTPException(409, "Sincronização Asaas exige provedor configurado como Asaas.")
+    if active_cycle_mapping(db,restaurant_id) and (create_recurring_subscription or replace_existing_subscription):
+        raise HTTPException(409,"Calendário realinhado não admite recorrência nativa concorrente.")
 
     payer_email, payer_name, tax_id = _resolve_auto_billing_payer(
         db, restaurant_id=restaurant_id, restaurant=rest, subscription=sub
@@ -1891,6 +1936,8 @@ def pull_subscription_from_asaas(
     )
     if sub is None:
         raise HTTPException(404, "Configure e salve a assinatura antes de puxar dados do Asaas.")
+    if active_cycle_mapping(db,restaurant_id):
+        raise HTTPException(409,"Calendário realinhado requer conciliação por fatura, não substituição da assinatura.")
     _check_no_active_mp_conflict(db, subscription=sub, invoice=None)
 
     target_sub_id = (provider_subscription_id or sub.provider_subscription_id or "").strip() or None

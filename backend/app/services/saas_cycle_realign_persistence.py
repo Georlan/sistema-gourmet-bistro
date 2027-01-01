@@ -13,6 +13,7 @@ import json
 from ..database import SessionLocal
 from ..models import Restaurante, DirectPixFeeInvoice, SuperAdminAuditLog
 from ..saas_billing_models import SaaSSubscription, SaaSCycleRealignment
+from .billing_service import resolve_tenant_subscription_price
 from .saas_cycle_realign import (
     CycleRealignmentConflict, PaidCycle, ExistingInvoice, preview_monthly_realign,
 )
@@ -40,6 +41,7 @@ def _compute(db, rid, invoice_id, first_due, notice_at, notice_reference, now, *
     if (not rest or rest.billing_mode!="subscription" or not sub or not inv
             or sub.provider!="asaas" or sub.billing_cycle not in {"monthly","mensal"}
             or sub.status!="active" or sub.grace_days!=5 or sub.provider_subscription_id
+            or sub.payment_method_type!="pix" or int(sub.payment_term_days or 0)!=0
             or inv.provider!="asaas" or inv.provider_status!="RECEIVED" or inv.status!="paid"):
         raise CycleRealignmentConflict("Assinatura/fatura fora do escopo do realinhamento.")
     try:
@@ -50,11 +52,15 @@ def _compute(db, rid, invoice_id, first_due, notice_at, notice_reference, now, *
             start,end,Decimal(str(inv.subscription_amount)),inv.provider,inv.status)
         if _utc(inv.due_at)!=paid.due_at:
             raise CycleRealignmentConflict("Vencimentos históricos divergentes.")
+        terms=resolve_tenant_subscription_price(db,rid,subscription=sub)
+        if (terms.billing_cycle!="monthly" or not terms.contract_protocol
+                or Decimal(str(terms.amount))!=paid.amount):
+            raise CycleRealignmentConflict("Termos comerciais atuais divergem da proposta.")
         inventory=tuple(ExistingInvoice(x.id,x.period,_utc(x.subscription_due_at or x.due_at),x.status) for x in invoices)
         raw=preview_monthly_realign(paid,anchor_day=sub.billing_due_day,
             current_start=_utc(sub.current_period_start),current_end=_utc(sub.current_period_end),
             first_due=first_due,grace_days=sub.grace_days,invoices=inventory)
-    except (KeyError,TypeError,ValueError,AttributeError) as exc:
+    except (KeyError,TypeError,ValueError,AttributeError,RuntimeError) as exc:
         raise CycleRealignmentConflict("Fatura/recibo histórico não sustenta o realinhamento.") from exc
     reference=str(notice_reference or "").strip()
     if bool(reference)!=(notice_at is not None) or len(reference)>128:
@@ -68,7 +74,10 @@ def _compute(db, rid, invoice_id, first_due, notice_at, notice_reference, now, *
     result.update(notice_at=_utc(notice_at).isoformat() if notice_at else None,
         notice_reference=reference or None,notice_required=notice_at is None,applied=False,
         # Bind administrative approval to current state, not wall clock.
-        subscription_id=sub.id,subscription_updated_at=_utc(sub.updated_at).isoformat())
+        subscription_id=sub.id,subscription_updated_at=_utc(sub.updated_at).isoformat(),
+        historical_paid_at=paid.paid_at.isoformat(),
+        contract_protocol=terms.contract_protocol,plan_code=terms.plan_code,
+        price_source=terms.source,grant_id=terms.grant_id)
     result["revision"]=hashlib.sha256(json.dumps(result,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     return result
 

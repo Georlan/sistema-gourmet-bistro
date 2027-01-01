@@ -40,10 +40,15 @@ def _revalidate(db,rid,a,now,lock):
 def _notice(a):
     p=a.plan
     due=dt.datetime.fromisoformat(p["first_due"]).astimezone(FORTALEZA)
-    return (f"Correção do calendário da mensalidade. O pagamento anterior permanece registrado. "
-        f"O próximo vencimento é {due:%d/%m/%Y}, competência {p['first_competence']}, "
-        f"valor R$ {p['amount'].replace('.',',')}. Você terá cinco dias após a confirmação "
-        "da apresentação deste aviso, sem cobrança automática. A carência dos próximos ciclos permanece cinco dias.")
+    end=dt.datetime.fromisoformat(p["historical_end"]).astimezone(FORTALEZA)
+    paid=dt.datetime.fromisoformat(p["historical_paid_at"]).astimezone(FORTALEZA)
+    amount=p["amount"].replace(".",",")
+    return (f"Correção do calendário da mensalidade: seu pagamento de R$ {amount} em {paid:%d/%m/%Y} "
+        "continua reconhecido, com comprovante original preservado. "
+        f"O novo ciclo vai de {due:%d/%m/%Y} a {end:%d/%m/%Y}, competência {p['first_competence']}, "
+        f"no valor de R$ {amount}. Não haverá cobrança duplicada nem bloqueio antes de cinco dias "
+        f"contados da exibição deste aviso. Nenhuma nova cobrança foi emitida por este aviso. "
+        f"Os próximos ciclos seguem o dia {p['anchor_day']} e carência padrão de cinco dias.")
 
 
 def preview_notice(restaurant_id,approval_id,*,now=None):
@@ -161,6 +166,18 @@ def _release_plan(db,rid,now):
             or now>=mapping["transition_grace_until"] or sub.grace_days!=5
             or _utc(sub.grace_until)!=mapping["transition_grace_until"]):
         raise CycleRealignmentConflict("Ativação atual não admite liberação.")
+    if (sub.provider!="asaas" or sub.payment_method_type!="pix" or sub.billing_cycle not in {"monthly","mensal"}
+            or sub.billing_due_day!=mapping["anchor_day"] or int(sub.payment_term_days or 0)!=0):
+        raise CycleRealignmentConflict("Calendário/forma de pagamento alterados desde a aprovação.")
+    from . import saas_cycle_realign_persistence as persistence
+    try:
+        terms=persistence.resolve_tenant_subscription_price(db,rid,subscription=sub)
+        if (terms.billing_cycle!="monthly" or terms.contract_protocol!=mapping["plan"]["contract_protocol"]
+                or str(terms.amount)!=mapping["plan"]["amount"] or terms.plan_code!=mapping["plan"]["plan_code"]
+                or terms.source!=mapping["plan"]["price_source"] or terms.grant_id!=mapping["plan"]["grant_id"]):
+            raise ValueError
+    except (ValueError,RuntimeError,AttributeError,KeyError) as exc:
+        raise CycleRealignmentConflict("Termos comerciais mudaram desde a aprovação.") from exc
     period=subscription_competence(db,rid,mapping["first_due"])
     if db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid,period=period).first():
         raise CycleRealignmentConflict("Competência já contém fatura; revise antes de liberar.")
