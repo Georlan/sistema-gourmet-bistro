@@ -286,6 +286,9 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
 
 
 def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFeeInvoice:
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db, restaurant_id):
+        raise ValueError("Consolidação legada indisponível para calendário realinhado; use faturamento SaaS.")
     start_local = dt.datetime.strptime(period, '%Y-%m').replace(tzinfo=BILLING_TIMEZONE)
     end_local = (start_local.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
     if end_local > dt.datetime.now(dt.timezone.utc):
@@ -407,7 +410,8 @@ def ensure_subscription_invoice(
     """
     if due_at.tzinfo is None:
         due_at = due_at.replace(tzinfo=dt.timezone.utc)
-    period = due_at.strftime("%Y-%m")
+    from .saas_cycle_competence import subscription_competence
+    period = subscription_competence(db, restaurant_id, due_at)
 
     existing = (
         db.query(DirectPixFeeInvoice)

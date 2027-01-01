@@ -1,0 +1,150 @@
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {authFetchJson} from '../../../utils/authRequest';
+
+type Notice = {
+  publication_id:string;
+  approval_id:string;
+  message:string;
+  revision:string;
+  published_at:string;
+  displayed_at:string|null;
+  evidence_type:string|null;
+  activated_at:string|null;
+  grace_until:string|null;
+};
+
+const isoDate = (value:unknown):value is string => typeof value==='string' && Number.isFinite(Date.parse(value));
+const nullableDate = (value:unknown):boolean => value===null || isoDate(value);
+const dateLabel = (date:string) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Fortaleza',dateStyle:'short',timeStyle:'short'});
+const endpoint = '/api/subscription/cycle-realignment/notice';
+
+function validNotice(value:unknown):value is Notice {
+  if (!value || typeof value!=='object') return false;
+  const n=value as Partial<Notice>;
+  return typeof n.publication_id==='string' && /^[a-zA-Z0-9-]{1,80}$/.test(n.publication_id) &&
+    typeof n.approval_id==='string' && n.approval_id.length>0 &&
+    typeof n.message==='string' && n.message.length>0 && n.message.length<=4000 &&
+    typeof n.revision==='string' && /^[a-f0-9]{64}$/.test(n.revision) &&
+    isoDate(n.published_at) && nullableDate(n.displayed_at) && nullableDate(n.activated_at) && nullableDate(n.grace_until);
+}
+
+// Intersection + document visibility + a painted, unobstructed message.
+// Never treat mount, fetch, or background tab visibility as delivery.
+function actuallyVisible(element:HTMLElement, text:HTMLElement):boolean {
+  if(document.visibilityState!=='visible'||!element.isConnected||!text.isConnected) return false;
+  const rect=element.getBoundingClientRect(), message=text.getBoundingClientRect();
+  const viewportWidth=document.documentElement.clientWidth, viewportHeight=window.innerHeight;
+  const w=Math.max(0,Math.min(rect.right,viewportWidth)-Math.max(rect.left,0));
+  const h=Math.max(0,Math.min(rect.bottom,viewportHeight)-Math.max(rect.top,0));
+  if(rect.width<=0||rect.height<=0||w*h<rect.width*rect.height*.75||message.width<=0||message.height<=0)return false;
+  for(let node:HTMLElement|null=element;node;node=node.parentElement){
+    const style=getComputedStyle(node);
+    if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)<=0)return false;
+  }
+  // Unlike IntersectionObserver alone, this also rejects a covering drawer/modal.
+  const x=Math.min(message.right-2,Math.max(2,message.left+message.width/2));
+  return [message.top+2,message.top+message.height/2,message.bottom-2].every(y=>{
+    if(x<0||x>=viewportWidth||y<0||y>=viewportHeight)return false;
+    const top=document.elementFromPoint(x,y);
+    return !!top&&element.contains(top);
+  });
+}
+
+export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:string;authorization:string}) {
+  const [notice,setNotice]=useState<Notice|null>(null);
+  const [recordError,setRecordError]=useState(false);
+  const [loading,setLoading]=useState(false);
+  const bannerRef=useRef<HTMLElement>(null);
+  const textRef=useRef<HTMLParagraphElement>(null);
+  const readRef=useRef<AbortController|null>(null);
+  const attemptRef=useRef<{key:string;controller:AbortController}|null>(null);
+  const recordedRef=useRef(new Set<string>());
+  const retryAfterRef=useRef(new Map<string,number>());
+  const load=useCallback(async()=>{
+    readRef.current?.abort();
+    const ctrl=new AbortController();
+    readRef.current=ctrl;
+    setLoading(true);
+    try{
+      const {response,data}=await authFetchJson(apiBaseUrl+endpoint,{headers:{Authorization:authorization},cache:'no-store',signal:ctrl.signal});
+      if(ctrl.signal.aborted)return;
+      const body=data as {notice?:unknown}|null;
+      const incoming=response.ok&&validNotice(body?.notice)?body.notice:null;
+      // A stale GET issued before the POST response must not erase the first
+      // display timestamp already confirmed in this instance.
+      setNotice(current=>incoming&&current&&incoming.publication_id===current.publication_id&&incoming.revision===current.revision&&
+        current.displayed_at&&!incoming.displayed_at?{...incoming,displayed_at:current.displayed_at}:incoming);
+    }catch{if(!ctrl.signal.aborted)setNotice(null);}
+    finally{if(!ctrl.signal.aborted)setLoading(false);}
+  },[apiBaseUrl,authorization]);
+
+  useEffect(()=>{
+    void load();
+    const refresh=()=>{if(document.visibilityState==='visible')void load();};
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('koma:billing-updated',refresh);
+    return()=>{readRef.current?.abort();attemptRef.current?.controller.abort();
+      document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('koma:billing-updated',refresh);};
+  },[load]);
+
+  const publicationId=notice?.publication_id;
+  const revision=notice?.revision;
+  const displayedAt=notice?.displayed_at;
+  useEffect(()=>{
+    const node=bannerRef.current,text=textRef.current;
+    if(!publicationId||!revision||displayedAt||loading||!node||!text||!('IntersectionObserver'in window))return;
+    const key=publicationId+':'+revision;
+    let frame=0,secondFrame=0,cancelled=false,ratio=0;
+    const cancelFrames=()=>{cancelAnimationFrame(frame);cancelAnimationFrame(secondFrame);};
+    const attempt=async()=>{
+      if(cancelled||ratio<.75||!actuallyVisible(node,text)||recordedRef.current.has(key)||attemptRef.current||Date.now()<(retryAfterRef.current.get(key)??0))return;
+      const ctrl=new AbortController();
+      attemptRef.current={key,controller:ctrl};setRecordError(false);
+      try{
+        const {response,data}=await authFetchJson(apiBaseUrl+endpoint+'/'+encodeURIComponent(publicationId)+'/displayed',{
+          method:'POST',headers:{Authorization:authorization,'Content-Type':'application/json'},
+          body:JSON.stringify({revision,displayed:true}),signal:ctrl.signal});
+        if(ctrl.signal.aborted)return;
+        const receipt=data as {seen_at?:unknown;evidence_type?:unknown}|null;
+        if(!response.ok||receipt?.evidence_type!=='displayed'||!isoDate(receipt?.seen_at)){
+          retryAfterRef.current.set(key,Date.now()+15000);setRecordError(true);return;
+        }
+        const timestamp=receipt.seen_at;
+        recordedRef.current.add(key);
+        setNotice(current=>current?.publication_id===publicationId&&current.revision===revision?
+          {...current,displayed_at:timestamp,evidence_type:'displayed'}:current);
+      }catch{if(!ctrl.signal.aborted){retryAfterRef.current.set(key,Date.now()+15000);setRecordError(true);}}
+      finally{if(attemptRef.current?.controller===ctrl)attemptRef.current=null;}
+    };
+    const schedule=()=>{
+      cancelFrames();
+      if(document.visibilityState!=='visible'||ratio<.75)return;
+      // Two frames ensure the text was committed and given a paint opportunity.
+      frame=requestAnimationFrame(()=>{secondFrame=requestAnimationFrame(()=>{void attempt();});});
+    };
+    const observer=new IntersectionObserver(entries=>{
+      ratio=entries[0]?.intersectionRatio??0;schedule();
+    },{threshold:[0,.75,1]});
+    observer.observe(node);
+    // A covering modal can disappear without changing the intersection ratio.
+    // Recheck only while the document/banner are visible and no receipt exists.
+    const recheck=window.setInterval(schedule,1000);
+    document.addEventListener('visibilitychange',schedule);
+    return()=>{cancelled=true;cancelFrames();observer.disconnect();window.clearInterval(recheck);
+      document.removeEventListener('visibilitychange',schedule);};
+  },[publicationId,revision,displayedAt,loading,apiBaseUrl,authorization]);
+
+  if(!notice)return null;
+  return <section ref={bannerRef} data-testid="koma-cycle-realignment-notice"
+    aria-label="Aviso de atualização do vencimento"
+    className="min-w-0 shrink-0 border-b border-koma-border bg-koma-panel px-4 py-2.5 sm:px-6">
+    <div className="max-w-4xl space-y-1">
+      <h2 className="text-sm font-bold text-koma-foreground">Atualização do vencimento da assinatura</h2>
+      <p ref={textRef} className="text-sm leading-snug text-koma-foreground whitespace-pre-line break-words">{notice.message}</p>
+      {notice.displayed_at?
+        <p className="text-xs text-koma-secondary" role="status">Exibição registrada em {dateLabel(notice.displayed_at)}.{notice.grace_until?' Prazo confirmado até '+dateLabel(notice.grace_until)+'.':''}</p>
+        :recordError&&<p className="text-xs text-koma-secondary" role="status">Ainda não foi possível confirmar a exibição. O prazo depende do registro do servidor.</p>}
+    </div>
+  </section>;
+}

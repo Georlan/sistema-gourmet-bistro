@@ -120,6 +120,8 @@ type SubscriptionDetailResponse = {
     } | null;
     id: string;
     period: string;
+    commercialPeriod?: string | null;
+    commercialDueAt?: string | null;
     status: string;
     provider?: string | null;
     providerStatus?: string | null;
@@ -1561,7 +1563,7 @@ export function SuperAdminSubscriptionManagerModal({
                       {detail.invoices.map(inv => (
                         <tr key={inv.id}>
                           <td className="p-2">
-                            <span className="font-semibold">{inv.period}</span>
+                            <span className="font-semibold">{inv.commercialPeriod || inv.period}{inv.commercialPeriod && ` (chave interna ${inv.period})`}</span>
                             {inv.nfsePreview && (
                               <details className="max-w-xs whitespace-normal break-words text-xs">
                                 <summary className="cursor-pointer">Prévia NFS-e · sem emissão</summary>
@@ -1593,7 +1595,9 @@ export function SuperAdminSubscriptionManagerModal({
                               </span>
                             )}
                           </td>
-                          <td className="p-2">{fmtDate(inv.dueAt)}</td>
+                          <td className="p-2">{inv.commercialDueAt ? (
+                            <><span>{new Date(inv.commercialDueAt).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' })}</span><span className="block text-[11px] text-koma-muted">Original registrado: {fmtDate(inv.dueAt)}</span></>
+                          ) : fmtDate(inv.dueAt)}</td>
                           <td className="p-2 text-right font-semibold">{formatCurrency(Number(inv.totalAmount))}</td>
                           <td className="p-2 space-x-2 whitespace-nowrap">
                             {inv.hostedInvoiceUrl && (
@@ -1751,7 +1755,7 @@ export function SuperAdminSubscriptionManagerModal({
                   <div><span className="text-koma-muted block">Plano / Benefício</span><strong>{detail.resolvedPrice?.planLabel || detail.restaurant.plan}</strong></div>
                   <div><span className="text-koma-muted block">Valor devido</span><strong>{detail.resolvedPrice ? fmtMoney(detail.resolvedPrice.amount) : '—'}</strong></div>
                   <div><span className="text-koma-muted block">Vencimento / Carência</span><strong>{detail.subscription?.nextDueAt?.fortalezaDate || '—'} · {graceDays} dia(s)</strong></div>
-                  <div><span className="text-koma-muted block">Meio / Fatura anterior</span><strong>{paymentMethod} · {detail.invoices.length ? `${detail.invoices[0].period} (${detail.invoices[0].status})` : 'Nenhuma'}</strong></div>
+                  <div><span className="text-koma-muted block">Meio / Fatura anterior</span><strong>{paymentMethod} · {detail.invoices.length ? `${detail.invoices[0].commercialPeriod || detail.invoices[0].period} (${detail.invoices[0].status})` : 'Nenhuma'}</strong></div>
                   <div><span className="text-koma-muted block">Impacto operacional</span><strong>{delinquencyBlockEnabled ? 'Exibe aviso e aplica carência' : 'Exibe aviso sem bloqueio'}</strong></div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">

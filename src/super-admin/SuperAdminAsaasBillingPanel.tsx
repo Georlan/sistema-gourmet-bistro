@@ -8,6 +8,8 @@ import type { Tenant } from './superAdminTypes';
 type InvoiceSummary = {
   id: string;
   period: string;
+  commercialPeriod?: string | null;
+  commercialDueAt?: string | null;
   status: string;
   provider?: string | null;
   providerStatus?: string | null;
@@ -427,7 +429,7 @@ export function SuperAdminAsaasBillingPanel({ tenants = [] }: { tenants?: Tenant
                       <td className="p-2.5">
                         {inv ? (
                           <div>
-                            <span className="font-semibold">{inv.period} · {inv.status}</span>
+                            <span className="font-semibold">{inv.commercialPeriod || inv.period} · {inv.status}{inv.commercialPeriod && ` (chave interna ${inv.period})`}</span>
                             <div className="text-koma-muted">
                               Bruto {formatCurrency(Number(inv.grossAmount))}
                               {inv.providerFeeAmount ? ` · Taxa ${formatCurrency(Number(inv.providerFeeAmount))}` : ''}

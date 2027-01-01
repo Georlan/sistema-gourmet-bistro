@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import uuid
 from decimal import Decimal
+from functools import partial
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from app.crypt import encrypt_field
 from app.database import SessionLocal, engine, tenant_session_scope
 from app.main import app
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
+from app.routes import super_admin_billing_v5
 from app.routes.super_admin import get_current_admin
 from app.saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
@@ -776,6 +778,19 @@ def test_lifecycle_transitions_and_worker_schedule_rules(monkeypatch):
             db.commit()
             assert new_sales_allowed(db, legacy_tid, now=dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)) is True
 
+    # O avanço de período acima foi exercitado sem commit; o escopo de tenant
+    # reverte essa transação ao sair. As rotas operam sobre o ciclo persistido,
+    # com vencimento em 10/12. Use um instante entre a elegibilidade e o
+    # vencimento, em vez de deixar o relógio real mudar o resultado de reativar.
+    monkeypatch.setattr(
+        super_admin_billing_v5,
+        "transition_subscription_lifecycle",
+        partial(
+            transition_subscription_lifecycle,
+            now=dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc),
+        ),
+    )
+
     # Transições de ciclo de vida via rota HTTP Super Admin
     for action, expected_status in (
         ("suspend", "suspended"),
@@ -966,3 +981,62 @@ def test_apply_subscription_config_on_real_tenant_without_contract_queries_usuar
         notif = db.query(SignupNotification).filter_by(id=f"contract-offer-{tid}:contract-offer:email").one_or_none()
         assert notif is not None
 
+
+
+def test_anchor_mismatch_trial_cutoff_reproduces_sixty_day_coverage_and_blocks_paid_competence_collision():
+    """Synthetic equivalent: last free day Nov 30, eligibility Dec 1, anchor 30."""
+    tid=TENANT_IDS[0]
+    due=dt.datetime(2026,12,1,3,tzinfo=dt.timezone.utc)
+    paid=dt.datetime(2026,12,16,15,tzinfo=dt.timezone.utc)
+    with SessionLocal() as db:
+        with tenant_session_scope(db,tid):
+            _link_contract(db,tenant_id=tid,amount="79.90")
+            sub=SaaSSubscription(restaurante_id=tid,provider="asaas",payment_method_type="pix",
+                billing_cycle="monthly",status="active",trial_started_at=due-dt.timedelta(days=7),
+                trial_ends_at=due,first_charge_eligible_at=due,billing_due_day=30,
+                current_period_end=due,grace_days=5)
+            advance_paid_period_preserving_anchor(sub,due_at=due,paid_at=paid)
+            assert sub.current_period_end==dt.datetime(2027,1,30,3,tzinfo=dt.timezone.utc)
+            invoice=DirectPixFeeInvoice(restaurante_id=tid,period="2026-12",provider="asaas",
+                provider_status="RECEIVED",subscription_due_at=due,due_at=due,confirmed_at=paid,
+                paid_at=paid,fees=Decimal("0.00"),subscription_amount=Decimal("79.90"),status="paid")
+            db.add_all([sub,invoice]);db.commit()
+            fake=FakeAsaasAdminBackend()
+            payload={"next_due_date":"2026-12-30","billing_due_day":30,
+                "reason":"Corrigir ciclo com competência já paga"}
+            preview=preview_or_apply_subscription_config(db,tid,payload,actor="qa",
+                apply=False,asaas_service=fake.service())
+            assert not preview["canApply"]
+            assert any("competência" in msg and "já liquidada" in msg for msg in preview["divergences"])
+            with pytest.raises(HTTPException) as exc:
+                preview_or_apply_subscription_config(db,tid,payload,actor="qa",
+                    apply=True,asaas_service=fake.service())
+            assert exc.value.status_code==409
+            db.rollback()
+            db.refresh(sub);db.refresh(invoice)
+            assert sub.current_period_end.replace(tzinfo=dt.timezone.utc)==dt.datetime(2027,1,30,3,tzinfo=dt.timezone.utc)
+            assert invoice.status=="paid" and invoice.period=="2026-12" and fake.calls==[]
+
+
+def test_hypothetical_service_competence_next_month_cannot_be_found_by_current_invoice_selector():
+    """Even creating a January row with Dec 30 due would orphan it under current UTC-month lookup."""
+    from app.services.direct_pix_billing import ensure_subscription_invoice
+    tid=TENANT_IDS[0]
+    original_due=dt.datetime(2026,12,1,3,tzinfo=dt.timezone.utc)
+    next_due=dt.datetime(2026,12,30,3,tzinfo=dt.timezone.utc)
+    with SessionLocal() as db:
+        with tenant_session_scope(db,tid):
+            original=DirectPixFeeInvoice(restaurante_id=tid,period="2026-12",
+                provider="asaas",status="paid",due_at=original_due,subscription_due_at=original_due,
+                fees=Decimal("0"),subscription_amount=Decimal("79.90"))
+            hypothetical=DirectPixFeeInvoice(restaurante_id=tid,period="2027-01",
+                status="open",due_at=next_due,subscription_due_at=next_due,fees=Decimal("0"),
+                subscription_amount=Decimal("79.90"))
+            db.add_all([original,hypothetical]);db.commit()
+            found=ensure_subscription_invoice(db,restaurant_id=tid,due_at=next_due,amount=Decimal("79.90"))
+            assert found.id==original.id and found.id!=hypothetical.id
+            # January 30 would instead reuse the orphan row, whose due dates
+            # differ; Asaas checkout explicitly rejects either mismatch.
+            january=ensure_subscription_invoice(db,restaurant_id=tid,
+                due_at=dt.datetime(2027,1,30,3,tzinfo=dt.timezone.utc),amount=Decimal("79.90"))
+            assert january.id==hypothetical.id

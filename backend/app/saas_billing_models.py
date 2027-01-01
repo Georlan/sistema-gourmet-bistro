@@ -11,10 +11,13 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
+    UniqueConstraint,
     Numeric,
     String,
     Text,
     text,
+    event,
 )
 
 from .contract_models import ContractEvidenceBase
@@ -308,3 +311,107 @@ class SaaSCommercialGrant(Base):
         ),
     )
 
+
+
+class SaaSCycleRealignment(Base):
+    """Immutable approved proposal; not an active billing adjustment."""
+
+    __tablename__ = "saas_cycle_realignments"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    historical_invoice_id = Column(String(36), ForeignKey("direct_pix_fee_invoices.id"), nullable=False)
+    revision = Column(String(64), nullable=False)
+    status = Column(String(40), nullable=False, default="approved_pending_integration")
+    plan = Column(JSON, nullable=False)
+    approved_by = Column(String(255), nullable=False)
+    reason = Column(Text, nullable=False)
+    approved_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("restaurante_id", "historical_invoice_id", name="uq_saas_cycle_realign_invoice"),
+        CheckConstraint("status = 'approved_pending_integration'", name="ck_saas_cycle_realign_pending"),
+    )
+
+
+@event.listens_for(SaaSCycleRealignment, "before_update")
+@event.listens_for(SaaSCycleRealignment, "before_delete")
+def _preserve_cycle_realignment_approval(mapper, connection, target):
+    raise PermissionError("A aprovação de realinhamento é imutável.")
+
+
+class SaaSCycleRealignmentActivation(Base):
+    """Explicit activation evidence; no runtime writer/route exists in this slice."""
+
+    __tablename__ = "saas_cycle_realignment_activations"
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), primary_key=True)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    effective_due_at = Column(DateTime(timezone=True), nullable=False)
+    notice_at = Column(DateTime(timezone=True), nullable=False)
+    notice_reference = Column(String(128), nullable=False)
+    transition_grace_until = Column(DateTime(timezone=True), nullable=False)
+    activated_at = Column(DateTime(timezone=True), nullable=False)
+    activated_by = Column(String(255), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentActivation, "before_update")
+@event.listens_for(SaaSCycleRealignmentActivation, "before_delete")
+def _preserve_cycle_realignment_activation(mapper, connection, target):
+    raise PermissionError("A ativação de realinhamento é imutável.")
+
+
+class SaaSCycleRealignmentNotice(Base):
+    """Explicit in-app read acknowledgement, immutable; no delivery side effect."""
+
+    __tablename__ = "saas_cycle_realignment_notices"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    revision = Column(String(64), nullable=False)
+    message = Column(Text, nullable=False)
+    acknowledged_by = Column(String(36), nullable=False)
+    evidence_type = Column(String(16), nullable=False, default="ack", server_default="ack")
+    seen_at = Column(DateTime(timezone=True), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentNotice, "before_update")
+@event.listens_for(SaaSCycleRealignmentNotice, "before_delete")
+def _preserve_cycle_realignment_notice(mapper, connection, target):
+    raise PermissionError("A evidência de aviso é imutável.")
+
+
+class SaaSCycleRealignmentRelease(Base):
+    """One explicit manual emission release; no automatic billing authority."""
+
+    __tablename__ = "saas_cycle_realignment_releases"
+    restaurante_id = Column(Integer, ForeignKey("saas_cycle_realignment_activations.restaurante_id"), primary_key=True)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    due_at = Column(DateTime(timezone=True), nullable=False)
+    competence = Column(String(7), nullable=False)
+    amount = Column(Numeric(12,2), nullable=False)
+    revision = Column(String(64), nullable=False)
+    released_by = Column(String(255), nullable=False)
+    reason = Column(Text, nullable=False)
+    released_at = Column(DateTime(timezone=True), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentRelease, "before_update")
+@event.listens_for(SaaSCycleRealignmentRelease, "before_delete")
+def _preserve_cycle_realignment_release(mapper, connection, target):
+    raise PermissionError("A liberação de emissão é imutável.")
+
+
+class SaaSCycleRealignmentPublication(Base):
+    """Immutable in-app publication. Publication is NOT evidence of display/read."""
+    __tablename__ = "saas_cycle_realignment_publications"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    revision = Column(String(64), nullable=False)
+    message = Column(Text, nullable=False)
+    published_at = Column(DateTime(timezone=True), nullable=False)
+    published_by = Column(String(255), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentPublication, "before_update")
+@event.listens_for(SaaSCycleRealignmentPublication, "before_delete")
+def _preserve_cycle_realignment_publication(mapper, connection, target):
+    raise PermissionError("A publicação do aviso é imutável.")

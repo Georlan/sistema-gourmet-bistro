@@ -28,6 +28,8 @@ from .billing_service import (
     tenant_founders_benefit,
 )
 from .direct_pix_billing import billing_summary, ensure_subscription_invoice, utc
+from .saas_cycle_competence import active_cycle_mapping, subscription_competence
+from .saas_cycle_realign import CycleRealignmentConflict
 from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
 from .saas_asaas_billing import (
     _check_no_active_mp_conflict,
@@ -325,7 +327,9 @@ def get_restaurant_subscription_detail(
             last_paid_invoice.paid_at if last_paid_invoice is not None else None
         )
 
-    serialized_invoices = [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices]
+    from .saas_cycle_competence import invoice_commercial_reference
+    serialized_invoices = [{**_serialize_invoice(inv, price_conflict=price_conflict),
+                            **invoice_commercial_reference(db, restaurant_id, inv)} for inv in invoices]
     from .saas_nfse_preview import previews
 
     fiscal = previews(invoices, terms, restaurant_id, price_conflict)
@@ -546,6 +550,9 @@ def preview_or_apply_subscription_config(
 
     divergences: list[str] = []
     warnings: list[str] = []
+    mapping = active_cycle_mapping(db, restaurant_id)
+    if mapping and (provider!="asaas" or cycle!="monthly" or payment_method!="pix"):
+        divergences.append("Calendário realinhado requer assinatura Asaas mensal por Pix.")
 
     if is_founder and restaurant_id not in historical_ids and len(historical_ids) >= max_founders:
         divergences.append(
@@ -660,6 +667,29 @@ def preview_or_apply_subscription_config(
     if target_status == "active":
         grace_until = None
 
+    if mapping:
+        # Generic configuration must neither shorten a notice-derived grace
+        # deadline nor change the immutable recurring calendar. Lifecycle has
+        # its own explicit suspend/cancel/reactivate actions.
+        if (target_status != sub.status or int(billing_due_day or 0) != mapping["anchor_day"]
+                or grace_days != 5 or payment_term_days != int(sub.payment_term_days or 0)
+                or next_due_at != utc(sub.current_period_end)
+                or trial_started_at != utc(sub.trial_started_at)
+                or trial_ends_at != utc(sub.trial_ends_at)
+                or first_charge_eligible_at != utc(sub.first_charge_eligible_at)
+                or next_emission_at != utc(sub.next_emission_at)
+                or onboarding_completed_at != utc(sub.onboarding_completed_at)
+                or plan_code != normalize_subscription_plan(rest.plano)
+                or is_founder != bool(grant and grant.active)):
+            divergences.append("Calendário realinhado não permite editar ciclo, carência, plano ou estado pelo editor genérico.")
+        existing_grace = utc(sub.grace_until)
+        if utc(sub.current_period_end)==mapping["first_due"] and sub.status in {"past_due","suspended"}:
+            existing_grace=mapping["transition_grace_until"]
+        if payload.get("grace_until_date") and grace_until != existing_grace:
+            divergences.append("Carência realinhada deve preservar o prazo auditado.")
+        grace_until=existing_grace
+        next_emission_at=utc(sub.next_emission_at)
+
     delinquency_block_enabled = (
         bool(payload["delinquency_block_enabled"])
         if payload.get("delinquency_block_enabled") is not None
@@ -671,6 +701,10 @@ def preview_or_apply_subscription_config(
         delinquency_block_after_at = _parse_fortaleza_start(payload["delinquency_block_after_date"])
     else:
         delinquency_block_after_at = utc(getattr(sub, "delinquency_block_after_at", None))
+
+    if mapping and (delinquency_block_enabled != bool(sub.delinquency_block_enabled)
+            or delinquency_block_after_at != utc(sub.delinquency_block_after_at)):
+        divergences.append("Liberação operacional do calendário realinhado requer fluxo explícito.")
 
     if not delinquency_block_enabled:
         warnings.append(
@@ -718,6 +752,31 @@ def preview_or_apply_subscription_config(
     invoice_sync_actions: list[dict[str, Any]] = []
     old_due_date_fortaleza = _to_fortaleza_date((sub.current_period_end or sub.trial_ends_at) if sub else None)
     new_due_date_fortaleza = _to_fortaleza_date(next_due_at)
+
+    # Changing a due date onto a paid monthly competence cannot create the
+    # next cycle: invoice lookup is keyed by tenant + UTC month. Stop before
+    # altering access or calling the provider; preserve the historical receipt.
+    if next_due_at is not None and old_due_date_fortaleza != new_due_date_fortaleza:
+        try:
+            selected_period = subscription_competence(db, restaurant_id, next_due_at)
+        except CycleRealignmentConflict as exc:
+            selected_period = None
+            divergences.append(str(exc))
+        paid_collision = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.period == selected_period,
+                DirectPixFeeInvoice.status == "paid",
+                DirectPixFeeInvoice.subscription_amount > 0,
+            )
+            .with_for_update().one_or_none()
+        )
+        if paid_collision is not None:
+            divergences.append(
+                f"A competência {paid_collision.period} já liquidada não pode receber outro ciclo "
+                "por simples alteração de vencimento. Revise a cobertura e a competência antes de aplicar."
+            )
 
     for inv in open_invoices:
         inv_sub_amount = Decimal(str(inv.subscription_amount or 0)).quantize(Decimal("0.01"))
@@ -1125,7 +1184,7 @@ def prepare_manual_invoice_for_asaas(
         or not subscription.trial_started_at
         or not cycle_due
         or utc(invoice.subscription_due_at) != cycle_due
-        or invoice.period != cycle_due.strftime("%Y-%m")
+        or invoice.period != subscription_competence(db, restaurant_id, cycle_due)
         or any(now < d for d in (cycle_due, utc(subscription.trial_ends_at),
                                  utc(subscription.first_charge_eligible_at)) if d)
     ):
@@ -1281,8 +1340,23 @@ def transition_subscription_lifecycle(
 
     grant = tenant_founders_benefit(db, restaurant_id)
     before_data = _snapshot_subscription(sub, rest, grant)
-
-    if clean_action == "suspend":
+    mapping=active_cycle_mapping(db,restaurant_id)
+    if mapping and clean_action in {"reactivate","mark_past_due"}:
+        if grace_days is not None and grace_days!=5:
+            raise HTTPException(409,"Calendário realinhado preserva carência de cinco dias e aviso auditado.")
+        due=utc(sub.current_period_end)
+        if due is None or (clean_action=="mark_past_due" and now<=due):
+            raise HTTPException(409,"Não marque como atrasado um ciclo ainda não vencido.")
+        if sub.status=="canceled":
+            raise HTTPException(409,"Assinatura cancelada exige revisão antes de reativação.")
+        rest.saas_status="active"
+        sub.status="active" if now<=due else "past_due"
+        sub.grace_until=(None if sub.status=="active" else
+            mapping["transition_grace_until"] if due==mapping["first_due"] else due+dt.timedelta(days=5))
+        sub.grace_days=5
+        # These lifecycle actions never authorize a corrective emission.
+        emit_charge=False
+    elif clean_action == "suspend":
         rest.saas_status = "suspended"
         sub.status = "suspended"
         db.info.setdefault("revoked_websocket_sessions", set()).add((restaurant_id, None))
@@ -1443,6 +1517,8 @@ def confirm_external_manual_payment(
     """Registra recebimento externo/manual auditado, quita o ciclo e avança preservando o dia âncora."""
     from ..super_admin_finance_models import SaaSCompanyReceipt
 
+    if active_cycle_mapping(db, restaurant_id):
+        raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de conciliação manual.")
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     clean_reason = (reason or "").strip()
     if len(clean_reason) < 5:
@@ -1693,6 +1769,8 @@ def sync_subscription_with_asaas(
         raise HTTPException(404, "Configure e salve a assinatura antes de sincronizar com o Asaas.")
     if str(sub.provider or "").lower() != "asaas":
         raise HTTPException(409, "Sincronização Asaas exige provedor configurado como Asaas.")
+    if active_cycle_mapping(db,restaurant_id) and (create_recurring_subscription or replace_existing_subscription):
+        raise HTTPException(409,"Calendário realinhado não admite recorrência nativa concorrente.")
 
     payer_email, payer_name, tax_id = _resolve_auto_billing_payer(
         db, restaurant_id=restaurant_id, restaurant=rest, subscription=sub
@@ -1860,6 +1938,8 @@ def pull_subscription_from_asaas(
     )
     if sub is None:
         raise HTTPException(404, "Configure e salve a assinatura antes de puxar dados do Asaas.")
+    if active_cycle_mapping(db,restaurant_id):
+        raise HTTPException(409,"Calendário realinhado requer conciliação por fatura, não substituição da assinatura.")
     _check_no_active_mp_conflict(db, subscription=sub, invoice=None)
 
     target_sub_id = (provider_subscription_id or sub.provider_subscription_id or "").strip() or None

@@ -25,7 +25,8 @@ import {
   projectCashierTableSlices,
 } from '../domain/cashierOrderProjection';
 import { normalizeOperationalTimestamp } from '../domain/operationalTime';
-import { clearOperatorSession } from '../utils/authSession';
+import { clearOperatorSession, getOperatorSession } from '../utils/authSession';
+import { normalizeStaffRole } from '../utils/staffDestination';
 import { waitForInstalledOperatorSessionWrite } from '../utils/installedOperatorSession';
 import type { CaixaPanelProps } from './caixa/cashierContracts';
 import { formatCompactCurrency } from './caixa/cashierPresentation';
@@ -122,6 +123,7 @@ const CashierMobileSidebar = React.lazy(loadCashierMobileSidebar);
 const CashierOperatorDrawer = React.lazy(loadCashierOperatorDrawer);
 const StaffPushNotifications = React.lazy(loadStaffPushNotifications);
 const KomaBillingNotice = React.lazy(loadKomaBillingNotice);
+const CycleRealignmentNotice = React.lazy(() => import('./caixa/settings/CycleRealignmentNotice').then(module => ({ default: module.CycleRealignmentNotice })));
 const LazySangriaModal = React.lazy(() => import('./caixa/SangriaModal').then(module => ({ default: module.SangriaModal })));
 const LazySuprimentoModal = React.lazy(() => import('./caixa/SuprimentoModal').then(module => ({ default: module.SuprimentoModal })));
 const CheckoutDialog = React.lazy(() => import('./caixa/checkout/CheckoutDialog').then(module => ({ default: module.CheckoutDialog })));
@@ -316,6 +318,11 @@ export function CaixaPanel({
   const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
 
   const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
+  const cycleNoticeSession = getOperatorSession('caixa');
+  const canSeeCycleNotice = cycleNoticeSession?.user && normalizeStaffRole(cycleNoticeSession.user) === 'admin' &&
+    Boolean(cycleNoticeSession.user.restaurante_id) && !String(cycleNoticeSession.user.id).startsWith('support:') &&
+    !sessionStorage.getItem('koma_support_session') && !setupMode && Boolean(authHeaders.Authorization);
+
   const todayViewRef=useRef<{identity:string;value:TodayViewState}>({identity:billingIdentity,value:{snapshot:{}}});
   if(todayViewRef.current.identity!==billingIdentity)todayViewRef.current={identity:billingIdentity,value:{snapshot:{}}};
   const { paymentBlock, onSalesRestriction, startBillingSlot, setStartBillingSlot } = useCashierSalesRestriction(billingIdentity);
@@ -1082,6 +1089,14 @@ export function CaixaPanel({
               />
             </React.Suspense>
           </FeatureErrorBoundary>
+
+          {canSeeCycleNotice && (
+            <FeatureErrorBoundary label="Atualização do vencimento">
+              <React.Suspense fallback={null}>
+                <CycleRealignmentNotice key={billingIdentity} apiBaseUrl={apiBaseUrl} authorization={authHeaders.Authorization!} />
+              </React.Suspense>
+            </FeatureErrorBoundary>
+          )}
 
           {restauranteConfig?.cardapio_teste_disponivel === true && (
             <FeatureErrorBoundary label="Cardápio de teste">

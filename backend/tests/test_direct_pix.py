@@ -267,7 +267,10 @@ def test_migration_preserves_existing_mp_and_rolls_back_empty_direct_data(monkey
     from sqlalchemy import MetaData, CheckConstraint, inspect, text
     copy=MetaData()
     for table in Base.metadata.sorted_tables:
-        if table.name not in {'restaurant_direct_pix_configs','direct_pix_receipts','direct_pix_fee_invoices'}:
+        # Reconstruct the schema *before* Direct Pix. The later billing cycle
+        # ledger depends on its invoice table and did not exist at that point.
+        if (table.name not in {'restaurant_direct_pix_configs','direct_pix_receipts','direct_pix_fee_invoices'}
+                and not table.name.startswith('saas_cycle_realignment')):
             table.to_metadata(copy)
     intent=copy.tables['online_payment_intents']
     intent._columns.remove(intent.c.fee_settlement)
