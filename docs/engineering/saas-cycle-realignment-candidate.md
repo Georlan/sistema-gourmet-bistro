@@ -1,0 +1,67 @@
+# Realinhamento explícito de competência — candidato, não operacional
+
+## Problema reproduzido (dados sintéticos)
+Trial termina 01/12 00h Fortaleza (último dia grátis 30/11), âncora 30.
+Uma fatura 2026-12 vence 01/12 e é quitada 16/12. O algoritmo atual soma um
+mês ao vencimento e fixa o dia 30, criando cobertura 01/12–30/01. Não é a
+carência ou a data de crédito que moveu o calendário. O próximo vencimento
+pretendido de 30/12 colide com a chave única (tenant, competência 2026-12).
+O seletor atual ignora uma fatura 2027-01 com vencimento 30/12 e a reutiliza
+erradamente em 30/01; alterar uma data ou inserir uma fatura não resolve.
+
+## Decisões comerciais (alternativas mutuamente exclusivas)
+- Honrar cobertura já exibida até 30/01. Sem nova cobrança em 30/12.
+- Acordar realinhamento explícito: preservar fatura/recebimento 2026-12
+  integralmente e reconhecer cobertura corrigida 01/12–30/12, próxima
+  recorrência de 30/12–30/01 na competência de serviço 2027-01, valor
+  contratual R$79,90 se autorizado. A próxima 30/01–28/02 fica 2027-02.
+  Carência padrão de 5 dias: vencimento 30/12 00h, limite 04/01 00h; regra
+  atual restringe quando now > limite. Se a implantação atrasar, não
+  aplicar bloqueio retroativo automaticamente; decidir tolerância de
+  transição separada e comunicar somente com autorização.
+- Não reescrever invoice.period, due_at, receipt, externalReference ou
+  payload asaas_paid_cycle da fatura histórica.
+
+## Mecanismo proposto
+Adicionar registro de realinhamento tenant-scoped, imutável e auditado:
+referência ao invoice histórico, janela original, janela corrigida, primeira
+data da nova recorrência, competência, offset +1, âncora, valor e revisão.
+O preview puro em saas_cycle_realign.py aceita apenas caso mensal estrito,
+verifica inventário/colisão e produz fingerprint. Não altera banco.
+
+O futuro apply requer confirmação explícita, lock restaurante/assinatura/
+faturas/ajustes e recomputação da revisão; operação de data/competência
+distinta da emissão. Registrar ajuste e atualizar cobertura/agenda
+atomicamente. Isolar seleção da competência por tenant e ciclo em um
+resolvedor canônico, preservando caminho legado para todos os demais.
+
+Integração obrigatória antes de aplicar:
+- ensure_subscription_invoice, worker Asaas e sua lógica de retry;
+- preparo manual Asaas e caminhos de Pix/competência consolidada (bloquear
+  modalidades não suportadas até homologadas);
+- status/entitlement e telas SuperAdmin/Meu Plano, mostrando competência de
+  serviço, vencimento e atraso separadamente;
+- reversões/estornos: mapear o invoice histórico à janela efetiva corrigida,
+  sem alterar o payload original; demais recebimentos preservam seu ciclo;
+- notificações e dedup, projeção financeira e extrato, migração aditiva
+  revisada, caso de rollback após nova cobrança (não apagar registro pago).
+
+## Gates de aceite
+1. Preview imutável, reexecução idempotente, revisão muda com qualquer drift.
+2. Sem segunda cobrança dezembro por acidente; colisão rejeitada antes do
+   apply. Nenhuma emissão por apply; emissão separadamente autorizada.
+3. Sequência 30/12 -> 30/01 -> 28/02 -> 30/03; competências Jan/Fev/Mar/Abr,
+   sem alterar contratos normais de dia 28/29/30/31 nem período anual.
+4. Receber, reconciliar, duplicar webhook, reemitir timeout, estornar e reler
+   com transporte falso; prova PG concorrente/escopo RLS, nenhum duplicado.
+5. Fatura antiga conserva ID, data, valor, competência, recebedor/referência,
+   auditoria e payload de pagamento; cobertura efetiva separada.
+6. Carência de transição e notificações explícitas; demonstrar em fixture
+   sintético o dia exato de bloqueio e não bloquear operação real durante
+   desenvolvimento.
+7. Provar projeto da integração com relatórios e conciliação contábil;
+   não interpretar mudança de competência operacional como alteração
+   automática da receita reconhecida/recebimento.
+
+Estado: somente guard de edição insegura, preview/modelo puro e testes
+sintéticos. Nenhum schema/rota/worker novo, nenhum efeito em produção.
