@@ -8,8 +8,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..adapters.orders.ifood_api import IfoodAPIError
-from ..adapters.orders.ifood_merchant import MIN_STATUS_POLL_INTERVAL_SECONDS, Merchant, Pause, Shift
+from ..adapters.orders.ifood_merchant import MIN_STATUS_POLL_INTERVAL_SECONDS, Merchant, Pause, Shift, preview_day, week
 from .ifood_pilot import IfoodPilotBlocked
+from .ifood_hours_receipt import HoursReceiptRepository, blocked, public_receipt
 from .ifood_sandbox import read_scoped
 
 
@@ -66,32 +67,69 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
 
     store: Merchant | None = None
 
-    def read(api, mid):
+    def read(api, mid, scope):
         nonlocal store
         store = Merchant(api, mid)
+        repo = HoursReceiptRepository(scope)
+        receipt = repo.read()
 
         def schedule(hours=None, pauses=None):
             hours = store.hours() if hours is None else hours
             pauses = sorted(store.pauses(datetime.now(timezone.utc)) if pauses is None else pauses, key=lambda p: p.id)
             content = [restaurant_id, str(mid), [row.model_dump(mode="json") for row in hours + pauses]]
+            # The receipt ID is a generation nonce: an old revision cannot
+            # resurrect after a legitimate A→B→A schedule cycle.
+            if receipt:
+                content.append(receipt["id"])
             revision = hashlib.sha256(json.dumps(content).encode()).hexdigest()
             return dict(hours=hours, pauses=pauses, revision=revision)
 
         try:
             merchant = store.details(getattr(api, "_last_merchant_details", None))
             state = schedule()
+            receipt = repo.reconcile(receipt, [row.model_dump() for row in state["hours"]])
             if change:
-                if state["revision"] != change.revision:
-                    raise ValueError("A agenda mudou.")
-                now = datetime.now(timezone.utc)
-                if isinstance(change, DayChange):
-                    state = schedule(hours=store.update_day(state["hours"], change.day, change.shifts))
-                elif isinstance(change, WeekChange):
-                    state = schedule(hours=store.update_week(state["hours"], change.shifts))
-                elif isinstance(change, SchedulePause):
-                    state = schedule(pauses=store.pause(change.pause, now))
-                else:
-                    state = schedule(pauses=store.remove(change.pause_id, now))
+                is_hours = isinstance(change, (DayChange, WeekChange))
+                fingerprint = hashlib.sha256(change.model_dump_json().encode()).hexdigest() if is_hours else None
+                replay_pending = (is_hours and receipt and receipt["status"] == "pending"
+                                  and receipt["fingerprint"] == fingerprint)
+                if blocked(receipt) and not replay_pending:
+                    raise ValueError("Há uma alteração de horário sem confirmação.")
+                if not replay_pending:
+                    if state["revision"] != change.revision:
+                        raise ValueError("A agenda mudou.")
+                    now = datetime.now(timezone.utc)
+                    if is_hours:
+                        before = state["hours"]
+                        target = (preview_day(before, change.day, change.shifts)
+                                  if isinstance(change, DayChange) else week(change.shifts))
+                        if target != before:
+                            receipt = repo.claim(fingerprint, [row.model_dump() for row in before],
+                                                 [row.model_dump() for row in target],
+                                                 previous_id=receipt["id"] if receipt else None)
+                            try:
+                                store.submit_week(before, target)
+                            except ValueError:
+                                repo.transition(receipt, "rejected", from_status="sending")
+                                raise
+                            except IfoodAPIError as exc:
+                                # Definitive 4xx rejection is safe to release. An ambiguous
+                                # transmission may already have applied: never replay it.
+                                status = ("uncertain" if exc.reason in ("write_timeout", "write_uncertain")
+                                          else "rejected")
+                                repo.transition(receipt, status, from_status="sending")
+                                raise
+                            receipt = repo.transition(receipt, "pending", from_status="sending")
+                            # One immediate read, not a potentially 40s blocking wait.
+                            observed = store.hours()
+                            receipt = repo.reconcile(receipt, [row.model_dump() for row in observed])
+                            if receipt["status"] == "conflict":
+                                raise IfoodAPIError("opening-hours", "readback_mismatch")
+                            state = schedule(hours=observed)
+                    elif isinstance(change, SchedulePause):
+                        state = schedule(pauses=store.pause(change.pause, now))
+                    else:
+                        state = schedule(pauses=store.remove(change.pause_id, now))
             operations = store.status()
         except ValidationError:
             raise IfoodAPIError("merchant", "invalid_response") from None
@@ -99,7 +137,8 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
             merchant=merchant,
             operations=operations,
             **state,
-            can_edit=enabled,
+            can_edit=enabled and not blocked(receipt),
+            hours_reconciliation=public_receipt(receipt),
             checked_at=datetime.now(timezone.utc),
             min_poll_interval_seconds=MIN_STATUS_POLL_INTERVAL_SECONDS,
         )
@@ -107,7 +146,7 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
     # Classify outside read_scoped so the sandbox limiter first sees any 429
     # and a binding revoked during the final scope check cannot mask acceptance.
     try:
-        return read_scoped(db, restaurant_id, "merchant", read)
+        return read_scoped(db, restaurant_id, "merchant", read, with_scope=True)
     except (IfoodAPIError, IfoodPilotBlocked, ValueError) as exc:
         if store is None or not store.write_accepted:
             raise

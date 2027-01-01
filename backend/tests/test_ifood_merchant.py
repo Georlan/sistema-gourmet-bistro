@@ -354,6 +354,10 @@ def test_merchant_route_distinguishes_rejection_from_failed_confirmation(monkeyp
     from fastapi import HTTPException, Response
     from app.routes import ifood_channel_settings as route
     from app.services import ifood_merchant as service
+    from app.services.ifood_readiness import _TEST_APP
+    from app.services.ifood_sandbox import _current
+    from app.database import SessionLocal
+    from app.models import MarketplaceMerchantBinding, Restaurante
 
     writes = []
     shifts = [dict(dayOfWeek="MONDAY", start="11:00", duration=60)]
@@ -385,19 +389,42 @@ def test_merchant_route_distinguishes_rejection_from_failed_confirmation(monkeyp
     store = adapter(handler)
     store.api._last_merchant_details = {"id": str(store.mid)}
 
-    def scoped(db, rid, module, read):
-        result = read(store.api, store.mid)
+    rid = 90_000 + uuid4().int % 1_000_000_000
+    for key, val in dict(PILOT_ENVIRONMENT="test", PILOT_RESTAURANT_ID=str(rid), PILOT_MERCHANT_ID=str(store.mid),
+                         CLIENT_ID=str(_TEST_APP), CLIENT_SECRET="fixture", PILOT_ENABLED="0",
+                         PILOT_PRESENCE="0", MERCHANT_WRITES="sandbox").items():
+        monkeypatch.setenv("KOMA_IFOOD_" + key, val)
+    with SessionLocal(restaurante_id=rid) as db:
+        db.add(Restaurante(id=rid, nome="QA Merchant", plano="premium"))
+        db.flush()
+        db.add(MarketplaceMerchantBinding(restaurante_id=rid, provider="ifood", merchant_id=str(store.mid),
+                                          environment="test", active=True, auto_accept=False,
+                                          authorization_status="authorized",
+                                          authorized_modules={"events": True, "order": True, "merchant": True}))
+        db.commit()
+        scope = _current(db, rid, "merchant")
+
+    def scoped(db, rid, module, read, *, with_scope=False):
+        result = read(store.api, store.mid, scope) if with_scope else read(store.api, store.mid)
         if writes and failure == "revoked":
             raise service.IfoodPilotBlocked("binding_changed")
         return result
 
     monkeypatch.setattr(service, "read_scoped", scoped)
     monkeypatch.setattr(service, "_enabled", lambda rid: True)
-    monkeypatch.setattr(route, "require_tenant_id", lambda: 81234)
+    monkeypatch.setattr(route, "require_tenant_id", lambda: rid)
     checking_change = False
     revision = route._merchant_request(Response(), None)["revision"]
     checking_change = True
     change = service.WeekChange(revision=revision, action="week_hours", confirm="sandbox", shifts=shifts)
+    if failure == "read_mismatch":
+        response = Response()
+        result = route._merchant_request(response, None, change)
+        assert response.status_code == 202
+        assert result["hours_reconciliation"]["status"] == "pending"
+        assert result["can_edit"] is False
+        assert writes == ["PUT"]
+        return
     if code:
         result = route._merchant_request(Response(), None, change)
         body = json.loads(result.body)
@@ -414,6 +441,25 @@ def test_merchant_route_distinguishes_rejection_from_failed_confirmation(monkeyp
             assert result.headers["Retry-After"] == "17"
     assert result.status_code == status
     assert writes == ([] if failure == "preflight" else ["PUT"])
+    # The error response alone cannot establish whether replay is safe.
+    # Assert the durable state using a fresh tenant-scoped session.
+    with SessionLocal(restaurante_id=rid) as db:
+        receipt = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(store.mid)).one().merchant_hours_receipt
+    if failure == "preflight":
+        assert receipt is None
+    elif failure in ("write_401", "write_409", "write_429"):
+        assert receipt["status"] == "rejected"
+    elif failure in ("write_timeout", "write_503"):
+        assert receipt["status"] == "uncertain"
+        from app.services.ifood_hours_receipt import HoursReceiptRepository
+        repo = HoursReceiptRepository(scope)
+        assert repo.reconcile(receipt, receipt["target"])["status"] == "uncertain"
+        with pytest.raises(ValueError):
+            repo.claim(receipt["fingerprint"], receipt["expected"], receipt["target"], previous_id=receipt["id"])
+    elif failure in ("final_status", "revoked"):
+        assert receipt["status"] == "matched"
+    else:
+        assert receipt["status"] == "pending"
 
 
 @pytest.mark.parametrize("response", [{"id": "A"}, {"id": None}, {}])

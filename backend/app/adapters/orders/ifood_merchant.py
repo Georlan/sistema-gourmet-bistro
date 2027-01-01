@@ -236,6 +236,19 @@ class Merchant:
         self.write_accepted = True
         return response
 
+    def submit_week(self, expected: list[Shift], target_shifts: list[Shift]):
+        """Send once after fresh comparison. Caller owns durable readback receipt."""
+        current = self.hours()
+        if current != week(expected):
+            raise ValueError("Semana alterada. Confira a nova prévia.")
+        target = week(target_shifts)
+        if target != current:
+            self._write(
+                "PUT", "opening-hours", 201,
+                json={"storeId": str(self.mid), "shifts": [s.model_dump() for s in target]},
+            )
+        return target
+
     def update_week(self, expected: list[Shift], target_shifts: list[Shift]):
         current = self.hours()
         if current != week(expected):
