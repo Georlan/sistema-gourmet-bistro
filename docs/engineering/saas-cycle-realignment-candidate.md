@@ -86,3 +86,31 @@ fornecida por chamador administrativo confiável; este serviço não envia
 mensagens nem comprova entrega por conta própria. Para os próximos ciclos
 permanece carência de 5 dias a partir de cada vencimento, sem deslocar a
 âncora nem o período operacional.
+
+## Fatia de integração do seletor (ainda inativa)
+O resolvedor `subscription_competence` mantém o mês UTC atual de todos os
+tenants sem ativação. A aprovação pendente não muda a competência. Uma segunda
+tabela append-only representa ativação, mas o runtime possui somente SELECT;
+não existe rota/serviço de escrita para ela nesta fatia. O seletor só usa o
+offset quando o registro vinculado, tenant, revisão, datas e prazo de aviso
+são coerentes. A partir da data efetiva, todos os vencimentos devem seguir a
+âncora aprovada (incluindo mês curto).
+
+Consumidores: seleção de fatura SaaS, worker Asaas e backoff, prévia/validação
+admin de competência, preparo manual, validação de liquidação Asaas antes
+de avançar cobertura. Estorno do invoice original usa a janela corrigida,
+mantendo o payload histórico (exceções de acesso protegido não são removidas).
+Consolidação Direct Pix legada e mudanças de modalidade não suportadas
+ficam bloqueadas nesse calendário. O Financeiro continua reconhecendo
+recebimento por paid_at e abertas/canceladas por period; não houve mudança
+em reconhecimento de caixa. A UI deve explicar competência de serviço vs.
+mês do vencimento/recebimento antes de homologar.
+
+**Portas de segurança ainda deliberadas:** checkout Asaas, worker não-dry-run
+e conciliação manual recusam faturar uma ativação até existir autorização
+operacional explícita. Nenhum registro de ativação é criado por aprovação.
+As duas migrações são aditivas; em rollback, não remover histórico aprovado
+ou ativado. Downgrade recusa tabelas com registros. Reverter código com uma
+ativação já existente seria inseguro porque o seletor antigo ignora o offset;
+exige plano de compatibilidade e preservação de invoice/receipt antes de
+eventual rollback. Ainda não há ativação real.

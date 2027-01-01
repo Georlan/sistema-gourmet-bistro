@@ -28,6 +28,8 @@ from .billing_service import (
     tenant_founders_benefit,
 )
 from .direct_pix_billing import billing_summary, ensure_subscription_invoice, utc
+from .saas_cycle_competence import active_cycle_mapping, subscription_competence
+from .saas_cycle_realign import CycleRealignmentConflict
 from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
 from .saas_asaas_billing import (
     _check_no_active_mp_conflict,
@@ -546,6 +548,8 @@ def preview_or_apply_subscription_config(
 
     divergences: list[str] = []
     warnings: list[str] = []
+    if active_cycle_mapping(db, restaurant_id) and (provider!="asaas" or cycle!="monthly" or payment_method!="pix"):
+        divergences.append("Calendário realinhado requer assinatura Asaas mensal por Pix.")
 
     if is_founder and restaurant_id not in historical_ids and len(historical_ids) >= max_founders:
         divergences.append(
@@ -723,11 +727,16 @@ def preview_or_apply_subscription_config(
     # next cycle: invoice lookup is keyed by tenant + UTC month. Stop before
     # altering access or calling the provider; preserve the historical receipt.
     if next_due_at is not None and old_due_date_fortaleza != new_due_date_fortaleza:
+        try:
+            selected_period = subscription_competence(db, restaurant_id, next_due_at)
+        except CycleRealignmentConflict as exc:
+            selected_period = None
+            divergences.append(str(exc))
         paid_collision = (
             db.query(DirectPixFeeInvoice)
             .filter(
                 DirectPixFeeInvoice.restaurante_id == restaurant_id,
-                DirectPixFeeInvoice.period == next_due_at.strftime("%Y-%m"),
+                DirectPixFeeInvoice.period == selected_period,
                 DirectPixFeeInvoice.status == "paid",
                 DirectPixFeeInvoice.subscription_amount > 0,
             )
@@ -1145,7 +1154,7 @@ def prepare_manual_invoice_for_asaas(
         or not subscription.trial_started_at
         or not cycle_due
         or utc(invoice.subscription_due_at) != cycle_due
-        or invoice.period != cycle_due.strftime("%Y-%m")
+        or invoice.period != subscription_competence(db, restaurant_id, cycle_due)
         or any(now < d for d in (cycle_due, utc(subscription.trial_ends_at),
                                  utc(subscription.first_charge_eligible_at)) if d)
     ):
@@ -1463,6 +1472,8 @@ def confirm_external_manual_payment(
     """Registra recebimento externo/manual auditado, quita o ciclo e avança preservando o dia âncora."""
     from ..super_admin_finance_models import SaaSCompanyReceipt
 
+    if active_cycle_mapping(db, restaurant_id):
+        raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de conciliação manual.")
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     clean_reason = (reason or "").strip()
     if len(clean_reason) < 5:

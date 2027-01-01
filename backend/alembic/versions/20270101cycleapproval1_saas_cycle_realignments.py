@@ -44,4 +44,6 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().execute(sa.text("SELECT count(*) FROM saas_cycle_realignments")).scalar():
+        raise RuntimeError("Preserve o histórico de realinhamento antes de qualquer downgrade.")
     op.drop_table("saas_cycle_realignments")

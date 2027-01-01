@@ -616,6 +616,15 @@ def _apply_asaas_settlement(
     _validate_asaas_invoice_charge(invoice, subscription, charge)
     if provider_status not in _CONFIRMED_ASAAS_STATUSES:
         return False
+    # Historical paid evidence is immutable; a new realigned cycle must
+    # correspond to its service competence before access can advance.
+    from .saas_cycle_competence import active_cycle_mapping, subscription_competence
+    if invoice.status != "paid" and Decimal(str(invoice.subscription_amount or 0)) > 0:
+        mapping = active_cycle_mapping(db, invoice.restaurante_id)
+        if mapping is not None:
+            due = utc(invoice.subscription_due_at)
+            if due is None or invoice.period != subscription_competence(db, invoice.restaurante_id, due):
+                raise HTTPException(409, "Competência realinhada diverge da fatura confirmada.")
     invoice.provider = "asaas"
     invoice.provider_payment_id = charge.payment_id
     if charge.customer_id:
@@ -732,6 +741,9 @@ def _ensure_asaas_invoice_charge_locked(
     asaas_service: SaasAsaasService | None = None,
     allow_reissue: bool = True,
 ) -> dict[str, Any]:
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db, restaurant_id):
+        raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     clean_billing_type = (billing_type or "PIX").strip().upper()
@@ -1406,7 +1418,7 @@ def _paid_period_identity(subscription: SaaSSubscription) -> dict[str, str] | No
 
 
 def _refund_access_window(
-    invoice: DirectPixFeeInvoice, subscription: SaaSSubscription,
+    invoice: DirectPixFeeInvoice, subscription: SaaSSubscription, *, db: Session | None = None,
 ) -> tuple[dt.datetime, dt.datetime] | None:
     if (
         invoice.restaurante_id != subscription.restaurante_id
@@ -1431,6 +1443,14 @@ def _refund_access_window(
             end = utc(dt.datetime.fromisoformat(cycle["end"]))
         except (KeyError, TypeError, ValueError):
             return None
+        if db is not None:
+            from .saas_cycle_competence import active_cycle_mapping
+            mapping = active_cycle_mapping(db, invoice.restaurante_id)
+            if mapping and mapping["historical_invoice_id"] == invoice.id:
+                plan = mapping["plan"]
+                if (start.isoformat() != plan["historical_start"] or end.isoformat() != plan["historical_end"]):
+                    return None
+                end = mapping["first_due"]  # corrected coverage, historical payload untouched
         if start >= end or ((start, end) != (current_start, current_end) and end != current_start):
             return None
     else:
@@ -1469,7 +1489,7 @@ def _record_full_asaas_refund(
         # agree with the authoritative terminal payment status.
         return None
     posted = _post_asaas_refund(db, invoice, total=gross, billing_type=payment.get("billingType"))
-    revoked = _refund_access_window(invoice, subscription)
+    revoked = _refund_access_window(invoice, subscription, db=db)
     if revoked is not None:
         subscription.asaas_refunded_period_start, subscription.asaas_refunded_period_end = revoked
     if previous_status == "refunded" and posted == 0 and not revoked:
@@ -1652,7 +1672,7 @@ def reconcile_asaas_invoice_status(
         # terminal refund that predates the cash ledger, after provider validation.
         if not (
             refresh_settled and invoice.provider == "asaas" and invoice.provider_payment_id
-            and ((invoice.paid_at is not None and posted < gross) or _refund_access_window(invoice, subscription) is not None)
+            and ((invoice.paid_at is not None and posted < gross) or _refund_access_window(invoice, subscription, db=db) is not None)
         ):
             return terminal_refund
     if invoice.status == "paid" and (
@@ -2953,8 +2973,8 @@ def process_auto_billing_for_tenant(
     restaurant: Restaurante = meta["restaurant"]
     method: str = meta["method"]
 
-    # Preserve the historical UTC competence key used by ensure_subscription_invoice.
-    period_key = due_at.strftime("%Y-%m")
+    from .saas_cycle_competence import subscription_competence
+    period_key = subscription_competence(db, restaurant_id, due_at)
     existing_invoice = (
         db.query(DirectPixFeeInvoice)
         .filter(
@@ -3031,6 +3051,11 @@ def process_auto_billing_for_tenant(
             "existingInvoiceId": existing_invoice.id if existing_invoice else None,
             "hasProviderPaymentId": bool(existing_invoice and existing_invoice.provider_payment_id),
         }
+
+    from .saas_cycle_competence import active_cycle_mapping
+    if active_cycle_mapping(db, restaurant_id):
+        return {"restaurantId":restaurant_id,"action":"skipped",
+                "reason":"realigned_cycle_emission_not_authorized","period":period_key}
 
     billing_type = _cycle_billing_type(method)
     last_exc: Exception | None = None

@@ -336,3 +336,23 @@ class SaaSCycleRealignment(Base):
 @event.listens_for(SaaSCycleRealignment, "before_delete")
 def _preserve_cycle_realignment_approval(mapper, connection, target):
     raise PermissionError("A aprovação de realinhamento é imutável.")
+
+
+class SaaSCycleRealignmentActivation(Base):
+    """Explicit activation evidence; no runtime writer/route exists in this slice."""
+
+    __tablename__ = "saas_cycle_realignment_activations"
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), primary_key=True)
+    approval_id = Column(String(36), ForeignKey("saas_cycle_realignments.id"), nullable=False, unique=True)
+    effective_due_at = Column(DateTime(timezone=True), nullable=False)
+    notice_at = Column(DateTime(timezone=True), nullable=False)
+    notice_reference = Column(String(128), nullable=False)
+    transition_grace_until = Column(DateTime(timezone=True), nullable=False)
+    activated_at = Column(DateTime(timezone=True), nullable=False)
+    activated_by = Column(String(255), nullable=False)
+
+
+@event.listens_for(SaaSCycleRealignmentActivation, "before_update")
+@event.listens_for(SaaSCycleRealignmentActivation, "before_delete")
+def _preserve_cycle_realignment_activation(mapper, connection, target):
+    raise PermissionError("A ativação de realinhamento é imutável.")
