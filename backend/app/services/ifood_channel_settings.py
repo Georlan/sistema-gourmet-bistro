@@ -171,7 +171,7 @@ def _serialize_mapping(row: MarketplacePaymentMapping) -> dict[str, Any]:
     }
 
 
-def _channel_bindings(db: Session, restaurant_id: int, *, lock: bool = False):
+def _channel_bindings(db: Session, restaurant_id: int, *, lock: bool = False, refresh: bool = False):
     """O contrato legado representa um canal por vez, nunca a unidade mais recente."""
     query = db.query(MarketplaceMerchantBinding).filter(
         MarketplaceMerchantBinding.restaurante_id == restaurant_id,
@@ -181,6 +181,8 @@ def _channel_bindings(db: Session, restaurant_id: int, *, lock: bool = False):
     )
     if lock:
         query = query.with_for_update()
+    if refresh:
+        query = query.populate_existing()
     return query.order_by(MarketplaceMerchantBinding.active.desc()).limit(2).all()
 
 

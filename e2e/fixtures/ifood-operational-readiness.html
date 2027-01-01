@@ -1,0 +1,20 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Situação operacional iFood — fixture</title></head><body><main id="root"></main><script type="module">
+import React, {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {IfoodOperationalReadiness} from '/src/components/caixa/settings/IfoodOperationalReadiness.tsx';
+import '/src/index.css';
+const theme=new URLSearchParams(location.search).get('theme') || 'dark';
+document.documentElement.dataset.komaTheme=theme;
+document.documentElement.classList.toggle('dark',theme==='dark');
+const h=React.createElement;
+function Fixture() {
+  const [tenant,setTenant]=useState('A');
+  const [preview,setPreview]=useState(false);
+  return h('main',{className:'mx-auto max-w-3xl min-h-dvh space-y-4 bg-koma-page p-4'},
+    h('button',{className:'min-h-11 border border-koma-border rounded-lg px-3 text-koma-foreground',onClick:()=>setTenant(tenant==='A'?'B':'A')},'Trocar loja de teste'),
+    preview ? h('p',{role:'status'},'Prévia selecionada') :
+      h(IfoodOperationalReadiness,{apiBaseUrl:location.origin,authHeaders:{Authorization: 'Bearer fixture-'+tenant},onBackToPreview:()=>setPreview(true)})
+  );
+}
+createRoot(document.querySelector('#root')).render(h(Fixture));
+</script></body></html>

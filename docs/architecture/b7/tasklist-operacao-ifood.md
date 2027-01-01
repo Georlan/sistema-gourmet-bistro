@@ -105,3 +105,21 @@ Para reverter o código, preservar a tabela de solicitações, os recibos e os v
 - [x] Reproduzir complemento errado de outro grupo do mesmo tenant aceito/resolvido, mas rejeitado pelo domínio do pedido. Corrigir preview/apply e sugestão com os mesmos grupos efetivos do domínio, verificar raiz no lote/vínculo existente, revalidar no apply e negar remapeamento de raiz que invalide filhos.
 - [x] Testar retenção da pendência após tentativa errada, aplicação correta, herança de grupo, opção arquivada, drift e remapeamento explícito coerente; PG17 restrito com escrita concorrente e isolamento de outro tenant. 51 testes verdes, zero skips; suíte focal incluída no gate PostgreSQL crítico, que falha em skip.
 - [ ] Revisão independente e gates, decidir tratamento supervisionado dos vínculos preexistentes incoerentes e confirmar integração sem misturar #2093/#2096. Nenhuma operação real nem homologação externa nesta etapa.
+
+### Verificação de 01/01/2027 — pedido oficial em bancada local isolada
+
+- [x] TEST app autorizado; vínculo efêmero de QA isolado, GET Merchant/Catalog, seis itens e 20 vínculos.
+- [x] Um pedido FOOD oficial após READY; inbox durável, ACK, retenção correta por dois SKUs do simulador fora do catálogo; resolução explícita na bancada sem alterar provedor.
+- [x] Kanban HTTP 200, um pedido R$27, pré-pago e sem cobrança local; replay local sem duplicação; vídeo registrado.
+- [ ] Prova integral do workflow efêmero sem intervenção de mapping, outros eventos retidos supervisionados, aceite/expedição novo pedido, seis evidências Merchant/Catalog e aceite iFood.
+- [ ] Preparação por ID, promoção comercial e observabilidade completas, com credenciais comerciais protegidas, escopo/autorizações, sem usar lojas reais como testes.
+
+Base de execução `84edc81cc4f7`; main publicada `57fd9bb9d064`. Dados pessoais, identificação exata do pedido e credenciais não entram nesta documentação pública.
+
+## Candidata: observabilidade operacional local — 01/01/2027
+
+- [x] GET /api/integracoes/canais/ifood/operacao, RBAC de configuração, escopo por ID da sessão e merchant atual exato, sem chamar iFood nem executar fila.
+- [x] Backlog completo separado de amostra recente e atrasos; últimas evidências persistidas sem IDs/payload e sem inferir heartbeat, Kanban ou ambiente do histórico.
+- [x] Testes locais 23 verdes sem skips, PG17/RLS e SQLite; gate PG recebe suíte focal.
+- [x] Interface integrada à Sincronização, sem mostrar erro bruto nem inferir heartbeat; CTA só navega para prévia inativa elegível.
+- [ ] Revisão independente, gates e deploy em etapas separadas. Prova de funcionamento TEST/comercial depende evidência oficial no ambiente correspondente.

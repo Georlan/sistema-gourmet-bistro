@@ -288,7 +288,7 @@ test('loja existente solicita conexão na seção Conexão sem quebrar o manual'
   await nav.getByRole('button', { name: 'Recebimentos' }).click();
   await expect(page.getByRole('heading', { name: 'Recebimentos do iFood' })).toBeVisible();
   await nav.getByRole('button', { name: 'Sincronização' }).click();
-  await expect(page.getByRole('heading', { name: 'Histórico e estado de sincronização' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Situação dos pedidos iFood' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
 
@@ -454,4 +454,41 @@ test('resposta perdida usa a mesma chave após recarregar sem persistir os campo
   await expect(page.getByText(/Nossa equipe vai solicitar a autorização/)).toBeVisible();
   expect(keys).toEqual([keys[0], keys[0]]);
   expect(await page.evaluate(() => sessionStorage.getItem('koma_ifood_pending_submission'))).toBeNull();
+});
+
+test('abre o Portal do Parceiro somente na etapa de aprovação, sem escrever dados', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let status = 'awaiting_store_approval';
+  const writes: string[] = [];
+  await page.addInitScript(token => localStorage.setItem('koma_ifood_onboarding_resume_token', token), RESUME_TOKEN);
+  await page.route('**/api/ifood-onboarding/requests/current', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    return route.fulfill({ json: { id: 'qa-aprovacao', status, merchant_id: MERCHANT_ID, restaurant_name: 'Loja QA' } });
+  });
+  await page.route('**/api/integracoes/canais/ifood/onboarding', route => {
+    if (route.request().method() !== 'GET') writes.push(route.request().method());
+    return route.fulfill({ json: { id: 'qa-aprovacao', status, merchant_id: MERCHANT_ID, cnpj: '11222333000181' } });
+  });
+  await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: {
+    provider: 'ifood', connection: { state: 'nao_conectado', environment: 'test', authorized_modules: {} },
+    payment_mappings: { prepaid: [], collect_on_delivery: [], review: [] }, internal_methods: [],
+  } }));
+  await page.goto('/comecar');
+  const portal = page.getByRole('link', { name: 'Abrir Portal do Parceiro' });
+  await expect(portal).toHaveAttribute('href', 'https://portal.ifood.com.br/');
+  await expect(portal).toHaveAttribute('target', '_blank');
+  status = 'verifying';
+  await page.getByRole('button', { name: 'Atualizar status' }).click();
+  await expect(portal).toHaveCount(0);
+  status = 'awaiting_store_approval';
+  await page.goto('/?view=caixa&go=config_integracoes');
+  await page.getByRole('tab', { name: 'Canais' }).click();
+  await expect(portal).toHaveAttribute('href', 'https://portal.ifood.com.br/');
+  await expect(portal).toHaveAttribute('target', '_blank');
+  status = 'verifying';
+  await page.getByRole('button', { name: 'Atualizar situação do iFood' }).click();
+  await expect(portal).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });

@@ -53,6 +53,19 @@ def get_ifood_settings(
     return service.get_ifood_channel_settings(db, restaurant_id=rid)
 
 
+@router.get("/operacao")
+def get_ifood_operation(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    """Evidência operacional local; não consulta o provedor nem executa a fila."""
+    from ..services.ifood_operational_snapshot import operational_snapshot
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return operational_snapshot(db, restaurant_id=require_tenant_id())
+
+
 @router.get("/merchants")
 def list_ifood_merchants(
     response: Response,

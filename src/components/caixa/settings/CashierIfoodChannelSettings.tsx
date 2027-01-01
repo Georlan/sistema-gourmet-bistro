@@ -1,10 +1,11 @@
 import './cashierIfoodChannel.css';
 import IfoodCatalogImport from './IfoodCatalogImport';
 import IfoodCatalogPublish from './IfoodCatalogPublish';
+import IfoodPreparationPreview from './IfoodPreparationPreview';
+import { IfoodOperationalReadiness } from './IfoodOperationalReadiness';
 import ifoodLogo from '../../../assets/brand/delivery/ifood.png';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   ArrowRight,
   CreditCard,
   Link2,
@@ -20,6 +21,7 @@ import {
   formatCnpj,
   IFOOD_ONBOARDING_NEXT_STEPS,
   IFOOD_ONBOARDING_STATUS_LABELS,
+  IFOOD_PARTNER_PORTAL_URL,
   ifoodOnboardingErrorMessage,
   isIfoodOnboardingTerminal,
   isValidMerchantId,
@@ -116,6 +118,19 @@ function pendingUnit(connection: IfoodSettingsPayload['connection'] | undefined)
     ? connection.merchant_id : null;
 }
 
+function preparationScope(connection: IfoodSettingsPayload['connection'] | undefined, request: IfoodOnboardingTenantView | null) {
+  const binding = request?.binding;
+  if (!connection || connection.state !== 'nao_conectado' || connection.authorization_status !== 'authorized' ||
+      request?.status !== 'verified_ready_for_test' || !request.id || !binding?.id ||
+      !request.merchant_id || !isValidMerchantId(request.merchant_id) ||
+      binding.merchant_id !== request.merchant_id ||
+      (connection.merchant_id && connection.merchant_id !== request.merchant_id) ||
+      binding.environment !== 'production' || binding.active !== false || binding.auto_accept !== false ||
+      binding.authorization_status !== 'authorized' ||
+      binding.authorized_modules?.events !== true || binding.authorized_modules?.order !== true) return null;
+  return {merchantId:request.merchant_id,onboardingId:request.id,bindingId:binding.id};
+}
+
 function hasCatalogQueue(
   connection: IfoodSettingsPayload['connection'] | undefined,
 ): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
@@ -172,12 +187,6 @@ const BUCKET_LABELS: Record<PaymentBucket, string> = {
   prepaid: 'Pago no iFood',
   collect_on_delivery: 'A cobrar na entrega',
   review: 'Revisar',
-};
-
-const ACTIVITY_LABELS: Record<IfoodSettingsPayload['connection']['activity_state'], string> = {
-  active_recent: 'Atividade recente (últimos 15 min)',
-  idle_no_orders: 'Sem pedidos nos últimos 15 min',
-  error: 'Erro ou pendência na conexão',
 };
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -258,7 +267,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setStale(false);
       setLoading(false);
 
-      if (!hasCatalogQueue(payload.connection)) {
+      if (preparationScope(payload.connection, request) || !hasCatalogQueue(payload.connection)) {
         setCatalogPending([]);
         setCatalogLinks([]);
         setCatalogProducts([]);
@@ -495,65 +504,6 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     });
   }, [catalogLinks, linkSearch, localNameById]);
 
-  const syncMilestones = useMemo(() => {
-    if (!data) return [];
-    const items: Array<{ id: string; title: string; detail: string; time: string | null; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = [];
-
-    if (conn?.last_error) {
-      items.push({
-        id: 'last-error',
-        title: 'Última ocorrência registrada',
-        detail: conn.last_error,
-        time: conn.last_event_at,
-        tone: 'danger',
-      });
-    }
-
-    if (conn?.last_event_at) {
-      items.push({
-        id: 'last-event',
-        title: 'Último evento recebido do iFood',
-        detail: `${conn.environment === 'production' ? 'Ambiente de produção' : 'Bancada / piloto (teste)'} · ${ACTIVITY_LABELS[conn.activity_state]}`,
-        time: conn.last_event_at,
-        tone: 'success',
-      });
-    }
-
-    if (showCatalogQueue && !catalogLoading && !catalogError) {
-      items.push({
-        id: 'catalog-state',
-        title: 'De-para de catálogo na bancada',
-        detail: `${catalogPending.length} pendente(s) · ${catalogLinks.length} vínculo(s) confirmado(s)`,
-        time: null,
-        tone: catalogPending.length > 0 ? 'warning' : 'success',
-      });
-    }
-
-    const allMappings = [
-      ...data.payment_mappings.prepaid,
-      ...data.payment_mappings.collect_on_delivery,
-      ...data.payment_mappings.review,
-    ];
-    const latestMappings = allMappings
-      .filter((m) => m.updated_at)
-      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-      .slice(0, 3);
-
-    for (const m of latestMappings) {
-      items.push({
-        id: `pay-${m.id}`,
-        title: `Regra de recebimento atualizada: ${METHOD_LABELS[m.external_method] ?? m.external_method}${m.external_brand ? ` (${m.external_brand})` : ''}`,
-        detail: m.internal_method
-          ? `Vinculado em ${BUCKET_LABELS[m.effective_bucket]}`
-          : 'Sem forma interna vinculada (Revisar)',
-        time: m.updated_at ?? null,
-        tone: m.effective_bucket === 'review' ? 'warning' : 'neutral',
-      });
-    }
-
-    return items;
-  }, [data, conn, showCatalogQueue, catalogLoading, catalogError, catalogPending.length, catalogLinks.length]);
-
   const status = onboarding?.status;
   const pending = status && status !== 'not_started' && !isIfoodOnboardingTerminal(status);
   const legacyPendingId = pendingUnit(conn);
@@ -566,6 +516,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const fromFiscalProfile = status === 'not_started' && Boolean(onboarding?.cnpj);
   const canRequest = status && !inactive && !ambiguous && !hasLegacy && (!pending || status === 'received');
   const blocked = stale || loading || saving || onboardingSaving;
+  const preparation = preparationScope(conn, onboarding);
   const channelStatus = stale ? 'Situação não confirmada'
     : !data ? 'Consultando situação…'
     : ambiguous ? 'Unidade não confirmada'
@@ -577,6 +528,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     : pending ? IFOOD_ONBOARDING_STATUS_LABELS[status]
     : legacyPendingId ? 'Unidade salva no KÔMA' : 'Não conectado';
   const nextStep = stale ? 'Atualize a situação para continuar.'
+    : preparation ? 'Prepare a prévia do catálogo autorizado. O vínculo comercial continua inativo e os pedidos ainda não chegam ao Caixa.'
     : inactive ? 'Peça ao suporte KÔMA para conferir o pareamento desta unidade. Os pedidos ainda não chegam ao Caixa.'
     : testReady ? 'Gere um pedido na loja de teste e confira Novos pedidos no Caixa. O aceite é manual.'
     : hasLegacy
@@ -680,6 +632,19 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 {inactive ? 'Concluir pareamento' : hasLegacy ? conn?.merchant_name || 'Unidade cadastrada' : pending ? 'Situação da solicitação' : 'Solicitar conexão'}
               </h3>
               <p className="max-w-prose text-sm text-koma-secondary">{nextStep}</p>
+              {preparation && (
+                <button type="button" disabled={blocked} onClick={() => setSection('catalog')}
+                  className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)] disabled:opacity-50">
+                  Preparar catálogo (prévia)
+                </button>
+              )}
+
+              {status === 'awaiting_store_approval' && !blocked && !hasLegacy && !inactive && (
+                <a href={IFOOD_PARTNER_PORTAL_URL} target="_blank" rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-sm font-bold text-[var(--koma-action-text)]">
+                  Abrir Portal do Parceiro
+                </a>
+              )}
               {onboarding?.merchant_id && pending && !canRequest && (
                 <p className="text-sm text-koma-muted">Unidade • {onboarding.merchant_id}</p>
               )}
@@ -722,7 +687,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             <p className="rounded-xl border border-koma-border bg-koma-card p-3 text-sm text-koma-muted">
               {conn.environment === 'production' ? 'Ambiente de produção' : 'Ambiente de teste'} ·{' '}
               {conn.last_event_at
-                ? `Último evento: ${new Date(conn.last_event_at).toLocaleString('pt-BR')}.`
+                ? `Último evento: ${new Date(conn.last_event_at).toLocaleString('pt-BR')}. Ambiente do evento não verificado.`
                 : 'Nenhum evento recebido ainda.'}
             </p>
           )}
@@ -1009,7 +974,10 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         </section>
       )}
 
-      {section === 'catalog' && (
+      {section === 'catalog' && (preparation ? (
+        <IfoodPreparationPreview key={preparation.bindingId+':'+preparation.onboardingId} {...preparation}
+          apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} disabled={blocked}/>
+      ) : (
         <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
           {conn?.catalog_query_enabled === true && conn.environment === 'test' && conn.merchant_id &&
             conn.authorization_status === 'authorized' && conn.authorized_modules?.catalog === true ? (
@@ -1228,75 +1196,19 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </div>
           )}
         </section>
-      )}
+      ))}
 
       {section === 'sync' && (
-        <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Activity size={18} className="text-koma-foreground" aria-hidden="true" />
-              <h3
-                className="text-base font-bold text-koma-foreground"
-                style={{ fontFamily: 'var(--koma-font-display)' }}
-              >
-                Histórico e estado de sincronização
-              </h3>
-            </div>
-            <p className="text-xs leading-relaxed text-koma-muted">
-              Exibe apenas fatos reais retornados pelo servidor para este vínculo (sem eventos sintéticos). Pedidos recebidos ficam no fluxo operacional de Vendas.
-            </p>
-          </div>
-
-          <dl className="grid gap-2.5 sm:grid-cols-3">
-            <div className="rounded-xl border border-koma-border bg-koma-card p-3">
-              <dt className="text-[11px] font-medium text-koma-muted">Estado operacional</dt>
-              <dd className="mt-1 text-xs font-bold text-koma-foreground">
-                {conn ? ACTIVITY_LABELS[conn.activity_state] : 'Não conectado'}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-koma-border bg-koma-card p-3">
-              <dt className="text-[11px] font-medium text-koma-muted">Último evento recebido</dt>
-              <dd className="mt-1 text-xs font-bold text-koma-foreground tabular-nums">
-                {formatDateTime(conn?.last_event_at)}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-koma-border bg-koma-card p-3">
-              <dt className="text-[11px] font-medium text-koma-muted">Escopo</dt>
-              <dd className="mt-1 text-xs font-bold text-koma-foreground">
-                {channelStatus}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold uppercase tracking-[0.06em] text-koma-foreground">
-              Marcos observados neste vínculo
-            </h4>
-            {syncMilestones.length === 0 ? (
-              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs text-koma-muted">
-                Nenhum marco de sincronização registrado para esta loja ainda.
-              </div>
-            ) : (
-              <ul className="space-y-2">
-                {syncMilestones.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex flex-col gap-1 rounded-xl border border-koma-border bg-koma-card px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-koma-foreground">{item.title}</p>
-                      <p className="mt-0.5 text-xs text-koma-muted">{item.detail}</p>
-                    </div>
-                    {item.time && (
-                      <span className="shrink-0 text-[11px] font-medium text-koma-muted tabular-nums">
-                        {formatDateTime(item.time)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+        <div className="space-y-4 min-w-0">
+          {!blocked ? (
+            <IfoodOperationalReadiness
+              apiBaseUrl={apiBaseUrl}
+              authHeaders={authHeaders}
+              onBackToPreview={preparation && !ambiguous ? () => setSection('catalog') : undefined}
+            />
+          ) : (
+            <p className="text-sm text-koma-secondary" role="status">Atualize a situação da unidade para consultar os registros.</p>
+          )}
           {!blocked && !ambiguous && conn?.environment === 'test' && conn.merchant_id &&
             conn.authorization_status === 'authorized' && (
               <>
@@ -1308,7 +1220,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 )}
               </>
             )}
-        </section>
+        </div>
       )}
       </fieldset>}
     </div>

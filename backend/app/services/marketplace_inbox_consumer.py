@@ -226,6 +226,7 @@ def summarize_inbox_metrics(
     db: Session,
     *,
     restaurant_id: int,
+    merchant_id: Optional[str] = None,
     window_hours: int = 24,
     limit: int = 500,
     now: Optional[datetime] = None,
@@ -236,16 +237,18 @@ def summarize_inbox_metrics(
     bounded_hours = max(1, int(window_hours))
     bounded_limit = max(1, min(2000, int(limit)))
     window_start = now_utc - timedelta(hours=bounded_hours)
-    rows = (
-        db.query(IfoodInboxEvent)
-        .filter(
-            IfoodInboxEvent.restaurante_id == int(restaurant_id),
-            IfoodInboxEvent.received_at >= window_start,
-        )
-        .order_by(IfoodInboxEvent.received_at.desc())
-        .limit(bounded_limit)
-        .all()
+    query = db.query(
+        IfoodInboxEvent.processing_status, IfoodInboxEvent.attempts,
+        IfoodInboxEvent.received_at, IfoodInboxEvent.completed_at,
+    ).filter(
+        IfoodInboxEvent.restaurante_id == int(restaurant_id),
+        IfoodInboxEvent.received_at >= window_start,
     )
+    if merchant_id is not None:
+        query = query.filter(IfoodInboxEvent.merchant_id == merchant_id)
+    rows = query.order_by(IfoodInboxEvent.received_at.desc(), IfoodInboxEvent.event_id).limit(bounded_limit + 1).all()
+    truncated = len(rows) > bounded_limit
+    rows = rows[:bounded_limit]
 
     backlog_ages: list[float] = []
     persist_to_processed: list[float] = []
@@ -274,6 +277,8 @@ def summarize_inbox_metrics(
         "restaurant_id": int(restaurant_id),
         "window_hours": bounded_hours,
         "sampled_count": len(rows),
+        "sample_limit": bounded_limit,
+        "sample_truncated": truncated,
         "backlog_count": counts["pending"] + counts["processing"],
         "pending_count": counts["pending"],
         "processing_count": counts["processing"],

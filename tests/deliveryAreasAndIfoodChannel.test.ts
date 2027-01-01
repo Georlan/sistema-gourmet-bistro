@@ -45,6 +45,7 @@ test('validateDeliveryConfig detects duplicate neighborhoods case-insensitively 
 test('CashierIfoodChannelSettings separates bancada/piloto from released production without exposing secrets', () => {
   const ifoodSource = readFileSync('src/components/caixa/settings/CashierIfoodChannelSettings.tsx', 'utf8');
   const integrationsSource = readFileSync('src/components/caixa/settings/CashierIntegrationsSettings.tsx', 'utf8');
+  const readinessSource = readFileSync('src/components/caixa/settings/IfoodOperationalReadiness.tsx', 'utf8');
 
   assert.match(ifoodSource, /isProductionEffectivelyReleased/);
   assert.match(ifoodSource, /O ambiente de teste não recebe pedidos reais/);
@@ -52,7 +53,13 @@ test('CashierIfoodChannelSettings separates bancada/piloto from released product
   assert.match(ifoodSource, /Produção NÃO liberada/);
   assert.match(ifoodSource, /IFOOD_ONBOARDING_NEXT_STEPS/);
   assert.match(ifoodSource, /Vínculos confirmados/);
-  assert.match(ifoodSource, /Histórico e estado de sincronização/);
+  // The operational history moved to a dedicated read-only panel. Assert
+  // the new mount and its explicit evidence boundary, not the old heading.
+  assert.match(ifoodSource, /section === 'sync'[\s\S]*?<IfoodOperationalReadiness/);
+  assert.match(readinessSource, /Situação dos pedidos iFood/);
+  assert.match(readinessSource, /Motor não comprovado/);
+  assert.match(readinessSource, /não confirma exibição no Kanban/);
+  assert.doesNotMatch(ifoodSource, /detail:\s*conn.last_error/);
   assert.doesNotMatch(ifoodSource, /client_secret|clientSecret|accessToken|bg-koma-surface|backdrop-blur/);
 
   assert.match(integrationsSource, /Marketplaces e canais externos/);

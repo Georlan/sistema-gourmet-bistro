@@ -20,6 +20,7 @@ import {
   ensureIfoodSubmissionKey,
   formatCnpj,
   IFOOD_ONBOARDING_JOURNEY,
+  IFOOD_PARTNER_PORTAL_URL,
   IFOOD_ONBOARDING_NEXT_STEPS,
   IFOOD_ONBOARDING_STATUS_LABELS,
   ifoodOnboardingErrorMessage,
@@ -326,8 +327,8 @@ export function IfoodStartPath({ onBusyChange }: { onBusyChange: (busy: boolean)
                   }`}
                 >
                   <span className="flex items-center gap-1.5">
-                    {done ? <Check size={13} className="text-[var(--koma-accent-text)]" /> : <span>{index + 1}.</span>}
-                    {step.label}
+                    {done ? <Check size={13} className="shrink-0 text-[var(--koma-accent-text)]" /> : <span className="shrink-0 whitespace-nowrap">{index + 1}.</span>}
+                    <span className="min-w-0">{step.label}</span>
                   </span>
                 </li>
               );
@@ -376,6 +377,12 @@ export function IfoodStartPath({ onBusyChange }: { onBusyChange: (busy: boolean)
         )}
 
         <div className="flex flex-wrap gap-2 border-t border-koma-border pt-4">
+          {status === 'awaiting_store_approval' && !stale && !resuming && (
+            <a href={IFOOD_PARTNER_PORTAL_URL} target="_blank" rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 py-2 text-xs font-bold text-[var(--koma-action-text)] transition hover:bg-[var(--koma-action-hover)]">
+              Abrir Portal do Parceiro
+            </a>
+          )}
           {terminal && (
             <button
               type="button"
