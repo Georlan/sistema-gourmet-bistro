@@ -65,3 +65,24 @@ Integração obrigatória antes de aplicar:
 
 Estado: somente guard de edição insegura, preview/modelo puro e testes
 sintéticos. Nenhum schema/rota/worker novo, nenhum efeito em produção.
+
+## Fatia persistente de aprovação (candidata)
+`saas_cycle_realignments` armazena uma aprovação de proposta por
+tenant/fatura histórica, imutável (RLS/GRANT SELECT + INSERT, status fixo
+`approved_pending_integration`). O serviço interno
+`saas_cycle_realign_persistence` abre sessão tenant-scoped, carrega fatura
+paga Asaas, verifica janela `asaas_paid_cycle` e estado atual, registra
+fingerprint, trava restaurante/assinatura/faturas no confirmar, e comita
+aprovação + auditoria juntos. Repetição idêntica retorna o mesmo ID.
+A aprovação não é uma ativação e não tem consumidor no worker.
+
+A escolha comercial pode ser registrada sem aviso já enviado: a prévia
+marca `notice_required=true`. Isso NÃO autoriza ativar ou contar prazo.
+O futuro ato de ativação deve ter evidência de aviso corretivo auditável
+(data/verificação da entrega), recomputar deadline como máximo de
+vencimento + 5 dias e aviso + 5 dias, e registrar uma ativação separada
+imutável, sob nova revisão e lock. Uma referência de aviso só pode ser
+fornecida por chamador administrativo confiável; este serviço não envia
+mensagens nem comprova entrega por conta própria. Para os próximos ciclos
+permanece carência de 5 dias a partir de cada vencimento, sem deslocar a
+âncora nem o período operacional.

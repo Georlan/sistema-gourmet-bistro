@@ -11,10 +11,13 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
+    UniqueConstraint,
     Numeric,
     String,
     Text,
     text,
+    event,
 )
 
 from .contract_models import ContractEvidenceBase
@@ -308,3 +311,28 @@ class SaaSCommercialGrant(Base):
         ),
     )
 
+
+
+class SaaSCycleRealignment(Base):
+    """Immutable approved proposal; not an active billing adjustment."""
+
+    __tablename__ = "saas_cycle_realignments"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False)
+    historical_invoice_id = Column(String(36), ForeignKey("direct_pix_fee_invoices.id"), nullable=False)
+    revision = Column(String(64), nullable=False)
+    status = Column(String(40), nullable=False, default="approved_pending_integration")
+    plan = Column(JSON, nullable=False)
+    approved_by = Column(String(255), nullable=False)
+    reason = Column(Text, nullable=False)
+    approved_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("restaurante_id", "historical_invoice_id", name="uq_saas_cycle_realign_invoice"),
+        CheckConstraint("status = 'approved_pending_integration'", name="ck_saas_cycle_realign_pending"),
+    )
+
+
+@event.listens_for(SaaSCycleRealignment, "before_update")
+@event.listens_for(SaaSCycleRealignment, "before_delete")
+def _preserve_cycle_realignment_approval(mapper, connection, target):
+    raise PermissionError("A aprovação de realinhamento é imutável.")
