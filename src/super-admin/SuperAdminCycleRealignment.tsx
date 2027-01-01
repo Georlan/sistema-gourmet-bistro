@@ -5,7 +5,7 @@ import {formatCurrency} from '../config/subscriptionPlans';
 type Invoice={id:string;period:string;commercialPeriod?:string|null;status:string;provider?:string|null;subscriptionAmount:string;dueAt:{fortalezaDate:string|null};paidAt:{fortalezaDate:string|null}};
 type Approval={id:string;revision:string;historical_invoice_id:string;first_due:string;first_competence:string;amount:string};
 type Status={approval:Approval|null;publication?:{id:string;published_at:string}|null;display?:{at:string;evidence_type:string}|null;activation?:{at:string;grace_until:string}|null;release?:{at:string;manual_only:boolean}|null};
-type Preview={tenant_id:number;historical_invoice_id:string;historical_start:string;historical_end:string;historical_commercial_period:string;first_commercial_period:string;historical_paid_at:string;first_due:string;first_competence:string;amount:string;contract_protocol:string;grace_days:number;revision:string;applied:false};
+type Preview={tenant_id:number;historical_invoice_id:string;historical_period:string;historical_start:string;historical_end:string;historical_commercial_period:string;first_commercial_period:string;historical_paid_at:string;first_due:string;first_competence:string;amount:string;contract_protocol:string;grace_days:number;revision:string;applied:false};
 type Notice={approval_id:string;message:string;revision:string;sent:false};
 type Activation={approval_id:string;notice_at:string;first_due:string;grace_deadline:string;first_competence:string;commercial_period:string;amount:string;revision:string};
 type Stage='approve'|'publish'|'activate';
@@ -100,7 +100,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
       const p=await request(base+'/preview',signal,{invoice_id:invoiceId,first_due_date:due}) as Preview;
       if(!p||p.tenant_id!==restaurantId||p.historical_invoice_id!==invoiceId||!rev(p.revision)||p.applied!==false||
          !date(p.historical_start)||!date(p.historical_end)||!date(p.historical_paid_at)||!date(p.first_due)||
-         !validMonth(p.first_competence)||!validMonth(p.historical_commercial_period)||!validMonth(p.first_commercial_period)||
+         !validMonth(p.first_competence)||!validMonth(p.historical_period)||!validMonth(p.historical_commercial_period)||!validMonth(p.first_commercial_period)||
          !validMoney(p.amount)||!str(p.contract_protocol)||p.grace_days!==5||
          isoLocalDay(p.first_due)!==due)
         throw Error('Prévia inconsistente com o restaurante, fatura ou vencimento selecionado.');
@@ -173,7 +173,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
             <button type="button" className={button} disabled={busy||disabled||!invoiceId||!due} onClick={()=>void makePreview()}>Conferir prévia do calendário</button>
           </div>}
           {preview&&<dl data-testid="cycle-realignment-preview" className="grid gap-2 grid-cols-1 sm:grid-cols-2 rounded-lg border border-koma-border p-3 break-words text-xs">
-            <div><dt className="text-koma-muted">Pagamento preservado</dt><dd>{money(preview.amount)} · {day(preview.historical_paid_at)}</dd></div>
+            <div><dt className="text-koma-muted">Pagamento preservado · referência comercial {preview.historical_commercial_period} (registro original {preview.historical_period})</dt><dd>{money(preview.amount)} · {day(preview.historical_paid_at)}</dd></div>
             <div><dt className="text-koma-muted">Cobertura registrada</dt><dd>{day(preview.historical_start)} a {day(preview.historical_end)}</dd></div>
             <div><dt className="text-koma-muted">Novo vencimento</dt><dd>{day(preview.first_due)}</dd></div>
             <div><dt className="text-koma-muted">Referência comercial / competência interna</dt><dd>{preview.first_commercial_period} / {preview.first_competence}</dd></div>
@@ -183,7 +183,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
         </div>:<div className="space-y-3">
           <div className="rounded-lg border border-koma-border p-3 space-y-1 text-xs">
             <strong>1. Aprovação registrada</strong>
-            <p>Vencimento {day(status.approval.first_due)} · competência {status.approval.first_competence} · {money(status.approval.amount)}</p>
+            <p>Vencimento {day(status.approval.first_due)} · competência interna {status.approval.first_competence} · {money(status.approval.amount)}</p>
             <p className="break-all text-koma-muted">Fatura preservada: {status.approval.historical_invoice_id}</p>
           </div>
           <div className="space-y-2">

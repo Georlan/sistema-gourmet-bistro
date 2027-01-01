@@ -4,7 +4,7 @@ const rid=98701,base='/api/super-admin/billing/restaurants/'+rid+'/cycle-realign
 const due='2026-12-30T03:00:00Z',shown='2027-01-01T21:00:00Z',grace='2027-01-06T21:00:00Z';
 const approval={id:'approval-qa',revision:'a'.repeat(64),historical_invoice_id:'inv-cycle-qa',first_due:due,first_competence:'2027-01',amount:'79.90'};
 const proposal={tenant_id:rid,historical_invoice_id:'inv-cycle-qa',historical_start:'2026-12-01T03:00:00Z',historical_end:'2027-01-30T03:00:00Z',
-  historical_commercial_period:'2026-11',first_commercial_period:'2026-12',historical_paid_at:'2026-12-16T03:00:00Z',first_due:due,first_competence:'2027-01',
+  historical_period:'2026-12',historical_commercial_period:'2026-11',first_commercial_period:'2026-12',historical_paid_at:'2026-12-16T03:00:00Z',first_due:due,first_competence:'2027-01',
   amount:'79.90',contract_protocol:'KOMA-CTR-QA-SYNTHETIC',grace_days:5,revision:'a'.repeat(64),applied:false};
 const notice={approval_id:approval.id,message:'Correção do calendário da mensalidade: pagamento preservado. Nenhuma nova cobrança foi emitida por este aviso.',revision:'b'.repeat(64),sent:false};
 const activation={approval_id:approval.id,notice_at:shown,first_due:due,grace_deadline:grace,first_competence:'2027-01',commercial_period:'2026-12',amount:'79.90',revision:'c'.repeat(64)};
@@ -115,6 +115,7 @@ test('realinhamento exige prévias, confirmação distinta e exibição registra
   await panel.getByLabel('Novo vencimento').fill('2026-12-30');
   await panel.getByRole('button',{name:'Conferir prévia do calendário'}).click();
   await expect(panel.getByTestId('cycle-realignment-preview')).toContainText('2026-12 / 2027-01');
+  await expect(panel.getByTestId('cycle-realignment-preview')).toContainText('Pagamento preservado · referência comercial 2026-11 (registro original 2026-12)');
   await panel.getByTestId('cycle-realignment-preview').scrollIntoViewIfNeeded();
   await page.screenshot({path:info.outputPath('01-previsao.png')});
   const approve=panel.getByRole('button',{name:'Aprovar calendário'});
@@ -124,6 +125,7 @@ test('realinhamento exige prévias, confirmação distinta e exibição registra
   await panel.getByRole('checkbox').check();
   await approve.click();
   await expect(panel.getByText('1. Aprovação registrada')).toBeVisible();
+  await expect(panel).toContainText('competência interna 2027-01');
   await expect(panel.getByRole('button',{name:'Publicar aviso no aplicativo'})).toHaveCount(0);
   await panel.getByRole('button',{name:'Conferir texto do aviso'}).click();
   await expect(panel.getByTestId('cycle-notice-preview')).toContainText('pagamento preservado');
