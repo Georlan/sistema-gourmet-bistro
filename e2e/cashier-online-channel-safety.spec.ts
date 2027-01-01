@@ -270,3 +270,47 @@ test("Merchant exibe detalhes da unidade, modalidades, semana completa, pausas e
   await expect(canais.getByText("Editar horários",{exact:true})).toBeVisible();
   expect(hoursWrites).toBe(2);
 });
+
+test('Merchant pausa aceita 204 e mantém recibo pendente até readback sem reenvio', async ({page}) => {
+  await mockCashierBackend(page);
+  await page.route("**/caixa/configuracoes", route => route.fulfill({json:{...cashierConfig, cardapio_online_addon:true}}));
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.route("**/api/integracoes/canais/ifood", route => route.fulfill({json:{
+    provider:"ifood", connection:{state:"conectado", environment:"test", merchant_query_enabled:true, merchant_name:"Loja QA"},
+    payment_mappings:{prepaid:[],collect_on_delivery:[],review:[]}, internal_methods:[]
+  }}));
+  const nowIso="2027-01-01T15:00:00.000Z";
+  const fixture={id:"pause-original",description:"Pausa QA",start:"2027-01-01T14:00:00Z",end:"2027-01-01T18:00:00Z"};
+  let pauses=[fixture],writes=0,advance=false;
+  let receipt:{id:string;action:"resume";status:"pending"|"matched";updated_at:string}|null=null;
+  const payload=()=>({operations:[],hours:[],pauses,can_edit:receipt?.status!=="pending",revision:(receipt?"b":"a").repeat(64),checked_at:nowIso,pause_reconciliation:receipt});
+  await page.route("**/api/integracoes/canais/ifood/merchant",route=>{
+    if(route.request().method()==="POST"){
+      expect(route.request().postDataJSON().pause_id).toBe(fixture.id);
+      writes++;
+      receipt={id:"receipt-pause",action:"resume",status:"pending",updated_at:nowIso};
+      return route.fulfill({status:202,json:payload()});
+    }
+    if(advance&&receipt){pauses=[];receipt={...receipt,status:"matched"};}
+    return route.fulfill({json:payload()});
+  });
+  await page.route("**/relatorios/hoje", route => route.fulfill({json:{financeiro_disponivel:false,ativacao:null,alertas:[]}}));
+  await seedCashierSession(page);
+  await page.addInitScript(()=>{sessionStorage.setItem("koma_active_tab","inicio");sessionStorage.setItem("koma_active_subtab","resumo");});
+  await page.goto("/?view=caixa");
+  const canais=await openMerchantPanel(page);
+  await canais.getByText("Horários e pausas",{exact:true}).click();
+  await canais.getByRole("button",{name:"Encerrar pausa · Pausa QA"}).click();
+  await canais.getByRole("button",{name:"Confirmar no teste"}).click();
+  await expect(canais.getByText(/Encerramento da pausa enviado ao iFood/)).toBeVisible();
+  await expect(canais.getByText("Pausa QA",{exact:true})).toBeVisible();
+  await expect(canais.getByText("Editar horários",{exact:true})).toHaveCount(0);
+  await canais.getByRole("button",{name:"Conferir agenda"}).click();
+  await expect(canais.getByText(/Encerramento da pausa enviado ao iFood/)).toBeVisible();
+  expect(writes).toBe(1);
+  advance=true;
+  await canais.getByRole("button",{name:"Conferir agenda"}).click();
+  await expect(canais.getByText(/Última alteração de pausa confirmada/)).toBeVisible();
+  await expect(canais.getByText("Pausa QA",{exact:true})).toHaveCount(0);
+  expect(writes).toBe(1);
+});

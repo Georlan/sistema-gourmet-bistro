@@ -56,8 +56,10 @@ def bidir_env():
     merchant_a = str(uuid.uuid4())
     merchant_b = str(uuid.uuid4())
 
-    with SessionLocal() as db:
-        for rid, label, mid in ((rid_a, "A", merchant_a), (rid_b, "B", merchant_b)):
+    user_ids = {}
+    for rid, label, mid in ((rid_a, "A", merchant_a), (rid_b, "B", merchant_b)):
+        # This shared fixture must also run with a restricted PostgreSQL role.
+        with SessionLocal(restaurante_id=rid) as db:
             db.add(Restaurante(id=rid, nome=f"Bidir iFood {label} {suffix}", plano="premium"))
             db.flush()
             db.add(
@@ -128,18 +130,17 @@ def bidir_env():
                     authorized_modules={"events": True, "order": True, "merchant": True, "catalog": True},
                 )
             )
-        db.commit()
-        user_a = db.query(Usuario).filter_by(restaurante_id=rid_a).one()
-        user_b = db.query(Usuario).filter_by(restaurante_id=rid_b).one()
-        return {
-            "rid_a": rid_a,
-            "rid_b": rid_b,
-            "merchant_a": merchant_a,
-            "merchant_b": merchant_b,
-            "prod_a": f"prod-A-{suffix}",
-            "headers_a": {"Authorization": f"Bearer {create_access_token(str(user_a.id), rid_a, role='admin')}"},
-            "headers_b": {"Authorization": f"Bearer {create_access_token(str(user_b.id), rid_b, role='admin')}"},
-        }
+            db.commit()
+            user_ids[rid] = str(db.query(Usuario).filter_by(restaurante_id=rid).one().id)
+    return {
+        "rid_a": rid_a,
+        "rid_b": rid_b,
+        "merchant_a": merchant_a,
+        "merchant_b": merchant_b,
+        "prod_a": f"prod-A-{suffix}",
+        "headers_a": {"Authorization": f"Bearer {create_access_token(user_ids[rid_a], rid_a, role='admin')}"},
+        "headers_b": {"Authorization": f"Bearer {create_access_token(user_ids[rid_b], rid_b, role='admin')}"},
+    }
 
 
 # ---------------------------------------------------------------------------

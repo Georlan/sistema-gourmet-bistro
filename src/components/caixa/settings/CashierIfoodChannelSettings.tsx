@@ -218,7 +218,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const [activeBucket, setActiveBucket] = useState<PaymentBucket>('prepaid');
   const [catalogPending, setCatalogPending] = useState<CatalogPendingItem[]>([]);
   const [catalogLinks, setCatalogLinks] = useState<CatalogLinkEntry[]>([]);
-  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; nome: string }>>([]);
+  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; nome: string; preco?: number; grouped_options?: Array<{nome:string;options:Array<{id:string;nome:string;preco:number;ativo:boolean}>}> }>>([]);
   const [catalogModifiers, setCatalogModifiers] = useState<Array<{ id: string; nome: string }>>([]);
   const [selectedLocalByPath, setSelectedLocalByPath] = useState<Record<string, string>>({});
   const [linkSearch, setLinkSearch] = useState('');

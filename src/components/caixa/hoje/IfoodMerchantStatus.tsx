@@ -52,6 +52,7 @@ interface Status {
   checked_at: string;
   min_poll_interval_seconds?: number;
   hours_reconciliation?: { id: string; status: 'sending' | 'pending' | 'matched' | 'rejected' | 'uncertain' | 'conflict'; updated_at: string } | null;
+  pause_reconciliation?: { id: string; action: 'pause' | 'resume'; status: 'sending' | 'pending' | 'matched' | 'rejected' | 'uncertain' | 'conflict' | 'expired_unconfirmed'; updated_at: string } | null;
 }
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'] as const;
@@ -141,7 +142,11 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
   const [writeUncertain, setWriteUncertain] = useState('');
   const pendingHours = data?.hours_reconciliation;
   const hoursBlocked = pendingHours && ['sending', 'pending', 'uncertain', 'conflict'].includes(pendingHours.status);
+  const pendingPause = data?.pause_reconciliation;
+  const pauseBlocked = pendingPause && ['sending','pending','uncertain','conflict','expired_unconfirmed'].includes(pendingPause.status);
+  const agendaBlocked = hoursBlocked || pauseBlocked;
   const pending = useRef<AbortController | null>(null);
+  const uncertainPauseAfter = useRef<{ previousId: string | null; action: 'pause' | 'resume'; target: { description?: string; start?: string; end?: string; id?: string } } | undefined>(undefined);
   const uncertainHoursAfter = useRef<{ previousId: string | null; target: string } | undefined>(undefined);
 
   useEffect(() => {
@@ -150,14 +155,23 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
     setBusy(false);
     setWriteUncertain('');
     uncertainHoursAfter.current = undefined;
+    uncertainPauseAfter.current = undefined;
     return () => pending.current?.abort();
   }, [authorization]);
 
   async function refresh(proposal?: Proposal) {
     if (pending.current && !pending.current.signal.aborted) return;
-    if (proposal && (writeUncertain || hoursBlocked)) return;
+    if (proposal && (writeUncertain || agendaBlocked)) return;
     const rememberUncertainHours = () => {
-      if (!data || !proposal || !Array.isArray(proposal.payload.shifts)) return;
+      if (!data || !proposal) return;
+      if (proposal.payload.action === 'pause') {
+        const target = proposal.payload.pause as { description: string; start: string; end: string };
+        uncertainPauseAfter.current = { previousId: pendingPause?.id ?? null, action: 'pause', target };
+      } else if (proposal.payload.action === 'resume') {
+        const target = data.pauses.find(p => p.id === proposal.payload.pause_id);
+        if (target) uncertainPauseAfter.current = { previousId: pendingPause?.id ?? null, action: 'resume', target };
+      }
+      if (!Array.isArray(proposal.payload.shifts)) return;
       const { action, day, shifts } = proposal.payload;
       if (action !== 'hours' && action !== 'week_hours') return;
       const target = action === 'hours'
@@ -220,6 +234,18 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
             setWriteUncertain('');
             uncertainHoursAfter.current = undefined;
           }
+          const uncertainPause = uncertainPauseAfter.current;
+          if (uncertainPause && result.pause_reconciliation?.status === 'matched'
+            && result.pause_reconciliation.action === uncertainPause.action
+            && result.pause_reconciliation.id !== uncertainPause.previousId) {
+            const t = uncertainPause.target;
+            const confirmed = uncertainPause.action === 'resume'
+              ? !result.pauses.some((p: Status['pauses'][number]) => p.id === t.id)
+              : result.pauses.filter((p: Status['pauses'][number]) => p.description === t.description
+                && Math.floor(Date.parse(p.start)/1000) === Math.floor(Date.parse(t.start ?? '')/1000)
+                && Math.floor(Date.parse(p.end)/1000) === Math.floor(Date.parse(t.end ?? '')/1000)).length === 1;
+            if (confirmed) {setWriteUncertain(''); uncertainPauseAfter.current = undefined;}
+          }
         }
       }
     } catch {
@@ -267,7 +293,7 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
           <span>
             {busy
               ? 'Aguarde…'
-              : writeUncertain || hoursBlocked
+              : writeUncertain || agendaBlocked
                 ? 'Conferir agenda'
                 : error
                   ? 'Tentar novamente'
@@ -302,13 +328,29 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
         </div>
       )}
 
+      {pauseBlocked && (
+        <div role="status" className="flex items-start gap-2 rounded-md border p-3 text-sm" style={{ borderColor: 'var(--koma-border-strong)', color: 'var(--koma-text-primary)' }}>
+          <Clock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <p>{pendingPause.status === 'pending'
+            ? (pendingPause.action === 'resume' ? 'Encerramento da pausa enviado ao iFood.' : 'Pausa enviada ao iFood.') + ' A lista ainda é a última leitura. Aguarde e clique em Conferir agenda. Não envie novamente.'
+            : pendingPause.status === 'expired_unconfirmed'
+              ? (pendingPause.action === 'resume' ? 'A pausa venceu antes da confirmação do encerramento.' : 'O intervalo da pausa venceu antes da confirmação da criação.') + ' Solicite revisão; não envie novamente.'
+              : 'Alteração de pausa sem confirmação segura. Não envie novamente. Confira a agenda e solicite revisão.'}</p>
+        </div>
+      )}
+      {pendingPause?.status === 'matched' && !writeUncertain && (
+        <p role="status" className="text-xs font-medium" style={{ color: 'var(--koma-text-primary)' }}>
+          Última alteração de pausa confirmada no iFood · {localTime(pendingPause.updated_at)}
+        </p>
+      )}
+
       {pendingHours?.status === 'matched' && !writeUncertain && (
         <p role="status" className="text-xs font-medium" style={{ color: 'var(--koma-text-primary)' }}>
           Último envio de horário confirmado no iFood · {localTime(pendingHours.updated_at)}
         </p>
       )}
 
-      {writeUncertain && !hoursBlocked && (
+      {writeUncertain && !agendaBlocked && (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-medium"
@@ -513,12 +555,12 @@ function Unit({ apiBaseUrl, authorization }: { apiBaseUrl: string; authorization
                 })}
               </div>
 
-              {!data.can_edit && !hoursBlocked && (
+              {!data.can_edit && !agendaBlocked && (
                 <p className="text-xs" style={{ color: 'var(--koma-text-muted)' }}>
                   Para alterar, use o Portal do Parceiro.
                 </p>
               )}
-              {data.can_edit && !hoursBlocked && !error && !busy && !writeUncertain && <Schedule data={data} submit={refresh} />}
+              {data.can_edit && !agendaBlocked && !error && !busy && !writeUncertain && <Schedule data={data} submit={refresh} />}
             </div>
           </details>
         </div>

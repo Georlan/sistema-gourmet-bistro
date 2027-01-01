@@ -11,6 +11,7 @@ from ..adapters.orders.ifood_api import IfoodAPIError
 from ..adapters.orders.ifood_merchant import MIN_STATUS_POLL_INTERVAL_SECONDS, Merchant, Pause, Shift, preview_day, week
 from .ifood_pilot import IfoodPilotBlocked
 from .ifood_hours_receipt import HoursReceiptRepository, blocked, public_receipt
+from .ifood_pause_receipt import (PauseReceiptRepository, blocked as pause_blocked, public_receipt as public_pause_receipt, canonical, proposal)
 from .ifood_sandbox import read_scoped
 
 
@@ -72,6 +73,8 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
         store = Merchant(api, mid)
         repo = HoursReceiptRepository(scope)
         receipt = repo.read()
+        pause_repo = PauseReceiptRepository(scope)
+        pause_receipt = pause_repo.read()
 
         def schedule(hours=None, pauses=None):
             hours = store.hours() if hours is None else hours
@@ -81,6 +84,8 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
             # resurrect after a legitimate A→B→A schedule cycle.
             if receipt:
                 content.append(receipt["id"])
+            if pause_receipt:
+                content.append(pause_receipt["id"])
             revision = hashlib.sha256(json.dumps(content).encode()).hexdigest()
             return dict(hours=hours, pauses=pauses, revision=revision)
 
@@ -88,14 +93,19 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
             merchant = store.details(getattr(api, "_last_merchant_details", None))
             state = schedule()
             receipt = repo.reconcile(receipt, [row.model_dump() for row in state["hours"]])
+            pause_receipt = pause_repo.reconcile(pause_receipt, state["pauses"], datetime.now(timezone.utc))
             if change:
                 is_hours = isinstance(change, (DayChange, WeekChange))
-                fingerprint = hashlib.sha256(change.model_dump_json().encode()).hexdigest() if is_hours else None
+                fingerprint = hashlib.sha256(change.model_dump_json().encode()).hexdigest()
                 replay_pending = (is_hours and receipt and receipt["status"] == "pending"
                                   and receipt["fingerprint"] == fingerprint)
+                replay_pause = (not is_hours and pause_receipt and pause_receipt["status"] == "pending"
+                                and pause_receipt["fingerprint"] == fingerprint)
                 if blocked(receipt) and not replay_pending:
                     raise ValueError("Há uma alteração de horário sem confirmação.")
-                if not replay_pending:
+                if pause_blocked(pause_receipt) and not replay_pause:
+                    raise ValueError("Há uma pausa sem confirmação.")
+                if not replay_pending and not replay_pause:
                     if state["revision"] != change.revision:
                         raise ValueError("A agenda mudou.")
                     now = datetime.now(timezone.utc)
@@ -106,7 +116,8 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
                         if target != before:
                             receipt = repo.claim(fingerprint, [row.model_dump() for row in before],
                                                  [row.model_dump() for row in target],
-                                                 previous_id=receipt["id"] if receipt else None)
+                                                 previous_id=receipt["id"] if receipt else None,
+                                                 pause_previous_id=pause_receipt["id"] if pause_receipt else None)
                             try:
                                 store.submit_week(before, target)
                             except ValueError:
@@ -126,10 +137,46 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
                             if receipt["status"] == "conflict":
                                 raise IfoodAPIError("opening-hours", "readback_mismatch")
                             state = schedule(hours=observed)
-                    elif isinstance(change, SchedulePause):
-                        state = schedule(pauses=store.pause(change.pause, now))
                     else:
-                        state = schedule(pauses=store.remove(change.pause_id, now))
+                        before = state["pauses"]
+                        expected = canonical(before)
+                        if isinstance(change, SchedulePause):
+                            action = "pause"
+                            target = proposal(change.pause)
+                        else:
+                            action = "resume"
+                            matches = [p for p in expected if p["id"] == change.pause_id]
+                            if len(matches) != 1:
+                                raise ValueError("Pausa não encontrada ou vencida.")
+                            target = matches[0]
+                        pause_receipt = pause_repo.claim(
+                            fingerprint, expected, target, action,
+                            previous_id=pause_receipt["id"] if pause_receipt else None,
+                            hours_previous_id=receipt["id"] if receipt else None,
+                        )
+                        provider_id = None
+                        try:
+                            if action == "pause":
+                                _, provider_id = store.submit_pause(change.pause, now, expected=before)
+                            else:
+                                store.submit_remove(change.pause_id, now, expected=before)
+                                provider_id = change.pause_id
+                        except ValueError:
+                            pause_repo.transition(pause_receipt, "rejected", from_status="sending")
+                            raise
+                        except IfoodAPIError as exc:
+                            status = ("uncertain" if store.write_accepted or exc.reason in ("write_timeout", "write_uncertain")
+                                      else "rejected")
+                            pause_repo.transition(pause_receipt, status, from_status="sending")
+                            raise
+                        pause_receipt = pause_repo.transition(
+                            pause_receipt, "pending", from_status="sending", provider_id=provider_id,
+                        )
+                        observed = store.pauses(datetime.now(timezone.utc))
+                        pause_receipt = pause_repo.reconcile(pause_receipt, observed, datetime.now(timezone.utc))
+                        if pause_receipt["status"] == "conflict":
+                            raise IfoodAPIError("interruptions", "readback_mismatch")
+                        state = schedule(pauses=observed)
             operations = store.status()
         except ValidationError:
             raise IfoodAPIError("merchant", "invalid_response") from None
@@ -137,8 +184,9 @@ def snapshot(db, restaurant_id: int, change: DayChange | WeekChange | SchedulePa
             merchant=merchant,
             operations=operations,
             **state,
-            can_edit=enabled and not blocked(receipt),
+            can_edit=enabled and not blocked(receipt) and not pause_blocked(pause_receipt),
             hours_reconciliation=public_receipt(receipt),
+            pause_reconciliation=public_pause_receipt(pause_receipt),
             checked_at=datetime.now(timezone.utc),
             min_poll_interval_seconds=MIN_STATUS_POLL_INTERVAL_SECONDS,
         )

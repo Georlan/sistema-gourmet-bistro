@@ -22,6 +22,8 @@ from ..catalog_addons import effective_modifier_rules_and_groups_for_validation,
 from .catalog_draft_import import save_draft
 from ..models import (
     Categoria,
+    GrupoModificador,
+    ProdutoGrupoModificador,
     IfoodInboxEvent,
     MarketplaceCatalogLink,
     MarketplaceCatalogPendingItem,
@@ -294,6 +296,34 @@ def list_catalog_linking_state(
         .all()
     )
 
+    # UI C2 photo intake: expose group-specific choices (including paused non-archived),
+    # while the existing local_modifiers association list stays active-only.
+    test_binding = db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=restaurant_id,
+        provider="ifood", merchant_id=str(merchant_id or ""), active=True, environment="test",
+        authorization_status="authorized").first() if provider=="ifood" and restaurant_id not in {1,6} else None
+    show_group_metadata = bool(test_binding and isinstance(test_binding.authorized_modules,dict)
+        and test_binding.authorized_modules.get("catalog") is True)
+    product_ids = [p.id for p in products] if show_group_metadata else []
+    product_groups = db.query(ProdutoGrupoModificador).filter(
+        ProdutoGrupoModificador.restaurante_id == restaurant_id,
+        ProdutoGrupoModificador.produto_id.in_(product_ids),
+    ).all() if product_ids else []
+    group_ids = {row.grupo_id for row in product_groups}
+    groups = {row.id: row for row in db.query(GrupoModificador).filter(
+        GrupoModificador.restaurante_id == restaurant_id, GrupoModificador.id.in_(group_ids),
+    ).all()} if group_ids else {}
+    choices = db.query(OpcaoModificador).filter(OpcaoModificador.restaurante_id == restaurant_id,
+        OpcaoModificador.grupo_id.in_(group_ids), OpcaoModificador.arquivada.is_(False)).order_by(OpcaoModificador.nome.asc()).all() if group_ids else []
+    options_by_group = {}
+    for choice in choices:
+        options_by_group.setdefault(choice.grupo_id,[]).append({"id":str(choice.id),"nome":choice.nome,
+            "preco":float(choice.preco_adicional or 0),"ativo":bool(choice.ativo)})
+    grouped_by_product = {}
+    for row in product_groups:
+        grp = groups.get(row.grupo_id)
+        if grp:
+            grouped_by_product.setdefault(str(row.produto_id),[]).append({"nome":grp.nome,"options":options_by_group.get(grp.id,[])})
+
     pending_q = db.query(MarketplaceCatalogPendingItem).filter(
         MarketplaceCatalogPendingItem.restaurante_id == restaurant_id,
         MarketplaceCatalogPendingItem.provider == provider,
@@ -361,7 +391,8 @@ def list_catalog_linking_state(
             }
             for link in link_rows
         ],
-        "local_products": [{"id": str(p.id), "nome": p.nome, "preco": float(p.preco or 0)} for p in products],
+        "local_products": [{"id": str(p.id), "nome": p.nome, "preco": float(p.preco or 0),
+            **({"grouped_options": grouped_by_product.get(str(p.id),[])} if show_group_metadata else {})} for p in products],
         "local_modifiers": [{"id": str(m.id), "nome": m.nome, "preco": float(m.preco_adicional or 0)} for m in modifiers],
     }
 
@@ -526,6 +557,8 @@ def apply_batch_catalog_links(
     allow_overwrite: bool = False,
     provider: str = "ifood",
 ) -> dict[str, Any]:
+    from .ifood_catalog_receipt import guard_mapping_mutation
+    guard_mapping_mutation(db, restaurant_id, str(merchant_id or "").strip(), entries, provider=provider)
     preview = preview_batch_catalog_links(
         db,
         restaurant_id=restaurant_id,
@@ -769,6 +802,8 @@ def apply_authorized_catalog_import(
     operator_id: Optional[str | int] = None,
     provider: str = "ifood",
 ) -> dict[str, Any]:
+    from .ifood_catalog_receipt import guard_mapping_mutation
+    guard_mapping_mutation(db, restaurant_id, str(merchant_id or "").strip(), items, provider=provider)
     preview = preview_authorized_catalog_import(
         db,
         restaurant_id=restaurant_id,

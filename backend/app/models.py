@@ -2381,11 +2381,15 @@ class MarketplaceMerchantBinding(Base):
     authorized_modules = Column(JSON, nullable=True)
     last_event_at = Column(DateTime(timezone=True), nullable=True)
     last_sync_error = Column(Text, nullable=True)
+    catalog_write_generation = Column(BigInteger, nullable=False, default=0, server_default="0")
+    catalog_write_receipt = Column(JSON, nullable=True)
     merchant_hours_receipt = Column(JSON, nullable=True)
+    merchant_pause_receipt = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
 
     __table_args__ = (
+        CheckConstraint("catalog_write_generation >= 0", name="ck_marketplace_catalog_generation"),
         Index("ix_marketplace_bindings_tenant_provider", "restaurante_id", "provider", "active"),
         Index(
             "uq_marketplace_bindings_active_merchant",

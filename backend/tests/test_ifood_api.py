@@ -300,3 +300,61 @@ def test_catalog_rejection_handles_nested_error_envelopes_without_logging_messag
     assert "item.categoryId" in caplog.text
     assert "INVALID_VALUE" in caplog.text
     assert "private nested content" not in caplog.text
+
+
+@pytest.mark.parametrize("alias", ["code", "error_code", "errorCode"])
+def test_catalog_rejection_accepts_only_allowlisted_code_aliases(alias, caplog):
+    """Documented error_code and camelCase variants, with no raw provider data."""
+    from logging import WARNING
+
+    calls = []
+
+    def handler(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        calls.append(request.method)
+        return httpx.Response(400, json={
+            "error": {"details": [
+                {alias: "VALIDATION_ERROR", "path": "products[12].imagePath"},
+                {"violations": [
+                    {alias: "INVALID_FIELD", "field": "item.categoryId"},
+                    {alias: "secret-untrusted-code", "field": "customer@example.invalid"},
+                    {alias: ["private-malformed-array"]},
+                    {alias: {"secret": "private-malformed-object"}},
+                    {"arbitrary": {alias: "CONFLICT"}},
+                    {alias: "VALIDATION_ERROR", "message": "private-nested-message"},
+                ]},
+                "private-invalid-envelope",
+            ]},
+            "unknown": {alias: "NOT_FOUND"},
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with caplog.at_level(WARNING):
+            with pytest.raises(IfoodAPIError) as error:
+                IfoodAPI(client, CREDENTIALS).execute_catalog_write({
+                    "method": "PUT", "path": f"/catalog/v2.0/merchants/{MERCHANT_ID}/items",
+                    "json": {"secret": "private-submitted-json"},
+                })
+    assert error.value.status == 400 and calls == ["PUT"]
+    assert "'codes': ['INVALID_FIELD', 'VALIDATION_ERROR']" in caplog.text
+    assert "'fields': ['item.categoryId', 'products.imagePath']" in caplog.text
+    for forbidden in (
+        "secret-untrusted-code", "customer@example.invalid", "private-malformed-array",
+        "private-malformed-object", "private-invalid-envelope", "private-nested-message",
+        "private-submitted-json", "CONFLICT", "NOT_FOUND", "synthetic-token",
+        CREDENTIALS.client_secret, str(MERCHANT_ID),
+    ):
+        assert forbidden not in caplog.text
+
+
+def test_catalog_rejection_merges_mixed_code_aliases_deterministically():
+    from app.adapters.orders.ifood_api import _catalog_rejection_evidence
+
+    result = _catalog_rejection_evidence(httpx.Response(422, json={
+        "code": "VALIDATION_ERROR", "error_code": "INVALID_FIELD",
+        "errorCode": "MISSING_REQUIRED_FIELD",
+        "error": {"error_code": "VALIDATION_ERROR", "errorCode": "untrusted-value"},
+    }))
+    assert result["codes"] == ["INVALID_FIELD", "MISSING_REQUIRED_FIELD", "VALIDATION_ERROR"]
+    assert "untrusted-value" not in str(result)
