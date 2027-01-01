@@ -72,6 +72,7 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
     assert preview["depois_previsto"]["authorized_modules"]["catalog"] is True
     assert "fixture-secret" not in str(preview)
     assert "no-leak" not in str(preview)
+    assert calls == ["POST"]
     with SessionLocal(restaurante_id=rid) as db:
         row = db.get(MarketplaceMerchantBinding, binding_id)
         assert row.active is False
@@ -79,6 +80,8 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
 
     with pytest.raises(IfoodPilotBlocked, match="stale"):
         activate_test_binding(cfg, approved_revision="antiga")
+    # Revisão stale é recusada antes de usar a credencial: sem nova chamada OAuth.
+    assert calls == ["POST"]
 
     applied = activate_test_binding(cfg, approved_revision=preview["revisao"])
     assert applied["estado"] == "aplicado"
@@ -86,11 +89,13 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
     assert applied["depois"]["authorization_status"] == "authorized"
     assert applied["depois"]["auto_accept"] is False
     assert applied["piloto"] == "desligado"
+    assert calls == ["POST"] * 2
 
     rollback_preview = activate_test_binding(cfg, deactivate=True)
     assert rollback_preview["estado"] == "dry_run"
     assert rollback_preview["depois_previsto"]["active"] is False
     assert rollback_preview["depois_previsto"]["authorization_status"] == "pending"
+    assert calls == ["POST"] * 3
     rolled_back = activate_test_binding(
         cfg, approved_revision=rollback_preview["revisao"], deactivate=True
     )
@@ -100,7 +105,9 @@ def test_dry_run_apply_and_rollback_require_exact_revision(monkeypatch):
     assert rolled_back["depois"]["authorized_modules"]["order"] is True
     assert rolled_back["depois"]["authorized_modules"]["merchant"] is True
     assert rolled_back["depois"]["authorized_modules"]["catalog"] is True
-    assert calls == ["POST"] * 5
+    # 4 validações OAuth: dry-run, apply, dry-run rollback e rollback.
+    # A tentativa com revisão stale não chama OAuth (assert acima).
+    assert calls == ["POST"] * 4
 
 
 @pytest.mark.parametrize("rid", [1, 6])
