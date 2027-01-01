@@ -28,6 +28,7 @@ _SENSITIVE_HEADER_NAMES = frozenset({
     "x-signup-token",
     "x-koma-whatsapp-secret",
     "x-hub-signature-256",
+    "x-ifood-signature",
     "x-signature",
     "x-authenticity-token",
     "x-payload-signature",

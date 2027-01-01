@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -8,11 +8,25 @@ import path from 'node:path';
 
 const BACKEND_DIR = path.resolve(process.cwd(), 'backend');
 const PYTHON_BIN = process.env.KOMA_PYTHON_BIN || 'python3';
+const WEBHOOK_MERCHANT = 'e8072f12-e3da-592d-b661-0d47b25825e4';
+const WEBHOOK_SECRET = randomBytes(32).toString('hex');
+const WEBHOOK_ORDERS: Record<string, string> = {
+  retirada: 'bc9055c0-a6e6-5e09-bf89-3ae99f157206',
+  entrega: 'c9e4de5a-5e35-51f7-af90-557b09fd8d72',
+};
 
 const TEST_ENV: NodeJS.ProcessEnv = {
   ...process.env,
   PYTHONPATH: [BACKEND_DIR, path.resolve(process.cwd(), 'e2e/fixtures')].join(path.delimiter),
   ENVIRONMENT: 'test',
+  KOMA_IFOOD_PILOT_ENABLED: '1',
+  KOMA_IFOOD_PILOT_ENVIRONMENT: 'test',
+  KOMA_IFOOD_PILOT_RESTAURANT_ID: '992281',
+  KOMA_IFOOD_PILOT_MERCHANT_ID: WEBHOOK_MERCHANT,
+  KOMA_IFOOD_PILOT_PRESENCE: '0',
+  KOMA_IFOOD_CLIENT_ID: 'synthetic-e2e',
+  KOMA_IFOOD_CLIENT_SECRET: WEBHOOK_SECRET,
+  KOMA_IFOOD_APPROVED_CLIENT_ID: '',
   SECRET_KEY: randomBytes(32).toString('hex'),
   ENCRYPTION_KEY: randomBytes(32).toString('base64url').padEnd(44, '='),
 };
@@ -117,6 +131,7 @@ from app.models import (
     ProdutoInsumo,
     Restaurante,
     Usuario,
+    MarketplaceMerchantBinding as PersistedBinding,
 )
 from app.security import create_access_token
 from app.domain.orders.types import FulfillmentType
@@ -211,6 +226,9 @@ with SessionLocal() as db:
     )
     db.add(motoboy)
     db.flush()
+
+    db.add(PersistedBinding(restaurante_id=992281, provider="ifood", merchant_id="e8072f12-e3da-592d-b661-0d47b25825e4", active=True, auto_accept=False, environment="test", authorization_status="authorized", authorized_modules={"events": True, "order": True}))
+    db.commit()
 
     # 1. iFood pickup (retirada, prepaid)
     res_pickup = MarketplaceIngressService.ingest_order(
@@ -703,9 +721,14 @@ with SessionLocal() as db:
     for (const kind of ['retirada', 'entrega']) {
       const t0 = performance.now();
       const before = realtimeUpdates;
+      const wire = JSON.stringify({ id: `placed-${kind}`, merchantId: WEBHOOK_MERCHANT,
+        orderId: WEBHOOK_ORDERS[kind], code: 'PLC', fullCode: 'PLACED', createdAt: new Date().toISOString() });
+      const headers = { 'Content-Type': 'application/json', 'X-IFood-Signature': createHmac('sha256', WEBHOOK_SECRET).update(wire).digest('hex') };
+      const signed = await page.request.post(`${BACKEND_ORIGIN}/api/webhooks/ifood`, { data: wire, headers });
+      expect(signed.status(), await signed.text()).toBe(202);
       const arrival = await page.request.post(`${BACKEND_ORIGIN}/_e2e/marketplace-inbox/${kind}`);
       expect(arrival.status(), await arrival.text()).toBe(200);
-      expect(await arrival.json()).toEqual({ inserted: 1, created: 1 });
+      expect(await arrival.json()).toEqual({ inbox_count: 1, created: 1 });
       await expect.poll(() => realtimeUpdates).toBeGreaterThan(before);
 
       const button = page.getByRole('button', { name: /Novos pedidos/ });
@@ -715,8 +738,11 @@ with SessionLocal() as db:
       await expect(order).toHaveCount(1, { timeout: 15_000 });
       samplesMs.push(Math.round((performance.now() - t0) * 100) / 100);
 
+      await page.screenshot({ path: test.info().outputPath(`webhook-kanban-${kind}.png`) });
+      const signedReplay = await page.request.post(`${BACKEND_ORIGIN}/api/webhooks/ifood`, { data: wire, headers });
+      expect(signedReplay.status()).toBe(202);
       const replay = await page.request.post(`${BACKEND_ORIGIN}/_e2e/marketplace-inbox/${kind}`);
-      expect(await replay.json()).toEqual({ inserted: 0, created: 0 });
+      expect(await replay.json()).toEqual({ inbox_count: 1, created: 0 });
       await expect(order).toHaveCount(1);
       await drawer.getByRole('button', { name: 'Fechar novos pedidos' }).click();
     }

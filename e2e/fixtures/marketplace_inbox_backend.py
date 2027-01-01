@@ -1,13 +1,11 @@
 """FastAPI entry point used exclusively by the marketplace Playwright spec."""
 
-from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
 
-from app.adapters.orders.ifood_event_payload import IfoodOrderEvent
 from app.application.orders.commands import CustomerInput
 from app.application.orders.marketplace_ingress import (
     MarketplaceOrderIntake,
@@ -18,8 +16,7 @@ from app.application.orders.marketplace_ingress import (
 from app.database import SessionLocal
 from app.domain.orders.types import FulfillmentType
 from app.main import app
-from app.models import MarketplaceMerchantBinding
-from app.services.ifood_inbox import store_ifood_events
+from app.models import IfoodInboxEvent
 from app.services.marketplace_inbox_consumer import run_inbox_cycle
 
 
@@ -28,18 +25,15 @@ def simulate_marketplace_inbox(kind: Literal["retirada", "entrega"]):
     tenant = 992281  # Loja criada do zero pelo spec no banco descartável.
     merchant_id = str(uuid5(NAMESPACE_URL, "koma-e2e-inbox-merchant"))
     order_id = str(uuid5(NAMESPACE_URL, f"koma-e2e-inbox-{kind}"))
-    event = IfoodOrderEvent(f"placed-{kind}", merchant_id, order_id, "PLC", "PLACED",
-                           datetime.now(timezone.utc), "FOOD", "IFOOD")
-
+    # The actual signed HTTP route must have persisted the event first. This
+    # test-only endpoint merely runs the consumer with mock provider details.
     with SessionLocal(restaurante_id=tenant) as db:
-        binding = db.scalar(select(MarketplaceMerchantBinding).where(
-            MarketplaceMerchantBinding.restaurante_id == tenant,
-            MarketplaceMerchantBinding.merchant_id == merchant_id,
-        ))
-        if binding is None:
-            db.add(MarketplaceMerchantBinding(restaurante_id=tenant, provider="ifood", merchant_id=merchant_id))
-        inserted = store_ifood_events(db, restaurant_id=tenant, events=[event])
-        db.commit()
+        rows = db.scalars(select(IfoodInboxEvent).where(
+            IfoodInboxEvent.merchant_id == merchant_id,
+            IfoodInboxEvent.event_id == f"placed-{kind}",
+        )).all()
+        inbox_count = len(rows)
+        assert inbox_count == 1
 
     def fetcher(provider, mid, oid):
         assert (mid, oid) == (merchant_id, order_id)
@@ -56,4 +50,4 @@ def simulate_marketplace_inbox(kind: Literal["retirada", "entrega"]):
         )
 
     results = run_inbox_cycle(SessionLocal, worker_id="playwright-inbox", details_fetcher=fetcher)
-    return {"inserted": inserted, "created": sum(result.created for result in results.get(tenant, []))}
+    return {"inbox_count": inbox_count, "created": sum(result.created for result in results.get(tenant, []))}
