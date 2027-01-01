@@ -7,6 +7,19 @@ import { CustomerSession, mapCustomerProfile } from "./customerSession";
 export const customerSignedOutKey = (restaurantId: string | number) =>
   `koma_customer_signed_out:${String(restaurantId)}`;
 
+// A same-origin tab may have completed registration. This is only a wake-up
+// signal: no profile, JWT or capability is transmitted or persisted here.
+export const customerRegistrationConfirmedKey = (restaurantId: string | number) =>
+  `koma_customer_registration_confirmed:${String(restaurantId)}`;
+
+export function notifyCustomerRegistrationConfirmed(restaurantId: string | number): void {
+  try {
+    const key = customerRegistrationConfirmedKey(restaurantId);
+    localStorage.setItem(key, String(Date.now()));
+    localStorage.removeItem(key);
+  } catch { /* private mode: use the confirmation tab or sign in manually */ }
+}
+
 export function blockCustomerBrowserRestore(restaurantId: string | number): void {
   try { localStorage.setItem(customerSignedOutKey(restaurantId), "1"); } catch { /* private mode */ }
 }

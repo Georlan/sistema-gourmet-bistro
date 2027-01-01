@@ -286,6 +286,7 @@ export default function CardapioAuthModal({
             <p>Enviamos um link de confirmação para <b>{email.trim().toLowerCase()}</b>.</p>
             <p>Se o celular já tiver pedidos, também será necessário confirmá-lo para proteger seu histórico.</p>
             <button type="submit" disabled={isSubmitting} className="k-auth-action">{isSubmitting ? 'Reenviando...' : 'Reenviar e-mail'}</button>
+            <button type="button" className="k-auth-action" onClick={() => { setTab('login'); setErrorMessage(''); }}>Já confirmei, entrar</button>
             <button type="button" className="k-customer-auth__guest" onClick={() => { setRegisterStep('details'); setErrorMessage(''); }}>Alterar dados</button>
           </div>}
         </form>}

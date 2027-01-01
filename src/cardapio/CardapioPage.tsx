@@ -2,7 +2,7 @@ import { clearCheckoutDraft } from "./checkoutDraft";
 import { mapPublicMenuBrand, KOMA_PRIMARY, KOMA_BACKGROUND } from "./mapPublicMenuBrand";
 import { useActionDialog } from '../components/shared/useActionDialog';
 import { clearGuestCheckoutContact, guestResetKey, loadGuestCheckoutContact } from "./guestCheckoutSession";
-import { allowCustomerBrowserRestore, blockCustomerBrowserRestore, closeCustomerBrowserSession, customerSignedOutKey, restoreCustomerBrowserSession } from "./customerBrowserSession";
+import { allowCustomerBrowserRestore, blockCustomerBrowserRestore, closeCustomerBrowserSession, customerRegistrationConfirmedKey, customerSignedOutKey, restoreCustomerBrowserSession } from "./customerBrowserSession";
 import PixCopyCode from "./components/PixCopyCode";
 /**
  * @license
@@ -1101,6 +1101,34 @@ export default function CardapioPage() {
     window.addEventListener("storage", resetGuest);
     return () => window.removeEventListener("storage", resetGuest);
   }, [activeBrand?.id, user]);
+
+  // A verified account in another same-origin tab can restore via this
+  // restaurant's HttpOnly cookie. Do not replace an existing signed-in account.
+  useEffect(() => {
+    if (!activeBrand?.id || user || customerToken) return;
+    const restaurantId = activeBrand.id;
+    let cancelled = false;
+    let checking = false;
+    const onRegistration = (event: StorageEvent) => {
+      if (event.key !== customerRegistrationConfirmedKey(restaurantId) || !event.newValue
+        || checking || loadCustomerSession(restaurantId)) return;
+      checking = true;
+      void restoreCustomerBrowserSession(restaurantId).then(restored => {
+        if (cancelled || !restored || loadCustomerSession(restaurantId)) return;
+        saveCustomerSession(restaurantId, restored);
+        setUser(restored.profile);
+        setCustomerToken(restored.token);
+        setIsAuthOpen(false);
+      }).catch(() => {
+        // Keep login/guest available if the cookie or network is unavailable.
+      }).finally(() => { checking = false; });
+    };
+    window.addEventListener("storage", onRegistration);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("storage", onRegistration);
+    };
+  }, [activeBrand?.id, user, customerToken]);
 
   // Propagate account sign-out across tabs within this restaurant.
   useEffect(() => {

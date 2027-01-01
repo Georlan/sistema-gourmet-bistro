@@ -506,3 +506,51 @@ def test_browser_session_cookie_restores_only_correct_tenant_after_verified_sign
     )
     assert logout.status_code == 204
     assert "Max-Age=0" in logout.headers["set-cookie"]
+
+
+def test_reissue_email_after_lost_phone_step_keeps_guest_history_and_tenant_isolation(setup, monkeypatch):
+    client, factory, sent = setup
+    phone = "88999990071"
+    with factory() as db:
+        for rid, points in ((71, 77), (72, 12)):
+            with tenant_session_scope(db, rid):
+                db.add(Cliente(id=f"resume-guest-{rid}", restaurante_id=rid, telefone=phone,
+                               nome="Visitante QA", saldo_pontos=points, saldo_cashback=3.5))
+                db.commit()
+    payload = registration_payload(rid=71, email="resume@example.test", phone=phone)
+    assert client.post("/cardapio/clientes/cadastro/solicitar", json=payload).status_code == 202
+    first_link = sent[-1]["token"]
+    first = client.post("/cardapio/clientes/cadastro/confirmar", json={"token": first_link}).json()
+    assert first["status"] == "phone_verification_required"
+    assert "access_token" not in first
+    first_claim = first["registration_token"]
+
+    # A reload discards the in-memory capability. Reissuing the e-mail must
+    # revoke it and still require phone verification, rather than linking data.
+    assert client.post("/cardapio/clientes/cadastro/solicitar", json=payload).status_code == 202
+    second_link = sent[-1]["token"]
+    assert second_link != first_link
+    assert client.post("/cardapio/clientes/cadastro/confirmar", json={"token": first_link}).status_code == 400
+    second = client.post("/cardapio/clientes/cadastro/confirmar", json={"token": second_link}).json()
+    assert second["status"] == "phone_verification_required"
+    assert "access_token" not in second
+    claim = second["registration_token"]
+
+    monkeypatch.setattr(settings, "CUSTOMER_PHONE_VERIFICATION_ENABLED", True)
+    monkeypatch.setattr(routes, "generate_otp", lambda: "246810")
+    monkeypatch.setattr(routes, "enviar_codigo_otp_whatsapp", lambda *args, **kwargs: True)
+    assert client.post("/cardapio/clientes/cadastro/telefone/solicitar", json={"token": first_claim}).status_code == 400
+    assert client.post("/cardapio/clientes/cadastro/telefone/solicitar", json={"token": claim}).status_code == 202
+    assert client.post("/cardapio/clientes/cadastro/telefone/confirmar", json={"token": claim, "codigo": "000000"}).status_code == 400
+    result = client.post("/cardapio/clientes/cadastro/telefone/confirmar", json={"token": claim, "codigo": "246810"})
+    assert result.status_code == 200
+    assert result.json()["restaurante_id"] == 71
+    assert result.json()["cliente"]["id"] == "resume-guest-71"
+    assert result.json()["cliente"]["saldo_pontos"] == 77
+    assert result.json()["cliente"]["telefone_verificado"] is True
+    with factory() as db:
+        with tenant_session_scope(db, 72):
+            other = db.get(Cliente, "resume-guest-72")
+            assert other.email is None
+            assert other.senha_hash is None
+            assert other.saldo_pontos == 12

@@ -2,7 +2,7 @@ import React from 'react';
 import { API_BASE_URL } from '../../config/api';
 import { authFetch, authRequestErrorMessage } from '../../utils/authRequest';
 import { mapCustomerProfile, saveCustomerSession } from '../../cardapio/customerSession';
-import { allowCustomerBrowserRestore } from '../../cardapio/customerBrowserSession';
+import { allowCustomerBrowserRestore, notifyCustomerRegistrationConfirmed } from '../../cardapio/customerBrowserSession';
 import { takeCustomerRegistrationToken } from './customerRegistrationToken';
 
 type ConfirmationState = 'confirming' | 'phone_required' | 'done' | 'error';
@@ -19,12 +19,21 @@ interface SessionPayload {
 export default function CustomerRegistrationConfirmPage() {
   const [registrationToken, setRegistrationToken] = React.useState(() => takeCustomerRegistrationToken());
   const [phoneClaimToken, setPhoneClaimToken] = React.useState('');
-  const [state, setState] = React.useState<ConfirmationState>('confirming');
-  const [message, setMessage] = React.useState('');
+  const [state, setState] = React.useState<ConfirmationState>(registrationToken ? 'confirming' : 'error');
+  const [message, setMessage] = React.useState(registrationToken ? '' : 'Abra o link de confirmação enviado ao seu e-mail.');
   const [codeSent, setCodeSent] = React.useState(false);
   const [code, setCode] = React.useState('');
   const [busy, setBusy] = React.useState(false);
-  const [restaurantId, setRestaurantId] = React.useState<number | null>(null);
+  // Only the public restaurant ID survives a reload; never store the phone
+  // claim or e-mail token. A consumed link can be recovered by reissuing mail.
+  const [restaurantId, setRestaurantId] = React.useState<number | null>(() => {
+    const id = Number(new URLSearchParams(window.location.search).get('restaurante_id'));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  });
+  const rememberRestaurant = React.useCallback((id: number) => {
+    setRestaurantId(id);
+    window.history.replaceState(null, '', `/confirmar-cadastro?restaurante_id=${id}`);
+  }, []);
   const attemptedTokenRef = React.useRef('');
 
   const finishSession = React.useCallback((payload: SessionPayload) => {
@@ -39,10 +48,11 @@ export default function CustomerRegistrationConfirmPage() {
     // Registration-confirmation responses also establish an HttpOnly browser cookie.
     // Clear a previous explicit logout marker only after verified account confirmation.
     allowCustomerBrowserRestore(payload.restaurante_id);
-    setRestaurantId(payload.restaurante_id);
+    rememberRestaurant(payload.restaurante_id);
+    notifyCustomerRegistrationConfirmed(payload.restaurante_id);
     setState('done');
     setMessage('Conta confirmada. Você já pode continuar no cardápio.');
-  }, []);
+  }, [rememberRestaurant]);
 
   const confirmEmail = React.useCallback(async (token: string) => {
     if (!token) {
@@ -70,7 +80,7 @@ export default function CustomerRegistrationConfirmPage() {
         }
         setPhoneClaimToken(data.registration_token);
         setRegistrationToken('');
-        setRestaurantId(data.restaurante_id || null);
+        if (data.restaurante_id) rememberRestaurant(data.restaurante_id);
         setState('phone_required');
         setMessage(data.detail || 'Confirme também seu telefone para proteger o histórico existente.');
         return;
@@ -80,7 +90,7 @@ export default function CustomerRegistrationConfirmPage() {
       setState('error');
       setMessage(authRequestErrorMessage(error, 'Não foi possível confirmar seu cadastro.'));
     }
-  }, [finishSession]);
+  }, [finishSession, rememberRestaurant]);
 
   React.useEffect(() => {
     if (!registrationToken || attemptedTokenRef.current === registrationToken) return;
@@ -91,7 +101,7 @@ export default function CustomerRegistrationConfirmPage() {
   React.useEffect(() => {
     const captureToken = () => {
       const token = takeCustomerRegistrationToken();
-      if (!token) return;
+      if (!token || token === attemptedTokenRef.current) return;
       setRegistrationToken(token);
       setPhoneClaimToken('');
       setCode('');
@@ -195,8 +205,28 @@ export default function CustomerRegistrationConfirmPage() {
                 >
                   {busy ? 'Confirmando…' : 'Concluir cadastro'}
                 </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void requestPhoneCode()}
+                  className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/20 px-4 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  Reenviar código
+                </button>
               </form>
             )}
+          </div>
+        )}
+
+        {state === 'phone_required' && restaurantId && (
+          <div className="mt-4 space-y-2">
+            <p className="text-xs leading-relaxed text-gray-400">
+              Se fechar esta página, solicite um novo e-mail pelo cardápio. Seu telefone ainda precisa ser confirmado.
+            </p>
+            <button type="button" onClick={() => window.location.assign(`/cardapio?restaurante_id=${restaurantId}`)}
+              className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/20 px-4 text-sm font-bold text-white">
+              Voltar ao cardápio
+            </button>
           </div>
         )}
 
@@ -219,8 +249,14 @@ export default function CustomerRegistrationConfirmPage() {
               {message}
             </p>
             <p className="text-xs leading-relaxed text-gray-400">
-              Se o link expirou, volte ao cardápio e solicite um novo e-mail de confirmação.
+              Se o link expirou ou esta página foi recarregada antes de concluir o telefone, volte ao cardápio e solicite um novo e-mail. Se já confirmou a conta, entre com seu e-mail e senha.
             </p>
+            {restaurantId && (
+              <button type="button" onClick={() => window.location.assign(`/cardapio?restaurante_id=${restaurantId}`)}
+                className="flex min-h-11 w-full items-center justify-center rounded-xl border border-white/20 px-4 text-sm font-bold text-white">
+                Voltar ao cardápio
+              </button>
+            )}
           </div>
         )}
       </section>
