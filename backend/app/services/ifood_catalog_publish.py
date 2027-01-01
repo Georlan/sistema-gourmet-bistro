@@ -56,16 +56,25 @@ class CatalogPublishConflict(ValueError):
     pass
 
 
+_DRAFT_ACTIONS = frozenset({"create_simple_item", "create_grouped_item", "update_option_price", "update_option_status"})
+_DRAFT_BLOCK_REASON = ("Ação em rascunho de homologação. Escrita bloqueada até comprovar o contrato oficial "
+                       "e a reconciliação durável. Nenhuma alteração enviada ao iFood.")
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _fetch_remote_catalog_state(api, mid: UUID) -> tuple[UUID, tuple[str, ...], list[dict], dict[UUID, dict]]:
+def _fetch_remote_catalog_state(api, mid: UUID, *, strict=False) -> tuple[UUID, tuple[str, ...], list[dict], dict[UUID, dict]]:
     root = f"/catalog/v2.0/merchants/{mid}/catalogs"
     catalogs = api._json(api._get_response(root, "catalog"), "catalog")
     if not isinstance(catalogs, list) or not catalogs:
         raise StalePreview("Nenhum catálogo disponível encontrado na unidade.")
     available = [c for c in catalogs if isinstance(c, dict) and c.get("status") == "AVAILABLE"]
+    if strict and any(not isinstance(c.get("context"), list) or not c["context"]
+                      or any(not isinstance(ctx, str) or ctx not in {"DEFAULT", "WHITELABEL", "INDOOR"}
+                             for ctx in c["context"]) for c in available):
+        raise PermissionError("O catálogo retornou um contexto desconhecido; não é possível validar a prévia de teste.")
     default_matches = [c for c in available if "DEFAULT" in (c.get("context") or [])]
     if len(default_matches) != 1:
         raise StalePreview("Confira o catálogo padrão disponível na unidade.")
@@ -545,7 +554,7 @@ def preview_catalog_publish(
     def fetch_state(api, mid):
         if action in {"create_simple_item", "create_grouped_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
-        return _fetch_remote_catalog_state(api, mid)
+        return _fetch_remote_catalog_state(api, mid, strict=action in _DRAFT_ACTIONS)
     cid, contexts, categories, items_by_id = read_scoped(
         db, restaurant_id, "catalog", fetch_state, expected=merchant_id,
     )
@@ -570,6 +579,8 @@ def preview_catalog_publish(
         "summary": prepared["summary"],
         "conflicts": prepared["conflicts"],
         "requires_explicit_confirmation": True,
+        **({"execution_blocked": True, "execution_block_reason": _DRAFT_BLOCK_REASON}
+           if action in _DRAFT_ACTIONS else {}),
     }
 
 
@@ -584,7 +595,31 @@ def apply_catalog_publish(
     confirm_explicit: bool,
     operator_id: str | int | None = None,
 ) -> dict[str, Any]:
-    """Aplica publicação confirmada no iFood de teste após releitura fresca e readback."""
+    """Publicação legada autorizada; os novos contratos continuam apenas prévia."""
+    if action in _DRAFT_ACTIONS:
+        # No configuration, feature flag or request parameter can activate this
+        # candidate. A durable write claim and official protocol proof are pending.
+        raise PermissionError(_DRAFT_BLOCK_REASON)
+    return _apply_catalog_publish_motor(
+        db, restaurant_id=restaurant_id, merchant_id=merchant_id, action=action,
+        payload=payload, preview_id=preview_id, confirm_explicit=confirm_explicit,
+        operator_id=operator_id, write_scope=write_scoped,
+    )
+
+
+def _apply_catalog_publish_motor(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    action: str,
+    payload: dict[str, Any],
+    preview_id: str,
+    confirm_explicit: bool,
+    write_scope,
+    operator_id: str | int | None = None,
+) -> dict[str, Any]:
+    """Motor interno: candidatos só exercitados por transporte fake injetado em testes."""
     if confirm_explicit is not True:
         raise PermissionError("Confirmação explícita obrigatória antes de publicar no iFood.")
     if restaurant_id in {1, 6}:
@@ -604,7 +639,7 @@ def apply_catalog_publish(
     def _execute(api, mid: UUID) -> dict[str, Any]:
         if action in {"create_simple_item", "create_grouped_item", "update_option_price", "update_option_status"}:
             _require_remote_test_marker(api, mid)
-        cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid)
+        cid, contexts, categories, items_by_id = _fetch_remote_catalog_state(api, mid, strict=action in _DRAFT_ACTIONS)
         prepared = _prepare_action_plan(
             db,
             rid=restaurant_id,
@@ -653,7 +688,7 @@ def apply_catalog_publish(
         if action in {"update_option_price", "update_option_status"}:
             plan = prepared["option_plan"]
             _send(api, plan.request(), f"catalog_{action}")
-            rb_cid, rb_contexts, rb_categories, _ = _fetch_remote_catalog_state(api, mid)
+            rb_cid, rb_contexts, rb_categories, _ = _fetch_remote_catalog_state(api, mid, strict=True)
             if rb_cid != cid:
                 raise IfoodAPIError("catalog", "catalog_changed")
             rb_scope = _build_scope(restaurant_id, binding, rb_contexts)
@@ -682,7 +717,7 @@ def apply_catalog_publish(
                     category_id = UUID(str(cat_response["id"]))
                 except (KeyError, TypeError, ValueError):
                     raise IfoodAPIError("catalog_create_category", "missing_id") from None
-                fresh_cid, fresh_contexts, fresh_categories, _ = _fetch_remote_catalog_state(api, mid)
+                fresh_cid, fresh_contexts, fresh_categories, _ = _fetch_remote_catalog_state(api, mid, strict=True)
                 if fresh_cid != cid or fresh_contexts != contexts or not any(
                     cat.get("id") == str(category_id) and cat.get("name") == summary["category_name"]
                     and cat.get("status") == "AVAILABLE" and cat.get("template") == "DEFAULT"
@@ -704,7 +739,7 @@ def apply_catalog_publish(
                 spec = build_simple_item(scope, category_id, iid, product_uid, summary["name"],
                     prepared["description"], summary["ifood_price"], prepared["local_product_id"], image_path)
             _send(api, spec, f"catalog_{action}")
-            after_cid, after_contexts, after_categories, after_items = _fetch_remote_catalog_state(api, mid)
+            after_cid, after_contexts, after_categories, after_items = _fetch_remote_catalog_state(api, mid, strict=True)
             observed = after_items.get(iid)
             category_ok = any(cat.get("id") == str(category_id) and cat.get("name") == summary["category_name"]
                 and cat.get("status") == "AVAILABLE" and cat.get("template") == "DEFAULT"
@@ -795,7 +830,7 @@ def apply_catalog_publish(
         raise ValueError(f"Ação não suportada: {action}")
 
     try:
-        result = write_scoped(db, restaurant_id, "catalog", _execute, expected=merchant_id)
+        result = write_scope(db, restaurant_id, "catalog", _execute, expected=merchant_id)
     except (IfoodAPIError, IfoodPilotBlocked, PermissionError, ValueError) as exc:
         # Let the reader register a 429 cooldown first. Once any write succeeded,
         # a failure on readback or on the next batch is not a rejected request.

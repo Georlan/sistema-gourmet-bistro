@@ -62,10 +62,13 @@ from types import SimpleNamespace
 from app.main import app
 from app.services import ifood_catalog_publish as service
 from test_ifood_catalog_bidirectional import bidir_env
+from test_ifood_catalog_c1 import run_fake_candidate
+from app.services.ifood_catalog_remote import StalePreview
 
 
 @pytest.mark.parametrize("field,goal", [("price","3.25"), ("status","UNAVAILABLE")])
-def test_option_http_confirmed_scoped_readback(graph,bidir_env,monkeypatch,field,goal):
+@pytest.mark.parametrize("diverge", [True,False])
+def test_option_http_confirmed_scoped_readback(graph,bidir_env,monkeypatch,field,goal,diverge):
     scope,cats,iid,gid,oid,pid=graph
     mid=bidir_env["merchant_a"]
     cid=str(uuid4())
@@ -111,20 +114,21 @@ def test_option_http_confirmed_scoped_readback(graph,bidir_env,monkeypatch,field
     assert client.post(route+"aplicar",headers=headers,json={**apply,"confirm_explicit":False}).status_code==403
     opt=cats[0]["items"][0]["optionGroups"][0]["options"][0]
     opt["price"]={"value":1}
-    assert client.post(route+"aplicar",headers=headers,json=apply).status_code==409
+    with pytest.raises(StalePreview):
+        run_fake_candidate(bidir_env["rid_a"],apply,scoped)
     opt["price"]={"value":0}
     assert not writes
-    state["diverge"]=True
-    out=client.post(route+"aplicar",headers=headers,json=apply)
-    assert out.status_code==502
+    state["diverge"]=diverge
+    out=run_fake_candidate(bidir_env["rid_a"],apply,scoped)
+    assert out["readback_status"] == ("diverged" if diverge else "matched")
     assert len(writes)==1
-    state["diverge"]=False
-    # Synthetic fixture deliberately reset after divergent result. No live replay.
-    out=client.post(route+"aplicar",headers=headers,json=apply)
-    assert out.status_code==200 and out.json()["readback_status"]=="matched",out.text
-    assert len(writes)==2
-    noop=client.post(route+"previa",headers=headers,json=req)
-    assert noop.json()["noop"] is True
-    result=client.post(route+"aplicar",headers=headers,json={**req,"preview_id":noop.json()["preview_id"],"confirm_explicit":True})
-    assert result.status_code==200 and result.json()["noop"] is True
-    assert len(writes)==2
+    # Same preview cannot be sent again via public route, even after partial/uncertain write.
+    for _ in range(2):
+        assert client.post(route+"aplicar",headers=headers,json=apply).status_code==403
+    assert len(writes)==1
+    if not diverge:
+        noop=client.post(route+"previa",headers=headers,json=req)
+        assert noop.json()["noop"] is True
+        result=run_fake_candidate(bidir_env["rid_a"],{**req,"preview_id":noop.json()["preview_id"],"confirm_explicit":True},scoped)
+        assert result["noop"] is True
+        assert len(writes)==1

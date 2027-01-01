@@ -560,7 +560,7 @@ test('exibe importação rica (fotos, pizza, combo, horários, canais) e publica
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
 
-test('cria produto simples com foto e categoria depois de prévia explícita (fixture)', async ({ page }) => {
+test('prepara produto simples com foto e categoria sem publicar candidato (fixture)', async ({ page }) => {
   await mockCashierBackend(page);
   const merchant = randomUUID();
   const base = '**/api/integracoes/canais/ifood';
@@ -612,16 +612,12 @@ test('cria produto simples com foto e categoria depois de prévia explícita (fi
       image_data: 'data:image/png;base64,' + bytes.toString('base64') },
   });
   await expect(region.getByText(/Categoria: Teste Homologação/)).toBeVisible();
-  const confirm = region.getByRole('button', { name: 'Confirmar e publicar no iFood' });
-  await expect(confirm).toBeDisabled();
+  await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+  await expect(region.getByRole('button', { name: 'Confirmar e publicar no iFood' })).toHaveCount(0);
   expect(applyCalls).toBe(0);
-  await region.getByRole('checkbox').check();
-  await confirm.click();
-  await expect(region.getByRole('status')).toContainText('releitura confirmada');
-  expect(applyCalls).toBe(1);
 });
 
-test('altera preço e pausa de complemento vinculado somente com revisão (fixture)', async ({ page }) => {
+test('prepara preço e pausa de complemento vinculado sem publicar candidato (fixture)', async ({ page }) => {
   await mockCashierBackend(page);
   const merchant = randomUUID(), item = randomUUID(), option = randomUUID();
   const base = '**/api/integracoes/canais/ifood';
@@ -667,12 +663,10 @@ test('altera preço e pausa de complemento vinculado somente com revisão (fixtu
     else await region.getByLabel('Disponibilidade no iFood').selectOption('UNAVAILABLE');
     await region.getByRole('button',{name:'Gerar prévia de publicação'}).click();
     await expect(region.getByText('Complemento Teste',{exact:true}).last()).toBeVisible();
-    const confirm=region.getByRole('button',{name:'Confirmar e publicar no iFood'});
-    await expect(confirm).toBeDisabled();
-    await region.getByRole('checkbox').check();await confirm.click();
-    await expect(region.getByRole('status')).toContainText('releitura confirmada');
+    await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+    await expect(region.getByRole('button',{name:'Confirmar e publicar no iFood'})).toHaveCount(0);
   }
-  expect(attempts).toBe(2);
+  expect(attempts).toBe(0);
 });
 
 test('prepara grupo e dois complementos com fotos sem IDs manuais (fixture C2)', async ({ page }) => {
@@ -726,9 +720,7 @@ test('prepara grupo e dois complementos com fotos sem IDs manuais (fixture C2)',
   await region.getByLabel('Foto do complemento Complemento B').setInputFiles({name:'b.png',mimeType:'image/png',buffer:bufferB});
   await preview.click();
   await expect(region.getByText(/Complemento B · R.*0,00 · UNAVAILABLE/)).toBeVisible();
-  const confirm=region.getByRole('button',{name:'Confirmar e publicar no iFood'});
-  await expect(confirm).toBeDisabled();expect(applyCount).toBe(0);
-  await region.getByRole('checkbox').check();await confirm.click();
-  await expect(region.getByRole('status')).toContainText('releitura confirmada');
-  expect(applyCount).toBe(1);
+  await expect(region.getByText(/Rascunho de homologação/)).toBeVisible();
+  await expect(region.getByRole('button',{name:'Confirmar e publicar no iFood'})).toHaveCount(0);
+  expect(applyCount).toBe(0);
 });

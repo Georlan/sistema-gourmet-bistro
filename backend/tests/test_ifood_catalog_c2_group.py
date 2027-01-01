@@ -49,7 +49,9 @@ from app.database import SessionLocal
 from app.models import Produto, ProdutoGrupoModificador, GrupoModificador, OpcaoModificador, MarketplaceCatalogLink
 from app.services import ifood_catalog_publish as service
 from test_ifood_catalog_bidirectional import bidir_env
-from test_ifood_catalog_c1 import photo
+from test_ifood_catalog_c1 import photo, run_fake_candidate
+from app.adapters.orders.ifood_api import IfoodAPIError
+from app.services.ifood_catalog_remote import StalePreview
 
 
 @pytest.mark.parametrize("missing_photo", [False,True])
@@ -114,17 +116,21 @@ def test_c2_grouped_http_preview_and_complete_graph(bidir_env,monkeypatch,missin
     apply={**req,"preview_id":prev.json()["preview_id"],"confirm_explicit":True}
     assert client.post(route+"aplicar",headers=headers,json={**apply,"confirm_explicit":False}).status_code==403
     changed=deepcopy(apply);changed["payload"]["price"]="10.90"
-    assert client.post(route+"aplicar",headers=headers,json=changed).status_code==409
+    with pytest.raises(StalePreview):
+        run_fake_candidate(rid,changed,scoped)
     assert not writes
-    result=client.post(route+"aplicar",headers=headers,json=apply)
+    if missing_photo:
+        with pytest.raises(IfoodAPIError,match="unconfirmed"):
+            run_fake_candidate(rid,apply,scoped)
+    else:
+        result=run_fake_candidate(rid,apply,scoped)
+        assert result["readback_status"]=="matched"
     assert len(writes)==4
     assert all(w["path"].endswith("/image/upload") for w in writes[:3])
     assert writes[-1]["path"].endswith("/items")
-    if missing_photo:assert result.status_code==502
-    else:assert result.status_code==200 and result.json()["readback_status"]=="matched",result.text
     with SessionLocal(restaurante_id=rid) as db:
         rows=db.query(MarketplaceCatalogLink).filter_by(restaurante_id=rid,merchant_id=mid).all()
         assert len(rows)==(0 if missing_photo else 3)
-    if not missing_photo:
-        assert client.post(route+"aplicar",headers=headers,json=apply).status_code==409
-        assert len(writes)==4
+    for _ in range(2):
+        assert client.post(route+"aplicar",headers=headers,json=apply).status_code==403
+    assert len(writes)==4

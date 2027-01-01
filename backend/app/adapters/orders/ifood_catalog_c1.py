@@ -31,6 +31,10 @@ def build_image_upload(scope: Scope, data: str) -> dict:
                     or getattr(image, "n_frames", 1) != 1):
                 raise ValueError
             image.verify()
+        # JPEG verify() validates headers, not all compressed image data.
+        # Decode bounded content as well; reject truncated/invalid pixels.
+        with Image.open(BytesIO(blob), formats=tuple(_MIME.values())) as image:
+            image.load()
     except (ValueError, Error, OSError, Image.DecompressionBombError, UnidentifiedImageError):
         raise ValueError("A foto é inválida, excede 5 MB ou tem dimensões fora do limite.") from None
     return {

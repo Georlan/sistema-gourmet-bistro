@@ -25,6 +25,8 @@ interface PublishPreviewResponse {
   summary: Record<string, unknown>;
   conflicts: Array<{ reason: string; name?: string }>;
   requires_explicit_confirmation: boolean;
+  execution_blocked?: boolean;
+  execution_block_reason?: string;
 }
 
 interface Props {
@@ -62,6 +64,7 @@ export default function IfoodCatalogPublish({
   const isGroupedCreate = mode === 'create_grouped_item';
   const isPhotoCreate = mode === 'create_simple_item' || isGroupedCreate;
   const isProductMode = mode === 'upsert_item' || isPhotoCreate;
+  const isDraftMode = isPhotoCreate || isOptionMode;
   const [optionPhotos, setOptionPhotos] = useState<Record<string,string>>({});
   const optionPhotoRevision = useRef(0);
   const optionReadVersions = useRef<Record<string,number>>({});
@@ -196,7 +199,7 @@ export default function IfoodCatalogPublish({
   }
 
   async function applyPublish() {
-    if (busy || uncertain || abortRef.current || !preview || !confirmed) return;
+    if (busy || uncertain || abortRef.current || !preview || !confirmed || isDraftMode || preview.execution_blocked) return;
     setPreview(null);
     setConfirmed(false);
     const ctrl = new AbortController();
@@ -589,7 +592,7 @@ export default function IfoodCatalogPublish({
               {preview.summary.category_name != null && (
                 <p>Categoria: {String(preview.summary.category_name)} · {preview.summary.create_category ? 'Criar categoria' : 'Usar categoria existente'}</p>
               )}
-              {preview.summary.photo_sha256 != null && <p>Foto selecionada · envio somente após confirmação.</p>}
+              {preview.summary.photo_sha256 != null && <p>Foto selecionada para revisão.</p>}
               {groupSummary && <div className="space-y-1">
                 <p>{groupSummary.name} · {groupSummary.min} a {groupSummary.max} escolhas</p>
                 {groupSummary.options.map(o => <p key={o.name}>{o.name} · {currency.format(o.price)} · {o.status} · foto selecionada</p>)}
@@ -609,7 +612,11 @@ export default function IfoodCatalogPublish({
             </p>
           )}
 
-          {preview.noop ? (
+          {isDraftMode || preview.execution_blocked ? (
+            <p role="status" className="text-xs font-medium text-koma-foreground">
+              {preview.execution_block_reason || 'Rascunho de homologação. Escrita bloqueada até comprovar o contrato oficial e a reconciliação durável. Nada foi enviado ao iFood.'}
+            </p>
+          ) : preview.noop ? (
             <p className="text-xs text-koma-muted">O valor informado já está igual no iFood. Nenhuma escrita necessária.</p>
           ) : (
             <>
