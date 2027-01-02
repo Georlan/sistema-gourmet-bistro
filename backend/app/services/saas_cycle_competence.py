@@ -47,10 +47,11 @@ def active_cycle_mapping(db, restaurant_id: int) -> dict[str, Any] | None:
             raise ValueError
     except (KeyError,TypeError,ValueError,AttributeError) as exc:
         raise CycleRealignmentConflict("Ativação de competência inválida.") from exc
-    return {"first_due":first,"anchor_day":p["anchor_day"],"offset":1,
+    from .saas_cycle_grace_correction import corrected_mapping
+    return corrected_mapping(db,restaurant_id,{"first_due":first,"anchor_day":p["anchor_day"],"offset":1,
         "historical_invoice_id":approval.historical_invoice_id,"plan":p,
         "approval_id":approval.id,"activated_at":_utc(activation.activated_at),
-        "transition_grace_until":deadline}
+        "transition_grace_until":deadline})
 
 
 def subscription_competence(db, restaurant_id: int, due_at: dt.datetime) -> str:
@@ -98,7 +99,7 @@ def authorized_cycle_release(db, restaurant_id: int, mapping):
     if (_utc(release.due_at) != mapping["first_due"]
             or release.competence != mapping["plan"]["first_competence"]
             or Decimal(str(release.amount)) != Decimal(mapping["plan"]["amount"])
-            or not mapping["activated_at"] <= _utc(release.released_at) < mapping["transition_grace_until"]):
+            or not mapping["activated_at"] <= _utc(release.released_at) < mapping["original_transition_grace_until"]):
         raise CycleRealignmentConflict("Liberação não corresponde à aprovação e carência auditadas.")
     return release
 
@@ -128,7 +129,7 @@ def realigned_emission_block_reason(db, restaurant_id, subscription, due_at,
     if due == mapping["first_due"]:
         if automatic and not release.automatic_allowed:
             return "realigned_cycle_manual_only"
-        if automatic and _utc(now) >= mapping["transition_grace_until"]:
+        if automatic and _utc(now) >= mapping["original_transition_grace_until"]:
             return "realigned_cycle_authorization_window_expired"
         if (Decimal(str(release.amount)) != resolved_price.amount
                 or resolved_price.contract_protocol != mapping["plan"]["contract_protocol"]

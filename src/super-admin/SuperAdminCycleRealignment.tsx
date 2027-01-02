@@ -4,7 +4,8 @@ import {formatCurrency} from '../config/subscriptionPlans';
 
 type Invoice={id:string;period:string;commercialPeriod?:string|null;status:string;provider?:string|null;subscriptionAmount:string;dueAt:{fortalezaDate:string|null};paidAt:{fortalezaDate:string|null}};
 type Approval={id:string;revision:string;historical_invoice_id:string;first_due:string;first_competence:string;amount:string};
-type Status={approval:Approval|null;publication?:{id:string;published_at:string}|null;display?:{at:string;evidence_type:string}|null;activation?:{at:string;grace_until:string}|null;release?:{at:string;manual_only:boolean}|null};
+type GraceCorrection={approval_id:string;revision:string;message:string;first_due:string;original_grace_until:string;corrected_grace_until:string;publication_id:string|null;published_at:string|null;displayed_at:string|null;applied_at:string|null};
+type Status={correction?:GraceCorrection|null;approval:Approval|null;publication?:{id:string;published_at:string}|null;display?:{at:string;evidence_type:string}|null;activation?:{at:string;grace_until:string}|null;release?:{at:string;manual_only:boolean}|null};
 type Preview={tenant_id:number;historical_invoice_id:string;historical_period:string;historical_start:string;historical_end:string;historical_commercial_period:string;first_commercial_period:string;historical_paid_at:string;first_due:string;first_competence:string;amount:string;contract_protocol:string;grace_days:number;revision:string;applied:false};
 type Notice={approval_id:string;message:string;revision:string;sent:false};
 type Activation={approval_id:string;notice_at:string;first_due:string;grace_deadline:string;first_competence:string;commercial_period:string;amount:string;revision:string};
@@ -35,6 +36,9 @@ function parseStatus(data:unknown):Status {
     (s.display&&(!date(s.display.at)||!['displayed','ack'].includes(s.display.evidence_type)))||
     (s.activation&&(!date(s.activation.at)||!date(s.activation.grace_until)))||
     (s.release&&(!date(s.release.at)||typeof s.release.manual_only!=='boolean'))||
+    (s.correction&&(!str(s.correction.approval_id)||s.correction.approval_id!==a.id||!rev(s.correction.revision)||
+      !date(s.correction.first_due)||!date(s.correction.original_grace_until)||!date(s.correction.corrected_grace_until)||
+      !str(s.correction.message)||(s.correction.applied_at&&!s.correction.displayed_at)))||
     (s.display&&!s.publication)||(s.activation&&!s.display)||(s.release&&!s.activation))
     throw Error('Estado do realinhamento inconsistente.');
   return s;
@@ -53,6 +57,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
   const [activation,setActivation]=useState<Activation|null>(null);
   const [release,setRelease]=useState<ReleasePreview|null>(null);
   const [releaseMode,setReleaseMode]=useState<'automatic'|'manual'>('automatic');
+  const [correction,setCorrection]=useState<GraceCorrection|null>(null);
   const [reason,setReason]=useState('');
   const [confirmed,setConfirmed]=useState(false);
   const [error,setError]=useState('');
@@ -64,7 +69,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
   const canRead=!!permissions?.includes('billing:read');
   const canManage=canRead&&!!permissions?.includes('billing:manage');
   const paid=invoices.filter(i=>i.status==='paid'&&i.provider==='asaas');
-  const invalidate=()=>{setPreview(null);setNotice(null);setActivation(null);setRelease(null);setReason('');setConfirmed(false);setFeedback('');};
+  const invalidate=()=>{setPreview(null);setNotice(null);setActivation(null);setRelease(null);setCorrection(null);setReason('');setConfirmed(false);setFeedback('');};
   useEffect(()=>()=>{abort.current?.abort();},[]);
   async function request(path:string,signal:AbortSignal,payload?:object){
     const response=await superAdminFetch(path,{signal,...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});
@@ -140,11 +145,40 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
       const p=await request(base+'/release-preview?automatic_allowed='+String(automatic),signal) as ReleasePreview;
       if(!p||p.approval_id!==a.id||!rev(p.revision)||!date(p.first_due)||!date(p.grace_deadline)
         || !validMonth(p.competence)||!validMonth(p.commercial_period)||!validMoney(p.amount)
-        || Date.parse(p.first_due)!==Date.parse(a.first_due)||Date.parse(p.grace_deadline)!==Date.parse(status.activation!.grace_until)
+        || Date.parse(p.first_due)!==Date.parse(a.first_due)||Date.parse(p.grace_deadline)!==Date.parse(status.correction?.applied_at?status.correction.corrected_grace_until:status.activation!.grace_until)
         || p.competence!==a.first_competence||Number(p.amount)!==Number(a.amount)||p.automatic_allowed!==automatic)
         throw Error('Prévia de emissão inconsistente com a autorização e carência.');
       setRelease(p);
     });
+  }
+  function makeCorrection(){
+    invalidate();
+    if(!canRead||!status?.activation)return;
+    return run(async signal=>{
+      const p=await request(base+'/grace-correction-preview',signal) as GraceCorrection;
+      if(!p||p.approval_id!==status.approval?.id||!rev(p.revision)||!str(p.message)||
+        !date(p.first_due)||!date(p.original_grace_until)||!date(p.corrected_grace_until)||
+        Date.parse(p.first_due)!==Date.parse(status.approval!.first_due)||
+        Date.parse(p.original_grace_until)!==Date.parse(status.activation!.grace_until)||
+        Date.parse(p.corrected_grace_until)!==Date.parse(p.first_due)+5*86400000||
+        Date.parse(p.original_grace_until)<=Date.parse(p.corrected_grace_until))
+        throw Error('Prévia da retificação não confirmada.');
+      setCorrection(p);
+    });
+  }
+  function confirmCorrection(){
+    if(!canManage||!confirmed||!correction||reason.trim().length<5||correction.applied_at)return;
+    const p=correction, applying=!!p.publication_id;
+    if(applying&&!p.displayed_at)return;
+    return run(async signal=>{
+      const body={revision:p.revision,confirm_explicit:true,reason:reason.trim()};
+      await request(base+'/grace-correction-'+(applying?'apply':'publish'),signal,body);
+      invalidate();const next=await readStatus(signal);
+      if(!next.correction||next.correction.revision!==p.revision||!next.correction.publication_id||
+        (applying&&!next.correction.applied_at))throw Error('Retificação não confirmada na releitura.');
+      setFeedback(applying?'Prazo corrigido. Faturas e autorização de emissão preservadas.':'Aviso corretivo publicado; prazo anterior preservado até registrar exibição e aplicar.');
+      onChanged?.();
+    },true);
   }
   function confirm(stage:Stage){
     if(!canManage||!confirmed||reason.trim().length<5||reason.trim().length>500||!status)return;
@@ -213,7 +247,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
           </div>
           <div className="space-y-2">
             <strong>3. Ativação do novo ciclo</strong>
-            {status.activation?<p role="status" className="text-xs">Ativado em {time(status.activation.at)}. Carência até {time(status.activation.grace_until)}.</p>:status.display?.evidence_type==='displayed'&&<button type="button" disabled={busy||disabled} className={button} onClick={()=>void makeActivation()}>Conferir prévia da ativação</button>}
+            {status.activation?<p role="status" className="text-xs">Ativado em {time(status.activation.at)}. Carência original até {time(status.activation.grace_until)}.{status.correction?.applied_at?' Prazo retificado até '+time(status.correction.corrected_grace_until)+'.':''}</p>:status.display?.evidence_type==='displayed'&&<button type="button" disabled={busy||disabled} className={button} onClick={()=>void makeActivation()}>Conferir prévia da ativação</button>}
             {activation&&<dl data-testid="cycle-activation-preview" className="rounded-lg border border-koma-border p-3 grid gap-2 sm:grid-cols-2 text-xs">
               <div><dt className="text-koma-muted">Exibido em</dt><dd>{time(activation.notice_at)}</dd></div>
               <div><dt className="text-koma-muted">Carência efetiva até</dt><dd>{time(activation.grace_deadline)}</dd></div>
@@ -222,6 +256,24 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
               <div><dt className="text-koma-muted">Valor mensal</dt><dd>{money(activation.amount)}</dd></div>
             </dl>}
           </div>
+          {status.correction&&<div className="space-y-2 rounded-lg border border-koma-border p-3">
+            <strong>Retificar carência excepcional</strong>
+            <p className="text-xs">Prazo anterior: {time(status.correction.original_grace_until)}. Padrão: cinco dias após vencimento, {time(status.correction.corrected_grace_until)}.</p>
+            {status.correction.applied_at?<p role="status" className="text-xs">Retificação aplicada em {time(status.correction.applied_at)}.</p>:<>
+              {Date.now()>=Date.parse(status.correction.corrected_grace_until)?<p role="status" className="text-xs">Prazo novo expirado. Prazo anterior preservado, sem redução retroativa.</p>:<>
+                {status.correction.publication_id&&<p className="text-xs">{status.correction.displayed_at?'Exibição registrada em '+time(status.correction.displayed_at):'Aguardando exibição do aviso corretivo. A emissão não depende desta etapa.'}</p>}
+                <button type="button" className={button} disabled={busy||disabled} onClick={()=>void makeCorrection()}>Conferir prévia da retificação</button>
+              </>}
+            </>}
+            {correction&&<div className="space-y-2 rounded-lg border border-koma-border p-3 text-xs">
+              <p className="whitespace-pre-wrap">{correction.message}</p>
+              {canManage&&(!correction.publication_id||correction.displayed_at)&&<>
+                <label className="grid gap-1">Motivo auditável<textarea value={reason} disabled={busy} maxLength={500} rows={2} onChange={e=>setReason(e.target.value)} className={field}/></label>
+                <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>{correction.publication_id?'Confirmo reduzir a carência para o prazo exibido.':'Confirmo publicar aviso corretivo, sem reduzir a carência.'}</label>
+                <button type="button" className={button} disabled={busy||disabled||!confirmed||reason.trim().length<5} onClick={()=>void confirmCorrection()}>{correction.publication_id?'Aplicar retificação':'Publicar aviso corretivo'}</button>
+              </>}
+            </div>}
+          </div>}
           {status.activation&&<div className="space-y-2 rounded-lg border border-koma-border p-3">
             <strong>4. Autorizar emissão desta mensalidade</strong>
             {status.release?<p role="status" className="text-xs">{status.release.manual_only?'Emissão manual autorizada.':'Emissão automática autorizada.'} Em {time(status.release.at)}.</p>:<>

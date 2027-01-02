@@ -1299,6 +1299,28 @@ def cycle_realign_release(restaurant_id:int,payload:CycleRealignReleasePayload,
         automatic_allowed=payload.automatic_allowed)
 
 
+@router.get("/restaurants/{restaurant_id}/cycle-realignment/grace-correction-preview")
+def grace_correction_preview(restaurant_id:int, admin=Depends(require_super_admin_permission("billing:read"))):
+    from ..services.saas_cycle_grace_correction import preview
+    return _realign_domain(preview,restaurant_id)
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/grace-correction-publish")
+def grace_correction_publish(restaurant_id:int,payload:CycleRealignConfirmPayload,
+                             admin=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_grace_correction import publish
+    return _realign_domain(publish,restaurant_id,revision=payload.revision,confirm_explicit=payload.confirm_explicit,
+                           actor=_realign_actor(admin),reason=payload.reason)
+
+
+@router.post("/restaurants/{restaurant_id}/cycle-realignment/grace-correction-apply")
+def grace_correction_apply(restaurant_id:int,payload:CycleRealignConfirmPayload,
+                           admin=Depends(require_super_admin_permission("billing:manage"))):
+    from ..services.saas_cycle_grace_correction import apply
+    return _realign_domain(apply,restaurant_id,revision=payload.revision,confirm_explicit=payload.confirm_explicit,
+                           actor=_realign_actor(admin),reason=payload.reason)
+
+
 @router.get("/restaurants/{restaurant_id}/cycle-realignment/status")
 def cycle_realign_status(restaurant_id:int,
                           admin:dict=Depends(require_super_admin_permission("billing:read"))):
@@ -1313,7 +1335,11 @@ def cycle_realign_status(restaurant_id:int,
         notice=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
         act=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
         release=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id,approval_id=a.id).one_or_none()
-        return {"approval":{"id":a.id,"revision":a.revision,"historical_invoice_id":a.historical_invoice_id,
+        from ..services.saas_cycle_grace_correction import status
+        from ..services.saas_cycle_competence import active_cycle_mapping
+        mapping=active_cycle_mapping(db,restaurant_id) if act else None
+        correction=status(db,restaurant_id,mapping)
+        return {"correction":correction,"approval":{"id":a.id,"revision":a.revision,"historical_invoice_id":a.historical_invoice_id,
                 "first_due":a.plan.get("first_due"),"first_competence":a.plan.get("first_competence"),"amount":a.plan.get("amount")},
                 "publication":{"id":pub.id,"published_at":pub.published_at} if pub else None,
                 "display":{"at":notice.seen_at,"evidence_type":notice.evidence_type} if notice else None,

@@ -362,6 +362,7 @@ jobs:
             backend/tests/test_saas_cycle_independent_qa.py \
             backend/tests/test_saas_cycle_late_monthly.py \
             backend/tests/test_saas_cycle_auto_emission.py \
+            backend/tests/test_saas_cycle_grace_correction.py \
             --junitxml=/tmp/koma-saas-cycle-pg.xml | tee /tmp/koma-saas-cycle-pg.log
           KOMA_SAAS_PG_TEST_URL="$REALIGNMENT_PG_BOOTSTRAP_TEST_URL" python -m pytest -q -ra -x \
             backend/tests/test_trial_calendar_cancellation_qa.py -k 'general_commercial_scope or new_trial_calendar or general_commercial_worker' \

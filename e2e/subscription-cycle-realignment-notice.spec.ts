@@ -329,3 +329,25 @@ test('emissão autorizada torna a mensalidade corrigida pagável sem POST autom�
   await expect(panel).toContainText('pix-sintetico-corrigido');
   expect(charges).toBe(1);
 });
+
+test('aviso corretivo aparece no início sem impor ciência ou alterar prazo',async({page},info)=>{
+  await mockCashierBackend(page);await seedAdmin(page);
+  await page.addInitScript(()=>{sessionStorage.setItem('koma_active_tab','inicio');sessionStorage.setItem('koma_active_subtab','resumo');});
+  let displayed=false,ackCalls=0;
+  const corrected={...notice,correction:true,message:'Retificação: a tolerância padrão é de cinco dias após vencimento. Prazo novo: 04/01/2027 às 00:00. Até a aplicação da retificação, permanece o prazo anterior.',grace_until:'2027-01-07T03:00:00Z'};
+  await page.route('**/api/subscription/cycle-realignment/notice',route=>route.fulfill({json:{notice:{...corrected,displayed_at:displayed?seenAt:null,evidence_type:displayed?'displayed':null}}}));
+  await page.route('**/api/subscription/cycle-realignment/notice/*/displayed',route=>{
+    expect(route.request().postDataJSON()).toEqual({revision,displayed:true});displayed=true;
+    return route.fulfill({json:{id:'qa-correction-evidence',seen_at:seenAt,evidence_type:'displayed'}});
+  });
+  await page.route('**/api/subscription/cycle-realignment/notice/*/acknowledged',route=>{ackCalls++;return route.fulfill({json:{acknowledged:true,acknowledged_at:seenAt,displayed_at:seenAt}})});
+  await page.goto('/?view=caixa');
+  const banner=page.getByTestId('koma-cycle-realignment-notice');
+  await expect(banner).toContainText('Retificação da tolerância da mensalidade');
+  await expect(banner).toContainText('04/01/2027');
+  await expect.poll(()=>displayed).toBe(true);
+  await expect(banner).toContainText('A carência original continua vigente');
+  await expect(banner.getByRole('button',{name:'Marcar como lido'})).toBeEnabled();
+  expect(ackCalls).toBe(0);
+  await page.screenshot({path:info.outputPath('retificacao-inicio.png')});
+});

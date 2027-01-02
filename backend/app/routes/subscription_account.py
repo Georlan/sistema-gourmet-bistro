@@ -525,6 +525,9 @@ def report_realign_notice_displayed(publication_id:str,payload:CycleRealignDispl
     if not publication or publication["publication_id"]!=publication_id:
         raise HTTPException(404,"Aviso não encontrado.")
     try:
+        from ..services.saas_cycle_grace_correction import report_display
+        if publication.get("correction"):
+            return report_display(rid,publication_id,user_id=user.id,revision=payload.revision,confirm_seen=payload.displayed)
         return acknowledge_notice(rid,publication["approval_id"],user_id=user.id,
             revision=payload.revision,confirm_seen=payload.displayed,publication_id=publication_id,
             evidence_type="displayed")
