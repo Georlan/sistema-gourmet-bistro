@@ -89,6 +89,15 @@ async function fixture(page:Page,permissions:string[]){
         state={...state,activation:{at:'2027-01-01T22:00:00Z',grace_until:grace}};
         return route.fulfill({json:{...activation,applied:true,emission_released:false}});
       }
+      if(suffix==='/release-preview'){
+        expect(url.searchParams.get('automatic_allowed')).toBe('true');
+        return route.fulfill({json:{...activation,revision:'d'.repeat(64),competence:'2027-01',automatic_allowed:true,manual_only:false}});
+      }
+      if(suffix==='/release'){
+        expect(body).toEqual({revision:'d'.repeat(64),confirm_explicit:true,reason:'Emissão automática sintética',automatic_allowed:true});
+        state={...state,release:{at:'2027-01-01T22:01:00Z',manual_only:false}};
+        return route.fulfill({json:{manual_only:false}});
+      }
       throw Error('Rota mutável indevida '+suffix);
     }
     if(p.endsWith('/webhooks'))return route.fulfill({json:{events:[]}});
@@ -159,9 +168,19 @@ test('realinhamento exige prévias, confirmação distinta e exibição registra
   await panel.getByLabel('Motivo auditável do realinhamento').fill('Ativação sintética');
   await panel.getByRole('checkbox').check();
   await panel.getByRole('button',{name:'Ativar novo calendário'}).click();
-  await expect(panel.getByText('Emissão não liberada neste fluxo.')).toBeVisible();
+  await expect(panel.getByText('4. Autorizar emissão desta mensalidade')).toBeVisible();
   expect(calls.filter(c=>c.method==='POST').map(c=>c.route)).toEqual(['/preview','/approve','/approval-qa/publish','/approval-qa/publish','/approval-qa/activate']);
-  await expect(panel.getByRole('button',{name:/emitir|liberar emissão/i})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Autorizar emissão',exact:true})).toHaveCount(0);
+  await panel.getByRole('button',{name:'Conferir prévia da emissão'}).click();
+  await expect(panel.getByTestId('cycle-release-preview')).toContainText('Automática (worker)');
+  const release=panel.getByRole('button',{name:'Autorizar emissão',exact:true});
+  await expect(release).toBeDisabled();
+  await panel.getByLabel('Motivo auditável do realinhamento').fill('Emissão automática sintética');
+  await expect(release).toBeDisabled();
+  await panel.getByRole('checkbox').check();
+  await release.click();
+  await expect(panel.getByText(/Emissão automática autorizada/)).toBeVisible();
+  expect(calls.filter(c=>c.method==='POST' && c.route==='/release')).toHaveLength(1);
 });
 
 test('realinhamento leitura apenas e prévia divergente falha fechada',async({page})=>{

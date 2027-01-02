@@ -718,6 +718,16 @@ def _apply_asaas_settlement(
     return True
 
 
+_REALIGNED_EMISSION_BLOCK_MESSAGES = {
+    "realigned_cycle_emission_not_authorized": "Calendário realinhado aguarda autorização operacional de emissão.",
+    "realigned_cycle_manual_only": "A primeira cobrança realinhada foi autorizada apenas para emissão manual.",
+    "realigned_cycle_authorization_window_expired": "A janela de emissão automática da primeira cobrança expirou; confira a cobrança.",
+    "realigned_cycle_calendar_conflict": "Calendário ou carência divergem da liberação autorizada.",
+    "realigned_cycle_terms_conflict": "Competência ou valor diverge da liberação autorizada.",
+    "realigned_cycle_first_invoice_not_settled": "Mensalidade de realinhamento ainda não liquidada.",
+}
+
+
 def ensure_asaas_invoice_charge(
     db: Session,
     *,
@@ -730,6 +740,8 @@ def ensure_asaas_invoice_charge(
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
     allow_reissue: bool = True,
+    automatic: bool = False,
+    expected_due_at: dt.datetime | None = None,
 ) -> dict[str, Any]:
     """Gera ou reutiliza a cobrança única da assinatura no Asaas (Pix + Fatura hospedada)."""
     with _tenant_charge_lock(restaurant_id):
@@ -742,6 +754,8 @@ def ensure_asaas_invoice_charge(
             billing_type=billing_type,
             allow_early=allow_early,
             allow_reissue=allow_reissue,
+            automatic=automatic,
+            expected_due_at=expected_due_at,
             now=now,
             asaas_service=asaas_service,
         )
@@ -759,11 +773,11 @@ def _ensure_asaas_invoice_charge_locked(
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
     allow_reissue: bool = True,
+    automatic: bool = False,
+    expected_due_at: dt.datetime | None = None,
 ) -> dict[str, Any]:
-    from .saas_cycle_competence import active_cycle_mapping, subscription_competence
-    from ..saas_billing_models import SaaSCycleRealignmentRelease
-    if active_cycle_mapping(db,restaurant_id) and not db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).first():
-        raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
+    from .saas_cycle_competence import active_cycle_mapping, realigned_emission_block_reason
+    from .saas_cycle_realign import CycleRealignmentConflict
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     clean_billing_type = (billing_type or "PIX").strip().upper()
@@ -872,6 +886,15 @@ def _ensure_asaas_invoice_charge_locked(
             "message": "Ainda não há cobrança vencida.",
         }
 
+    # Fail closed before payer/price/provider work for an unreleased exception.
+    from .saas_cycle_competence import authorized_cycle_release
+    try:
+        mapping = active_cycle_mapping(db, restaurant_id)
+        if mapping and not authorized_cycle_release(db, restaurant_id, mapping):
+            raise HTTPException(409, _REALIGNED_EMISSION_BLOCK_MESSAGES["realigned_cycle_emission_not_authorized"])
+    except CycleRealignmentConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+
     try:
         resolved_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=subscription)
     except FounderPriceConflictError as exc:
@@ -881,27 +904,16 @@ def _ensure_asaas_invoice_charge_locked(
 
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
-    mapping=active_cycle_mapping(db,restaurant_id)
-    if mapping:
-        release=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).one_or_none()
-        if not release or clean_billing_type!="PIX" or utc(release.due_at)>due_at:
-            raise HTTPException(409, "Calendário realinhado aguarda autorização operacional de emissão.")
-        if (subscription.billing_due_day!=mapping["anchor_day"] or subscription.grace_days!=5
-                or int(subscription.payment_term_days or 0)!=0):
-            raise HTTPException(409, "Calendário ou carência divergem da liberação autorizada.")
-        if utc(release.due_at)==due_at:
-            if (release.competence!=subscription_competence(db,restaurant_id,due_at)
-                    or Decimal(str(release.amount))!=resolved_price.amount
-                    or resolved_price.contract_protocol!=mapping["plan"]["contract_protocol"]
-                    or utc(subscription.grace_until)!=mapping["transition_grace_until"]):
-                raise HTTPException(409, "Competência ou valor diverge da liberação autorizada.")
-        else:
-            # Subsequent user-initiated Pix requests return to the recurring
-            # rules after the corrective invoice has actually been settled.
-            first_invoice=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=restaurant_id,
-                period=release.competence,status="paid").one_or_none()
-            if not first_invoice or utc(first_invoice.subscription_due_at)!=utc(release.due_at):
-                raise HTTPException(409, "Mensalidade de realinhamento ainda não liquidada.")
+    if expected_due_at is not None and utc(expected_due_at) != due_at:
+        raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
+    try:
+        mapping=active_cycle_mapping(db,restaurant_id)
+        reason=realigned_emission_block_reason(db,restaurant_id,subscription,due_at,resolved_price,
+            now=now,automatic=automatic,billing_type=clean_billing_type,mapping=mapping)
+    except CycleRealignmentConflict as exc:
+        raise HTTPException(409,str(exc)) from None
+    if reason:
+        raise HTTPException(409, _REALIGNED_EMISSION_BLOCK_MESSAGES[reason])
     asaas._ensure_ready()
     invoice = ensure_subscription_invoice(
         db,
@@ -943,6 +955,8 @@ def _ensure_asaas_invoice_charge_locked(
             is_founder=resolved_price.is_founder,
         )
 
+    if expected_due_at is not None and (utc(subscription.current_period_end) or utc(subscription.trial_ends_at)) != utc(expected_due_at):
+        raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
     if invoice.status == "refunded":
         raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
     if _get_payment_conflict(invoice) is not None:
@@ -2909,6 +2923,16 @@ def is_subscription_eligible_for_auto_billing(
     if resolved_price.amount <= Decimal("0.00"):
         return False, "zero_subscription_amount", {}
 
+    from .saas_cycle_competence import realigned_emission_block_reason, subscription_competence
+    from .saas_cycle_realign import CycleRealignmentConflict
+    try:
+        block_reason=realigned_emission_block_reason(db,int(subscription.restaurante_id),subscription,
+            due_at,resolved_price,now=now,automatic=True)
+        if block_reason:
+            return False, block_reason, {"dueAt":due_at,"period":subscription_competence(db,int(subscription.restaurante_id),due_at)}
+    except CycleRealignmentConflict:
+        return False,"realigned_cycle_calendar_conflict",{"dueAt":due_at}
+
     allow_early_emit = bool(emission_at is not None and now >= emission_at and now < due_at)
     return True, "eligible", {
         "dueAt": due_at,
@@ -3010,7 +3034,12 @@ def process_auto_billing_for_tenant(
                 cooldown_seconds=300.0,
                 dedup_key="price_divergence",
             )
-        return {"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
+        result={"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
+        if reason.startswith("realigned_cycle_"):
+            result["manualRequired"]=True
+            if meta.get("period"):
+                result["period"]=meta["period"]
+        return result
 
     due_at: dt.datetime = meta["dueAt"]
     resolved_price = meta["resolvedPrice"]
@@ -3061,17 +3090,26 @@ def process_auto_billing_for_tenant(
             except Exception:
                 pass
 
-    # A cycle realignment is manual-only, even after release. Dry-run must
-    # report the same barrier as execution before evaluating payer identity.
-    from .saas_cycle_competence import active_cycle_mapping
-    if active_cycle_mapping(db, restaurant_id):
-        return {
-            "restaurantId": restaurant_id,
-            "action": "skipped",
-            "reason": "realigned_cycle_emission_not_authorized",
-            "period": period_key,
-            "manualRequired": True,
-        }
+    # Recheck authorization at the worker boundary as well as in eligibility;
+    # the provider path validates it again under the subscription row lock.
+    from .saas_cycle_competence import active_cycle_mapping, realigned_emission_block_reason
+    from .saas_cycle_realign import CycleRealignmentConflict
+    try:
+        mapping=active_cycle_mapping(db,restaurant_id)
+        block_reason=realigned_emission_block_reason(db,restaurant_id,sub,due_at,resolved_price,
+            now=now,automatic=True,mapping=mapping)
+    except CycleRealignmentConflict:
+        block_reason="realigned_cycle_calendar_conflict"
+    if block_reason:
+        return {"restaurantId":restaurant_id,"action":"skipped","reason":block_reason,
+                "period":period_key,"manualRequired":True}
+    # An explicit operator-scoped batch is not authority to broaden automatic
+    # realigned issuance; preserve both global flags and configured allowlist.
+    if mapping and not dry_run and not respect_auto_billing_gate:
+        if not is_auto_billing_enabled():
+            return {"restaurantId":restaurant_id,"action":"skipped","reason":"auto_billing_disabled"}
+        if not is_tenant_in_auto_billing_allowlist(restaurant_id):
+            return {"restaurantId":restaurant_id,"action":"skipped","reason":"tenant_not_in_allowlist"}
 
     email, name, tax_id = _resolve_auto_billing_payer(
         db,
@@ -3122,6 +3160,8 @@ def process_auto_billing_for_tenant(
                 billing_type=billing_type,
                 allow_early=bool(meta.get("allowEarly", False)),
                 allow_reissue=False,
+                automatic=True,
+                expected_due_at=due_at,
                 now=now,
                 asaas_service=asaas_service,
             )

@@ -3,6 +3,7 @@
 Activation is an explicit, audited internal transaction; never inferred from approval.
 """
 import datetime as dt
+from decimal import Decimal
 from typing import Any
 
 from ..saas_billing_models import SaaSCycleRealignment, SaaSCycleRealignmentActivation, SaaSCycleRealignmentNotice
@@ -48,6 +49,7 @@ def active_cycle_mapping(db, restaurant_id: int) -> dict[str, Any] | None:
         raise CycleRealignmentConflict("Ativação de competência inválida.") from exc
     return {"first_due":first,"anchor_day":p["anchor_day"],"offset":1,
         "historical_invoice_id":approval.historical_invoice_id,"plan":p,
+        "approval_id":approval.id,"activated_at":_utc(activation.activated_at),
         "transition_grace_until":deadline}
 
 
@@ -85,6 +87,65 @@ def invoice_commercial_reference(db, restaurant_id: int, invoice) -> dict:
     return {"commercialPeriod":_month_key(due),"commercialDueAt":due.isoformat()}
 
 
+def authorized_cycle_release(db, restaurant_id: int, mapping):
+    """Return only the immutable release that matches this exact activation."""
+    from ..saas_billing_models import SaaSCycleRealignmentRelease
+    release = db.query(SaaSCycleRealignmentRelease).filter_by(
+        restaurante_id=restaurant_id, approval_id=mapping["approval_id"],
+    ).one_or_none()
+    if release is None:
+        return None
+    if (_utc(release.due_at) != mapping["first_due"]
+            or release.competence != mapping["plan"]["first_competence"]
+            or Decimal(str(release.amount)) != Decimal(mapping["plan"]["amount"])
+            or not mapping["activated_at"] <= _utc(release.released_at) < mapping["transition_grace_until"]):
+        raise CycleRealignmentConflict("Liberação não corresponde à aprovação e carência auditadas.")
+    return release
+
+
+def realigned_emission_block_reason(db, restaurant_id, subscription, due_at,
+                                    resolved_price, *, now, automatic, billing_type="PIX", mapping=None):
+    """Shared preflight and locked emission gate; no writes or provider calls.
+
+    A manual release never authorizes the first automatic charge. Once the
+    exact corrective invoice is settled, subsequent cycles use the ordinary
+    worker gates with their current accepted commercial terms.
+    """
+    from ..models import DirectPixFeeInvoice
+    if mapping is None:
+        mapping = active_cycle_mapping(db, restaurant_id)
+    if mapping is None:
+        return None
+    due = _utc(due_at)
+    release = authorized_cycle_release(db, restaurant_id, mapping)
+    if not release or billing_type != "PIX" or due < mapping["first_due"]:
+        return "realigned_cycle_emission_not_authorized"
+    if (subscription.billing_due_day != mapping["anchor_day"]
+            or subscription.grace_days != 5
+            or int(subscription.payment_term_days or 0) != 0
+            or due != _anchor_in_month(due, mapping["anchor_day"])):
+        return "realigned_cycle_calendar_conflict"
+    if due == mapping["first_due"]:
+        if automatic and not release.automatic_allowed:
+            return "realigned_cycle_manual_only"
+        if automatic and _utc(now) >= mapping["transition_grace_until"]:
+            return "realigned_cycle_authorization_window_expired"
+        if (Decimal(str(release.amount)) != resolved_price.amount
+                or resolved_price.contract_protocol != mapping["plan"]["contract_protocol"]
+                or _utc(subscription.grace_until) != mapping["transition_grace_until"]):
+            return "realigned_cycle_terms_conflict"
+        return None
+    first_invoice = db.query(DirectPixFeeInvoice).filter_by(
+        restaurante_id=restaurant_id, period=release.competence, status="paid",
+    ).one_or_none()
+    if (not first_invoice or not first_invoice.subscription_due_at
+            or _utc(first_invoice.subscription_due_at) != mapping["first_due"]
+            or Decimal(str(first_invoice.subscription_amount or 0)) != Decimal(str(release.amount))):
+        return "realigned_cycle_first_invoice_not_settled"
+    return None
+
+
+
 def first_cycle_view(db, restaurant_id: int, subscription) -> dict | None:
     """First corrected cycle as recognized by the committed activation.
 
@@ -108,7 +169,7 @@ def first_cycle_view(db, restaurant_id: int, subscription) -> dict | None:
         # mismatched invoice as paid or payable. Mutation guards stay strict.
         state = "review"
     elif invoice is None:
-        state = "pending_emission"
+        state = "authorized_pending_emission" if authorized_cycle_release(db, restaurant_id, mapping) else "pending_emission"
     elif invoice.status == "paid":
         state = "paid"
     elif invoice.status == "open":

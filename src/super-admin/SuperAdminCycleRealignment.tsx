@@ -8,7 +8,8 @@ type Status={approval:Approval|null;publication?:{id:string;published_at:string}
 type Preview={tenant_id:number;historical_invoice_id:string;historical_period:string;historical_start:string;historical_end:string;historical_commercial_period:string;first_commercial_period:string;historical_paid_at:string;first_due:string;first_competence:string;amount:string;contract_protocol:string;grace_days:number;revision:string;applied:false};
 type Notice={approval_id:string;message:string;revision:string;sent:false};
 type Activation={approval_id:string;notice_at:string;first_due:string;grace_deadline:string;first_competence:string;commercial_period:string;amount:string;revision:string};
-type Stage='approve'|'publish'|'activate';
+type ReleasePreview={approval_id:string;first_due:string;competence:string;commercial_period:string;amount:string;grace_deadline:string;revision:string;automatic_allowed:boolean};
+type Stage='approve'|'publish'|'activate'|'release';
 const field='min-h-10 w-full min-w-0 rounded-lg border border-koma-border bg-koma-card px-3 text-sm';
 const button='sa-btn-secondary min-h-10 px-3 text-xs disabled:opacity-50';
 const rev=(x:unknown)=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
@@ -33,7 +34,7 @@ function parseStatus(data:unknown):Status {
     (s.publication&&(!str(s.publication.id)||!date(s.publication.published_at)))||
     (s.display&&(!date(s.display.at)||!['displayed','ack'].includes(s.display.evidence_type)))||
     (s.activation&&(!date(s.activation.at)||!date(s.activation.grace_until)))||
-    (s.release&&(!date(s.release.at)||s.release.manual_only!==true))||
+    (s.release&&(!date(s.release.at)||typeof s.release.manual_only!=='boolean'))||
     (s.display&&!s.publication)||(s.activation&&!s.display)||(s.release&&!s.activation))
     throw Error('Estado do realinhamento inconsistente.');
   return s;
@@ -50,6 +51,8 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
   const [preview,setPreview]=useState<Preview|null>(null);
   const [notice,setNotice]=useState<Notice|null>(null);
   const [activation,setActivation]=useState<Activation|null>(null);
+  const [release,setRelease]=useState<ReleasePreview|null>(null);
+  const [releaseMode,setReleaseMode]=useState<'automatic'|'manual'>('automatic');
   const [reason,setReason]=useState('');
   const [confirmed,setConfirmed]=useState(false);
   const [error,setError]=useState('');
@@ -61,7 +64,7 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
   const canRead=!!permissions?.includes('billing:read');
   const canManage=canRead&&!!permissions?.includes('billing:manage');
   const paid=invoices.filter(i=>i.status==='paid'&&i.provider==='asaas');
-  const invalidate=()=>{setPreview(null);setNotice(null);setActivation(null);setReason('');setConfirmed(false);setFeedback('');};
+  const invalidate=()=>{setPreview(null);setNotice(null);setActivation(null);setRelease(null);setReason('');setConfirmed(false);setFeedback('');};
   useEffect(()=>()=>{abort.current?.abort();},[]);
   async function request(path:string,signal:AbortSignal,payload?:object){
     const response=await superAdminFetch(path,{signal,...(payload?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}:{})});
@@ -129,40 +132,56 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
       setActivation(p);
     });
   }
+  function makeRelease(){
+    invalidate();const a=status?.approval;
+    if(!canRead||!a||!status?.activation||status.release)return;
+    return run(async signal=>{
+      const automatic=releaseMode==='automatic';
+      const p=await request(base+'/release-preview?automatic_allowed='+String(automatic),signal) as ReleasePreview;
+      if(!p||p.approval_id!==a.id||!rev(p.revision)||!date(p.first_due)||!date(p.grace_deadline)
+        || !validMonth(p.competence)||!validMonth(p.commercial_period)||!validMoney(p.amount)
+        || Date.parse(p.first_due)!==Date.parse(a.first_due)||Date.parse(p.grace_deadline)!==Date.parse(status.activation!.grace_until)
+        || p.competence!==a.first_competence||Number(p.amount)!==Number(a.amount)||p.automatic_allowed!==automatic)
+        throw Error('Prévia de emissão inconsistente com a autorização e carência.');
+      setRelease(p);
+    });
+  }
   function confirm(stage:Stage){
     if(!canManage||!confirmed||reason.trim().length<5||reason.trim().length>500||!status)return;
     const a=status.approval;
-    const p=stage==='approve'?preview:stage==='publish'?notice:activation;
+    const p=stage==='approve'?preview:stage==='publish'?notice:stage==='activate'?activation:release;
     if(!p||(!a&&stage!=='approve')||(a&&stage==='approve')||(stage==='publish'&&status.publication)||
-      (stage==='activate'&&(status.display?.evidence_type!=='displayed'||status.activation)))return;
+      (stage==='activate'&&(status.display?.evidence_type!=='displayed'||status.activation))||
+      (stage==='release'&&(!status.activation||status.release)))return;
     return run(async signal=>{
-      const url=stage==='approve'?base+'/approve':base+'/'+encodeURIComponent(a!.id)+'/'+stage;
-      const body={revision:p.revision,confirm_explicit:true,reason:reason.trim(),...(stage==='approve'?{invoice_id:invoiceId,first_due_date:due}:{})};
+      const url=stage==='approve'?base+'/approve':stage==='release'?base+'/release':base+'/'+encodeURIComponent(a!.id)+'/'+stage;
+      const body={revision:p.revision,confirm_explicit:true,reason:reason.trim(),...(stage==='approve'?{invoice_id:invoiceId,first_due_date:due}:stage==='release'?{automatic_allowed:release!.automatic_allowed}:{})};
       invalidate();setStatus(null);
       await request(url,signal,body);
       const next=await readStatus(signal);
       if(stage==='approve'&&(!next.approval||next.approval.revision!==p.revision||next.approval.historical_invoice_id!==invoiceId))throw Error('Aprovação não confirmada na releitura.');
       if(stage==='publish'&&(!next.publication||next.approval?.id!==a?.id))throw Error('Publicação não confirmada na releitura.');
       if(stage==='activate'&&(!next.activation||next.approval?.id!==a?.id))throw Error('Ativação não confirmada na releitura.');
-      setFeedback(stage==='approve'?'Aprovação registrada. Nenhum aviso ou cobrança enviado.':stage==='publish'?'Aviso publicado no sistema. Exibição ainda depende do administrador da loja.':'Ativação registrada. Nenhuma cobrança emitida por esta ação.');
+      if(stage==='release'&&(!next.release||next.approval?.id!==a?.id||next.release.manual_only===release!.automatic_allowed))throw Error('Liberação de emissão não confirmada na releitura.');
+      setFeedback(stage==='approve'?'Aprovação registrada. Nenhum aviso ou cobrança enviado.':stage==='publish'?'Aviso publicado no sistema. Exibição ainda depende do administrador da loja.':stage==='activate'?'Ativação registrada. Nenhuma cobrança emitida por esta ação.':'Autorização de emissão registrada. A cobrança poderá ser disponibilizada conforme as regras do servidor.');
       onChanged?.();
     },true);
   }
-  const stage:Stage|null=preview?'approve':notice?'publish':activation?'activate':null;
-  const confirmationLabel=stage==='approve'?'Confirmo aprovar este calendário, sem publicar nem alterar o ciclo.':stage==='publish'?'Confirmo publicar este aviso no aplicativo, sem ativar ou cobrar.':'Confirmo ativar o calendário e a carência apresentada, sem emitir cobrança.';
+  const stage:Stage|null=preview?'approve':notice?'publish':activation?'activate':release?'release':null;
+  const confirmationLabel=stage==='approve'?'Confirmo aprovar este calendário, sem publicar nem alterar o ciclo.':stage==='publish'?'Confirmo publicar este aviso no aplicativo, sem ativar ou cobrar.':stage==='activate'?'Confirmo ativar o calendário e a carência apresentada, sem emitir cobrança.':release?.automatic_allowed?'Confirmo autorizar o worker a emitir esta cobrança automaticamente, dentro da carência, sem nova confirmação.':'Confirmo autorizar somente a emissão manual desta cobrança.';
   return <details data-testid="superadmin-cycle-realignment" className="rounded-xl border border-koma-border bg-koma-page p-3 text-sm min-w-0" open={open} onToggle={e=>{
     const next=e.currentTarget.open;
     if(next!==open){setOpen(next);if(next&&!lock.current)void refresh();}
   }}>
     <summary className="cursor-pointer font-semibold">Realinhar calendário da mensalidade</summary>
     {open&&<div className="mt-3 space-y-3 min-w-0">
-      <p className="text-xs text-koma-muted">Restaurante #{restaurantId}. Fluxo separado de aprovação, aviso e ativação. Não emite Pix nem libera emissão.</p>
+      <p className="text-xs text-koma-muted">Restaurante #{restaurantId}. Fluxo separado de aprovação, aviso, ativação e autorização de emissão. A autorização não cria uma cobrança diretamente.</p>
       <button type="button" className={button} disabled={busy||disabled} onClick={()=>void refresh()}>Conferir estado do realinhamento</button>
       {error&&<p role="alert" className="text-xs text-rose-500 break-words">{error}</p>}
       {feedback&&<p role="status" className="text-xs text-koma-muted">{feedback}</p>}
       {busy&&<p role="status" className="text-xs text-koma-muted">Conferindo no servidor…</p>}
       {permissions&&!canRead&&<p role="status">Sem permissão de leitura da cobrança.</p>}
-      {canRead&&!canManage&&<p role="status" className="text-xs text-koma-muted">Somente leitura. Aprovação, publicação e ativação exigem gestão de cobrança.</p>}
+      {canRead&&!canManage&&<p role="status" className="text-xs text-koma-muted">Somente leitura. Aprovação, publicação, ativação e autorização de emissão exigem gestão de cobrança.</p>}
       {canRead&&status&&<>
         {!status.approval?<div className="space-y-2">
           <p className="font-semibold">1. Prévia sem alterações</p>
@@ -202,13 +221,29 @@ export function SuperAdminCycleRealignment({restaurantId,invoices,onChanged,disa
               <div><dt className="text-koma-muted">Referência / competência</dt><dd>{activation.commercial_period} / {activation.first_competence}</dd></div>
               <div><dt className="text-koma-muted">Valor mensal</dt><dd>{money(activation.amount)}</dd></div>
             </dl>}
-            {status.activation&&<p className="text-xs text-koma-muted">{status.release?'Liberação manual registrada fora desta tela.':'Emissão não liberada neste fluxo.'}</p>}
           </div>
+          {status.activation&&<div className="space-y-2 rounded-lg border border-koma-border p-3">
+            <strong>4. Autorizar emissão desta mensalidade</strong>
+            {status.release?<p role="status" className="text-xs">{status.release.manual_only?'Emissão manual autorizada.':'Emissão automática autorizada.'} Em {time(status.release.at)}.</p>:<>
+              <p className="text-xs text-koma-muted">Nenhuma emissão autorizada. O worker exige autorização excepcional e os controles habituais de cobrança.</p>
+              <label className="grid gap-1 text-xs">Modalidade de emissão<select value={releaseMode} disabled={busy} className={field} onChange={e=>{invalidate();setReleaseMode(e.target.value as 'automatic'|'manual');}}>
+                <option value="automatic">Automática pelo worker</option><option value="manual">Somente manual</option>
+              </select></label>
+              <button type="button" className={button} disabled={busy||disabled} onClick={()=>void makeRelease()}>Conferir prévia da emissão</button>
+              <p className="text-xs text-koma-muted">Após a quitação da primeira mensalidade corrigida, os ciclos seguintes retornam às regras recorrentes habituais.</p>
+            </>}
+            {release&&<dl data-testid="cycle-release-preview" className="grid gap-2 sm:grid-cols-2 text-xs">
+              <div><dt className="text-koma-muted">Mensalidade comercial</dt><dd>{release.commercial_period} · {money(release.amount)}</dd></div>
+              <div><dt className="text-koma-muted">Vencimento</dt><dd>{day(release.first_due)}</dd></div>
+              <div><dt className="text-koma-muted">Carência</dt><dd>{time(release.grace_deadline)}</dd></div>
+              <div><dt className="text-koma-muted">Modalidade</dt><dd>{release.automatic_allowed?'Automática (worker)':'Somente manual'}</dd></div>
+            </dl>}
+          </div>}
         </div>}
         {stage&&canManage&&<div className="space-y-2 rounded-lg border border-koma-border p-3">
           <label className="grid gap-1 text-xs">Motivo auditável do realinhamento<textarea value={reason} disabled={busy} maxLength={500} rows={2} onChange={e=>setReason(e.target.value)} className={field}/></label>
           <label className="flex items-start gap-2 text-xs"><input type="checkbox" className="mt-0.5" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>{confirmationLabel}</label>
-          <button type="button" className={button} disabled={disabled||busy||!confirmed||reason.trim().length<5} onClick={()=>void confirm(stage)}>{stage==='approve'?'Aprovar calendário':stage==='publish'?'Publicar aviso no aplicativo':'Ativar novo calendário'}</button>
+          <button type="button" className={button} disabled={disabled||busy||!confirmed||reason.trim().length<5} onClick={()=>void confirm(stage)}>{stage==='approve'?'Aprovar calendário':stage==='publish'?'Publicar aviso no aplicativo':stage==='activate'?'Ativar novo calendário':'Autorizar emissão'}</button>
         </div>}
       </>}
     </div>}

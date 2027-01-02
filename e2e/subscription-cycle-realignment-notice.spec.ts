@@ -288,3 +288,44 @@ test('retentativa do Meu Plano termina quando a tela é desmontada',async({page}
   await page.clock.fastForward(120001);
   expect(noticeReads).toBe(afterUnmount);
 });
+
+test('emissão autorizada torna a mensalidade corrigida pagável sem POST automático',async({page})=>{
+  await mockCashierBackend(page);await seedAdmin(page);
+  let authorized=false, charges=0;
+  const due='2026-12-30T03:00:00Z';
+  await page.route('**/payments/direct-pix/billing-status',route=>route.fulfill({json:{
+    status:'overdue',open_total:'79.90',due_at:due,new_sales_allowed:true,can_manage_billing:true,
+    plan_label:'KÔMA Founders',expected_amount:'79.90',payment_provider:'asaas',payment_state:'pending'
+  }}));
+  await page.route('**/api/subscription',route=>route.fulfill({json:{contractAccepted:true,subscription:{
+    status:'past_due',provider:'asaas',billingCycle:'monthly',paymentMethodType:'pix',paidUntil:due,
+    trialEndsAt:'2026-12-01T03:00:00Z',trialStartsAfterSetup:false,canCancel:true,nextDueAt:due,
+    graceDays:5,planLabel:'KÔMA Founders',expectedAmount:'79.90',hasPayerTaxId:true,
+    cycleRealignment:{commercialPeriod:'2026-12',dueAt:due,graceUntil:'2027-01-07T04:04:12Z',
+      nextCycleDueAt:'2027-01-30T03:00:00Z',amount:'79.90',status:authorized?'authorized_pending_emission':'pending_emission'},
+    currentInvoice:{id:'old-invoice',period:'2026-12',commercialPeriod:'2026-11',status:'paid',provider:'asaas',amount:'79.90'}
+  }}}));
+  await page.route('**/api/subscription/access-policy',route=>route.fulfill({json:{delinquency:{restricted:false}}}));
+  await page.route('**/api/subscription/cycle-realignment/notice',route=>route.fulfill({json:{notice:{...notice,activated_at:'2027-01-02T04:05:00Z'}}}));
+  await page.route('**/api/subscription/asaas/charge',route=>{
+    charges++;return route.fulfill({json:{invoiceId:'qa-corrected',status:'pending',amount:'79.90',qrCode:'pix-sintetico-corrigido'}})
+  });
+  await page.route('**/api/subscription/asaas/status**',route=>{
+    expect(new URL(route.request().url()).searchParams.get('invoice_id')).not.toBe('old-invoice');
+    return route.fulfill({json:{status:'pending'}})
+  });
+  await page.goto('/?view=caixa');
+  await page.clock.install();
+  await page.getByTestId('koma-billing-trigger').click();
+  await page.getByTestId('koma-billing-details').getByRole('button',{name:'Ver pagamento'}).click();
+  const panel=page.getByTestId('subscription-control-panel');
+  await expect(panel).toContainText('Aguardando autorização de emissão');
+  await expect(panel.getByRole('button',{name:'Ver ou pagar cobrança'})).toHaveCount(0);
+  authorized=true;
+  await page.clock.fastForward(31000);
+  await expect(panel).toContainText('Emissão autorizada.');
+  expect(charges).toBe(0);
+  await panel.getByRole('button',{name:'Ver ou pagar cobrança'}).click();
+  await expect(panel).toContainText('pix-sintetico-corrigido');
+  expect(charges).toBe(1);
+});

@@ -159,7 +159,7 @@ def activate_realignment(restaurant_id,approval_id,*,revision,confirm_explicit,a
         return {**plan,"applied":True,"emission_released":False}
 
 
-def _release_plan(db,rid,now):
+def _release_plan(db,rid,now,*,automatic_allowed=False):
     from ..models import DirectPixFeeInvoice
     from .saas_cycle_competence import active_cycle_mapping, subscription_competence
     mapping=active_cycle_mapping(db,rid)
@@ -188,42 +188,47 @@ def _release_plan(db,rid,now):
        "competence":period,"commercial_period":mapping["plan"]["first_commercial_period"],"amount":mapping["plan"]["amount"],"notice_id":a.notice_reference,
        "grace_deadline":mapping["transition_grace_until"].isoformat(),
        "subscription_updated_at":_utc(sub.updated_at).isoformat()}
+    # Preserve legacy manual preview revisions; the new automatic authority
+    # is explicitly included in its own digest and immutable receipt.
+    if automatic_allowed:
+        p["automatic_allowed"]=True
     p["revision"]=_digest(p)
+    p["automatic_allowed"]=automatic_allowed
     return p
 
 
-def preview_release(restaurant_id,*,now=None):
+def preview_release(restaurant_id,*,now=None,automatic_allowed=False):
     now=_utc(now or dt.datetime.now(dt.timezone.utc))
     with SessionLocal(restaurante_id=restaurant_id) as db:
-        return _release_plan(db,restaurant_id,now)
+        return _release_plan(db,restaurant_id,now,automatic_allowed=automatic_allowed)
 
 
-def release_manual_emission(restaurant_id,*,revision,confirm_explicit,actor,reason,now=None):
+def release_manual_emission(restaurant_id,*,revision,confirm_explicit,actor,reason,now=None,automatic_allowed=False):
     from decimal import Decimal
     from ..saas_billing_models import SaaSCycleRealignmentRelease
     now=_utc(now or dt.datetime.now(dt.timezone.utc))
-    if confirm_explicit is not True or not actor or len(actor)>255 or len(str(reason or "").strip())<5:
-        raise CycleRealignmentConflict("Confirmação de emissão e motivo são obrigatórios.")
+    if confirm_explicit is not True or type(automatic_allowed) is not bool or not actor or len(actor)>255 or len(str(reason or "").strip())<5:
+        raise CycleRealignmentConflict("Confirmação de emissão, modalidade e motivo são obrigatórios.")
     with SessionLocal(restaurante_id=restaurant_id) as db:
         db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().one_or_none()
         db.query(SaaSSubscription).filter_by(restaurante_id=restaurant_id).with_for_update().one_or_none()
         existing=db.query(SaaSCycleRealignmentRelease).filter_by(restaurante_id=restaurant_id).one_or_none()
         if existing:
-            if existing.revision!=revision:
-                raise CycleRealignmentConflict("Já existe liberação; não reaplique.")
-            return {"released":True,"manual_only":True,"competence":existing.competence}
-        plan=_release_plan(db,restaurant_id,now)
+            if existing.revision!=revision or bool(existing.automatic_allowed)!=automatic_allowed:
+                raise CycleRealignmentConflict("Já existe liberação; não reaplique nem amplie sua autorização.")
+            return {"released":True,"manual_only":not existing.automatic_allowed,"competence":existing.competence}
+        plan=_release_plan(db,restaurant_id,now,automatic_allowed=automatic_allowed)
         if plan["revision"]!=revision:
             raise CycleRealignmentConflict("Prévia de emissão alterada.")
         db.add(SaaSCycleRealignmentRelease(restaurante_id=restaurant_id,approval_id=plan["approval_id"],
             due_at=dt.datetime.fromisoformat(plan["first_due"]),competence=plan["competence"],
             amount=Decimal(plan["amount"]),revision=revision,released_by=actor,
-            reason=str(reason).strip(),released_at=now))
+            reason=str(reason).strip(),released_at=now,automatic_allowed=automatic_allowed))
         db.add(SuperAdminAuditLog(restaurante_id=restaurant_id,actor=actor,
             action="SAAS_CYCLE_REALIGNMENT_RELEASED",reason=str(reason).strip(),
-            before_data=None,after_data={**plan,"manual_only":True,"invoice_created":False}))
+            before_data=None,after_data={**plan,"manual_only":not automatic_allowed,"invoice_created":False}))
         db.commit()
-        return {"released":True,"manual_only":True,"competence":plan["competence"]}
+        return {"released":True,"manual_only":not automatic_allowed,"competence":plan["competence"]}
 
 
 def publish_notice(restaurant_id,approval_id,*,revision,confirm_explicit,actor,reason,now=None):

@@ -1215,6 +1215,10 @@ class CycleRealignApprovePayload(CycleRealignPreviewPayload,CycleRealignConfirmP
     pass
 
 
+class CycleRealignReleasePayload(CycleRealignConfirmPayload):
+    automatic_allowed: bool = Field(default=False, strict=True)
+
+
 def _realign_domain(fn, *args, **kwargs):
     from ..services.saas_cycle_realign import CycleRealignmentConflict
     try:
@@ -1280,18 +1284,19 @@ def cycle_realign_activate(restaurant_id:int,approval_id:str,payload:CycleRealig
 
 
 @router.get("/restaurants/{restaurant_id}/cycle-realignment/release-preview")
-def cycle_realign_release_preview(restaurant_id:int,
+def cycle_realign_release_preview(restaurant_id:int, automatic_allowed:bool=False,
                                    admin:dict=Depends(require_super_admin_permission("billing:read"))):
     from ..services.saas_cycle_realign_activation import preview_release
-    return _realign_domain(preview_release,restaurant_id)
+    return _realign_domain(preview_release,restaurant_id,automatic_allowed=automatic_allowed)
 
 
 @router.post("/restaurants/{restaurant_id}/cycle-realignment/release")
-def cycle_realign_release(restaurant_id:int,payload:CycleRealignConfirmPayload,
+def cycle_realign_release(restaurant_id:int,payload:CycleRealignReleasePayload,
                            admin:dict=Depends(require_super_admin_permission("billing:manage"))):
     from ..services.saas_cycle_realign_activation import release_manual_emission
     return _realign_domain(release_manual_emission,restaurant_id,revision=payload.revision,
-        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason)
+        confirm_explicit=payload.confirm_explicit,actor=_realign_actor(admin),reason=payload.reason,
+        automatic_allowed=payload.automatic_allowed)
 
 
 @router.get("/restaurants/{restaurant_id}/cycle-realignment/status")
@@ -1313,4 +1318,4 @@ def cycle_realign_status(restaurant_id:int,
                 "publication":{"id":pub.id,"published_at":pub.published_at} if pub else None,
                 "display":{"at":notice.seen_at,"evidence_type":notice.evidence_type} if notice else None,
                 "activation":{"at":act.activated_at,"grace_until":act.transition_grace_until} if act else None,
-                "release":{"at":release.released_at,"manual_only":True} if release else None}
+                "release":{"at":release.released_at,"manual_only":not release.automatic_allowed} if release else None}
