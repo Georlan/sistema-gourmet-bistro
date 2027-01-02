@@ -251,7 +251,7 @@ def publish_notice(restaurant_id,approval_id,*,revision,confirm_explicit,actor,r
         return result
 
 
-def pending_publication(restaurant_id):
+def pending_publication(restaurant_id, *, user_id=None):
     """Pure read; GET never counts as a display or starts grace."""
     with SessionLocal(restaurante_id=restaurant_id) as db:
         row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id).order_by(
@@ -260,7 +260,16 @@ def pending_publication(restaurant_id):
             return None
         displayed=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
         activation=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
+        ack = None
+        if user_id is not None:
+            ack = db.query(SuperAdminAuditLog).filter(
+                SuperAdminAuditLog.restaurante_id == restaurant_id,
+                SuperAdminAuditLog.actor == str(user_id),
+                SuperAdminAuditLog.action == "SAAS_CYCLE_NOTICE_ACK_OPTIONAL",
+                SuperAdminAuditLog.after_data["publication_id"].as_string() == row.id,
+            ).order_by(SuperAdminAuditLog.created_at.asc()).first()
         return {"publication_id":row.id,"approval_id":row.approval_id,"message":row.message,
+                "acknowledged_at":_utc(ack.created_at).isoformat() if ack else None,
                 "revision":row.revision,"published_at":_utc(row.published_at).isoformat(),
                 "displayed_at":_utc(displayed.seen_at).isoformat() if displayed else None,
                 "evidence_type":displayed.evidence_type if displayed else None,

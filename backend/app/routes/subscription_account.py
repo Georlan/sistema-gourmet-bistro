@@ -176,6 +176,8 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
         else None
     )
     next_due_at = sub.current_period_end or sub.trial_ends_at
+    from ..services.saas_cycle_competence import first_cycle_view
+    cycle_view = first_cycle_view(db, int(user.restaurante_id), sub)
     return {
         'pendingContractOffer': pending_offer,
         'contractAccepted': contract_accepted,
@@ -197,6 +199,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
             'nextDueAt': next_due_at,
             'nextCycleStartAt': sub.current_period_start or sub.trial_ends_at,
             'graceUntil': sub.grace_until,
+            'cycleRealignment': cycle_view,
             'trialStartsAfterSetup': trial_starts_after_setup,
             'canCancel': (
                 is_trial_eligible_payment_method(sub.payment_method_type)
@@ -503,7 +506,7 @@ def _realign_notice_admin(user=Depends(get_current_user)):
 @router.get("/cycle-realignment/notice")
 def current_realign_notice(user=Depends(_realign_notice_admin)):
     from ..services.saas_cycle_realign_activation import pending_publication
-    return {"notice":pending_publication(int(user.restaurante_id))}
+    return {"notice":pending_publication(int(user.restaurante_id), user_id=user.id)}
 
 
 @router.post("/cycle-realignment/notice/{publication_id}/displayed")
