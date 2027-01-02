@@ -156,6 +156,8 @@ def _seed_contract_and_sub(
     provider_customer_id: str | None = None,
     provider_subscription_id: str | None = None,
     accepted_at: str | None = None,
+    legal_version: str = "3.7",
+    reuse_subscription: bool = False,
 ) -> tuple[SaaSSubscription, str]:
     protocol = f"KOMA-QA-{tid}-{uuid.uuid4().hex[:8]}"
     acc_id = str(uuid.uuid4())
@@ -179,7 +181,8 @@ def _seed_contract_and_sub(
             fixed_monthly_price=billing_amount,
             billing_amount=billing_amount,
             marketplace_rate=Decimal("0.000000"),
-            legal_version="3.7",
+            legal_version=legal_version,
+            accepted_at=dt.datetime.fromisoformat(accepted_at) if accepted_at else dt.datetime.now(dt.timezone.utc),
             terms_hash="a" * 64,
             commercial_hash="b" * 64,
             dpa_hash="c" * 64,
@@ -205,8 +208,10 @@ def _seed_contract_and_sub(
                             "annualMonthlyEquivalent": None,
                             "marketplaceRate": "0.000000",
                             "pricingVersion": "2026-11-business-v4",
+                            **({"trialPolicy":"acceptance_anchored_v1","trialStartsAt":accepted_at}
+                               if legal_version=="3.8.1" and accepted_at else {}),
                         },
-                        "documents": {"version": "3.7"},
+                        "documents": {"version": legal_version},
                         **({"acceptedAtUtc": accepted_at} if accepted_at else {}),
                     }
                 )
@@ -220,6 +225,9 @@ def _seed_contract_and_sub(
             acceptance_id=acc_id,
         )
     )
+    if reuse_subscription:
+        db.commit()
+        return db.query(SaaSSubscription).filter_by(restaurante_id=tid).one(),protocol
     sub = SaaSSubscription(
         restaurante_id=tid,
         provider="asaas",

@@ -126,20 +126,76 @@ def get_signup(response: Response, x_signup_token: str = Header(default=""), db=
     receipt = signup_receipt(db, row["id"])
     receipt_data = json.loads(decrypt_field(receipt)) if receipt else None
     activation = None
+    pre_activation_cancelled=False
     if receipt_data:
         from ..services.restaurant_provisioning import resolve_activation_acceptance
         from ..models import Restaurante, Usuario
         acceptance = resolve_activation_acceptance(db, receipt_data["protocol"])
+        pre_activation_cancelled=bool(acceptance and acceptance.get("cancelled"))
         tenant_id = acceptance.get("linked_restaurante_id") if acceptance else None
-        if tenant_id:
+        if tenant_id and not pre_activation_cancelled:
             with tenant_session_scope(db, tenant_id):
                 restaurant = db.query(Restaurante).filter(Restaurante.id == tenant_id).one()
                 admin = db.query(Usuario).filter(Usuario.restaurante_id == tenant_id, Usuario.status == "pendente_ativacao", Usuario.email == receipt_data["contractingParty"]["email"].lower()).first()
                 expires = admin.token_expira_em if admin else None
                 if expires and expires.tzinfo is None: expires = expires.replace(tzinfo=dt.timezone.utc)
+                from ..services.acceptance_trial_policy import linked_acceptance_trial_clock
                 activation = {"restaurantId": str(tenant_id), "slug": restaurant.slug,
-                    "activationToken": admin.token_convite if admin and expires and expires > dt.datetime.now(dt.timezone.utc) else None}
-    return {"id": row["id"], "data": json.loads(decrypt_field(row["payload_encrypted"])), "receipt": receipt_data, "activation": activation}
+                    "activationToken": admin.token_convite if admin and expires and expires > dt.datetime.now(dt.timezone.utc) else None,
+                    **linked_acceptance_trial_clock(db,int(tenant_id))}
+    return {"id": row["id"], "data": json.loads(decrypt_field(row["payload_encrypted"])), "receipt": receipt_data, "activation": activation, "preActivationCancelled":pre_activation_cancelled}
+
+
+@router.post("/current/cancel")
+def cancel_current_signup(request: Request, response: Response, x_signup_token: str = Header(default=""), db=Depends(get_db)):
+    """Cancel the first prospective contract before tenant activation, by private signup capability."""
+    _signup_rate_limiter.check(request)
+    response.headers["Cache-Control"]="no-store"
+    row=require_signup(db,x_signup_token)
+    raw=signup_receipt(db,row["id"])
+    if not raw:
+        raise HTTPException(409,"Inscrição ainda não possui aceite comercial.")
+    receipt=json.loads(decrypt_field(raw))
+    protocol=receipt["protocol"]
+    from ..services.saas_checkout_lock import checkout_lock
+    from ..services.acceptance_trial_policy import pre_activation_policy
+    from ..contract_models import RestaurantContractAcceptance
+    from ..saas_billing_models import SaaSBillingSetup
+    with checkout_lock(db,protocol):
+        if db.get_bind().dialect.name=="postgresql":
+            state=db.execute(text("SELECT koma_internal.cancel_prospective_signup(:hash)"),
+                             {"hash":token_hash(x_signup_token)}).scalar()
+        else:
+            policy=pre_activation_policy(db,protocol)
+            acceptance=db.query(ContractAcceptance).filter_by(request_id=row["id"]).one()
+            link=db.query(RestaurantContractAcceptance).filter_by(acceptance_id=acceptance.id).first()
+            billing=db.query(SaaSBillingSetup).filter_by(contract_acceptance_id=acceptance.id).first()
+            if not policy or policy["legal_version"]!="3.8.1":
+                state="legacy"
+            elif policy["cancelled"]:
+                state="cancelled"
+            elif link:
+                state="linked"
+            elif billing and (billing.provider_subscription_id or billing.provider_payment_method_reference):
+                state="provider_review"
+            else:
+                db.execute(text("INSERT INTO contract_pre_activation_cancellations(acceptance_id,cancelled_at) VALUES (:id,:at)"),
+                           {"id":acceptance.id,"at":dt.datetime.now(dt.timezone.utc)})
+                state="cancelled"
+        if state!="cancelled":
+            if state=="linked":
+                from ..services.restaurant_provisioning import resolve_activation_acceptance
+                from ..services.acceptance_trial_policy import cancel_linked_pending_first_trial
+                acceptance=resolve_activation_acceptance(db,protocol)
+                tenant_id=acceptance.get("linked_restaurante_id") if acceptance else None
+                if tenant_id:
+                    with tenant_session_scope(db,int(tenant_id)):
+                        if cancel_linked_pending_first_trial(db,int(tenant_id),receipt):
+                            return {"status":"cancelled","cancelled":True,"message":"Contratação cancelada antes da ativação da conta."}
+                raise HTTPException(409,"Seu restaurante já foi vinculado. Cancele em Meu Plano com sua conta administrativa.")
+            raise HTTPException(409,"Esta contratação exige revisão antes do cancelamento. Nenhuma cobrança foi autorizada por esta solicitação.")
+        db.commit()
+    return {"status":"cancelled","cancelled":True,"message":"Contratação cancelada antes da ativação."}
 
 
 @admin_router.get("")

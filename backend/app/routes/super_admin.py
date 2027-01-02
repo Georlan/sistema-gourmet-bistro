@@ -845,6 +845,9 @@ def confirm_invoice_manual_pix(
                 if mapping and (invoice.subscription_due_at is None or
                         subscription_competence(db, restaurant_id, due) != invoice.period):
                     raise HTTPException(409, "Competência realinhada diverge da fatura confirmada.")
+                from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar
+                if has_acceptance_anchored_calendar(db,sub):
+                    raise HTTPException(409,"Esta contratação usa Pix Asaas por ciclo. Concilie o pagamento pelo provedor; baixa manual não autorizada.")
                 advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time,
                     preserve_due_cycle=mapping is not None)
 

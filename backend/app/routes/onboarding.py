@@ -346,10 +346,15 @@ def _build_onboarding_status(
         .one_or_none()
     )
     subscription_status = str(getattr(subscription, "status", "") or "").strip().lower()
+    from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed
+    anchor_setup_pending = bool(
+        subscription and has_acceptance_anchored_calendar(db,subscription)
+        and not has_acceptance_setup_completed(db,subscription)
+    )
     commercial_setup_pending = bool(
-        subscription
+        anchor_setup_pending or (subscription
         and subscription.trial_started_at is None
-        and subscription_status in {"onboarding", "suspended"}
+        and subscription_status in {"onboarding", "suspended"})
     )
     setup_pending = bool(provisional_preparation or commercial_setup_pending)
     legacy_policy_allowed = bool(
@@ -428,7 +433,7 @@ def _build_onboarding_status(
         onboarding_mode == "administrative"
         and trial_snapshot["status"] in {"active", "converted"}
     )
-    operation_released = bool(trial_started or administrative_window_active)
+    operation_released = bool((trial_started and not anchor_setup_pending) or administrative_window_active)
 
     explicit_modes = explicit_order_types(config)
     test_order_detected = False
@@ -481,7 +486,7 @@ def _build_onboarding_status(
 
     if not configuration_complete:
         release_state = "configuring"
-    elif onboarding_mode == "commercial" and not trial_started:
+    elif onboarding_mode == "commercial" and (not trial_started or anchor_setup_pending):
         release_state = "awaiting_koma"
     else:
         release_state = "released"
@@ -503,7 +508,7 @@ def _build_onboarding_status(
         if not steps[key]
     ]
     blockers = list(essential_blockers)
-    if configuration_complete and onboarding_mode == "commercial" and not trial_started:
+    if configuration_complete and onboarding_mode == "commercial" and (not trial_started or anchor_setup_pending):
         if provisional_preparation and subscription is None:
             blockers.append("contract")
         blockers.append("trial")
@@ -513,10 +518,13 @@ def _build_onboarding_status(
     blockers_now = list(essential_blockers)
     if provisional_preparation and subscription is None:
         blockers_now.append("contract_terms")
-    elif onboarding_mode == "commercial" and not trial_started:
+    elif onboarding_mode == "commercial" and (not trial_started or anchor_setup_pending):
         blockers_now.append("koma_release")
 
+    from ..services.acceptance_trial_policy import pending_acceptance_trial_preview
+    anchor_preview=pending_acceptance_trial_preview(db,subscription)
     return {
+        **(anchor_preview or {}),
         "restaurant": {
             "id": str(tenant_id),
             "name": str(restaurant.nome or "Seu restaurante"),
@@ -539,7 +547,7 @@ def _build_onboarding_status(
             "contractLinked": subscription is not None,
             "releaseState": release_state,
             "operationReleased": operation_released,
-            "requiresKomaRelease": bool(onboarding_mode == "commercial" and not trial_started),
+            "requiresKomaRelease": bool(onboarding_mode == "commercial" and (not trial_started or anchor_setup_pending)),
             "blockersNow": blockers_now,
             "canConfigureLater": [
                 "definitive_address",
@@ -574,6 +582,7 @@ def _build_onboarding_status(
             "configurationComplete": configuration_complete,
             "trialStarted": trial_started,
             "operationReleased": operation_released,
+            **({"acceptanceTrialSetupPending":True} if anchor_setup_pending else {}),
             "readyToOperate": ready_to_operate,
             "blockers": blockers,
         },
@@ -829,7 +838,12 @@ def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario
     if tenant_commercial_terms(db, tenant_id) is None:
         return
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
-    if sub is None or str(sub.status or "").lower() != "onboarding" or sub.trial_started_at is not None:
+    if sub is not None and sub.trial_started_at is not None:
+        from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed, record_acceptance_setup_completed
+        if has_acceptance_anchored_calendar(db,sub) and not has_acceptance_setup_completed(db,sub):
+            record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"onboarding_complete:{current_user.id}")
+        return
+    if sub is None or str(sub.status or "").lower() != "onboarding":
         return
     result = ensure_trial_started_after_onboarding(
         db,
@@ -837,6 +851,9 @@ def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario
         actor=f"onboarding_complete:{current_user.id}",
     )
     if result is not None:
+        from ..services.acceptance_trial_policy import record_acceptance_setup_completed
+        if result.get("trial_policy") == "acceptance_anchored_v1":
+            record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"onboarding_complete:{current_user.id}")
         db.commit()
 
 

@@ -303,6 +303,10 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
     acceptance = resolve_activation_acceptance(db, normalized_protocol)
     if acceptance is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aceite contratual não encontrado para este protocolo.")
+    if acceptance.get("cancelled"):
+        raise HTTPException(409,"Contratação cancelada antes da ativação.")
+    if acceptance.get("legal_version")=="3.8.1":
+        raise HTTPException(409,"Esta contratação oferece Pix Asaas sem débito automático.")
     if acceptance.get("plan_change_restaurante_id") is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -640,6 +644,8 @@ def get_contract_billing_status(protocol: str, request: Request, db: Session = D
     if acceptance is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aceite contratual não encontrado para este protocolo.")
 
+    if acceptance.get("cancelled"):
+        return {"status":"cancelled","cancelled":True,"message":"Contratação cancelada antes da ativação."}
     billing = get_billing_setup(db, normalized_protocol)
     fixed_billing_required = contract_fixed_billing_required(db, normalized_protocol)
     linked_tenant_id = acceptance.get("linked_restaurante_id")

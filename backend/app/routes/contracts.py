@@ -22,6 +22,7 @@ from ..contract_models import ContractAcceptance, ContractInvite, RestaurantCont
 from ..contract_validation import is_valid_cpf, normalize_tax_id, tax_id_kind
 from ..crypt import decrypt_field, encrypt_field
 from ..database import SessionLocal, get_db, require_tenant_id, tenant_session_scope
+from ..services.acceptance_trial_policy import first_trial_offer_available
 from ..legal_config import (
     LEGAL_SOURCE_BLOB_SHA,
     LEGAL_SOURCE_COMMIT,
@@ -318,6 +319,13 @@ def _validate_legal_bundle(payload: ContractAcceptanceRequest) -> dict[str, str]
                 detail=f"Documento jurídico desatualizado: {expected_slug}.",
             )
         snapshots[key] = _canonical_document(document)
+    if LEGAL_VERSION=="3.8.1":
+        from ..legal_config import PF_381_DOCUMENT_HASHES
+        # Only the actual selected published bundle is accepted, never a
+        # client-supplied text with the same slug/version/source fingerprints.
+        if any(_document_hash(snapshot)!=PF_381_DOCUMENT_HASHES[key]
+                                      for key,snapshot in snapshots.items()):
+            raise HTTPException(409,"O texto jurídico não corresponde ao pacote vigente. Recarregue a contratação.")
     return snapshots
 
 
@@ -362,6 +370,7 @@ def _build_contract_acceptance_record(
     provisioning_status: str = "pending",
     provisioning_message: str = "Aceite registrado. O tenant será vinculado a este protocolo no provisionamento.",
     fixed_monthly_price_override: Decimal | None = None,
+    prospective_first_trial: bool = True,
 ) -> tuple[str, str, datetime.datetime, dict[str, Any], dict[str, Any], str, str, str, str]:
     if not powers_declared:
         raise HTTPException(
@@ -491,6 +500,23 @@ def _build_contract_acceptance_record(
         },
     }
 
+    from ..services.acceptance_trial_policy import uses_acceptance_trial_version
+    if uses_acceptance_trial_version(legal_version):
+        eligible=prospective_first_trial and billing_amount>0
+        if eligible:
+            from ..services.saas_billing_provider import resolve_active_saas_provider
+            if resolve_active_saas_provider()!="asaas":
+                raise HTTPException(503,"O Pix Asaas está temporariamente indisponível para a primeira contratação. Nenhum aceite foi registrado.")
+        receipt["commercial"]["trialDays"]=7 if eligible else 0
+        receipt["commercial"]["trialWaivesFixedFeeOnly"]=eligible
+        receipt["commercial"]["trialPolicy"]="acceptance_anchored_v1" if eligible else "no_new_trial"
+        if eligible:
+            end=now+datetime.timedelta(days=7)
+            receipt["commercial"].update({
+                "trialStartsAt":now.isoformat(),"trialEndsAt":end.isoformat(),
+                "firstChargeEligibleAt":end.isoformat(),"graceUntil":(end+datetime.timedelta(days=5)).isoformat(),
+                "firstContractEligibilityRequired":True,
+            })
     values = {
         "id": acceptance_id,
         "protocol": protocol,
@@ -542,6 +568,9 @@ def accept_contract(
     background_tasks: BackgroundTasks,
 ):
     _accept_contract_rate_limiter.check(request)
+    from ..services.acceptance_trial_policy import uses_acceptance_trial_version
+    if uses_acceptance_trial_version(payload.legal_version) and not payload.signup_token:
+        raise HTTPException(409,"Crie ou retome sua inscrição para registrar o aceite e ter acesso ao cancelamento antes da ativação.")
 
     (
         _acceptance_id,
@@ -588,7 +617,7 @@ def accept_contract(
         # na tabela global de evidências e não ganha SELECT cross-tenant.
         db.execute(insert(ContractAcceptance.__table__).values(**values))
         from ..services.signup_notifications import enqueue_acceptance
-        enqueue_acceptance(db, protocol=protocol, restaurant_name=restaurant_name, representative_name=representative_name, email=payload.email, phone=phone)
+        enqueue_acceptance(db, protocol=protocol, restaurant_name=restaurant_name, representative_name=representative_name, email=payload.email, phone=phone, commercial_policy=receipt["commercial"])
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -1166,6 +1195,7 @@ def accept_contract_invite(
                 provisioning_status="linked",
                 provisioning_message="Aceite registrado via link único e vinculado automaticamente ao restaurante.",
                 fixed_monthly_price_override=founder_override,
+                prospective_first_trial=(payload.legal_version!="3.8.1" or first_trial_offer_available(db,tenant_id)),
             )
 
             consumed = db.execute(
@@ -1196,7 +1226,12 @@ def accept_contract_invite(
                     linked_at=now,
                 )
             )
+            from ..services.acceptance_trial_policy import uses_acceptance_trial_version
             invite_payment_method = getattr(invite, "payment_method_type", None)
+            # The prospective contract offers Pix billing only; no automatic
+            # debit is created. Legacy invite defaults remain unchanged.
+            if uses_acceptance_trial_version(payload.legal_version) and invite_payment_method is None:
+                invite_payment_method = "pix"
             sync_result = _sync_contract_subscription_and_asaas(
                 db,
                 tenant_id=tenant_id,
@@ -1278,6 +1313,7 @@ def accept_contract_invite(
                 representative_name=representative_name,
                 email=email,
                 phone=phone,
+                commercial_policy=receipt["commercial"],
             )
             notify_saas_billing_realtime(
                 tenant_id,
@@ -1285,13 +1321,26 @@ def accept_contract_invite(
                 status=str(subscription_status),
                 db=db,
             )
+            from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial, acceptance_policy_applies
+            from ..services.billing_service import tenant_commercial_terms
+            db.flush()
+            acceptance_anchored = uses_acceptance_trial_version(payload.legal_version) and acceptance_policy_applies(
+                db, tenant_id, tenant_commercial_terms(db,tenant_id)
+            )
+            trial_anchor = None
+            if acceptance_anchored:
+                trial_anchor = materialize_acceptance_trial(db, tenant_id, actor=f"contract_invite:{invite.id}", anchor_only=True)
             db.commit()
             clear_operational_qa_cache(db, tenant_id)
 
             auto_released = False
             trial_started = False
             release_pending_reason: str | None = None
-            if bool(getattr(invite, "auto_release_on_accept", False)):
+            trial_result=None
+            if acceptance_anchored and settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
+                release_pending_reason = "manual_release_required"
+            if (bool(getattr(invite, "auto_release_on_accept", False)) or acceptance_anchored) and not (
+                    acceptance_anchored and settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED):
                 from ..services.onboarding_trial import ensure_trial_started_after_onboarding
                 from .onboarding import _build_onboarding_status
 
@@ -1299,7 +1348,7 @@ def accept_contract_invite(
                 configuration_complete = bool(
                     (status_snapshot.get("readiness") or {}).get("configurationComplete")
                 )
-                if not configuration_complete:
+                if not configuration_complete and not acceptance_anchored:
                     release_pending_reason = "configuration_incomplete"
                 else:
                     trial_result = ensure_trial_started_after_onboarding(
@@ -1309,8 +1358,13 @@ def accept_contract_invite(
                     )
                     if trial_result is not None and trial_result.get("trial_started_at") is not None:
                         subscription_status = str(trial_result.get("status") or "trialing")
-                        auto_released = True
+                        auto_released = configuration_complete if acceptance_anchored else True
+                        if acceptance_anchored and configuration_complete:
+                            from ..services.acceptance_trial_policy import record_acceptance_setup_completed
+                            auto_released = record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"contract_invite:{invite.id}")
                         trial_started = True
+                        if acceptance_anchored and not configuration_complete:
+                            release_pending_reason="configuration_incomplete"
                         try:
                             from ..services.signup_notifications import enqueue_trial_started
                             from ..models import Usuario
@@ -1362,6 +1416,10 @@ def accept_contract_invite(
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
+                **({"trialPolicy":"acceptance_anchored_v1",
+                    "trialStartedAt":trial_anchor["trial_started_at"],"trialEndsAt":trial_anchor["trial_ends_at"],
+                    "trialMaterializationPending": not trial_started}
+                    if trial_anchor and trial_anchor.get("trial_policy") == "acceptance_anchored_v1" else {}),
                 "releasePendingReason": release_pending_reason,
                 "autoCharge": auto_charge_result,
                 "receipt": receipt,
@@ -1459,6 +1517,7 @@ def accept_contract_self_service_for_preparation_tenant(
         provisioning_status="linked",
         provisioning_message="Aceite vinculado ao restaurante já preparado, preservando cardápio e configurações.",
         fixed_monthly_price_override=founder_override,
+        prospective_first_trial=(payload.legal_version!="3.8.1" or first_trial_offer_available(db,tenant_id)),
     )
 
     try:
@@ -1547,6 +1606,7 @@ def accept_contract_self_service_for_preparation_tenant(
             representative_name=representative_name,
             email=email,
             phone=phone,
+            commercial_policy=receipt["commercial"],
         )
         notify_saas_billing_realtime(
             tenant_id,
@@ -1554,6 +1614,15 @@ def accept_contract_self_service_for_preparation_tenant(
             status=str(subscription_status),
             db=db,
         )
+        from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial, acceptance_policy_applies
+        from ..services.billing_service import tenant_commercial_terms
+        db.flush()
+        acceptance_anchored = uses_acceptance_trial_version(payload.legal_version) and acceptance_policy_applies(
+            db, tenant_id, tenant_commercial_terms(db,tenant_id)
+        )
+        trial_anchor = None
+        if acceptance_anchored:
+            trial_anchor = materialize_acceptance_trial(db, tenant_id, actor=f"self_accept:{current_user.id}", anchor_only=True)
         db.commit()
         clear_operational_qa_cache(db, tenant_id)
 
@@ -1566,13 +1635,14 @@ def accept_contract_self_service_for_preparation_tenant(
         release_pending_reason: str | None = None
         response_status = "awaiting_release"
 
+        trial_result=None
         should_auto_start_trial = (
             target_subscription.trial_started_at is None
             and str(target_subscription.status or "").lower() == "onboarding"
         )
         if not should_auto_start_trial:
             response_status = "ready" if str(target_subscription.status or "").lower() in {"trialing", "active"} else "awaiting_release"
-        elif not configuration_complete:
+        elif not configuration_complete and not acceptance_anchored:
             release_pending_reason = "configuration_incomplete"
             response_status = "awaiting_release"
         elif settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
@@ -1583,6 +1653,7 @@ def accept_contract_self_service_for_preparation_tenant(
                 plan=payload.plan,
                 billing_cycle=canonical_cycle,
                 payment_method_type=payload.payment_method_type,
+                prospective=acceptance_anchored,
             )
             db.commit()
             response_status = "awaiting_release"
@@ -1595,9 +1666,14 @@ def accept_contract_self_service_for_preparation_tenant(
             )
             if trial_result is not None and trial_result.get("trial_started_at") is not None:
                 subscription_status = str(trial_result.get("status") or "trialing")
-                auto_released = True
+                auto_released = configuration_complete if acceptance_anchored else True
+                if acceptance_anchored and configuration_complete:
+                    from ..services.acceptance_trial_policy import record_acceptance_setup_completed
+                    auto_released = record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"self_accept:{current_user.id}")
                 trial_started = True
-                response_status = "ready"
+                response_status = "ready" if auto_released else "awaiting_release"
+                if acceptance_anchored and not configuration_complete:
+                    release_pending_reason="configuration_incomplete"
                 try:
                     enqueue_trial_started(
                         db,
@@ -1637,6 +1713,10 @@ def accept_contract_self_service_for_preparation_tenant(
             "qaEnded": qa_ended,
             "autoReleased": auto_released,
             "trialStarted": trial_started,
+            **({"trialPolicy":"acceptance_anchored_v1",
+                "trialStartedAt":trial_anchor["trial_started_at"],"trialEndsAt":trial_anchor["trial_ends_at"],
+                "trialMaterializationPending": not trial_started}
+                if trial_anchor and trial_anchor.get("trial_policy") == "acceptance_anchored_v1" else {}),
             "releasePendingReason": release_pending_reason,
             "paymentRequired": str(subscription_status or "").lower() == "past_due",
             "payerSynced": bool(provider_customer_id) and not asaas_sync_pending,
@@ -1646,7 +1726,7 @@ def accept_contract_self_service_for_preparation_tenant(
             "receipt": receipt,
             "message": (
                 "Contrato vinculado e seus 7 dias grátis já começaram. Seu restaurante está liberado para vendas."
-                if trial_started
+                if trial_started and auto_released
                 else "Contrato vinculado ao restaurante preparado. Seus dados e cardápio foram preservados."
             ),
         }

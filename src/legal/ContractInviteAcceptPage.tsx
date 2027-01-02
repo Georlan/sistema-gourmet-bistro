@@ -33,6 +33,10 @@ type AcceptedResult = {
   qaEnded?: boolean;
   autoReleased?: boolean;
   trialStarted?: boolean;
+  trialPolicy?: 'acceptance_anchored_v1';
+  trialStartedAt?: string;
+  trialEndsAt?: string;
+  trialMaterializationPending?: boolean;
   paymentRequired?: boolean;
   releasePendingReason?: string | null;
   subscriptionStatus?: string | null;
@@ -213,13 +217,18 @@ export function ContractInviteAcceptPage({ token }: { token: string | null }) {
                 <p className="text-amber-300">
                   <strong>Mensalidade pendente:</strong> acesse Meu Plano no painel para gerar o Pix e regularizar sua assinatura.
                 </p>
+              ) : accepted.trialPolicy === 'acceptance_anchored_v1' && accepted.trialEndsAt ? (
+                <p className="text-emerald-300">
+                  <strong>Período grátis:</strong> sete dias completos desde o primeiro aceite comercial, até {new Date(accepted.trialEndsAt).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.
+                  {accepted.trialMaterializationPending ? ' Aguardando liberação operacional; a implantação não reinicia nem adia a contagem.' : accepted.releasePendingReason === 'configuration_incomplete' ? ' Finalize a configuração para operar.' : ''}
+                </p>
               ) : accepted.autoReleased && accepted.trialStarted ? (
                 <p className="text-emerald-300">
-                  <strong>Operação comercial:</strong> liberada e período grátis de 7 dias iniciado agora.
+                  <strong>Operação comercial:</strong> liberada. Confira o calendário e o período gratuito registrado em Meu Plano.
                 </p>
               ) : accepted.releasePendingReason === 'configuration_incomplete' ? (
                 <p className="text-amber-300">
-                  <strong>Próximo passo:</strong> conclua os 4 itens essenciais no painel para iniciar os 7 dias grátis automaticamente.
+                  <strong>Próximo passo:</strong> conclua os 4 itens essenciais no painel para liberar a operação; o aceite e a implantação não reiniciam um período já concedido.
                 </p>
               ) : null}
             </div>
@@ -251,6 +260,7 @@ export function ContractInviteAcceptPage({ token }: { token: string | null }) {
               <ul className="pt-1 text-xs text-koma-muted space-y-1">
                 <li>• Pagamento por Pix mensal (tarifa absorvida pelo KÔMA).</li>
                 <li>• Sem multa de fidelidade: cancelável antes do próximo ciclo.</li>
+                {String(LEGAL_VERSION)==='3.8.1' && <li>• Na primeira contratação: 7 dias grátis completos desde o aceite comercial, R$ 0 no aceite, carência de 5 dias após o vencimento. Em reaceite, permanece o calendário anterior, sem novo período grátis.</li>}
               </ul>
             </section>
 

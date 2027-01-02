@@ -97,6 +97,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
     from ..contract_models import ContractAcceptance
     from ..saas_billing_models import SaaSBillingSetup, SaaSPlanChange
     from .billing_service import get_billing_setup
+    from .acceptance_trial_policy import pre_activation_policy
 
     normalized = protocol.strip().upper()
     if db.get_bind().dialect.name == "postgresql":
@@ -124,6 +125,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
             {"acceptance_id": str(res.get("acceptance_id") or "")},
         ).scalar_one_or_none()
         res["plan_change_restaurante_id"] = int(owner) if owner is not None else None
+        res.update(pre_activation_policy(db,normalized) or {})
         return res
 
     SaaSBillingSetup.__table__.create(db.get_bind(), checkfirst=True)
@@ -171,6 +173,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
         "billing_provider": billing.provider if billing else None,
         "payment_method_type": billing.payment_method_type if billing else None,
         "plan_change_restaurante_id": plan_change_owner,
+        **(pre_activation_policy(db,normalized) or {}),
     }
 
 
@@ -366,6 +369,12 @@ def provision_restaurant_for_contract(
                             detail="O subdomínio determinístico desta contratação já está em uso.",
                         )
 
+                    from .acceptance_trial_policy import guard_prospective_activation, materialize_linked_first_acceptance, uses_acceptance_trial_version
+                    guard_prospective_activation(db,protocol)
+                    if uses_acceptance_trial_version(acceptance.get("legal_version")) and (
+                        not billing_setup or billing_setup.provider!="asaas" or billing_setup.payment_method_type!="pix"
+                        or billing_setup.provider_subscription_id):
+                        raise HTTPException(409,"Esta primeira contratação exige Pix Asaas sem débito automático.")
                     now = datetime.datetime.now(datetime.timezone.utc)
                     invitation_token = str(uuid.uuid4())
 
@@ -559,7 +568,11 @@ def provision_restaurant_for_contract(
                         email=admin_email,
                         phone=admin_phone,
                         token=invitation_token,
+                        prospective=uses_acceptance_trial_version(acceptance.get("legal_version")),
                     )
+                    trial_result=None
+                    if fixed_billing_required and uses_acceptance_trial_version(acceptance.get("legal_version")):
+                        trial_result=materialize_linked_first_acceptance(db,tenant_id,actor=actor)
                     db.commit()
 
                     return {
@@ -569,11 +582,14 @@ def provision_restaurant_for_contract(
                         "invitation_token": invitation_token,
                         "admin_user_id": initial_admin.id,
                         "admin_email": admin_email,
-                        "trial_ends_at": None,
+                        "trial_ends_at": trial_result.get("trial_ends_at") if trial_result else None,
+                        "trial_materialization_pending": bool(
+                            uses_acceptance_trial_version(acceptance.get("legal_version")) and
+                            (not trial_result or trial_result.get("materialized") is False)
+                        ),
                         "trial_status": (
-                            ONBOARDING_SUBSCRIPTION_STATUS
-                            if fixed_billing_required
-                            else "active"
+                            trial_result.get("status") if trial_result else
+                            ONBOARDING_SUBSCRIPTION_STATUS if fixed_billing_required else "active"
                         ),
                     }
             except HTTPException as exc:
@@ -616,6 +632,7 @@ def clear_operational_qa_cache(db: Session, restaurante_id: int) -> None:
         "_koma_qa_active_by_rid",
         "_koma_base_provisional_by_rid",
         "_koma_provisional_by_rid",
+        "_koma_acceptance_setup_pending_by_rid",
     ):
         bucket = db_info.get(key)
         if isinstance(bucket, dict):
@@ -718,11 +735,14 @@ def _load_provisioning_audit_snapshot(
     db_info = getattr(db, "info", None)
     qa_cache = db_info.get("_koma_qa_record_by_rid") if isinstance(db_info, dict) else None
     onboard_cache = db_info.get("_koma_onboard_after_data_by_rid") if isinstance(db_info, dict) else None
+    setup_cache = db_info.get("_koma_acceptance_setup_pending_by_rid") if isinstance(db_info, dict) else None
     if (
         isinstance(qa_cache, dict)
         and rid in qa_cache
         and isinstance(onboard_cache, dict)
         and rid in onboard_cache
+        and isinstance(setup_cache, dict)
+        and rid in setup_cache
     ):
         return qa_cache[rid], onboard_cache[rid]
 
@@ -739,6 +759,8 @@ def _load_provisioning_audit_snapshot(
                     "UNIVERSAL_TENANT_PROVISION",
                     QA_OPERATION_START,
                     QA_OPERATION_END,
+                    "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE",
+                    "SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
                 )
             ),
         )
@@ -749,6 +771,7 @@ def _load_provisioning_audit_snapshot(
     latest_qa_action: str | None = None
     latest_qa_data: Any = None
     onboard_after_data: dict[str, Any] | None = None
+    latest_acceptance_setup_action: str | None = None
 
     for action, after_data in rows:
         if latest_qa_action is None and action in (QA_OPERATION_START, QA_OPERATION_END):
@@ -759,8 +782,10 @@ def _load_provisioning_audit_snapshot(
             "UNIVERSAL_TENANT_PROVISION",
         ):
             onboard_after_data = dict(after_data) if isinstance(after_data, dict) else None
-        if latest_qa_action is not None and onboard_after_data is not None:
-            break
+        if latest_acceptance_setup_action is None and action in (
+            "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE", "SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
+        ):
+            latest_acceptance_setup_action = action
 
     active_data: dict[str, Any] | None = None
     if latest_qa_action == QA_OPERATION_START and isinstance(latest_qa_data, dict):
@@ -783,6 +808,10 @@ def _load_provisioning_audit_snapshot(
         db_info.setdefault("_koma_qa_record_by_rid", {})[rid] = active_data
         db_info.setdefault("_koma_qa_active_by_rid", {})[rid] = active_data is not None
         db_info.setdefault("_koma_onboard_after_data_by_rid", {})[rid] = onboard_after_data
+        # Either canonical field or audit proof can keep operation blocked.
+        setup_bucket=db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {})
+        setup_bucket[rid]=bool(setup_bucket.get(rid) or
+            latest_acceptance_setup_action == "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE")
     return active_data, onboard_after_data
 
 
@@ -944,7 +973,12 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
 
 def is_prepared_tenant_awaiting_commercial_release(db: Session, restaurante_id: int) -> bool:
     """Mantém pedidos públicos fechados se o aceite já encerrou o QA, mas o trial aguarda liberação."""
-    _, provision = _load_provisioning_audit_snapshot(db, restaurante_id)
+    rid=int(restaurante_id)
+    _, provision = _load_provisioning_audit_snapshot(db, rid)
+    db_info=getattr(db,"info",None)
+    setup_cache=db_info.get("_koma_acceptance_setup_pending_by_rid") if isinstance(db_info,dict) else None
+    if isinstance(setup_cache,dict) and setup_cache.get(rid):
+        return True
     if not provision or provision.get("trial_status") != "pending_setup":
         return False
     return db.query(SaaSSubscription.restaurante_id).filter(

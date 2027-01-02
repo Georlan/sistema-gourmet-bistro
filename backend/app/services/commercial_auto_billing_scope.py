@@ -66,10 +66,27 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
         return "trial_evidence_incomplete"
     trial = db.execute(select(restaurant_trials).where(
         restaurant_trials.c.restaurante_id == restaurant.id)).mappings().one_or_none()
+    from .acceptance_trial_policy import acceptance_anchored_calendar_started, uses_acceptance_trial_terms, first_contract_policy, has_acceptance_anchored_calendar
+    if acceptance_anchored_calendar_started(db,subscription):
+        # This prospective policy proves the contractual start independently
+        # of setup completion, including a materialized already-ended trial.
+        if (trial and _utc(trial["trial_started_at"])==start and _utc(trial["trial_ends_at"])==end
+                and trial["trial_status"] in ("active","ended","converted")):
+            return None
+        return "trial_evidence_incomplete"
+    if has_acceptance_anchored_calendar(db,subscription):
+        return "trial_evidence_incomplete"
+    if uses_acceptance_trial_terms(terms):
+        first=first_contract_policy(db,restaurant.id)
+        if not first or first["legal_version"] == "3.8.1":
+            # A prospective first acceptance can never borrow evidence from
+            # the old readiness-based trial or an unproven paid cycle.
+            return "trial_evidence_incomplete"
     if (trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end
-            and trial["trial_status"] in ("active","converted") and accepted <= start):
+            and trial["trial_status"] in ("active","converted")):
         onboarding_at = _utc(subscription.onboarding_completed_at)
-        if onboarding_at is not None and accepted <= onboarding_at <= start:
+        reaccepted_prospective = uses_acceptance_trial_terms(terms) and accepted > start
+        if not reaccepted_prospective and onboarding_at is not None and accepted <= onboarding_at <= start:
             return None
         # Can recognize older commercial trial starts where the audit contains
         # the exact start/end before the canonical onboarding field existed.
@@ -85,7 +102,14 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
             except ValueError:
                 continue
             if audit_start.tzinfo is not None and audit_end.tzinfo is not None and audit_start == start and audit_end == end:
-                return None
+                if accepted <= start:
+                    return None
+                if reaccepted_prospective and data.get("calendar_policy") == "fixed_due_v1":
+                    first=first_contract_policy(db,restaurant.id)
+                    # Preserve earlier original acceptance, not a bare ledger.
+                    if (first and first["legal_version"] != "3.8.1" and
+                            onboarding_at is not None and _utc(first["accepted_at"]) <= onboarding_at <= start):
+                        return None
     # Explicit prior provider settlement is historical proof that this is not a
     # legacy administrative/QA trial. Require actual accepted contract above.
     paid = db.query(DirectPixFeeInvoice.id).filter(
@@ -129,21 +153,37 @@ def maybe_start_ready_trial(db, tenant_id, *, actor):
     if reason:
         return reason
     if sub.status != "onboarding" or sub.trial_started_at is not None:
+        from .acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed, record_acceptance_setup_completed
+        if has_acceptance_anchored_calendar(db,sub) and not has_acceptance_setup_completed(db,sub):
+            snapshot=_build_onboarding_status(db)
+            if record_acceptance_setup_completed(db,tenant_id,
+                    configuration_complete=bool((snapshot.get("readiness") or {}).get("configurationComplete")),actor=actor):
+                return "setup_completed"
         return "not_pending_trial"
     if sub.provider != "asaas" or sub.payment_method_type != "pix" or sub.provider_subscription_id:
         return "payment_method_not_automatic_trial"
     if db.execute(select(restaurant_trials.c.restaurante_id).where(
         restaurant_trials.c.restaurante_id == tenant_id)).first():
         return "historical_trial_requires_review"
+    from .acceptance_trial_policy import acceptance_policy_applies
+    terms=tenant_commercial_terms(db,tenant_id)
+    prospective=acceptance_policy_applies(db,tenant_id,terms)
     snapshot = _build_onboarding_status(db)
-    if not (snapshot.get("readiness") or {}).get("configurationComplete"):
+    configuration_complete=bool((snapshot.get("readiness") or {}).get("configurationComplete"))
+    if not prospective and not configuration_complete:
         return "configuration_incomplete"
     result = ensure_trial_started_after_onboarding(db, restaurante_id=tenant_id, actor=actor)
+    if prospective and result and configuration_complete:
+        from .acceptance_trial_policy import record_acceptance_setup_completed
+        record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=actor)
     return "trial_started" if result and result.get("trial_started_at") else "trial_not_started"
 
 
 def fixed_due_calendar_started(db, subscription) -> bool:
     """Recognize immutable policy provenance for newly started monthly trials."""
+    from .acceptance_trial_policy import acceptance_anchored_calendar_started
+    if acceptance_anchored_calendar_started(db,subscription):
+        return True
     start = _utc(subscription.trial_started_at)
     if start is None:
         return False

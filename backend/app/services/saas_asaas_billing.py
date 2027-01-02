@@ -274,6 +274,7 @@ def _calculate_paid_period(
     due_at: dt.datetime | None,
     paid_at: dt.datetime,
     preserve_due_cycle: bool = False,
+    preserve_annual_cycle: bool = False,
 ) -> tuple[dt.datetime, dt.datetime]:
     """Calcula a cobertura contratada preservando âncora local e dias grátis restantes.
 
@@ -304,7 +305,7 @@ def _calculate_paid_period(
             microsecond=anchor_local.microsecond,
         ).astimezone(dt.timezone.utc)
 
-    if (preserve_due_cycle and months == 1) or paid_utc <= due_utc:
+    if (preserve_due_cycle and months == 1) or (preserve_annual_cycle and months == 12) or paid_utc <= due_utc:
         # A monthly receipt settles the billed month, however late it is.
         # Later installments keep their own anchor and require separate payment.
         period_start = due_utc
@@ -323,14 +324,16 @@ def _calculate_paid_period(
 
 def advance_paid_period_preserving_anchor(
     subscription: SaaSSubscription, *, due_at: dt.datetime | None, paid_at: dt.datetime,
-    preserve_due_cycle: bool = False, now: dt.datetime | None = None,
+    preserve_due_cycle: bool = False, preserve_annual_cycle: bool = False, now: dt.datetime | None = None,
 ) -> None:
     period_start, period_end = _calculate_paid_period(
         subscription, due_at=due_at, paid_at=paid_at, preserve_due_cycle=preserve_due_cycle,
+        preserve_annual_cycle=preserve_annual_cycle,
     )
     current_end = utc(subscription.current_period_end)
     monthly = str(subscription.billing_cycle or "").strip().lower() not in {"annual", "anual"}
-    if preserve_due_cycle and monthly and current_end is not None and period_end <= current_end:
+    preserve_billed_cycle=(preserve_due_cycle and monthly) or (preserve_annual_cycle and not monthly)
+    if preserve_billed_cycle and current_end is not None and period_end <= current_end:
         # An older or replayed receipt cannot clear a newer delinquency.
         return
     if current_end is None or period_end > current_end:
@@ -341,7 +344,7 @@ def advance_paid_period_preserving_anchor(
             subscription.next_emission_at = period_end - dt.timedelta(days=term_days)
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     if subscription.status not in {"canceled", "suspended"}:
-        if preserve_due_cycle and monthly and period_end < now:
+        if preserve_billed_cycle and period_end < now:
             subscription.status = "past_due"
             days = getattr(subscription, "grace_days", None)
             days = SUBSCRIPTION_GRACE_DAYS if days is None else max(0, int(days))
@@ -468,13 +471,19 @@ def _apply_overdue_grace_rule(
     *,
     due_at: dt.datetime | None,
     now: dt.datetime | None = None,
+    db: Session | None = None,
+    contractual_due_at: dt.datetime | None = None,
 ) -> None:
-    """Atualiza status para past_due preservando grace_days e delinquency_block_enabled."""
+    """Preserve legacy grace; prospective acceptance-origin uses contractual due+5."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     if not bool(getattr(subscription, "delinquency_block_enabled", True)):
         subscription.grace_until = None
     elif due_at is not None:
-        raw_grace_days = getattr(subscription, "grace_days", None)
+        from .acceptance_trial_policy import has_acceptance_anchored_calendar
+        strict=bool(db is not None and has_acceptance_anchored_calendar(db,subscription))
+        if strict:
+            due_at=contractual_due_at or utc(subscription.current_period_end) or due_at
+        raw_grace_days = 5 if strict else getattr(subscription, "grace_days", None)
         effective_grace_days = (
             max(0, int(raw_grace_days))
             if raw_grace_days is not None
@@ -482,7 +491,7 @@ def _apply_overdue_grace_rule(
         )
         computed_grace_until = due_at + dt.timedelta(days=effective_grace_days)
         existing_grace_until = utc(getattr(subscription, "grace_until", None))
-        if existing_grace_until is None or existing_grace_until < computed_grace_until:
+        if strict or existing_grace_until is None or existing_grace_until < computed_grace_until:
             subscription.grace_until = computed_grace_until
     if subscription.status in {"trialing", "active"}:
         subscription.status = "past_due"
@@ -676,8 +685,10 @@ def _apply_asaas_settlement(
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
             previous_end = utc(subscription.current_period_end)
             from .commercial_auto_billing_scope import fixed_due_calendar_started
+            from .acceptance_trial_policy import acceptance_anchored_calendar_started
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts,
-                preserve_due_cycle=mapping is not None or fixed_due_calendar_started(db, subscription))
+                preserve_due_cycle=mapping is not None or fixed_due_calendar_started(db, subscription),
+                preserve_annual_cycle=acceptance_anchored_calendar_started(db,subscription))
             payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
             cycle = None
             if utc(subscription.current_period_end) != previous_end:
@@ -842,6 +853,12 @@ def _ensure_asaas_invoice_charge_locked(
 
     due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None or str(subscription.status or "").lower() == "onboarding" or due_at is None:
+        from .acceptance_trial_policy import pending_acceptance_trial_preview
+        pending=pending_acceptance_trial_preview(db,subscription)
+        if pending:
+            return {"status":"not_due","provider":"asaas","paymentMethodType":"pix",
+                    "dueAt":pending["trialAnchorEndsAt"],"trialStartsAfterSetup":False,"automaticRenewal":False,**pending,
+                    "message":"O prazo grátis é contado desde o aceite. A cobrança aguarda materialização segura do calendário."}
         return {
             "status": "not_due",
             "provider": "asaas",
@@ -2145,7 +2162,7 @@ def recover_missed_asaas_events(
                     _apply_overdue_grace_rule(
                         subscription,
                         due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
-                        now=now,
+                        now=now,db=db,contractual_due_at=utc(inv.subscription_due_at),
                     )
                 recovered_orphans += 1
 
@@ -2227,7 +2244,7 @@ def recover_missed_asaas_events(
                         _apply_overdue_grace_rule(
                             subscription,
                             due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
-                            now=now,
+                            now=now,db=db,contractual_due_at=utc(inv.subscription_due_at),
                         )
                         recovered_subscription_payments += 1
 
@@ -2645,7 +2662,7 @@ def reconcile_asaas_payment_event(
 
         if clean_event_type == "PAYMENT_OVERDUE":
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
-            _apply_overdue_grace_rule(subscription, due_at=due_at)
+            _apply_overdue_grace_rule(subscription,due_at=due_at,db=db,contractual_due_at=utc(invoice.subscription_due_at))
             _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 

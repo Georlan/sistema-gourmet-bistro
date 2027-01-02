@@ -345,6 +345,8 @@ def _resolve_acceptance(db, protocol: str) -> dict[str, Any] | None:
             res["billing_status"] = "pending"
             res["billing_provider"] = None
             res["payment_method_type"] = None
+        from ..services.acceptance_trial_policy import pre_activation_policy
+        res.update(pre_activation_policy(db,protocol) or {})
         return res
 
     _ensure_sqlite_billing_tables(db)
@@ -371,6 +373,8 @@ def _resolve_acceptance(db, protocol: str) -> dict[str, Any] | None:
         "billing_status": billing.status if billing else "pending",
         "billing_provider": billing.provider if billing else None,
         "payment_method_type": billing.payment_method_type if billing else None,
+        "legal_version": acceptance.legal_version,
+        "accepted_at": acceptance.accepted_at,
     }
 
 
@@ -533,6 +537,8 @@ def preview_contract(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Aceite contratual não encontrado.",
             )
+        if acceptance.get("cancelled"):
+            raise HTTPException(409,"Contratação cancelada antes da ativação.")
         plan_change_owner = _plan_change_owner(
             db,
             str(acceptance["acceptance_id"]),
@@ -677,7 +683,7 @@ def activate_contract(
                             db,
                             protocol=normalized,
                             contract_acceptance_id=str(acceptance["acceptance_id"]),
-                            provider="mercado_pago",
+                            provider="asaas" if acceptance.get("legal_version")=="3.8.1" else "mercado_pago",
                             payment_method_type=effective_method,
                             status="ready",
                             billing_cycle=canonical_cycle,
@@ -687,6 +693,8 @@ def activate_contract(
                     elif billing_setup is not None:
                         link_billing_setup_to_tenant(db, normalized, requested_tid)
 
+                    from ..services.acceptance_trial_policy import guard_prospective_activation, materialize_linked_first_acceptance
+                    guard_prospective_activation(db,normalized)
                     db.add(
                         RestaurantContractAcceptance(
                             id=str(uuid.uuid4()),
@@ -758,6 +766,8 @@ def activate_contract(
                         status="onboarding",
                         db=db,
                     )
+                    if acceptance.get("legal_version")=="3.8.1":
+                        materialize_linked_first_acceptance(db,requested_tid,actor=str(admin.get("user") or "superadmin"))
                     db.commit()
                     latest = resolve_activation_acceptance(db, normalized) or acceptance
                     latest["billing_status"] = "ready" if contract_fixed_billing_required(db, normalized) else "not_required"
@@ -785,7 +795,7 @@ def activate_contract(
                 db,
                 protocol=normalized,
                 contract_acceptance_id=str(acceptance["acceptance_id"]),
-                provider="mercado_pago",
+                provider="asaas" if acceptance.get("legal_version")=="3.8.1" else "mercado_pago",
                 payment_method_type="pix",
                 status="ready",
                 billing_cycle=canonical_cycle,
@@ -912,6 +922,8 @@ def link_contract(
                     detail="Este aceite já está vinculado a um restaurante.",
                 )
 
+            from ..services.acceptance_trial_policy import guard_prospective_activation, materialize_linked_first_acceptance
+            guard_prospective_activation(db,payload.protocol)
             link = RestaurantContractAcceptance(
                 id=str(uuid.uuid4()),
                 restaurante_id=tenant_id,
@@ -944,7 +956,7 @@ def link_contract(
                         db,
                         protocol=payload.protocol,
                         contract_acceptance_id=str(acceptance["acceptance_id"]),
-                        provider="mercado_pago",
+                        provider="asaas" if acceptance.get("legal_version")=="3.8.1" else "mercado_pago",
                         payment_method_type=payload.payment_method_type,
                         status="ready",
                         billing_cycle=canonical_cycle,
@@ -1015,6 +1027,8 @@ def link_contract(
                 status="onboarding" if created_subscription else getattr(existing_subscription, "status", None),
                 db=db,
             )
+            if acceptance.get("legal_version")=="3.8.1":
+                materialize_linked_first_acceptance(db,tenant_id,actor=str(admin.get("user") or "superadmin"))
             db.commit()
 
         return {

@@ -353,6 +353,13 @@ jobs:
           --project=desktop-1366
           --workers=4
 
+      - name: Verify prospective legal checkout in isolated frontend build
+        if: steps.route.outputs.mode == 'full' || contains(steps.route.outputs.dev_specs, 'e2e/acceptance-trial-copy.spec.ts')
+        env:
+          KOMA_E2E_PORT: '4291'
+          VITE_KOMA_LEGAL_PF_381_ENABLED: 'true'
+        run: npm run test:e2e -- e2e/acceptance-trial-copy.spec.ts --project=mobile-390 --project=desktop-1366 --workers=4
+
       - name: Run public checkout review at 390×844
         if: steps.route.outputs.mode == 'full' || contains(steps.route.outputs.dev_specs, 'e2e/cardapio-checkout-rejection.spec.ts')
         env:

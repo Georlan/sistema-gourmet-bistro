@@ -178,6 +178,8 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     next_due_at = sub.current_period_end or sub.trial_ends_at
     from ..services.saas_cycle_competence import first_cycle_view
     cycle_view = first_cycle_view(db, int(user.restaurante_id), sub)
+    from ..services.acceptance_trial_policy import pending_acceptance_trial_preview
+    anchored_pending = pending_acceptance_trial_preview(db,sub)
     return {
         'pendingContractOffer': pending_offer,
         'contractAccepted': contract_accepted,
@@ -201,6 +203,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
             'graceUntil': sub.grace_until,
             'cycleRealignment': cycle_view,
             'trialStartsAfterSetup': trial_starts_after_setup,
+            **(anchored_pending or {}),
             'canCancel': (
                 is_trial_eligible_payment_method(sub.payment_method_type)
                 or str(sub.payment_method_type or '').lower() in {'boleto', 'hosted_invoice'}

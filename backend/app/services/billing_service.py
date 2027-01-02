@@ -59,6 +59,8 @@ class TenantCommercialTerms:
     receipt_effective_at: str | None = None
     receipt_accepted_at: str | None = None
     receipt_customer_name: str | None = field(default=None, repr=False)
+    receipt_trial_policy: str | None = None
+    receipt_trial_starts_at: str | None = None
 
 
 def _commercial_decimal(value: Any, *, field: str, allow_none: bool = False) -> Decimal | None:
@@ -184,6 +186,8 @@ def tenant_commercial_terms(
         receipt_provider_name=provider.get("name") if isinstance(provider, dict) else None,
         receipt_effective_at=provider.get("effectiveAt") if isinstance(provider, dict) else None,
         receipt_accepted_at=receipt.get("acceptedAtUtc"),
+        receipt_trial_policy=commercial.get("trialPolicy"),
+        receipt_trial_starts_at=commercial.get("trialStartsAt"),
         receipt_customer_name=(
             receipt["contractingParty"].get("name")
             if isinstance(receipt.get("contractingParty"), dict) else None

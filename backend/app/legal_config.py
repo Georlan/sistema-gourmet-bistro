@@ -9,20 +9,30 @@ from .tax_ids import is_valid_cnpj, is_valid_cpf, normalize_cnpj, normalize_cpf
 
 
 DEFAULT_PROVIDER_NAME = "Georlan Gomes e Silva Júnior"
-LEGAL_VERSION = "3.8"
-LEGAL_SOURCE_COMMIT = "be7f6014f4cdcf41516bc76a1cb774bfb71c9665"
-LEGAL_SOURCE_BLOB_SHA = "db431d6aa89a8d9173c066d5b5161105006f29e7"
-
-# A futura publicação jurídica deve apontar para o pacote efetivamente
-# aprovado para PJ. Alterar apenas variáveis de ambiente não habilita a PJ.
-PJ_APPROVED_LEGAL_BUNDLE: tuple[str, str, str] | None = None
-# Lista fechada. Uma troca parcial de versão, commit ou blob não pode
-# fazer a configuração PF validar um candidato ainda em revisão.
-_PF_BUNDLE = (
+# Select only a complete frozen bundle. The candidate stays off until an
+# explicit publication enables the matching backend + frontend build flags.
+_PF_BUNDLE_V38 = (
     "3.8",
     "be7f6014f4cdcf41516bc76a1cb774bfb71c9665",
     "db431d6aa89a8d9173c066d5b5161105006f29e7",
 )
+_PF_BUNDLE_V381 = (
+    "3.8.1",
+    "203f789e6c1eea3a1893bd1e7482ae0274877525",
+    "bf1a0b2a6dfc56417b359e5c0f7b9d97e4855cd4",
+)
+
+def select_pf_legal_bundle(prospective: bool) -> tuple[str, str, str]:
+    return _PF_BUNDLE_V381 if prospective else _PF_BUNDLE_V38
+
+LEGAL_PF_381_ENABLED = os.getenv("KOMA_LEGAL_PF_381_ENABLED", "false").strip().lower() == "true"
+_PF_BUNDLE = select_pf_legal_bundle(LEGAL_PF_381_ENABLED)
+LEGAL_VERSION, LEGAL_SOURCE_COMMIT, LEGAL_SOURCE_BLOB_SHA = _PF_BUNDLE
+
+# A futura publicação jurídica deve apontar para o pacote efetivamente
+# aprovado para PJ. Alterar apenas variáveis de ambiente não habilita a PJ.
+PJ_APPROVED_LEGAL_BUNDLE: tuple[str, str, str] | None = None
+PF_381_DOCUMENT_HASHES = {'terms': 'a209c18037590b9cce2b343858bdf3ec23508eaac6f0a20c0699f8e676d776cd', 'commercial': '316891a1939b733cac55a29e720107ce08dd280b6fabf11329c8be720986af81', 'dpa': '9a247899fdd3d7cdb6d2c6db229b0af6479a6f7008564d54d428df1a7e459a3f', 'privacy': '53fadac32032d681666a177d9b46905b102e2a7dca8972acd2713b0abecf74d8'}
 _PJ_PREFIX = "KOMA_LEGAL_PROVIDER_PJ_"
 
 
