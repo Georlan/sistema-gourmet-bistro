@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import SuperAdminAuditLog
+from ..models import SuperAdminAuditLog, Restaurante
 from .universal_provisioning import DEFAULT_TRIAL_DAYS, restaurant_trials
 from ..saas_billing_models import SaaSSubscription
 from .saas_billing_policy import (
@@ -107,6 +108,14 @@ def ensure_trial_started_after_onboarding(
             detail="A assinatura não possui um meio de pagamento elegível ao período grátis.",
         )
 
+    # Automatic activation never grants a commercial trial to a QA/test tenant.
+    # Explicit historical/admin operations retain their existing authority.
+    automated = actor.startswith(("onboarding_complete:", "self_accept:", "contract_invite:", "worker:"))
+    if automated:
+        restaurant = db.query(Restaurante).filter_by(id=restaurante_id).one_or_none()
+        if restaurant is None or restaurant.account_type != "real":
+            return None
+
     now = datetime.datetime.now(datetime.timezone.utc)
     trial_ends_at = now + datetime.timedelta(days=DEFAULT_TRIAL_DAYS)
 
@@ -175,6 +184,15 @@ def ensure_trial_started_after_onboarding(
     subscription.trial_ends_at = trial_ends_at
     subscription.current_period_start = now
     subscription.current_period_end = trial_ends_at
+    # New trials establish a canonical calendar; no mutation of an existing
+    # historical trial or of a previously agreed longer eligibility window.
+    subscription.onboarding_completed_at = subscription.onboarding_completed_at or now
+    previous_eligible = _as_utc(subscription.first_charge_eligible_at) if subscription.first_charge_eligible_at else trial_ends_at
+    subscription.first_charge_eligible_at = max(trial_ends_at, previous_eligible)
+    if subscription.billing_due_day is None:
+        subscription.billing_due_day = trial_ends_at.astimezone(ZoneInfo("America/Fortaleza")).day
+    prior_emission = _as_utc(subscription.next_emission_at) if subscription.next_emission_at else trial_ends_at
+    subscription.next_emission_at = max(subscription.first_charge_eligible_at, prior_emission)
     subscription.updated_at = now
 
     db.add(
@@ -182,7 +200,7 @@ def ensure_trial_started_after_onboarding(
             restaurante_id=restaurante_id,
             actor=actor,
             action="SAAS_TRIAL_START_AFTER_ONBOARDING",
-            reason="Implantação essencial concluída; liberação explícita da operação e dos 7 dias grátis pelo SuperAdmin",
+            reason="Implantação essencial concluída; início dos 7 dias grátis conforme a autorização comercial",
             before_data={
                 "status": previous_status,
                 "trial_started_at": None,

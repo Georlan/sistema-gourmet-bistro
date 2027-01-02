@@ -155,6 +155,7 @@ def _seed_contract_and_sub(
     billing_due_day: int | None = None,
     provider_customer_id: str | None = None,
     provider_subscription_id: str | None = None,
+    accepted_at: str | None = None,
 ) -> tuple[SaaSSubscription, str]:
     protocol = f"KOMA-QA-{tid}-{uuid.uuid4().hex[:8]}"
     acc_id = str(uuid.uuid4())
@@ -206,6 +207,7 @@ def _seed_contract_and_sub(
                             "pricingVersion": "2026-11-business-v4",
                         },
                         "documents": {"version": "3.7"},
+                        **({"acceptedAtUtc": accepted_at} if accepted_at else {}),
                     }
                 )
             ),
@@ -1541,3 +1543,85 @@ def test_cancel_pending_subscription_reminders_runs_under_restricted_postgres_ro
             conn.commit()
         admin_engine.dispose()
     engine.dispose()
+
+
+def test_general_commercial_scope_excludes_test_and_requires_real_receipt_and_trial(monkeypatch):
+    from app.database import tenant_session_scope
+    from app.services.universal_provisioning import restaurant_trials
+    from app.services.commercial_auto_billing_scope import commercial_block_reason, discover_ids
+    now=dt.datetime.now(dt.timezone.utc)
+    start=now-dt.timedelta(days=7)
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_REAL_TENANTS_ENABLED","true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS","")
+    fake=FakeAsaasBackend()
+    fake.payments.update({f"reserved-{i}":{} for i in range(8000)})
+    with SessionLocal() as db:
+        for rid,account_type,accepted in (
+            (QA_TENANT_1,"real",start.isoformat()),
+            (QA_TENANT_2,"test",start.isoformat()),
+            (QA_TENANT_3,"real",None),
+        ):
+            with tenant_session_scope(db,rid):
+                rest=db.query(Restaurante).filter_by(id=rid).one()
+                rest.account_type=account_type
+                db.commit()
+                sub,_=_seed_contract_and_sub(db,rid,status="trialing",trial_started_at=start,trial_ends_at=now,
+                    current_period_start=start,current_period_end=now,accepted_at=accepted)
+                db.execute(restaurant_trials.insert().values(restaurante_id=rid,trial_started_at=start,
+                    trial_ends_at=now,trial_status="active",created_at=start,updated_at=start))
+                db.commit()
+                if rid!=QA_TENANT_1:
+                    result=process_auto_billing_for_tenant(db,rid,now=now,dry_run=False,asaas_service=fake.service())
+                    assert result["reason"]==("non_real_tenant" if account_type=="test" else "missing_accepted_contract")
+                    assert not fake.calls
+        # Discovery returns only identifiers, real scope is resolved in tenant context.
+        assert set(QA_TENANTS).issubset(discover_ids(db,after_id=QA_TENANT_1-1))
+        with tenant_session_scope(db,QA_TENANT_1):
+            sub=db.query(SaaSSubscription).filter_by(restaurante_id=QA_TENANT_1).one()
+            rest=db.query(Restaurante).filter_by(id=QA_TENANT_1).one()
+            assert commercial_block_reason(db,rest,sub) is None
+            assert process_auto_billing_for_tenant(db,QA_TENANT_1,now=now-dt.timedelta(seconds=1),dry_run=True)["reason"]=="before_due_at"
+            preview=process_auto_billing_for_tenant(db,QA_TENANT_1,now=now,dry_run=True)
+            assert preview["action"]=="would_emit",preview
+            assert not fake.calls
+            response=process_auto_billing_for_tenant(db,QA_TENANT_1,now=now,asaas_service=fake.service())
+            assert response["action"]=="emitted_or_reused",response
+            second=process_auto_billing_for_tenant(db,QA_TENANT_1,now=now,asaas_service=fake.service())
+            assert response["paymentId"]==second["paymentId"]
+            assert fake.calls.count(("POST","/payments"))==1
+
+
+def test_new_trial_calendar_free_days_and_test_tenant_guard(monkeypatch):
+    from app.database import tenant_session_scope
+    from app.services.commercial_auto_billing_scope import maybe_start_ready_trial
+    from app.config import settings
+    from app.routes import onboarding
+    monkeypatch.setattr(settings,"KOMA_SAAS_MANUAL_RELEASE_REQUIRED",False)
+    with SessionLocal() as db:
+        for rid,account_type in ((QA_TENANT_1,"real"),(QA_TENANT_2,"test")):
+            with tenant_session_scope(db,rid):
+                rest=db.query(Restaurante).filter_by(id=rid).one()
+                rest.account_type=account_type
+                db.commit()
+                sub,_=_seed_contract_and_sub(db,rid,status="onboarding",accepted_at=dt.datetime.now(dt.timezone.utc).isoformat())
+                monkeypatch.setattr(onboarding,"_build_onboarding_status",lambda db:{"readiness":{"configurationComplete":False}})
+                assert maybe_start_ready_trial(db,rid,actor="worker:synthetic") == ("non_real_tenant" if account_type=="test" else "configuration_incomplete")
+                monkeypatch.setattr(onboarding,"_build_onboarding_status",lambda db:{"readiness":{"configurationComplete":True}})
+                if account_type=="test":
+                    assert ensure_trial_started_after_onboarding(db,restaurante_id=rid,actor="onboarding_complete:synthetic") is None
+                    assert maybe_start_ready_trial(db,rid,actor="worker:synthetic")=="non_real_tenant"
+                    db.refresh(sub)
+                    assert sub.trial_started_at is None
+                    continue
+                assert maybe_start_ready_trial(db,rid,actor="worker:synthetic")=="trial_started"
+                db.refresh(sub)
+                first={"trial_ends_at":sub.trial_ends_at}
+                assert sub.status=="trialing"
+                assert sub.trial_ends_at-sub.trial_started_at==dt.timedelta(days=7)
+                assert sub.onboarding_completed_at==sub.trial_started_at
+                assert sub.first_charge_eligible_at==sub.trial_ends_at
+                assert sub.next_emission_at==sub.trial_ends_at
+                assert sub.billing_due_day==sub.trial_ends_at.astimezone(FORTALEZA).day
+                assert sub.grace_days==5
+                second=ensure_trial_started_after_onboarding(db,restaurante_id=rid,actor="onboarding_complete:synthetic")
+                assert second["trial_ends_at"]==first["trial_ends_at"]

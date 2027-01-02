@@ -10,6 +10,7 @@ from .saas_billing_provider import saas_checkout_cutover_enabled
 
 logger = logging.getLogger('koma.direct_pix_billing')
 _RECONCILIATION_BATCH_SIZE = 5
+_commercial_scope_cursor = 0
 _LAST_RECONCILIATION = 'last_auto_reconciliation_at'
 
 
@@ -188,10 +189,32 @@ def sweep():
         raw = os.getenv(name, '')
         return {int(v.strip()) for v in raw.split(',') if v.strip().isdigit() and int(v.strip()) > 0}
 
-    issuance_list = get_auto_billing_tenant_allowlist()
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled, discover_ids, maybe_start_ready_trial
+    from ..models import Restaurante
+    global _commercial_scope_cursor
+    general_scope = commercial_scope_enabled()
+    commercial_ids = set()
+    if general_scope:
+        with SessionLocal() as discovery:
+            ids = discover_ids(discovery, after_id=_commercial_scope_cursor)
+            if not ids and _commercial_scope_cursor:
+                _commercial_scope_cursor = 0
+                ids = discover_ids(discovery)
+            if ids:
+                _commercial_scope_cursor = max(ids)
+            commercial_ids = set(ids)
+        for tenant in sorted(commercial_ids):
+            try:
+                with SessionLocal() as db:
+                    with tenant_session_scope(db, tenant):
+                        maybe_start_ready_trial(db, tenant, actor="worker:commercial_trial")
+                        db.commit()
+            except Exception:
+                logger.exception("Commercial trial recovery failed tenant=%s", tenant)
+    issuance_list = commercial_ids if general_scope else get_auto_billing_tenant_allowlist()
     reconciliation_list = _configured_ids('KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS')
     can_issue = _auto_billing_enabled()
-    if can_issue and not issuance_list:
+    if can_issue and not issuance_list and not general_scope:
         logger.warning("SaaS auto billing enabled without explicit tenant allowlist; skipping issuance")
     if os.getenv('KOMA_SAAS_ASAAS_ENABLED', 'false').strip().lower() != 'true':
         return
@@ -202,6 +225,14 @@ def sweep():
             with SessionLocal() as db:
                 with tenant_session_scope(db, tenant):
                     now = dt.datetime.now(dt.timezone.utc)
+                    if general_scope and tenant in commercial_ids and tenant not in reconciliation_list:
+                        # No provider calls for QA or non-commercial records during discovery.
+                        rest = db.query(Restaurante).filter_by(id=tenant).one_or_none()
+                        from ..saas_billing_models import SaaSSubscription
+                        from .commercial_auto_billing_scope import commercial_block_reason
+                        sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant).one_or_none()
+                        if commercial_block_reason(db, rest, sub):
+                            continue
                     reconcile_tenant_invoices(db, tenant, now=now)
                     if can_issue and tenant in issuance_list:
                         res = process_auto_billing_for_tenant(db, tenant, now=now, dry_run=False)

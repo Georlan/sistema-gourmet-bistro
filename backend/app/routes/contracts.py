@@ -1009,7 +1009,8 @@ def _try_emit_due_charge_after_contract_acceptance(
         return {"action": "skipped", "reason": "asaas_not_configured"}
     if not is_auto_billing_enabled():
         return {"action": "skipped", "reason": "auto_billing_disabled"}
-    if not is_tenant_in_auto_billing_allowlist(tenant_id):
+    from ..services.commercial_auto_billing_scope import enabled as commercial_scope_enabled
+    if not commercial_scope_enabled() and not is_tenant_in_auto_billing_allowlist(tenant_id):
         return {"action": "skipped", "reason": "tenant_not_in_allowlist"}
 
     try:
