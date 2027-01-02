@@ -385,12 +385,24 @@ def test_0307_early_payment_plan_change_due_change_and_asaas_failure_preserve_tr
         def _fail_create(*args, **kwargs):
             raise SaasAsaasError("Asaas 500", status_code=500)
 
-        monkeypatch.setattr(asaas, "create_payment", _fail_create)
-        err_res = process_auto_billing_for_tenant(
-            db, QA_TENANT_1, now=expected_next + dt.timedelta(hours=1), asaas_service=asaas, max_retries=1
-        )
-        assert err_res["action"] == "error"
+        with monkeypatch.context() as patch:
+            patch.setattr(asaas, "create_payment", _fail_create)
+            err_res = process_auto_billing_for_tenant(
+                db, QA_TENANT_1, now=expected_next + dt.timedelta(hours=1), asaas_service=asaas, max_retries=1
+            )
+        # A 500 does not prove that the provider rejected the POST. Keep the
+        # durable uncertain attempt and never create a second payment blindly.
+        assert err_res["action"] == "verifying"
         assert len(backend.payments) == 0
+        invoice=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=QA_TENANT_1).one()
+        assert invoice.status=="open" and not invoice.provider_payment_id
+        assert (invoice.payment_payload or {}).get("asaas_charge_attempt")
+        assert invoice.subscription_due_at.replace(tzinfo=dt.timezone.utc)==expected_next
+        replay=process_auto_billing_for_tenant(db,QA_TENANT_1,
+            now=expected_next+dt.timedelta(hours=1,seconds=1),asaas_service=asaas,max_retries=1)
+        assert replay["action"]=="verifying" and len(backend.payments)==0
+        assert backend.calls.count(("POST","/payments"))==0
+        assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=QA_TENANT_1).count()==1
     finally:
         db.close()
 
@@ -507,9 +519,18 @@ def test_0308_trial_crossing_month_late_renewal_extension_and_api_consistency():
 # ---------------------------------------------------------------------------
 
 
-def test_0309_cancel_before_first_charge_stops_worker_reminders_and_handles_concurrency():
+def test_0309_cancel_before_first_charge_stops_worker_reminders_and_handles_concurrency(monkeypatch):
+    from app.routes import subscription_account
     backend = FakeAsaasBackend()
     asaas = _make_asaas_service(backend)
+    # Both racing paths must use the very same isolated fake gateway.
+    # The endpoint's module-level client is distinct from the worker injection.
+    monkeypatch.setattr(subscription_account,"default_saas_asaas_service",asaas)
+    def cancel_fake_payment(payment_id):
+        assert payment_id in backend.payments
+        backend.payments[payment_id]["status"]="DELETED"
+        return {"id":payment_id,"deleted":True}
+    monkeypatch.setattr(asaas,"cancel_payment",cancel_fake_payment)
     db = SessionLocal()
     try:
         t0 = dt.datetime(2026, 4, 1, 10, 0, tzinfo=FORTALEZA).astimezone(dt.timezone.utc)
@@ -616,10 +637,14 @@ def test_0309_cancel_before_first_charge_stops_worker_reminders_and_handles_conc
         t2.start()
         t1.join(timeout=10)
         t2.join(timeout=10)
+        assert not t1.is_alive() and not t2.is_alive()
         assert results["cancel"] == 200
         db.expire_all()
         db.refresh(sub)
         assert sub.status == "canceled"
+        assert all(p.get("status")=="DELETED" for p in backend.payments.values())
+        assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=QA_TENANT_2,status="open").count()==0
+        assert process_auto_billing_for_tenant(db,QA_TENANT_2,now=future_now,asaas_service=asaas)["action"]=="skipped"
     finally:
         db.close()
 
@@ -1658,7 +1683,7 @@ def test_new_trial_calendar_free_days_and_test_tenant_guard(monkeypatch):
                 assert sub.onboarding_completed_at==sub.trial_started_at
                 assert sub.first_charge_eligible_at==sub.trial_ends_at
                 assert sub.next_emission_at==sub.trial_ends_at
-                assert sub.billing_due_day==sub.trial_ends_at.astimezone(FORTALEZA).day
+                assert sub.billing_due_day==sub.trial_ends_at.replace(tzinfo=dt.timezone.utc).astimezone(FORTALEZA).day
                 assert sub.grace_days==5
                 second=ensure_trial_started_after_onboarding(db,restaurante_id=rid,actor="onboarding_complete:synthetic")
                 assert second["trial_ends_at"]==first["trial_ends_at"]
@@ -1669,7 +1694,7 @@ def test_new_trial_calendar_free_days_and_test_tenant_guard(monkeypatch):
                 assert fixed_due_calendar_started(db,sub)
                 fake=FakeAsaasBackend()
                 fake.payments.update({f"reserved-{i}":{} for i in range(9000)})
-                due=sub.trial_ends_at
+                due=sub.trial_ends_at.replace(tzinfo=dt.timezone.utc)
                 response=ensure_asaas_invoice_charge(db,restaurant_id=rid,payer_email="qa@example.test",
                     payer_cpf_cnpj="52998224725",now=due,asaas_service=fake.service())
                 late=due+dt.timedelta(days=65)
@@ -1678,7 +1703,7 @@ def test_new_trial_calendar_free_days_and_test_tenant_guard(monkeypatch):
                     confirmedDate=late.date().isoformat(),creditDate=late.date().isoformat())
                 reconcile_asaas_invoice_status(db,restaurant_id=rid,invoice_id=response["invoiceId"],asaas_service=fake.service())
                 db.refresh(sub)
-                assert sub.current_period_end==expected and sub.current_period_end<late
+                assert sub.current_period_end.replace(tzinfo=dt.timezone.utc)==expected and sub.current_period_end.replace(tzinfo=dt.timezone.utc)<late
 
 
 def test_general_commercial_worker_rotates_bounded_discovery(monkeypatch):
@@ -1775,7 +1800,8 @@ def test_general_commercial_scope_timing_changes_during_attempt(monkeypatch,fiel
         assert "data de emissão foi adiada" in result["reason"]
         assert fake.calls.count(("POST","/payments"))==0
         db.refresh(sub)
-        assert sub.current_period_end==now and getattr(sub,field)==postponed
+        assert sub.current_period_end.replace(tzinfo=dt.timezone.utc)==now
+        assert getattr(sub,field).replace(tzinfo=dt.timezone.utc)==postponed
         inv=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).one()
         assert not inv.provider_payment_id and inv.provider_status is None
         assert not (inv.payment_payload or {}).get("asaas_charge_attempt")
