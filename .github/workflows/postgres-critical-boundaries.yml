@@ -363,11 +363,16 @@ jobs:
             backend/tests/test_saas_cycle_late_monthly.py \
             backend/tests/test_saas_cycle_auto_emission.py \
             --junitxml=/tmp/koma-saas-cycle-pg.xml | tee /tmp/koma-saas-cycle-pg.log
+          KOMA_SAAS_PG_TEST_URL="$REALIGNMENT_PG_BOOTSTRAP_TEST_URL" python -m pytest -q -ra -x \
+            backend/tests/test_trial_calendar_cancellation_qa.py -k 'general_commercial_scope or new_trial_calendar or general_commercial_worker' \
+            --junitxml=/tmp/koma-commercial-auto-pg.xml | tee /tmp/koma-commercial-auto-pg.log
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = ET.parse('/tmp/koma-saas-cycle-pg.xml').findall('.//testcase')
           assert cases, 'SaaS cycle PostgreSQL gate collected no tests'
           assert all(c.find('skipped') is None for c in cases), 'SaaS cycle PostgreSQL gate forbids skips'
+          commercial = ET.parse('/tmp/koma-commercial-auto-pg.xml').findall('.//testcase')
+          assert len(commercial) == 10 and all(c.find('skipped') is None for c in commercial), 'Commercial auto billing must exercise all scenarios'
           PY
 
       - name: Verify Asaas incident tenant isolation and capped visibility

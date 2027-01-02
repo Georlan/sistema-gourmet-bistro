@@ -675,8 +675,9 @@ def _apply_asaas_settlement(
         if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
             previous_end = utc(subscription.current_period_end)
+            from .commercial_auto_billing_scope import fixed_due_calendar_started
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts,
-                preserve_due_cycle=mapping is not None)
+                preserve_due_cycle=mapping is not None or fixed_due_calendar_started(db, subscription))
             payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
             cycle = None
             if utc(subscription.current_period_end) != previous_end:
@@ -904,6 +905,31 @@ def _ensure_asaas_invoice_charge_locked(
 
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled
+    general_scope = automatic and commercial_scope_enabled()
+
+    def validate_commercial_scope_locked(sub):
+        if not commercial_scope_enabled() or not is_auto_billing_enabled():
+            raise HTTPException(409, "Emissão comercial automática foi desativada.")
+        # The same pure preflight used by the scheduler is evaluated against
+        # the refreshed rows after every lock acquisition. In particular a
+        # new first eligibility/extended free period/postponed emission date
+        # can invalidate this attempt without changing the contractual due.
+        eligible, reason, meta = is_subscription_eligible_for_auto_billing(db, sub, now=now)
+        if not eligible:
+            message = _REALIGNED_EMISSION_BLOCK_MESSAGES.get(reason)
+            if reason in {"before_due_at", "before_first_charge_eligible_at", "before_next_emission_at"}:
+                message = "A data de emissão foi adiada; aguarde o calendário autorizado."
+            raise HTTPException(409, message or "Assinatura fora do escopo comercial automático autorizado.")
+        if meta["dueAt"] != due_at or meta["method"] != "pix" or clean_billing_type != "PIX":
+            raise HTTPException(409, "A competência ou forma de pagamento mudou durante a emissão.")
+        fresh_price = meta["resolvedPrice"]
+        if (fresh_price.amount != resolved_price.amount or fresh_price.contract_protocol != resolved_price.contract_protocol
+                or fresh_price.billing_cycle != resolved_price.billing_cycle):
+            raise HTTPException(409, "Condição comercial mudou antes da emissão.")
+
+    if general_scope:
+        validate_commercial_scope_locked(subscription)
     if expected_due_at is not None and utc(expected_due_at) != due_at:
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
     try:
@@ -934,16 +960,20 @@ def _ensure_asaas_invoice_charge_locked(
         # Persistir a fatura e sua referência antes da chamada externa para sobreviver a timeouts.
         db.commit()
 
+    if general_scope:
+        restaurant = db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().populate_existing().one()
     subscription = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .with_for_update()
+        .populate_existing()
         .one()
     )
     invoice = (
         db.query(DirectPixFeeInvoice)
         .filter(DirectPixFeeInvoice.id == invoice.id)
         .with_for_update()
+        .populate_existing()
         .one()
     )
 
@@ -957,6 +987,10 @@ def _ensure_asaas_invoice_charge_locked(
 
     if expected_due_at is not None and (utc(subscription.current_period_end) or utc(subscription.trial_ends_at)) != utc(expected_due_at):
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
+    if general_scope:
+        validate_commercial_scope_locked(subscription)
+        if invoice.provider_customer_id and invoice.provider_customer_id != subscription.provider_customer_id:
+            raise HTTPException(409, "Pagador da assinatura mudou; concilie a fatura antes de emitir.")
     if invoice.status == "refunded":
         raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
     if _get_payment_conflict(invoice) is not None:
@@ -1100,6 +1134,10 @@ def _ensure_asaas_invoice_charge_locked(
     )
     if not customer_id:
         tax_id = _resolve_customer_tax_id(db, restaurant_id, payer_cpf_cnpj)
+        if automatic and commercial_scope_enabled():
+            from ..tax_ids import tax_id_kind
+            if tax_id_kind(tax_id) is None:
+                raise HTTPException(422, "CPF/CNPJ comercial inválido; emissão automática pausada.")
         if not tax_id:
             raise HTTPException(
                 422,
@@ -1176,6 +1214,31 @@ def _ensure_asaas_invoice_charge_locked(
     invoice_id = str(invoice.id)
     db.commit()
 
+    if general_scope:
+        # The persisted attempt is recovery evidence, not permanent consent.
+        # Re-lock in canonical order and validate again before the external POST.
+        restaurant = db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().populate_existing().one()
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=restaurant_id).with_for_update().populate_existing().one()
+        invoice = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id,restaurante_id=restaurant_id).with_for_update().populate_existing().one()
+        current_attempt = _get_uncertain_charge_attempt(invoice)
+        if not current_attempt or current_attempt.get("attemptId") != attempt_record["attemptId"]:
+            raise HTTPException(409, "Tentativa de cobrança mudou; concilie antes de emitir.")
+        try:
+            validate_commercial_scope_locked(subscription)
+            if (invoice.status != "open" or invoice.provider_payment_id or invoice.provider_customer_id != customer_id
+                    or subscription.provider_customer_id != customer_id
+                    or invoice.external_reference != reference or utc(invoice.subscription_due_at) != due_at
+                    or Decimal(str(invoice.subscription_amount or 0)) != resolved_price.amount):
+                raise HTTPException(409, "Fatura mudou durante a emissão; concilie antes de emitir.")
+        except HTTPException:
+            # No POST was sent from this attempt. Release only our own marker;
+            # never discard evidence from a different attempt or provider receipt.
+            if invoice.status == "open" and not invoice.provider_payment_id:
+                _clear_uncertain_charge_attempt(invoice)
+                if invoice.provider_status == "CREATING":
+                    invoice.provider_status = None
+                db.commit()
+            raise
     try:
         created = asaas.create_payment(
             customer_id=customer_id,
@@ -2812,6 +2875,7 @@ def _resolve_auto_billing_payer(
                 Usuario.restaurante_id == restaurant_id,
                 Usuario.cargo.in_(["admin", "superadmin"]),
                 Usuario.status == "ativo",
+                Usuario.qa_access_expires_at.is_(None),
             )
             .order_by(Usuario.id.asc())
             .first()
@@ -2867,6 +2931,12 @@ def is_subscription_eligible_for_auto_billing(
     if str(rest.saas_status or "").strip().lower() == "canceled":
         return False, "restaurant_canceled", {}
 
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled, commercial_block_reason
+    if commercial_scope_enabled():
+        scope_reason = commercial_block_reason(db, rest, subscription)
+        if scope_reason:
+            return False, scope_reason, {}
+
     provider = str(subscription.provider or "").strip().lower()
     if provider != "asaas":
         return False, f"provider_not_asaas:{provider or 'unset'}", {}
@@ -2891,10 +2961,10 @@ def is_subscription_eligible_for_auto_billing(
     # Preservar dias grátis completos no fuso operacional (America/Fortaleza).
     trial_end = utc(subscription.trial_ends_at)
     first_eligible = utc(getattr(subscription, "first_charge_eligible_at", None))
-    if first_eligible is not None and now < first_eligible:
-        return False, "before_first_charge_eligible_at", {"firstChargeEligibleAt": first_eligible.isoformat()}
     if trial_end is not None and now < trial_end:
         return False, "before_due_at", {"dueAt": max(due_at, trial_end).isoformat()}
+    if first_eligible is not None and now < first_eligible:
+        return False, "before_first_charge_eligible_at", {"firstChargeEligibleAt": first_eligible.isoformat()}
 
     emission_at = utc(getattr(subscription, "next_emission_at", None))
     if emission_at is not None:
@@ -3001,10 +3071,12 @@ def process_auto_billing_for_tenant(
 ) -> dict[str, Any]:
     """Executa emissão server-side idempotente de cobrança vencida para um único restaurante."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled
+    general_scope = commercial_scope_enabled()
     if not dry_run and respect_auto_billing_gate:
         if not is_auto_billing_enabled():
             return {"restaurantId": restaurant_id, "action": "skipped", "reason": "auto_billing_disabled"}
-        if not is_tenant_in_auto_billing_allowlist(restaurant_id, allowlist=allowed_tenant_ids):
+        if not general_scope and not is_tenant_in_auto_billing_allowlist(restaurant_id, allowlist=allowed_tenant_ids):
             return {"restaurantId": restaurant_id, "action": "skipped", "reason": "tenant_not_in_allowlist"}
     sub = (
         db.query(SaaSSubscription)
@@ -3105,10 +3177,10 @@ def process_auto_billing_for_tenant(
                 "period":period_key,"manualRequired":True}
     # An explicit operator-scoped batch is not authority to broaden automatic
     # realigned issuance; preserve both global flags and configured allowlist.
-    if mapping and not dry_run and not respect_auto_billing_gate:
+    if (mapping or general_scope) and not dry_run and not respect_auto_billing_gate:
         if not is_auto_billing_enabled():
             return {"restaurantId":restaurant_id,"action":"skipped","reason":"auto_billing_disabled"}
-        if not is_tenant_in_auto_billing_allowlist(restaurant_id):
+        if not general_scope and not is_tenant_in_auto_billing_allowlist(restaurant_id):
             return {"restaurantId":restaurant_id,"action":"skipped","reason":"tenant_not_in_allowlist"}
 
     email, name, tax_id = _resolve_auto_billing_payer(
@@ -3117,13 +3189,17 @@ def process_auto_billing_for_tenant(
         restaurant=restaurant,
         subscription=sub,
     )
+    if general_scope and not sub.provider_customer_id:
+        from ..tax_ids import tax_id_kind
+        if tax_id_kind(tax_id) is None:
+            return {"restaurantId":restaurant_id,"action":"skipped","reason":"missing_customer_or_fiscal_identity"}
     if not sub.provider_customer_id and not tax_id:
         return {
             "restaurantId": restaurant_id,
             "action": "skipped",
             "reason": "missing_customer_or_fiscal_identity",
         }
-    if not email:
+    if not email or (general_scope and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email)):
         return {
             "restaurantId": restaurant_id,
             "action": "skipped",
@@ -3295,17 +3371,24 @@ def emit_due_subscription_charges(
 ) -> dict[str, Any]:
     """Processa em lote (ou via allowlist) cobranças Asaas elegíveis no servidor."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled, discover_ids
+    general_scope = commercial_scope_enabled()
     explicit_tenant_ids = tenant_ids is not None
-    if tenant_ids is None:
+    if tenant_ids is None and not general_scope:
         tenant_ids = get_auto_billing_tenant_allowlist() or None
 
     if not dry_run and not explicit_tenant_ids and not is_auto_billing_enabled():
         return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "auto_billing_disabled"}
 
-    if not dry_run and not tenant_ids:
+    if not dry_run and not tenant_ids and not general_scope:
         return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "explicit_allowlist_required"}
-
-    candidate_ids = list_auto_billing_candidate_ids(db, tenant_ids=tenant_ids)
+    # A caller's explicit empty set remains empty. General discovery is bounded;
+    # the recurring worker uses rotating batches for fairness rather than an
+    # unbounded transaction.
+    if general_scope:
+        candidate_ids = sorted(tenant_ids) if explicit_tenant_ids else discover_ids(db,limit=100)
+    else:
+        candidate_ids = list_auto_billing_candidate_ids(db, tenant_ids=tenant_ids)
     results: list[dict[str, Any]] = []
     for rid in candidate_ids:
         with tenant_session_scope(db, rid):
