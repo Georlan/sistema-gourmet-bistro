@@ -52,7 +52,8 @@ def test_activation_requires_acknowledged_notice_and_keeps_paid_invoice(seeded):
         assert not billing_summary(db,rid,now=date(2027,1,7)+dt.timedelta(seconds=1))["new_sales_allowed"]
 
 
-def test_explicit_release_fake_provider_settlement_and_refund_preserve_historical_invoice(seeded,monkeypatch):
+@pytest.mark.parametrize("payment_day", ["2027-01-03", "2027-02-02"])
+def test_explicit_release_fake_provider_settlement_and_refund_preserve_historical_invoice(seeded,monkeypatch,payment_day):
     from types import SimpleNamespace
     from app.services import saas_asaas_billing as service
     from app.services.saas_cycle_realign_activation import (
@@ -77,7 +78,7 @@ def test_explicit_release_fake_provider_settlement_and_refund_preserve_historica
     fake=FakeAsaasBackend()
     # Synthetic provider IDs are unique globally; reserve a separate fake
     # namespace from the legacy fixture's pay_000001/pay_000002 counters.
-    fake.payments.update({f"reserved-{i}":{} for i in range(1000)})
+    fake.payments.update({f"reserved-{i}":{} for i in range(1000 if payment_day=="2027-01-03" else 2000)})
     baseline_payment_count=len(fake.payments)
     price=SimpleNamespace(amount=Decimal("79.90"),contract_protocol="synthetic-contract",
         plan_label="QA",is_founder=True,source="founder_grant")
@@ -96,12 +97,25 @@ def test_explicit_release_fake_provider_settlement_and_refund_preserve_historica
         from app.services.saas_cycle_competence import invoice_commercial_reference
         assert invoice_commercial_reference(db,rid,new)=={"commercialPeriod":"2026-12","commercialDueAt":date(2026,12,30).isoformat()}
         assert invoice_commercial_reference(db,rid,original)["commercialPeriod"]=="2026-11"
-        payment.update(status="RECEIVED",paymentDate="2027-01-03",confirmedDate="2027-01-03",creditDate="2027-01-03")
+        # Keep runtime clock consistent with synthetic provider event.
+        class FrozenDatetime(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                value=dt.datetime.fromisoformat(payment_day).replace(hour=12,tzinfo=dt.timezone.utc)
+                return value.astimezone(tz) if tz else value.replace(tzinfo=None)
+        monkeypatch.setattr(service, "dt", SimpleNamespace(datetime=FrozenDatetime,
+            timezone=dt.timezone, timedelta=dt.timedelta, date=dt.date))
+        payment.update(status="RECEIVED",paymentDate=payment_day,confirmedDate=payment_day,creditDate=payment_day)
         for _ in range(2):
             service.reconcile_asaas_invoice_status(db,restaurant_id=rid,invoice_id=new.id,asaas_service=fake.service())
         sub=db.query(SaaSSubscription).filter_by(restaurante_id=rid).one();db.refresh(sub)
-        assert sub.status=="active" and sub.current_period_end.replace(tzinfo=dt.timezone.utc)==date(2027,1,30)
-        assert sub.grace_until is None and sub.grace_days==5
+        assert sub.current_period_end.replace(tzinfo=dt.timezone.utc)==date(2027,1,30)
+        assert sub.grace_days==5
+        if payment_day=="2027-02-02":
+            assert sub.status=="past_due"
+            assert sub.grace_until.replace(tzinfo=dt.timezone.utc)==date(2027,2,4)
+        else:
+            assert sub.status=="active" and sub.grace_until is None
         db.refresh(original);assert original.payment_payload==original_payload and original.status=="paid"
         payment.update(status="REFUNDED")
         service.reconcile_asaas_invoice_status(db,restaurant_id=rid,invoice_id=new.id,refresh_settled=True,asaas_service=fake.service())

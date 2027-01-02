@@ -42,6 +42,7 @@ export type TodayViewState = {
 type Props = Omit<CashierHojeAgoraProps, 'store' | 'pendingAcceptanceCount'> & {
   viewState?: TodayViewState;
   billingNoticeRef?: React.Ref<HTMLDivElement>;
+  operationalNotices?: React.ReactNode;
   apiBaseUrl: string;
   authorization: string;
   hasAdvancedReports: boolean;
@@ -94,6 +95,7 @@ export function CashierHojeWorkspace({
   operationalAlerts,
   viewState,
   billingNoticeRef,
+  operationalNotices,
   pendingOrders = [],
   queueState,
   unreadCount,
@@ -233,6 +235,7 @@ export function CashierHojeWorkspace({
     <div className="koma-hoje koma-hoje--analytics koma-hoje--panorama" ref={workspaceRef}>
       {/* Leitura geral: período e métricas; detalhamento sob demanda */}
       <div className="koma-hoje__col koma-hoje__col--main">
+        {operationalNotices}
         <FeatureErrorBoundary label="Gráficos e indicadores">
           <React.Suspense
             fallback={

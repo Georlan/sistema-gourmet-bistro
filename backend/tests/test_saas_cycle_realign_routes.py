@@ -16,6 +16,9 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         user_id=f"qa-route-{rid}"
         db.add(Usuario(id=user_id,restaurante_id=rid,nome="QA",email=f"{user_id}@example.test",
             cargo="admin",status="ativo"))
+        peer=f"qa-peer-{rid}"
+        db.add(Usuario(id=peer,restaurante_id=rid,nome="Outro admin",
+            email=f"{peer}@example.test",cargo="admin",status="ativo"))
         waiter=f"qa-waiter-{rid}"
         db.add(Usuario(id=waiter,restaurante_id=rid,nome="QA",email=f"{waiter}@example.test",
             cargo="garcom",status="ativo"));db.commit()
@@ -28,6 +31,7 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
             cargo="admin",status="ativo"));db.commit()
     tenant_headers={"Authorization":"Bearer "+create_access_token(user_id,restaurante_id=rid,role="admin")}
     other_headers={"Authorization":"Bearer "+create_access_token(other_user,restaurante_id=other,role="admin")}
+    peer_headers={"Authorization":"Bearer "+create_access_token(peer,restaurante_id=rid,role="admin")}
     waiter_headers={"Authorization":"Bearer "+create_access_token(waiter,restaurante_id=rid,role="garcom")}
     client=TestClient(app)
     base=f"/api/super-admin/billing/restaurants/{rid}/cycle-realignment"
@@ -64,6 +68,9 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         assert client.get(tenant,headers=waiter_headers).status_code==403
         got=client.get(tenant,headers=tenant_headers).json()["notice"]
         assert got["publication_id"]==pid and got["displayed_at"] is None
+        assert got["acknowledged_at"] is None
+        before=client.get("/api/subscription",headers=tenant_headers).json()["subscription"]
+        assert before["cycleRealignment"] is None
         assert client.get(f"{base}/{aid}/activation-preview").status_code==409
         assert client.post(f"{tenant}/{pid}/displayed",headers=tenant_headers,json={"revision":"0"*64,"displayed":True}).status_code==409
         first=client.post(f"{tenant}/{pid}/displayed",headers=tenant_headers,json={"revision":got["revision"],"displayed":True})
@@ -76,6 +83,24 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         assert ack.json()["displayed_at"]==first.json()["seen_at"]
         ack2=client.post(f"{tenant}/{pid}/acknowledged",headers=tenant_headers,json={"revision":got["revision"],"acknowledged":True})
         assert ack2.json()["acknowledged_at"]==ack.json()["acknowledged_at"]
+        read=client.get(tenant,headers=tenant_headers).json()["notice"]
+        assert read["acknowledged_at"]==ack.json()["acknowledged_at"]
+        assert read["displayed_at"]==first.json()["seen_at"]
+        peer_notice=client.get(tenant,headers=peer_headers).json()["notice"]
+        assert peer_notice["acknowledged_at"] is None
+        assert peer_notice["displayed_at"]==first.json()["seen_at"]
+        assert client.get(tenant,headers=other_headers).json()["notice"] is None
+        hist = "/api/subscription/cycle-realignment/notices/read"
+        assert client.get(hist).status_code in {401,403}
+        assert client.get(hist,headers=waiter_headers).status_code==403
+        assert client.get(hist,headers=peer_headers).json()["notices"]==[]
+        assert client.get(hist,headers=other_headers).json()["notices"]==[]
+        history=client.get(hist,headers=tenant_headers)
+        assert history.status_code==200,history.text
+        assert history.json()["notices"] == [{
+            "publication_id":pid,"message":read["message"],
+            "published_at":read["published_at"],"acknowledged_at":ack.json()["acknowledged_at"],
+        }]
         ap=client.get(f"{base}/{aid}/activation-preview");assert ap.status_code==200,ap.text
         assert client.post(f"{base}/{aid}/activate",json={**confirm,"revision":"0"*64}).status_code==409
         ac=client.post(f"{base}/{aid}/activate",json={**confirm,"revision":ap.json()["revision"]})
@@ -84,6 +109,14 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         current=client.get("/api/subscription",headers=tenant_headers)
         assert current.status_code==200,current.text
         invoice=current.json()["subscription"]["currentInvoice"]
+        cycle=current.json()["subscription"]["cycleRealignment"]
+        assert cycle == {
+            "commercialPeriod": "2026-12",
+            "dueAt": "2026-12-30T03:00:00+00:00",
+            "graceUntil": ap.json()["grace_deadline"],
+            "nextCycleDueAt": "2027-01-30T03:00:00+00:00",
+            "amount": "79.90", "status": "pending_emission",
+        }
         assert invoice["period"]=="2026-12" and invoice["commercialPeriod"]=="2026-11"
         assert invoice["commercialDueAt"].startswith("2026-11-30")
         retry=client.post(f"{tenant}/{pid}/displayed",headers=tenant_headers,json={"revision":got["revision"],"displayed":True})
@@ -98,7 +131,34 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         with SessionLocal(restaurante_id=rid) as db:
             assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).count()==1
             assert db.query(DirectPixFeeInvoice).filter_by(id=iid).one().status=="paid"
-            assert db.query(SaaSSubscription).filter_by(restaurante_id=rid).one().grace_days==5
+            sub=db.query(SaaSSubscription).filter_by(restaurante_id=rid).one()
+            assert sub.grace_days==5
+            from app.services.saas_cycle_competence import first_cycle_view
+            from decimal import Decimal
+            inv=DirectPixFeeInvoice(restaurante_id=rid,period="2027-01",provider="asaas",
+                subscription_due_at=sub.current_period_end, due_at=sub.current_period_end,
+                status="open", subscription_amount=Decimal("79.90"),fees=Decimal("0"))
+            db.add(inv);db.flush()
+            assert first_cycle_view(db,rid,sub)["status"]=="open"
+            original_due=inv.subscription_due_at
+            inv.subscription_due_at=original_due+__import__("datetime").timedelta(days=1);db.flush()
+            assert first_cycle_view(db,rid,sub)["status"]=="review"
+            from app.services.saas_cycle_competence import invoice_commercial_reference
+            assert invoice_commercial_reference(db,rid,inv)=={}
+            inv.subscription_due_at=original_due
+            inv.status="paid";db.flush()
+            assert first_cycle_view(db,rid,sub)["status"]=="paid"
+            for ambiguous in ("refunded", "canceled", "unknown"):
+                inv.status=ambiguous;db.flush()
+                assert first_cycle_view(db,rid,sub)["status"]=="review"
+            from app.services.saas_asaas_billing import advance_paid_period_preserving_anchor
+            import datetime as dt
+            advance_paid_period_preserving_anchor(sub, due_at=sub.current_period_end,
+                paid_at=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc),
+                preserve_due_cycle=True, now=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc))
+            assert sub.current_period_end.isoformat().startswith("2027-01-30")
+            assert first_cycle_view(db,rid,sub) is None
+            db.rollback()
     finally:
         app.dependency_overrides.pop(get_current_admin,None)
         app.dependency_overrides.pop(get_current_user,None)

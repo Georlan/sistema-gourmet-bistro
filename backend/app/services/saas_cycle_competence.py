@@ -79,6 +79,47 @@ def invoice_commercial_reference(db, restaurant_id: int, invoice) -> dict:
         if invoice.subscription_due_at is None:
             return {}
         due=_utc(invoice.subscription_due_at)
-        if due<mapping["first_due"] or subscription_competence(db,restaurant_id,due)!=invoice.period:
+        if (due<mapping["first_due"] or due!=_anchor_in_month(due,mapping["anchor_day"])
+                or subscription_competence(db,restaurant_id,due)!=invoice.period):
             return {}
     return {"commercialPeriod":_month_key(due),"commercialDueAt":due.isoformat()}
+
+
+def first_cycle_view(db, restaurant_id: int, subscription) -> dict | None:
+    """First corrected cycle as recognized by the committed activation.
+
+    The legacy invoice belongs to an earlier commercial month. A future
+    invoice is located by the approved technical competence and due date.
+    """
+    from ..models import DirectPixFeeInvoice
+
+    mapping = active_cycle_mapping(db, restaurant_id)
+    if not mapping or not subscription.current_period_end:
+        return None
+    due = mapping["first_due"]
+    if _utc(subscription.current_period_end) != due:
+        return None
+    technical_period = mapping["plan"]["first_competence"]
+    invoice = db.query(DirectPixFeeInvoice).filter_by(
+        restaurante_id=restaurant_id, period=technical_period,
+    ).one_or_none()
+    if invoice and (not invoice.subscription_due_at or _utc(invoice.subscription_due_at) != due):
+        # Display-only projection: expose the anomaly without treating a
+        # mismatched invoice as paid or payable. Mutation guards stay strict.
+        state = "review"
+    elif invoice is None:
+        state = "pending_emission"
+    elif invoice.status == "paid":
+        state = "paid"
+    elif invoice.status == "open":
+        state = "open"
+    else:
+        state = "review"
+    return {
+        "commercialPeriod": mapping["plan"]["first_commercial_period"],
+        "dueAt": due.isoformat(),
+        "graceUntil": _utc(subscription.grace_until).isoformat() if subscription.grace_until else None,
+        "nextCycleDueAt": _anchor_in_month(due, mapping["anchor_day"], 1).isoformat(),
+        "amount": mapping["plan"]["amount"],
+        "status": state,
+    }

@@ -20,7 +20,7 @@ from app.database import current_restaurante_id, get_db
 from app.legal_config import LEGAL_SOURCE_BLOB_SHA, LEGAL_SOURCE_COMMIT, LEGAL_VERSION
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
 from app.routes import contracts, saas_billing, saas_pix, subscription_account, super_admin_contracts
-from app.saas_billing_models import SaaSCommercialGrant, SaaSPlanChange, SaaSSubscription
+from app.saas_billing_models import SaaSCommercialGrant, SaaSPlanChange, SaaSSubscription, SaaSCycleRealignmentActivation
 from app.services.billing_service import tenant_commercial_terms
 from app.services.online_payments.service import OnlinePaymentService
 from app.services.restaurant_provisioning import resolve_activation_acceptance
@@ -76,6 +76,7 @@ def plan_change_env(monkeypatch):
     SignupBase.metadata.create_all(engine)
     RestaurantContractAcceptance.__table__.create(engine)
     SaaSSubscription.__table__.create(engine)
+    SaaSCycleRealignmentActivation.__table__.create(engine)
     SaaSPlanChange.__table__.create(engine)
     SaaSCommercialGrant.__table__.create(engine)
     Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)

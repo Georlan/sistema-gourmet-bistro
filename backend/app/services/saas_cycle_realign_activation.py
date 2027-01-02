@@ -251,7 +251,7 @@ def publish_notice(restaurant_id,approval_id,*,revision,confirm_explicit,actor,r
         return result
 
 
-def pending_publication(restaurant_id):
+def pending_publication(restaurant_id, *, user_id=None):
     """Pure read; GET never counts as a display or starts grace."""
     with SessionLocal(restaurante_id=restaurant_id) as db:
         row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id).order_by(
@@ -260,12 +260,49 @@ def pending_publication(restaurant_id):
             return None
         displayed=db.query(SaaSCycleRealignmentNotice).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
         activation=db.query(SaaSCycleRealignmentActivation).filter_by(restaurante_id=restaurant_id,approval_id=row.approval_id).one_or_none()
+        ack = None
+        if user_id is not None:
+            ack = db.query(SuperAdminAuditLog).filter(
+                SuperAdminAuditLog.restaurante_id == restaurant_id,
+                SuperAdminAuditLog.actor == str(user_id),
+                SuperAdminAuditLog.action == "SAAS_CYCLE_NOTICE_ACK_OPTIONAL",
+                SuperAdminAuditLog.after_data["publication_id"].as_string() == row.id,
+            ).order_by(SuperAdminAuditLog.created_at.asc()).first()
         return {"publication_id":row.id,"approval_id":row.approval_id,"message":row.message,
+                "acknowledged_at":_utc(ack.created_at).isoformat() if ack else None,
                 "revision":row.revision,"published_at":_utc(row.published_at).isoformat(),
                 "displayed_at":_utc(displayed.seen_at).isoformat() if displayed else None,
                 "evidence_type":displayed.evidence_type if displayed else None,
                 "activated_at":_utc(activation.activated_at).isoformat() if activation else None,
                 "grace_until":_utc(activation.transition_grace_until).isoformat() if activation else None}
+
+
+def read_notice_history(restaurant_id, *, user_id):
+    """Publications explicitly read by this tenant administrator. No writes."""
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        rows = db.query(SaaSCycleRealignmentPublication, SuperAdminAuditLog.created_at).join(
+            SuperAdminAuditLog,
+            (SuperAdminAuditLog.restaurante_id == SaaSCycleRealignmentPublication.restaurante_id)
+            & (SuperAdminAuditLog.after_data["publication_id"].as_string() == SaaSCycleRealignmentPublication.id),
+        ).filter(
+            SaaSCycleRealignmentPublication.restaurante_id == restaurant_id,
+            SuperAdminAuditLog.restaurante_id == restaurant_id,
+            SuperAdminAuditLog.actor == str(user_id),
+            SuperAdminAuditLog.action == "SAAS_CYCLE_NOTICE_ACK_OPTIONAL",
+        ).order_by(SaaSCycleRealignmentPublication.published_at.desc(),
+                   SaaSCycleRealignmentPublication.id.desc(),
+                   SuperAdminAuditLog.created_at.asc()).all()
+        # Defensive deduplication if legacy audit data contains repeated reads.
+        seen = set()
+        result = []
+        for row, acknowledged_at in rows:
+            if row.id in seen:
+                continue
+            seen.add(row.id)
+            result.append({"publication_id": row.id, "message": row.message,
+                           "published_at": _utc(row.published_at).isoformat(),
+                           "acknowledged_at": _utc(acknowledged_at).isoformat()})
+        return result
 
 
 def acknowledge_published_notice(restaurant_id,publication_id,*,user_id,revision,confirm_ack,now=None):
