@@ -116,6 +116,24 @@ def test_delayed_real_public_accept_then_pix_anchors_original_date(monkeypatch):
     assert client.post("/api/signups/current/cancel",headers=headers).status_code==409
     replay=client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert replay.status_code==200 and replay.json()["restaurantId"]==str(tenant_id)
+    # Synthetic uncertain provider receipt: no manual acknowledgement of a
+    # prospective Asaas invoice even before the provider payment ID is known.
+    from decimal import Decimal
+    from fastapi import HTTPException
+    from app.routes.super_admin import confirm_invoice_manual_pix, ManualPixPaymentRequest
+    with SessionLocal() as db,tenant_session_scope(db,tenant_id):
+        invoice=DirectPixFeeInvoice(restaurante_id=tenant_id,period=due.strftime("%Y-%m"),
+            fees=Decimal("0"),subscription_amount=Decimal("99.90"),status="open",
+            subscription_due_at=due,due_at=due,provider="asaas",provider_status="CREATING")
+        db.add(invoice);db.commit();invoice_id=invoice.id
+    with pytest.raises(HTTPException) as failure:
+        confirm_invoice_manual_pix(tenant_id,invoice_id,ManualPixPaymentRequest(
+            amount=Decimal("99.90"),bank_reference="SYNTHETIC-UNCERTAIN",reason="Prova sintética"),
+            admin={"user":"qa"})
+    assert failure.value.status_code==409
+    with SessionLocal() as db,tenant_session_scope(db,tenant_id):
+        assert db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one().status=="open"
+        assert utc(db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one().current_period_end)==due
 
 
 def test_annual_prospective_late_payment_preserves_billed_cycle():
