@@ -590,9 +590,12 @@ def test_prospective_invite_anchor_at_acceptance_without_four_steps(monkeypatch)
         "expires_hours":1,
     })
     assert invite.status_code==201,invite.text
-    docs=_documents()
-    for doc in docs.values():
-        doc["version"]="3.8.1"
+    import json
+    from pathlib import Path
+    docs=json.loads((Path(__file__).parent/"fixtures/legal_381_documents.json").read_text())
+    from app.legal_config import _PF_BUNDLE_V381
+    monkeypatch.setattr(contracts,"LEGAL_SOURCE_COMMIT",_PF_BUNDLE_V381[1])
+    monkeypatch.setattr(contracts,"LEGAL_SOURCE_BLOB_SHA",_PF_BUNDLE_V381[2])
     accept = client.post("/api/contracts/invite/accept", json={
         "request_id":str(uuid.uuid4()),"token":invite.json()["token"],
         "contracting_party_name":"Prospecto Ltda","contracting_party_tax_id":VALID_CNPJ,
@@ -600,7 +603,7 @@ def test_prospective_invite_anchor_at_acceptance_without_four_steps(monkeypatch)
         "representative_tax_id":VALID_CPF,"representative_role":"Sócio",
         "email":"convite@jelanches.com.br","phone":"85988887777",
         "powers_declared":True,"legal_version":"3.8.1",
-        "legal_source_commit":LEGAL_SOURCE_COMMIT,"legal_source_blob_sha":LEGAL_SOURCE_BLOB_SHA,
+        "legal_source_commit":_PF_BUNDLE_V381[1],"legal_source_blob_sha":_PF_BUNDLE_V381[2],
         "documents":docs,
     }, headers={"cf-connecting-ip":"203.0.113.50", "user-agent":"KomaTest/1.0"})
     assert accept.status_code==201,accept.text

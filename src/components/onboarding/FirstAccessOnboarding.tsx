@@ -76,6 +76,10 @@ type OnboardingStatus = {
     endsAt: string | null;
     daysRemaining: number | null;
   };
+  trialPolicy?: 'acceptance_anchored_v1';
+  trialAnchorAt?: string;
+  trialAnchorEndsAt?: string;
+  trialMaterializationPending?: boolean;
   trialCanStart: boolean;
   readyForRelease: boolean;
   onboarding?: {
@@ -864,6 +868,24 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
           ? 'released'
           : 'configuring');
   const isCommercial = onboardingMode === 'commercial';
+  const prospectiveEnabled = import.meta.env?.VITE_KOMA_LEGAL_PF_381_ENABLED==='true';
+  const prospectiveFirstAccept = prospectiveEnabled && isProvisionalPrep && !contractLinked;
+  const hasRecordedTrial = Boolean(snapshot.trial.startsAt && snapshot.trial.endsAt);
+  const anchoredEnd = snapshot.trialPolicy==='acceptance_anchored_v1' && snapshot.trialAnchorEndsAt &&
+    Number.isFinite(Date.parse(snapshot.trialAnchorEndsAt)) ? snapshot.trialAnchorEndsAt : null;
+  const anchoredLabel = anchoredEnd ? new Date(anchoredEnd).toLocaleString('pt-BR',{timeZone:'America/Fortaleza'}) : null;
+  const visibleTrialLabel = isCommercial && (prospectiveEnabled||Boolean(anchoredEnd)) && ['setup','not_started','unavailable'].includes(snapshot.trial.status)
+    ? anchoredLabel ? (Date.parse(anchoredEnd!)<=Date.now() ? 'Período grátis encerrado' : 'Até '+anchoredLabel)
+      : 'Calendário a confirmar'
+    : trialLabel(snapshot.trial);
+  const trialIsExpired = ['expired','ended'].includes(snapshot.trial.status) || Boolean(anchoredEnd && Date.parse(anchoredEnd)<=Date.now());
+  const commercialTrialCopy = prospectiveFirstAccept
+    ? 'Na primeira contratação, os 7 dias grátis completos contam do aceite comercial. A implantação não reinicia a contagem.'
+    : anchoredLabel
+      ? 'O período gratuito conta desde o primeiro aceite comercial, até '+anchoredLabel+'. A implantação não reinicia a contagem.'
+    : hasRecordedTrial
+      ? 'Seu período gratuito segue as datas já registradas; concluir a implantação não reinicia a contagem.'
+      : 'Seu calendário segue as condições do contrato. Concluir a implantação não concede um novo período gratuito.';
   const isAdministrative = onboardingMode === 'administrative';
   const isAwaitingKoma = releaseState === 'awaiting_koma';
   const guidedSteps = ESSENTIAL_ORDER.map(id => steps.find(step => step.id === id)!);
@@ -1112,8 +1134,8 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                     : isAwaitingKoma
                       ? 'Sua configuração essencial está pronta. A equipe KÔMA está revisando e liberando sua operação; você não precisa fazer mais nada agora.'
                       : operationReleased
-                        ? 'Tudo pronto. Sua operação foi liberada e o período grátis comercial já está em andamento.'
-                        : 'Vamos deixar seu restaurante pronto. Complete os quatro itens essenciais; depois a equipe KÔMA faz a liberação e inicia seus 7 dias grátis.'}
+                        ? 'Tudo pronto. Sua operação foi liberada. ' + commercialTrialCopy
+                        : 'Complete os quatro itens essenciais para liberar a operação. ' + commercialTrialCopy}
                 </p>
                 {(guidedMode || snapshot.steps.catalog) && snapshot.restaurant.slug && (
                   <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -1153,7 +1175,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                   <p className="text-[9px] font-black uppercase tracking-wider text-koma-subtle">
                     {isAdministrative ? 'Homologação' : 'Trial'}
                   </p>
-                  <p className="mt-1 text-sm font-black">{trialLabel(snapshot.trial)}</p>
+                  <p className="mt-1 text-sm font-black">{visibleTrialLabel}</p>
                 </div>
               </div>
             </div>
@@ -1188,26 +1210,26 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                 <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
                   <p className="text-[10px] font-black text-emerald-300">Já consigo entrar e configurar?</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
-                    Sim. Perfil, horários, produtos, adicionais e simulação da sacola no cardápio público já estão liberados no celular sem consumir os 7 dias.
+                    Sim. Perfil, horários, produtos, adicionais e simulação da sacola no cardápio público já estão disponíveis no celular. A implantação não altera o calendário contratual.
                   </p>
                 </div>
                 <div className={`rounded-2xl border p-3 ${operationReleased ? 'border-emerald-500/25 bg-emerald-500/[0.06]' : 'border-amber-500/25 bg-amber-500/[0.06]'}`}>
-                  <p className={`text-[10px] font-black ${operationReleased ? 'text-emerald-300' : 'text-amber-300'}`}>Já posso iniciar legitimamente meus sete dias?</p>
+                  <p className={`text-[10px] font-black ${operationReleased ? 'text-emerald-300' : 'text-amber-300'}`}>Quando a operação e o período gratuito são liberados?</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
                     {operationReleased
-                      ? 'Sim. Seus 7 dias já começaram e vendas reais estão liberadas.'
+                      ? trialIsExpired ? 'As vendas seguem o estado atual do plano; o período gratuito encerrou.' : 'A operação foi liberada. ' + commercialTrialCopy
                       : configurationComplete && contractLinked
-                        ? 'Sim. Os 4 essenciais e o aceite contratual estão prontos; aguardando liberação KÔMA.'
+                        ? 'Os 4 essenciais e o aceite contratual estão prontos; aguardando liberação KÔMA. ' + commercialTrialCopy
                         : configurationComplete && !contractLinked
-                          ? 'Os 4 essenciais estão prontos. Falta apenas registrar o aceite dos termos para liberar o teste (sem exigir gateway prévio).'
-                          : 'Complete os 4 essenciais abaixo e o aceite dos termos para iniciar os 7 dias sem cobrança.'}
+                          ? 'Os 4 essenciais estão prontos. Registre o aceite dos termos (sem exigir gateway prévio). ' + commercialTrialCopy
+                          : 'Complete os 4 essenciais abaixo e o aceite dos termos para liberar a operação. ' + commercialTrialCopy}
                   </p>
                   {isProvisionalPrep && !contractLinked && (
                     <a
                       href={`/contratar/${encodeURIComponent(planId)}?vincular=1`}
                       className="mt-2 inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-black text-zinc-950"
                     >
-                      Aceitar termos para o teste de 7 dias <ArrowRight size={11} />
+                      Aceitar os termos para contratar <ArrowRight size={11} />
                     </a>
                   )}
                 </div>
@@ -1478,7 +1500,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
 
             <details className="mt-5 rounded-2xl border border-koma-border p-4">
-              <summary className="cursor-pointer text-xs font-bold">Assinatura · {trialLabel(snapshot.trial)}</summary>
+              <summary className="cursor-pointer text-xs font-bold">Assinatura · {visibleTrialLabel}</summary>
               <SubscriptionControl accessToken={accessToken} />
             </details>
 

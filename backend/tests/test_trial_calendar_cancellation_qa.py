@@ -208,6 +208,8 @@ def _seed_contract_and_sub(
                             "annualMonthlyEquivalent": None,
                             "marketplaceRate": "0.000000",
                             "pricingVersion": "2026-11-business-v4",
+                            **({"trialPolicy":"acceptance_anchored_v1","trialStartsAt":accepted_at}
+                               if legal_version=="3.8.1" and accepted_at else {}),
                         },
                         "documents": {"version": legal_version},
                         **({"acceptedAtUtc": accepted_at} if accepted_at else {}),

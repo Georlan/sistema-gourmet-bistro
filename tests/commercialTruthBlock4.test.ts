@@ -84,8 +84,9 @@ test('contratação V2 distingue explicitamente condição histórica R$0 de con
   const v2 = source('src/legal/PlanContractPageV2.tsx');
 
   // Na contratação nova, R$ 0 hoje; os sete dias só começam após a implantação/liberação
-  assert.match(v2, /Cobrança hoje: R\$ 0\. Seus 7 dias grátis começam após a implantação e a liberação da operação/);
-  assert.match(v2, /Cobrança de hoje: R\$ 0\. Seus 7 dias grátis começam depois da implantação e liberação/);
+  assert.match(v2, /Cobrança no aceite: R\$ 0/);
+  assert.match(v2, /primeiro aceite/);
+  assert.match(v2, /quatro itens essenciais e a liberação da operação/);
 
   // Condição histórica de R$ 0 explicitamente rotulada como contrato anterior
   assert.match(v2, /Condição Contratual Histórica/);

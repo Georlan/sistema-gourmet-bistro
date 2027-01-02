@@ -128,6 +128,10 @@ def enqueue_trial_started(
     protocol = f"tenant-{tenant_id}"
     cycle = "anual" if billing_cycle in {"annual", "anual"} else "mensal"
     end_label = trial_ends_at.strftime("%d/%m/%Y às %H:%M UTC")
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    from ..saas_billing_models import SaaSSubscription
+    sub=db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one_or_none()
+    prospective=has_acceptance_anchored_calendar(db,sub)
     enqueue(
         db,
         protocol=protocol,
@@ -136,15 +140,19 @@ def enqueue_trial_started(
         phone=customer_phone,
         subject="Seus 7 dias grátis começaram — KÔMA",
         message=(
+            f"Olá, {customer_name}! O período grátis do {restaurant_name} foi contado desde o primeiro aceite e tem término em {end_label}. "
+            f"Plano {plan} ({cycle}). Conclua as configurações essenciais para operar; a data não reinicia. "
+            f"Acesse {settings.KOMA_PUBLIC_APP_URL}/?view=caixa para continuar."
+            if prospective else (
             f"Olá, {customer_name}! A operação do {restaurant_name} foi liberada. "
             f"Seus 7 dias grátis começaram agora e terminam em {end_label}. "
             f"Plano {plan} ({cycle}). Nenhuma mensalidade fixa foi cobrada na liberação. "
             f"Acesse {settings.KOMA_PUBLIC_APP_URL}/?view=caixa para continuar."
-        ),
+        )),
     )
 
 def enqueue_acceptance(
-    db, *, protocol, restaurant_name, representative_name, email, phone
+    db, *, protocol, restaurant_name, representative_name, email, phone, commercial_policy=None
 ):
     message = (
         f"Olá, {representative_name}! A inscrição do {restaurant_name} no KÔMA foi recebida. "
@@ -152,6 +160,13 @@ def enqueue_acceptance(
         "Depois da liberação você configura o restaurante com calma; os 7 dias grátis só começam "
         "após os 4 itens essenciais da implantação e a liberação da operação pela equipe KÔMA."
     )
+    if commercial_policy and commercial_policy.get("trialPolicy")=="acceptance_anchored_v1":
+        message=(f"Olá, {representative_name}! O aceite do {restaurant_name} foi registrado. Protocolo: {protocol}. "
+            "Se esta for a primeira contratação comercial elegível, os 7 dias grátis são contados desde o aceite, sem cobrança no aceite. "
+            "A implantação e a criação de senha não reiniciam o período. Acompanhe ou cancele antes da ativação na inscrição privada; depois, em Meu Plano.")
+    elif commercial_policy and commercial_policy.get("trialPolicy")=="no_new_trial":
+        message=(f"Olá, {representative_name}! O aceite do {restaurant_name} foi registrado. Protocolo: {protocol}. "
+            "O aceite não concede novo período grátis. O calendário anterior permanece preservado.")
     enqueue(
         db,
         protocol=protocol,
@@ -184,6 +199,7 @@ def enqueue_activation(
     phone,
     token,
     kind="activation",
+    prospective=False,
 ):
     link = f"{settings.KOMA_PUBLIC_APP_URL}/ativar#token={token}"
     if kind == "qa_owner_handoff":
@@ -202,6 +218,11 @@ def enqueue_activation(
             "conclua dados do restaurante, horários, cardápio e modalidades de operação. Seus 7 dias grátis ainda não estão "
             "correndo: depois dos 4 itens essenciais, a equipe KÔMA liberará a operação e iniciará o período grátis."
         )
+    if prospective and kind!="qa_owner_handoff":
+        message=(f"Olá, {representative_name}! O acesso administrativo do {restaurant_name} está pronto. "
+            f"Crie sua senha: {link} . Link pessoal válido por 72 horas. "
+            "Se esta for a primeira contratação comercial elegível, o período grátis é contado desde o primeiro aceite; "
+            "conclua os quatro itens essenciais para operar. A data não reinicia. Consulte o calendário em Meu Plano.")
     enqueue(
         db,
         protocol=protocol,
@@ -521,7 +542,7 @@ def run_contract_offer_reminders_cycle(*, now: dt.datetime | None = None) -> dic
         return result
 
 
-def enqueue_release_required(db, *, protocol, restaurant_name, plan, billing_cycle, payment_method_type):
+def enqueue_release_required(db, *, protocol, restaurant_name, plan, billing_cycle, payment_method_type, prospective=False):
     """Describe the selected billing method without claiming an upfront payment."""
     if payment_method_type == "pix":
         is_annual = str(billing_cycle or "").strip().lower() in {"annual", "anual"}
@@ -549,6 +570,9 @@ def enqueue_release_required(db, *, protocol, restaurant_name, plan, billing_cyc
             "Revise e libere o acesso. A recorrência ficará pausada durante a implantação e os 7 dias "
             "grátis só começarão depois dos 4 itens essenciais e da liberação pelo SuperAdmin: "
         )
+    if prospective:
+        billing_message="Pix selecionado sem cobrança no aceite. O prazo gratuito da primeira contratação elegível é contado desde o aceite; vencimento ao término dos 7 dias. Não há débito automático. "
+        next_steps="Confira a implantação essencial e libere a operação sem reiniciar o relógio: "
     message = (
         f"Restaurante aguardando liberação: {restaurant_name}. Protocolo: {protocol}. "
         f"Plano: {plan} ({billing_cycle}). {billing_message}{next_steps}"

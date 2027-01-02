@@ -131,9 +131,9 @@ test('checkout reconhece opções Asaas e Pix universal', () => {
 });
 
 test('proveniência jurídica fixa commit e blob da Legal 3.8 sem documento fiscal pessoal', () => {
-  assert.match(legalEvidence, /legalContentV38/);
-  assert.match(legalEvidence, /LEGAL_SOURCE_COMMIT = '[0-9a-f]{40}'/);
-  assert.match(legalEvidence, /LEGAL_SOURCE_BLOB_SHA = '[0-9a-f]{40}'/);
+  assert.match(legalEvidence, /legalContent/);
+  assert.match(legalEvidence, /LEGAL_SOURCE_COMMIT_V381 = '[0-9a-f]{40}'/);
+  assert.match(legalEvidence, /LEGAL_SOURCE_BLOB_SHA_V381 = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /requireDocument\('termos'\)/);
   assert.match(legalEvidence, /requireDocument\('planos'\)/);
   assert.match(legalEvidence, /requireDocument\('dpa'\)/);
@@ -224,7 +224,7 @@ test('Legal 3.5 publica modernização jurídica com CRM, PagBank e Pix Direto',
   const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV35');
   assert.equal(LEGAL_VERSION, '3.5');
   assert.match(legalV35, /from '\.\/legalContentV34'/);
-  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV38'/);
+  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /selectLegalContent/);
   const serialized = JSON.stringify(LEGAL_DOCUMENTS);
   for (const amount of ['79,90', '179,90', '329,90', '862,92', '1.942,92', '3.562,92']) {
     assert.ok(serialized.includes(`R$ ${amount}`), `Preço ausente: ${amount}`);

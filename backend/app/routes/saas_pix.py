@@ -145,7 +145,16 @@ def _checkout_methods_payload() -> dict[str, Any]:
 @contract_router.get("/payment-methods-v2")
 def available_checkout_methods():
     """Expõe apenas os métodos Asaas efetivamente disponíveis para novas contratações SaaS."""
-    return _checkout_methods_payload()
+    from ..legal_config import LEGAL_VERSION, LEGAL_SOURCE_COMMIT, LEGAL_SOURCE_BLOB_SHA
+    result=_checkout_methods_payload()
+    result.update({"legalVersion":LEGAL_VERSION,"legalSourceCommit":LEGAL_SOURCE_COMMIT,
+                   "legalSourceBlobSha":LEGAL_SOURCE_BLOB_SHA})
+    if LEGAL_VERSION=="3.8.1":
+        ready=resolve_active_saas_provider()=="asaas"
+        result.update({"credit_card":False,"boleto":False,"pixAutomatic":False,"pix":ready,
+                       "pixMode":"universal_qr" if ready else "unavailable",
+                       "trialPolicy":"acceptance_anchored_v1"})
+    return result
 
 
 @contract_router.get("/payment-options")
@@ -167,8 +176,16 @@ def public_contract_payment_options(
             "boleto": "Boleto",
             "pix_automatic": "Pix Automático",
         }
+        from ..legal_config import LEGAL_VERSION
         for option in catalog["options"]:
             method = option["method"]
+            if LEGAL_VERSION=="3.8.1" and method!="pix":
+                if method not in unavailable_methods:
+                    unavailable_methods.add(method)
+                    public_options.append({"id":f"{method}-{option['cycle']}-unavailable","method":method,
+                        "label":labels.get(method,method),"available":False,"availabilityStatus":"pending_homologation",
+                        "availabilityReason":"Esta contratação oferece Pix Asaas sem débito automático."})
+                continue
             if option["available"]:
                 public_options.append(option)
             elif method not in unavailable_methods:
@@ -183,6 +200,8 @@ def public_contract_payment_options(
                     "availabilityStatus": option["availabilityStatus"],
                     "availabilityReason": option["availabilityReason"],
                 })
+        if LEGAL_VERSION=="3.8.1":
+            catalog["renewalTerms"]="Primeira contratação elegível: 7 dias desde o aceite; Pix por ciclo no vencimento, sem débito automático."
         return {**catalog, "options": public_options}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -203,6 +222,10 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
     acceptance = resolve_activation_acceptance(db, normalized_protocol)
     if acceptance is None:
         raise HTTPException(404, "Aceite contratual não encontrado para este protocolo.")
+    from ..services.acceptance_trial_policy import prospective_pre_activation_clock
+    if acceptance.get("cancelled"):
+        raise HTTPException(409,"Contratação cancelada antes da ativação.")
+    prospective_clock=prospective_pre_activation_clock(acceptance)
     if acceptance.get("plan_change_restaurante_id") is not None:
         raise HTTPException(
             409,
@@ -216,16 +239,22 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
 
     existing_tenant_id = acceptance.get("linked_restaurante_id")
     if existing_tenant_id is not None:
+        from ..services.acceptance_trial_policy import linked_acceptance_trial_clock
+        with tenant_session_scope(db,int(existing_tenant_id)):
+            linked_clock=linked_acceptance_trial_clock(db,int(existing_tenant_id))
         return {
             "success": True,
             "status": "already_activated",
             "restaurantId": str(existing_tenant_id),
             "message": "Este contrato já foi ativado previamente.",
+            **linked_clock,
         }
 
     provider = resolve_active_saas_provider()
     if provider == "unavailable":
         raise HTTPException(503, "Cobrança da assinatura temporariamente indisponível.")
+    if prospective_clock and provider!="asaas":
+        raise HTTPException(503,"Pix Asaas temporariamente indisponível para esta contratação.")
     pix_ready = provider == "asaas" or (provider == "mercado_pago" and _pix_available()[0])
 
     raw_cycle = str(acceptance.get("billing_cycle") or "mensal").strip().lower()
@@ -275,6 +304,7 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
             plan=plan,
             billing_cycle=canonical_cycle,
             payment_method_type="pix",
+            prospective=bool(prospective_clock),
         )
         db.commit()
         return {
@@ -283,7 +313,8 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
             "paymentMethodType": "pix",
             "amountDueToday": 0,
             "trialDays": SAAS_TRIAL_DAYS,
-            "message": (
+            **prospective_clock,
+            "message": ("Pix selecionado. O prazo gratuito já é contado desde o aceite, sem cobrança hoje; a data não reinicia com a liberação." if prospective_clock else (
                 "Pix selecionado sem cobrança hoje. Após a implantação e os 7 dias grátis, "
                 "a cobrança será comunicada pelo KÔMA para pagamento e confirmação administrativa."
                 if not pix_ready
@@ -294,7 +325,7 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
                     else "Pix mensal selecionado. Nenhum valor é cobrado hoje; depois da implantação e dos 7 dias grátis, "
                     "o QR da primeira mensalidade será gerado no vencimento."
                 )
-            ),
+            )),
         }
 
     provisioned = provision_restaurant_for_contract(
@@ -314,7 +345,9 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
         "trialEndsAt": None,
         "activationToken": provisioned.get("invitation_token"),
         "amountDueToday": 0,
-        "message": "Pix selecionado. O trial começa após a implantação essencial e nenhum QR de cobrança é criado antes do vencimento.",
+        **({**prospective_clock, "trialMaterializationPending": False} if prospective_clock else {}),
+        "message": ("Pix selecionado. Nenhuma cobrança no aceite; prazo grátis contado desde o primeiro aceite." if prospective_clock else
+            "Pix selecionado. O trial começa após a implantação essencial e nenhum QR de cobrança é criado antes do vencimento."),
     }
 
 
@@ -533,6 +566,12 @@ def generate_or_get_subscription_pix(
     now = dt.datetime.now(dt.timezone.utc)
     due_at = _as_utc(subscription.current_period_end) or _as_utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None:
+        from ..services.acceptance_trial_policy import pending_acceptance_trial_preview
+        pending=pending_acceptance_trial_preview(db,subscription)
+        if pending:
+            return {"status":"not_due","paymentMethodType":"pix","automaticRenewal":False,
+                    "dueAt":pending["trialAnchorEndsAt"],"trialStartsAfterSetup":False,**pending,
+                    "message":"O prazo grátis é contado desde o aceite. A cobrança aguarda a materialização segura do calendário."}
         return {
             "status": "not_due",
             "paymentMethodType": "pix",

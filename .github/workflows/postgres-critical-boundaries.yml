@@ -370,6 +370,9 @@ jobs:
           KOMA_SAAS_PG_TEST_URL="$REALIGNMENT_PG_BOOTSTRAP_TEST_URL" python -m pytest -q -ra -x \
             backend/tests/test_saas_acceptance_trial_policy.py \
             --junitxml=/tmp/koma-acceptance-policy-pg.xml | tee /tmp/koma-acceptance-policy-pg.log
+          KOMA_LEGAL_PF_381_ENABLED=true python -m pytest -q -ra -x \
+            backend/tests/test_legal_381_active_flow.py \
+            --junitxml=/tmp/koma-legal-381-active-pg.xml | tee /tmp/koma-legal-381-active-pg.log
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = ET.parse('/tmp/koma-saas-cycle-pg.xml').findall('.//testcase')
@@ -379,6 +382,8 @@ jobs:
           assert len(commercial) == 10 and all(c.find('skipped') is None for c in commercial), 'Commercial auto billing must exercise all scenarios'
           prospective = ET.parse('/tmp/koma-acceptance-policy-pg.xml').findall('.//testcase')
           assert len(prospective) == 5 and all(c.find('skipped') is None for c in prospective), 'Prospective acceptance policy must exercise all scenarios'
+          active = ET.parse('/tmp/koma-legal-381-active-pg.xml').findall('.//testcase')
+          assert len(active) == 4 and all(c.find('skipped') is None for c in active), 'Active prospective bundle must exercise all scenarios'
           PY
 
       - name: Verify Asaas incident tenant isolation and capped visibility

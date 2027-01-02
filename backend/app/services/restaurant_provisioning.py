@@ -97,6 +97,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
     from ..contract_models import ContractAcceptance
     from ..saas_billing_models import SaaSBillingSetup, SaaSPlanChange
     from .billing_service import get_billing_setup
+    from .acceptance_trial_policy import pre_activation_policy
 
     normalized = protocol.strip().upper()
     if db.get_bind().dialect.name == "postgresql":
@@ -124,6 +125,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
             {"acceptance_id": str(res.get("acceptance_id") or "")},
         ).scalar_one_or_none()
         res["plan_change_restaurante_id"] = int(owner) if owner is not None else None
+        res.update(pre_activation_policy(db,normalized) or {})
         return res
 
     SaaSBillingSetup.__table__.create(db.get_bind(), checkfirst=True)
@@ -171,6 +173,7 @@ def resolve_activation_acceptance(db: Session, protocol: str) -> dict[str, Any] 
         "billing_provider": billing.provider if billing else None,
         "payment_method_type": billing.payment_method_type if billing else None,
         "plan_change_restaurante_id": plan_change_owner,
+        **(pre_activation_policy(db,normalized) or {}),
     }
 
 
@@ -366,6 +369,12 @@ def provision_restaurant_for_contract(
                             detail="O subdomínio determinístico desta contratação já está em uso.",
                         )
 
+                    from .acceptance_trial_policy import guard_prospective_activation, materialize_linked_first_acceptance, uses_acceptance_trial_version
+                    guard_prospective_activation(db,protocol)
+                    if uses_acceptance_trial_version(acceptance.get("legal_version")) and (
+                        not billing_setup or billing_setup.provider!="asaas" or billing_setup.payment_method_type!="pix"
+                        or billing_setup.provider_subscription_id):
+                        raise HTTPException(409,"Esta primeira contratação exige Pix Asaas sem débito automático.")
                     now = datetime.datetime.now(datetime.timezone.utc)
                     invitation_token = str(uuid.uuid4())
 
@@ -559,7 +568,11 @@ def provision_restaurant_for_contract(
                         email=admin_email,
                         phone=admin_phone,
                         token=invitation_token,
+                        prospective=uses_acceptance_trial_version(acceptance.get("legal_version")),
                     )
+                    trial_result=None
+                    if fixed_billing_required and uses_acceptance_trial_version(acceptance.get("legal_version")):
+                        trial_result=materialize_linked_first_acceptance(db,tenant_id,actor=actor)
                     db.commit()
 
                     return {
@@ -569,11 +582,10 @@ def provision_restaurant_for_contract(
                         "invitation_token": invitation_token,
                         "admin_user_id": initial_admin.id,
                         "admin_email": admin_email,
-                        "trial_ends_at": None,
+                        "trial_ends_at": trial_result.get("trial_ends_at") if trial_result else None,
                         "trial_status": (
-                            ONBOARDING_SUBSCRIPTION_STATUS
-                            if fixed_billing_required
-                            else "active"
+                            trial_result.get("status") if trial_result else
+                            ONBOARDING_SUBSCRIPTION_STATUS if fixed_billing_required else "active"
                         ),
                     }
             except HTTPException as exc:

@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-const frontendLegal = readFileSync('src/legal/legalContentV38.ts', 'utf8');
 const frontendEvidence = readFileSync('src/legal/legalEvidence.ts', 'utf8');
 const backendLegal = readFileSync('backend/app/legal_config.py', 'utf8');
 
@@ -14,28 +13,23 @@ function capture(source: string, pattern: RegExp, label: string): string {
   return match[1];
 }
 
-test('frontend e backend publicam a mesma versão e evidência jurídica', () => {
-  const frontendVersion = capture(frontendLegal, /LEGAL_VERSION = '([^']+)'/, 'versão frontend');
-  const backendVersion = capture(backendLegal, /LEGAL_VERSION = "([^"]+)"/, 'versão backend');
-  const frontendCommit = capture(frontendEvidence, /LEGAL_SOURCE_COMMIT = '([0-9a-f]{40})'/, 'commit frontend');
-  const backendCommit = capture(backendLegal, /LEGAL_SOURCE_COMMIT = "([0-9a-f]{40})"/, 'commit backend');
-  const frontendBlob = capture(frontendEvidence, /LEGAL_SOURCE_BLOB_SHA = '([0-9a-f]{40})'/, 'blob frontend');
-  const backendBlob = capture(backendLegal, /LEGAL_SOURCE_BLOB_SHA = "([0-9a-f]{40})"/, 'blob backend');
-
-  assert.equal(backendVersion, frontendVersion);
-  assert.equal(backendCommit, frontendCommit);
-  assert.equal(backendBlob, frontendBlob);
-});
-
-test('proveniência aponta para o snapshot 3.8 real e congelado no commit informado', () => {
-  const commit = capture(frontendEvidence, /LEGAL_SOURCE_COMMIT = '([0-9a-f]{40})'/, 'commit');
-  const blob = capture(frontendEvidence, /LEGAL_SOURCE_BLOB_SHA = '([0-9a-f]{40})'/, 'blob');
-  const bytes = readFileSync('src/legal/legalContentV38.ts');
-  const actualBlob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-  assert.equal(blob, actualBlob);
-  const frozen = execFileSync('git', ['show', `${commit}:src/legal/legalContentV38.ts`]);
-  assert.deepEqual(frozen, bytes);
-});
+for (const [suffix, version, path] of [
+  ['V38', '3.8', 'src/legal/legalContentV38.ts'],
+  ['V381', '3.8.1', 'src/legal/legalContentV381.ts'],
+] as const) {
+  test(`snapshot PF ${version}: versão e comprovante frontend/backend congelados`, () => {
+    const frontendVersion = capture(readFileSync(path, 'utf8'), /LEGAL_VERSION = '([^']+)'/, 'versão frontend');
+    const backendTuple = new RegExp(`_PF_BUNDLE_${suffix} = \\(\\s*"([^"]+)",\\s*"([0-9a-f]{40})",\\s*"([0-9a-f]{40})"`).exec(backendLegal);
+    assert.ok(backendTuple);
+    const commit = capture(frontendEvidence, new RegExp(`LEGAL_SOURCE_COMMIT_${suffix} = '([0-9a-f]{40})'`), 'commit frontend');
+    const blob = capture(frontendEvidence, new RegExp(`LEGAL_SOURCE_BLOB_SHA_${suffix} = '([0-9a-f]{40})'`), 'blob frontend');
+    assert.deepEqual([frontendVersion, commit, blob], backendTuple.slice(1,4));
+    const bytes = readFileSync(path);
+    const actual = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    assert.equal(actual,blob);
+    assert.deepEqual(execFileSync('git',['show',`${commit}:${path}`]),bytes);
+  });
+}
 
 test('snapshot 3.7 permanece congelado e imutável para proveniência histórica', () => {
   const historicalCommit = '03427cae3ff5ee38c177d90b02fb9b2cbe7e9904';

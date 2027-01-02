@@ -53,7 +53,7 @@ function PixAutomaticReturn() {
       <main className="koma-legal-main koma-legal-not-found">
         <span>MERCADO PAGO</span>
         <h1>CONFIRMANDO SUA AUTORIZAÇÃO.</h1>
-        <p>Você será levado de volta à contratação. Nenhuma mensalidade fixa é cobrada antes do fim dos 7 dias grátis.</p>
+        <p>Você será levado de volta à contratação. O pagamento segue o calendário da contratação. Na primeira contratação, confira a condição do período gratuito aplicável; um reaceite não cria um novo período.</p>
       </main>
     </div>
   );

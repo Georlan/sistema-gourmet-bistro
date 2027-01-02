@@ -22,6 +22,7 @@ from ..contract_models import ContractAcceptance, ContractInvite, RestaurantCont
 from ..contract_validation import is_valid_cpf, normalize_tax_id, tax_id_kind
 from ..crypt import decrypt_field, encrypt_field
 from ..database import SessionLocal, get_db, require_tenant_id, tenant_session_scope
+from ..services.acceptance_trial_policy import first_trial_offer_available
 from ..legal_config import (
     LEGAL_SOURCE_BLOB_SHA,
     LEGAL_SOURCE_COMMIT,
@@ -318,6 +319,13 @@ def _validate_legal_bundle(payload: ContractAcceptanceRequest) -> dict[str, str]
                 detail=f"Documento jurídico desatualizado: {expected_slug}.",
             )
         snapshots[key] = _canonical_document(document)
+    if LEGAL_VERSION=="3.8.1":
+        from ..legal_config import PF_381_DOCUMENT_HASHES
+        # Only the actual selected published bundle is accepted, never a
+        # client-supplied text with the same slug/version/source fingerprints.
+        if any(_document_hash(snapshot)!=PF_381_DOCUMENT_HASHES[key]
+                                      for key,snapshot in snapshots.items()):
+            raise HTTPException(409,"O texto jurídico não corresponde ao pacote vigente. Recarregue a contratação.")
     return snapshots
 
 
@@ -362,6 +370,7 @@ def _build_contract_acceptance_record(
     provisioning_status: str = "pending",
     provisioning_message: str = "Aceite registrado. O tenant será vinculado a este protocolo no provisionamento.",
     fixed_monthly_price_override: Decimal | None = None,
+    prospective_first_trial: bool = True,
 ) -> tuple[str, str, datetime.datetime, dict[str, Any], dict[str, Any], str, str, str, str]:
     if not powers_declared:
         raise HTTPException(
@@ -491,6 +500,23 @@ def _build_contract_acceptance_record(
         },
     }
 
+    from ..services.acceptance_trial_policy import uses_acceptance_trial_version
+    if uses_acceptance_trial_version(legal_version):
+        eligible=prospective_first_trial and billing_amount>0
+        if eligible:
+            from ..services.saas_billing_provider import resolve_active_saas_provider
+            if resolve_active_saas_provider()!="asaas":
+                raise HTTPException(503,"O Pix Asaas está temporariamente indisponível para a primeira contratação. Nenhum aceite foi registrado.")
+        receipt["commercial"]["trialDays"]=7 if eligible else 0
+        receipt["commercial"]["trialWaivesFixedFeeOnly"]=eligible
+        receipt["commercial"]["trialPolicy"]="acceptance_anchored_v1" if eligible else "no_new_trial"
+        if eligible:
+            end=now+datetime.timedelta(days=7)
+            receipt["commercial"].update({
+                "trialStartsAt":now.isoformat(),"trialEndsAt":end.isoformat(),
+                "firstChargeEligibleAt":end.isoformat(),"graceUntil":(end+datetime.timedelta(days=5)).isoformat(),
+                "firstContractEligibilityRequired":True,
+            })
     values = {
         "id": acceptance_id,
         "protocol": protocol,
@@ -542,6 +568,9 @@ def accept_contract(
     background_tasks: BackgroundTasks,
 ):
     _accept_contract_rate_limiter.check(request)
+    from ..services.acceptance_trial_policy import uses_acceptance_trial_version
+    if uses_acceptance_trial_version(payload.legal_version) and not payload.signup_token:
+        raise HTTPException(409,"Crie ou retome sua inscrição para registrar o aceite e ter acesso ao cancelamento antes da ativação.")
 
     (
         _acceptance_id,
@@ -588,7 +617,7 @@ def accept_contract(
         # na tabela global de evidências e não ganha SELECT cross-tenant.
         db.execute(insert(ContractAcceptance.__table__).values(**values))
         from ..services.signup_notifications import enqueue_acceptance
-        enqueue_acceptance(db, protocol=protocol, restaurant_name=restaurant_name, representative_name=representative_name, email=payload.email, phone=phone)
+        enqueue_acceptance(db, protocol=protocol, restaurant_name=restaurant_name, representative_name=representative_name, email=payload.email, phone=phone, commercial_policy=receipt["commercial"])
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -1166,6 +1195,7 @@ def accept_contract_invite(
                 provisioning_status="linked",
                 provisioning_message="Aceite registrado via link único e vinculado automaticamente ao restaurante.",
                 fixed_monthly_price_override=founder_override,
+                prospective_first_trial=(payload.legal_version!="3.8.1" or first_trial_offer_available(db,tenant_id)),
             )
 
             consumed = db.execute(
@@ -1283,6 +1313,7 @@ def accept_contract_invite(
                 representative_name=representative_name,
                 email=email,
                 phone=phone,
+                commercial_policy=receipt["commercial"],
             )
             notify_saas_billing_realtime(
                 tenant_id,
@@ -1486,6 +1517,7 @@ def accept_contract_self_service_for_preparation_tenant(
         provisioning_status="linked",
         provisioning_message="Aceite vinculado ao restaurante já preparado, preservando cardápio e configurações.",
         fixed_monthly_price_override=founder_override,
+        prospective_first_trial=(payload.legal_version!="3.8.1" or first_trial_offer_available(db,tenant_id)),
     )
 
     try:
@@ -1574,6 +1606,7 @@ def accept_contract_self_service_for_preparation_tenant(
             representative_name=representative_name,
             email=email,
             phone=phone,
+            commercial_policy=receipt["commercial"],
         )
         notify_saas_billing_realtime(
             tenant_id,
@@ -1620,6 +1653,7 @@ def accept_contract_self_service_for_preparation_tenant(
                 plan=payload.plan,
                 billing_cycle=canonical_cycle,
                 payment_method_type=payload.payment_method_type,
+                prospective=acceptance_anchored,
             )
             db.commit()
             response_status = "awaiting_release"

@@ -521,7 +521,10 @@ def _build_onboarding_status(
     elif onboarding_mode == "commercial" and (not trial_started or anchor_setup_pending):
         blockers_now.append("koma_release")
 
+    from ..services.acceptance_trial_policy import pending_acceptance_trial_preview
+    anchor_preview=pending_acceptance_trial_preview(db,subscription)
     return {
+        **(anchor_preview or {}),
         "restaurant": {
             "id": str(tenant_id),
             "name": str(restaurant.nome or "Seu restaurante"),

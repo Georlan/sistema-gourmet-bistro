@@ -715,7 +715,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                   : 'Revise suas condições comerciais e aceite para começar a operar. '}
                 {pendingOffer.planLabel}
                 {brl(pendingOffer.expectedAmount) ? ` · ${brl(pendingOffer.expectedAmount)} / ${pendingOffer.billingCycle === 'anual' ? 'ano' : 'mês'}` : ''}
-                {pendingOffer.trialDays && !pendingOffer.trialEnded ? ` · ${pendingOffer.trialDays} dias grátis` : ''}
+                {pendingOffer.trialDays && !pendingOffer.trialEnded ? (import.meta.env?.VITE_KOMA_LEGAL_PF_381_ENABLED==='true' ? ' · Período grátis conforme calendário' : ` · ${pendingOffer.trialDays} dias grátis`) : ''}
                 {pendingOffer.billingDueDay ? ` · Todo dia ${pendingOffer.billingDueDay}` : ''}
                 {pendingOffer.nextDueAt ? ` · Próximo vencimento: ${brtDate(pendingOffer.nextDueAt)}` : ''}
               </p>
@@ -797,7 +797,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               && !pendingOffer?.trialEnded
               && new Date(subscription.trialEndsAt).getTime() > Date.now() && (
               <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                Você tem 7 dias grátis
+                {import.meta.env?.VITE_KOMA_LEGAL_PF_381_ENABLED==='true' || subscription.trialPolicy==='acceptance_anchored_v1' ? 'Período gratuito em andamento' : 'Você tem 7 dias grátis'}
               </span>
             )}
           </div>
@@ -807,7 +807,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             {isCanceled
               ? 'Renovação cancelada.'
               : setupPending
-                ? acceptanceTrialPending ? `Período grátis contado desde o aceite, até ${brtDateTime(subscription.trialAnchorEndsAt)}. Aguardando liberação operacional.` : 'Período grátis ainda não iniciado (aguardando implantação).'
+                ? acceptanceTrialPending ? `Período grátis contado desde o primeiro aceite comercial, até ${brtDateTime(subscription.trialAnchorEndsAt)}. Aguardando liberação operacional, sem reiniciar a contagem.` : 'Aguardando implantação. Confira o calendário aplicável ao contrato.'
                 : subscription.paidUntil
                   ? realignment ? '' : `Período vigente até ${brtDate(subscription.paidUntil)}.`
                   : ''}
@@ -900,7 +900,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               ? brtDate(subscription.firstChargeEligibleAt)
               : subscription.trialEndsAt
                 ? brtDate(subscription.trialEndsAt)
-                : acceptanceTrialPending ? brtDateTime(subscription.trialAnchorEndsAt) : 'Após dias grátis'}
+                : acceptanceTrialPending ? brtDateTime(subscription.trialAnchorEndsAt) : 'Conforme calendário'}
           </strong>
         </div>
         <div>
@@ -918,7 +918,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       {isPix && !isCanceled && (
         <p className="text-xs text-koma-muted">
           {isAnnualPix
-            ? 'No plano anual, um único Pix do valor anual é gerado depois dos 7 dias grátis e quita os próximos 12 meses.'
+            ? 'No plano anual, um único Pix no vencimento do valor anual quita os próximos 12 meses.'
             : 'No plano mensal, cada vencimento gera um novo QR Code/Pix Copia e Cola.'}
         </p>
       )}
@@ -1093,7 +1093,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <p>
             Confirme para interromper as próximas cobranças.
             {setupPending
-              ? acceptanceTrialPending ? ' O período grátis já é contado desde o aceite.' : ' Como o trial ainda não começou, nenhum dia grátis será perdido.'
+              ? acceptanceTrialPending ? ' O período grátis já é contado desde o aceite.' : ' O calendário contratual existente permanece registrado.'
               : ' O acesso permanece até o fim do período vigente.'}
           </p>
           <div className="flex flex-wrap gap-2">

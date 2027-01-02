@@ -176,6 +176,18 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
         start = utc(first_start)
         anchor_protocol = str(data["contract_protocol"])
     else:
+        # First materialization requires a receipt explicitly granting this
+        # first-use policy. A no-new-trial/review receipt cannot be promoted.
+        if (first["protocol"]!=terms.protocol or
+                terms.receipt_trial_policy!=ACCEPTANCE_TRIAL_POLICY or
+                not terms.receipt_trial_starts_at):
+            return None
+        try:
+            receipt_start=dt.datetime.fromisoformat(str(terms.receipt_trial_starts_at))
+        except ValueError:
+            return None
+        if receipt_start.tzinfo is None or receipt_start!=original_start:
+            return None
         start = original_start
         anchor_protocol = first["protocol"]
         db.add(SuperAdminAuditLog(
@@ -260,3 +272,133 @@ def pending_acceptance_trial_preview(db, subscription):
     start=utc(first["accepted_at"])
     return {"trialPolicy":ACCEPTANCE_TRIAL_POLICY,"trialAnchorAt":start,
             "trialAnchorEndsAt":start+dt.timedelta(days=7),"trialMaterializationPending":True}
+
+
+def pre_activation_policy(db, protocol):
+    """Exact unguessable checkout protocol; only policy metadata, not PII."""
+    if db.get_bind().dialect.name == "postgresql":
+        return db.execute(text("SELECT * FROM koma_internal.contract_policy_for_activation(:protocol)"),
+                          {"protocol":protocol}).mappings().one_or_none()
+    from ..contract_models import ContractAcceptance
+    row=db.query(ContractAcceptance).filter_by(protocol=protocol).one_or_none()
+    if row is None:
+        return None
+    db.execute(text("CREATE TABLE IF NOT EXISTS contract_pre_activation_cancellations (acceptance_id VARCHAR(36) PRIMARY KEY, cancelled_at DATETIME NOT NULL)"))
+    cancelled=db.execute(text("SELECT 1 FROM contract_pre_activation_cancellations WHERE acceptance_id=:id"),{"id":row.id}).first() is not None
+    if not cancelled:
+        from ..contract_models import RestaurantContractAcceptance
+        cancelled=db.query(SuperAdminAuditLog.id).join(
+            RestaurantContractAcceptance,RestaurantContractAcceptance.restaurante_id==SuperAdminAuditLog.restaurante_id
+        ).filter(RestaurantContractAcceptance.acceptance_id==row.id,
+                 SuperAdminAuditLog.action=="SAAS_SIGNUP_LINKED_CANCEL").first() is not None
+    return {"legal_version":row.legal_version,"accepted_at":row.accepted_at,"cancelled":cancelled}
+
+
+def guard_prospective_activation(db, protocol):
+    """Lock commercial acceptance transaction before linking to a tenant."""
+    from fastapi import HTTPException
+    if db.get_bind().dialect.name == "postgresql":
+        state=db.execute(text("SELECT koma_internal.guard_contract_activation(:protocol)"),{"protocol":protocol}).scalar()
+    else:
+        policy=pre_activation_policy(db,protocol)
+        state="cancelled" if policy and policy["cancelled"] else "ready" if policy else "missing"
+    if state=="cancelled":
+        raise HTTPException(409,"Contratação cancelada antes da ativação. Nenhuma nova cobrança é autorizada.")
+    if state=="missing":
+        raise HTTPException(404,"Aceite contratual não encontrado.")
+
+
+def prospective_pre_activation_clock(policy):
+    if not policy or not uses_acceptance_trial_version(policy.get("legal_version")):
+        return {}
+    start=utc(policy.get("accepted_at"))
+    if start is None:
+        return {}
+    end=start+dt.timedelta(days=7)
+    return {"trialPolicy":ACCEPTANCE_TRIAL_POLICY,"trialStartedAt":start,
+        "trialEndsAt":end,"firstChargeEligibleAt":end,"graceUntil":end+dt.timedelta(days=5),
+        "trialMaterializationPending":True,"trialStartsAfterSetup":False}
+
+
+def materialize_linked_first_acceptance(db, tenant_id, *, actor):
+    """Current contract receipt selects prospective calendar only; preserve old."""
+    from ..config import settings
+    db.flush()
+    terms=tenant_commercial_terms(db,tenant_id)
+    if not acceptance_policy_applies(db,tenant_id,terms):
+        return None
+    if settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
+        return materialize_acceptance_trial(db,tenant_id,actor=actor,anchor_only=True)
+    return materialize_acceptance_trial(db,tenant_id,actor=actor)
+
+
+def first_trial_offer_available(db, tenant_id):
+    """No new free trial on previously used calendar, administrative ledger, QA/test or paid cycle."""
+    rest=db.query(Restaurante).filter_by(id=tenant_id).one_or_none()
+    sub=db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one_or_none()
+    if not rest or rest.account_type!="real":
+        return False
+    if sub and (sub.status!="onboarding" or any(getattr(sub,key,None) is not None for key in
+        ("trial_started_at","trial_ends_at","current_period_start","current_period_end","first_charge_eligible_at","next_emission_at"))):
+        return False
+    if db.query(DirectPixFeeInvoice.id).filter_by(restaurante_id=tenant_id).first():
+        return False
+    return db.execute(select(restaurant_trials.c.restaurante_id).where(
+        restaurant_trials.c.restaurante_id==tenant_id)).first() is None
+
+
+def linked_acceptance_trial_clock(db, tenant_id):
+    """Use materialized/verified calendar on replay, never infer from newest legal version."""
+    sub=db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one_or_none()
+    if not sub:
+        return {}
+    if acceptance_anchored_calendar_started(db,sub):
+        return {"trialPolicy":ACCEPTANCE_TRIAL_POLICY,"trialStartedAt":sub.trial_started_at,
+                "trialEndsAt":sub.trial_ends_at,"trialMaterializationPending":False,
+                "trialStartsAfterSetup":False}
+    pending=pending_acceptance_trial_preview(db,sub)
+    if pending:
+        return {**pending,"trialStartedAt":pending["trialAnchorAt"],"trialEndsAt":pending["trialAnchorEndsAt"],
+                "trialStartsAfterSetup":False}
+    return {}
+
+
+def cancel_linked_pending_first_trial(db, tenant_id, receipt):
+    """The original signup capability may cancel an unused, pending-admin
+    first trial before expiry and before any invoice/mandate exists.
+    A real account, payment, or later cycle uses ordinary authenticated cancellation.
+    """
+    from fastapi import HTTPException
+    from ..models import Usuario
+    first=first_contract_policy(db,tenant_id)
+    if not first or first["protocol"]!=receipt.get("protocol") or not uses_acceptance_trial_version(first["legal_version"]):
+        return False
+    start=utc(first["accepted_at"])
+    now=dt.datetime.now(dt.timezone.utc)
+    if not start or now>=start+dt.timedelta(days=7):
+        return False
+    sub=db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).with_for_update().populate_existing().one_or_none()
+    if not sub or sub.provider!="asaas" or sub.provider_subscription_id or sub.payment_method_type!="pix":
+        return False
+    email=str(receipt.get("contractingParty",{}).get("email") or "").lower()
+    user=db.query(Usuario).filter_by(restaurante_id=tenant_id,cargo="admin",email=email).with_for_update().one_or_none()
+    if not user or user.status!="pendente_ativacao" or user.senha_hash:
+        return False
+    if db.query(DirectPixFeeInvoice.id).filter_by(restaurante_id=tenant_id).first():
+        return False
+    if sub.status=="canceled":
+        return db.query(SuperAdminAuditLog.id).filter_by(restaurante_id=tenant_id,action="SAAS_SIGNUP_LINKED_CANCEL").first() is not None
+    if sub.status not in {"onboarding","trialing"}:
+        return False
+    previous=sub.status
+    sub.status="canceled";sub.updated_at=now
+    user.token_convite=None;user.token_expira_em=None
+    db.add(SuperAdminAuditLog(restaurante_id=tenant_id,actor="signup_capability",action="SAAS_SIGNUP_LINKED_CANCEL",
+        reason="Cancelamento da primeira contratação solicitado pelo titular da inscrição, antes de ativar a conta e antes de qualquer cobrança.",
+        before_data={"status":previous},after_data={"status":"canceled","protocol":first["protocol"]}))
+    from .signup_notifications import cancel_pending_subscription_reminders
+    from .saas_asaas_billing import notify_saas_billing_realtime
+    cancel_pending_subscription_reminders(db,tenant_id)
+    notify_saas_billing_realtime(tenant_id,event_type="subscription_canceled",status="canceled",db=db)
+    db.commit()
+    return True
