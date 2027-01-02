@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     text,
     event,
+    false,
 )
 
 from .contract_models import ContractEvidenceBase
@@ -379,7 +380,7 @@ def _preserve_cycle_realignment_notice(mapper, connection, target):
 
 
 class SaaSCycleRealignmentRelease(Base):
-    """One explicit manual emission release; no automatic billing authority."""
+    """Immutable first-emission authorization, manual by default."""
 
     __tablename__ = "saas_cycle_realignment_releases"
     restaurante_id = Column(Integer, ForeignKey("saas_cycle_realignment_activations.restaurante_id"), primary_key=True)
@@ -391,6 +392,7 @@ class SaaSCycleRealignmentRelease(Base):
     released_by = Column(String(255), nullable=False)
     reason = Column(Text, nullable=False)
     released_at = Column(DateTime(timezone=True), nullable=False)
+    automatic_allowed = Column(Boolean, nullable=False, default=False, server_default=false())
 
 
 @event.listens_for(SaaSCycleRealignmentRelease, "before_update")

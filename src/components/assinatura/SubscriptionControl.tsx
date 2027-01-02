@@ -66,7 +66,7 @@ type Subscription = {
     graceUntil: string | null;
     nextCycleDueAt: string;
     amount: string;
-    status: 'pending_emission' | 'open' | 'paid' | 'review';
+    status: 'pending_emission' | 'authorized_pending_emission' | 'open' | 'paid' | 'review';
   } | null;
 };
 
@@ -148,6 +148,9 @@ export function resolveSubscriptionPrimaryAction(
 ): SubscriptionPrimaryAction {
   if (subscription?.cycleRealignment?.status === 'pending_emission') {
     return { kind: 'next_billing_info', nextDateLabel: 'Cobrança ainda não emitida' };
+  }
+  if (subscription?.cycleRealignment?.status === 'authorized_pending_emission') {
+    return { kind: 'pay_or_view' };
   }
   if (subscription?.cycleRealignment?.status === 'review') {
     return { kind: 'next_billing_info', nextDateLabel: 'Situação da mensalidade exige conferência' };
@@ -280,6 +283,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     }
   }, [token]);
 
+  const realignmentStatusRef = useRef<NonNullable<Subscription['cycleRealignment']>['status'] | null>(null);
   const loadSubscription = useCallback(async (options?: { background?: boolean; silent?: boolean }) => {
     if (!token) {
       setInitialLoading(false);
@@ -310,6 +314,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         if (seq !== loadSeqRef.current || controller.signal.aborted) return false;
         const nextSub = (data?.subscription as Subscription | null) ?? null;
         setSubscription(nextSub);
+        realignmentStatusRef.current = nextSub?.cycleRealignment?.status ?? null;
         if (nextSub?.currentInvoice?.status === 'paid') {
           setCharge(prev => (
             prev && prev.status !== 'approved' && prev.invoiceId && nextSub.currentInvoice?.id === prev.invoiceId
@@ -357,6 +362,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   // Nunca criar cobrança automaticamente ao montar a aba.
   useEffect(() => {
     hasLoadedRef.current = false;
+    realignmentStatusRef.current = null;
     setSubscription(null);
     setPendingOffer(null);
     setContractAccepted(false);
@@ -414,6 +420,10 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         if (!active || !body.notice) return;
         if (body.notice.activated_at) {
           if (!await loadSubscription({ background: true })) retry();
+          else if (realignmentStatusRef.current === 'pending_emission' || realignmentStatusRef.current === 'authorized_pending_emission') {
+            retryDelay=30000;
+            timer=window.setTimeout(check,30000);
+          }
         } else {
           retryDelay = 30000;
           timer = window.setTimeout(check, 30000);
@@ -445,7 +455,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           await loadSubscription({ background: true, silent: true });
           return;
         }
-        const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.id;
+        const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.status === 'open' ? subscription.currentInvoice.id : undefined;
         const shouldCheckAsaasStatus = Boolean(
           invoiceParam && (subscription?.provider === 'asaas' || subscription?.currentInvoice?.provider === 'asaas' || charge?.invoiceId),
         );
@@ -553,7 +563,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     setStatusBusy(true);
     setErrorMsg('');
     try {
-      const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.id;
+      const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.status === 'open' ? subscription.currentInvoice.id : undefined;
       if (charge && !invoiceParam) throw new Error('Não foi possível identificar esta cobrança. Atualize os dados antes de conferir.');
       const query = invoiceParam ? `?invoice_id=${encodeURIComponent(invoiceParam)}` : '';
       const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
@@ -860,7 +870,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             {realignment.graceUntil ? ` Tolerância até ${brtDateTime(realignment.graceUntil)}.` : ''}
             {` Próximo ciclo em ${brtDate(realignment.nextCycleDueAt)}.`}
           </p>
-          {realignment.status === 'pending_emission' && <p className="mt-1 text-xs text-koma-secondary">Cobrança ainda não emitida. O histórico de pagamento anterior permanece preservado.</p>}
+          {realignment.status === 'pending_emission' && <p className="mt-1 text-xs text-koma-secondary">Cobrança ainda não emitida. Aguardando autorização de emissão; o histórico de pagamento anterior permanece preservado.</p>}
+          {realignment.status === 'authorized_pending_emission' && <p className="mt-1 text-xs text-koma-secondary">Emissão autorizada. Use Ver ou pagar cobrança para acessar o Pix, se ainda não estiver disponível.</p>}
         </section>
       )}
 
