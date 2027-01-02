@@ -283,6 +283,8 @@ def pre_activation_policy(db, protocol):
     row=db.query(ContractAcceptance).filter_by(protocol=protocol).one_or_none()
     if row is None:
         return None
+    if not uses_acceptance_trial_version(row.legal_version):
+        return {"legal_version":row.legal_version,"accepted_at":row.accepted_at,"cancelled":False}
     db.execute(text("CREATE TABLE IF NOT EXISTS contract_pre_activation_cancellations (acceptance_id VARCHAR(36) PRIMARY KEY, cancelled_at DATETIME NOT NULL)"))
     cancelled=db.execute(text("SELECT 1 FROM contract_pre_activation_cancellations WHERE acceptance_id=:id"),{"id":row.id}).first() is not None
     if not cancelled:
