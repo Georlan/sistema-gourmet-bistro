@@ -4,6 +4,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+import httpx
 
 from app.database import SessionLocal, engine
 from app.models import DirectPixFeeInvoice, SuperAdminAuditLog
@@ -22,6 +23,27 @@ NOW=date(2027,1,2)
 CORRECTED=date(2027,1,4)
 ORIGINAL=date(2027,1,7)
 CONFIRM={"actor":"qa","reason":"Retificação sintética aprovada","confirm_explicit":True}
+
+
+class GraceFakeAsaasBackend(FakeAsaasBackend):
+    """Own fake namespace, independent of other suites sharing the PG database."""
+    def __init__(self, rid):
+        super().__init__()
+        self.rid=rid
+        self.created=0
+
+    def handler(self,request):
+        response=super().handler(request)
+        if request.method=="POST" and request.url.path.endswith("/payments") and response.status_code==200:
+            payment=response.json()
+            self.payments.pop(payment["id"])
+            self.created+=1
+            pid=f"pay_qa_grace_{self.rid}_{self.created}"
+            payment["id"]=pid
+            payment["invoiceUrl"]=f"https://sandbox.asaas.com/i/{pid}"
+            self.payments[pid]=payment
+            return httpx.Response(200,json=payment)
+        return response
 
 
 def release(rid):
@@ -65,8 +87,7 @@ def test_correction_preserves_authorization_and_invoice(activated,monkeypatch,in
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED","true")
     monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_ENABLED","true")
     monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS",str(rid))
-    fake=FakeAsaasBackend()
-    fake.payments.update({f"reserved-{i}":{} for i in range(7000+int(invoice_first)*500)})
+    fake=GraceFakeAsaasBackend(rid)
     def work(when=NOW,dry=False):
         with SessionLocal(restaurante_id=rid) as db:
             return billing.process_auto_billing_for_tenant(db,rid,now=when,dry_run=dry,asaas_service=fake.service())
@@ -168,8 +189,7 @@ def test_worker_commit_gap_does_not_undo_or_block_correction(activated,monkeypat
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED","true")
     monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_ENABLED","true")
     monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS",str(rid))
-    fake=FakeAsaasBackend()
-    fake.payments.update({f"reserved-{i}":{} for i in range(8000+commit_index*500)})
+    fake=GraceFakeAsaasBackend(rid)
     calls=[]
     with SessionLocal(restaurante_id=rid) as db:
         def retify(session):
