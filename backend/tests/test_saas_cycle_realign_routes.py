@@ -131,6 +131,15 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
             assert first_cycle_view(db,rid,sub)["status"]=="open"
             inv.status="paid";db.flush()
             assert first_cycle_view(db,rid,sub)["status"]=="paid"
+            for ambiguous in ("refunded", "canceled", "unknown"):
+                inv.status=ambiguous;db.flush()
+                assert first_cycle_view(db,rid,sub)["status"]=="review"
+            from app.services.saas_asaas_billing import advance_paid_period_preserving_anchor
+            import datetime as dt
+            advance_paid_period_preserving_anchor(sub, due_at=sub.current_period_end,
+                paid_at=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc))
+            assert sub.current_period_end.isoformat().startswith("2027-01-30")
+            assert first_cycle_view(db,rid,sub) is None
             db.rollback()
     finally:
         app.dependency_overrides.pop(get_current_admin,None)

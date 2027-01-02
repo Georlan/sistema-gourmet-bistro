@@ -108,8 +108,10 @@ def first_cycle_view(db, restaurant_id: int, subscription) -> dict | None:
         state = "pending_emission"
     elif invoice.status == "paid":
         state = "paid"
-    else:
+    elif invoice.status == "open":
         state = "open"
+    else:
+        state = "review"
     return {
         "commercialPeriod": mapping["plan"]["first_commercial_period"],
         "dueAt": due.isoformat(),
