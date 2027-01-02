@@ -690,6 +690,17 @@ def preview_or_apply_subscription_config(
         grace_until=existing_grace
         next_emission_at=utc(sub.next_emission_at)
 
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    strict_acceptance=has_acceptance_anchored_calendar(db,sub)
+    if strict_acceptance and not mapping:
+        if (trial_started_at!=utc(sub.trial_started_at) or trial_ends_at!=utc(sub.trial_ends_at)
+                or first_charge_eligible_at!=utc(sub.first_charge_eligible_at) or grace_days!=5):
+            divergences.append("Primeiro período gratuito e carência da contratação não podem ser reescritos pelo editor.")
+        strict_deadline=next_due_at+dt.timedelta(days=5) if target_status=="past_due" and next_due_at else None
+        if payload.get("grace_until_date") and grace_until!=strict_deadline:
+            divergences.append("Carência exige cinco dias corridos após o vencimento contratual.")
+        grace_until=strict_deadline
+
     delinquency_block_enabled = (
         bool(payload["delinquency_block_enabled"])
         if payload.get("delinquency_block_enabled") is not None
@@ -702,7 +713,7 @@ def preview_or_apply_subscription_config(
     else:
         delinquency_block_after_at = utc(getattr(sub, "delinquency_block_after_at", None))
 
-    if mapping and (delinquency_block_enabled != bool(sub.delinquency_block_enabled)
+    if (mapping or strict_acceptance) and (delinquency_block_enabled != bool(sub.delinquency_block_enabled)
             or delinquency_block_after_at != utc(sub.delinquency_block_after_at)):
         divergences.append("Liberação operacional do calendário realinhado requer fluxo explícito.")
 
@@ -1341,6 +1352,11 @@ def transition_subscription_lifecycle(
     grant = tenant_founders_benefit(db, restaurant_id)
     before_data = _snapshot_subscription(sub, rest, grant)
     mapping=active_cycle_mapping(db,restaurant_id)
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    strict_acceptance=has_acceptance_anchored_calendar(db,sub)
+    if strict_acceptance and not mapping and clean_action in {"reactivate","mark_past_due"}:
+        if grace_days is not None and grace_days!=5:
+            raise HTTPException(409,"Contratação exige cinco dias corridos após o vencimento.")
     if mapping and clean_action in {"reactivate","mark_past_due"}:
         if grace_days is not None and grace_days!=5:
             raise HTTPException(409,"Calendário realinhado preserva carência de cinco dias e aviso auditado.")
@@ -1376,7 +1392,7 @@ def transition_subscription_lifecycle(
                 sub.status = "active" if sub.current_period_end is None else "past_due"
                 if sub.status == "past_due":
                     eff_grace = grace_days if grace_days is not None else int(getattr(sub, "grace_days", 5) or 5)
-                    sub.grace_until = max(now, period_end or now) + dt.timedelta(days=max(0, eff_grace))
+                    sub.grace_until = ((period_end or now) if strict_acceptance else max(now, period_end or now)) + dt.timedelta(days=5 if strict_acceptance else max(0, eff_grace))
     elif clean_action == "mark_past_due":
         trial_end = utc(sub.trial_ends_at)
         eligible_at = utc(getattr(sub, "first_charge_eligible_at", None))
@@ -1410,12 +1426,14 @@ def transition_subscription_lifecycle(
                     "O ciclo atual já possui pagamento confirmado; não é permitido marcar como atrasada.",
                 )
 
-        eff_grace = grace_days if grace_days is not None else int(getattr(sub, "grace_days", 5) or 5)
+        if strict_acceptance and (period_end is None or now<=period_end):
+            raise HTTPException(409,"Mensalidade ainda não vencida.")
+        eff_grace = 5 if strict_acceptance else (grace_days if grace_days is not None else int(getattr(sub, "grace_days", 5) or 5))
         if eff_grace < 0 or eff_grace > 60:
             raise HTTPException(422, "grace_days deve estar entre 0 e 60.")
         sub.grace_days = eff_grace
         due_ref = utc(sub.current_period_end) or utc(sub.trial_ends_at) or now
-        sub.grace_until = max(due_ref, now) + dt.timedelta(days=eff_grace)
+        sub.grace_until = (due_ref if strict_acceptance else max(due_ref, now)) + dt.timedelta(days=eff_grace)
         sub.status = "past_due"
         rest.saas_status = "active"
     elif clean_action == "cancel":

@@ -152,7 +152,7 @@ jobs:
               "security": r'(security|permissions|cearatech|whatsapp|meta_webhook|multistore|onboarding|team_invite|client_ip|http_limits|logging_security|security_route_allowlist|ifood_(pause|hours)_receipt|ifood_merchant|ifood_channel_settings|ifood_sandbox|check-ifood-pause-downgrade)',
               "payments": r'(direct_pix|saas_pix|online_payments|payment_item|caixa|orders/service|test_b1_cancel_payment_guard|test_critical_pdv_caixa_flow)',
               "saas_billing": r"(saas_(asaas|billing|tariff|pricing)|super_admin_finance|super_admin_billing_v5)",
-              "saas_cycle": r"(saas_cycle|subscription_admin|saas_(asaas|billing|pricing|tariff)|direct_pix|super_admin_billing|routes/(subscription|contracts)\.py$|security|permissions)",
+              "saas_cycle": r"(saas_cycle|acceptance_trial|subscription_admin|saas_(asaas|billing|pricing|tariff)|direct_pix|super_admin_billing|routes/(subscription|contracts)\.py$|security|permissions)",
               "inventory": r'(inventory|estoque|orders/service|routes/orders|schemas\.py|test_b1_cancel_payment_guard)',
               "orders": r'(atendimentos|transfer|online_order_control|web_adapter|orders/service|operational_models|test_online_order_reasoned_rejection)',
               "channel_policy": r'(webmodes|operational_modes|online_order_control|online_order_types|online_sales_channel_boundary|online_channel_policy_postgres|presential_operation_model|super_admin_profile_onboarding|web_adapter|waiter_adapter|waiter_modifiers_adapter|cardapio_digital|routes/(caixa|onboarding|orders_core|super_admin_onboarding)|services/atendimentos|schemas\.py)',
@@ -366,6 +366,9 @@ jobs:
           KOMA_SAAS_PG_TEST_URL="$REALIGNMENT_PG_BOOTSTRAP_TEST_URL" python -m pytest -q -ra -x \
             backend/tests/test_trial_calendar_cancellation_qa.py -k 'general_commercial_scope or new_trial_calendar or general_commercial_worker' \
             --junitxml=/tmp/koma-commercial-auto-pg.xml | tee /tmp/koma-commercial-auto-pg.log
+          KOMA_SAAS_PG_TEST_URL="$REALIGNMENT_PG_BOOTSTRAP_TEST_URL" python -m pytest -q -ra -x \
+            backend/tests/test_saas_acceptance_trial_policy.py \
+            --junitxml=/tmp/koma-acceptance-policy-pg.xml | tee /tmp/koma-acceptance-policy-pg.log
           python - <<'PY'
           import xml.etree.ElementTree as ET
           cases = ET.parse('/tmp/koma-saas-cycle-pg.xml').findall('.//testcase')
@@ -373,6 +376,8 @@ jobs:
           assert all(c.find('skipped') is None for c in cases), 'SaaS cycle PostgreSQL gate forbids skips'
           commercial = ET.parse('/tmp/koma-commercial-auto-pg.xml').findall('.//testcase')
           assert len(commercial) == 10 and all(c.find('skipped') is None for c in commercial), 'Commercial auto billing must exercise all scenarios'
+          prospective = ET.parse('/tmp/koma-acceptance-policy-pg.xml').findall('.//testcase')
+          assert len(prospective) == 4 and all(c.find('skipped') is None for c in prospective), 'Prospective acceptance policy must exercise all scenarios'
           PY
 
       - name: Verify Asaas incident tenant isolation and capped visibility

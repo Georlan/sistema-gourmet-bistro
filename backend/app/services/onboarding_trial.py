@@ -81,7 +81,16 @@ def ensure_trial_started_after_onboarding(
     restaurante_id: int,
     actor: str,
 ) -> dict[str, Any] | None:
-    """Inicia o trial após a implantação essencial sem antecipar Pix."""
+    """Start the trial according to the signed commercial policy."""
+    from .acceptance_trial_policy import uses_acceptance_trial_terms, materialize_acceptance_trial
+    from .billing_service import tenant_commercial_terms
+    try:
+        terms=tenant_commercial_terms(db,restaurante_id)
+    except (ValueError,RuntimeError):
+        raise HTTPException(409,"Comprovante comercial indisponível; confira o aceite antes de iniciar o trial.") from None
+    if uses_acceptance_trial_terms(terms):
+        # Never fall back to a delayed onboarding clock on a newer receipt.
+        return materialize_acceptance_trial(db,restaurante_id,actor=actor)
     subscription = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == restaurante_id)

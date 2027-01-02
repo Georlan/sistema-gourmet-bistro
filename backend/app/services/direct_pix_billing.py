@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
-from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent, Restaurante
+from ..models import SuperAdminAuditLog, DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent, Restaurante
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import (
     FounderPriceConflictError,
@@ -79,14 +79,16 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         and sub.status in {'active','trialing','past_due'} and sub_due)
     # The obligation that reaches restriction first controls the notice. The
     # earliest due date alone is insufficient when grace periods differ.
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    strict_grace=has_acceptance_anchored_calendar(db,sub)
     sub_grace_days = (
-        max(0, int(sub.grace_days))
+        5 if strict_grace else max(0, int(sub.grace_days))
         if sub is not None and getattr(sub, "grace_days", None) is not None
         else SUBSCRIPTION_GRACE_DAYS
     )
     explicit_grace = (
         utc(sub.grace_until)
-        if (sub is not None and sub.status == 'past_due' and sub.grace_until is not None)
+        if (not strict_grace and sub is not None and sub.status == 'past_due' and sub.grace_until is not None)
         else None
     )
     obligations = [
@@ -102,6 +104,15 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         )
         for row in rows if row.due_at is not None
     ]
+    if strict_grace:
+        # Provider Pix due dates may move to the present on delayed creation;
+        # the accepted commercial due remains authoritative for access.
+        obligations=[(
+            (utc(row.subscription_due_at) or utc(row.due_at))+dt.timedelta(days=5)
+            if row.subscription_amount>0 else utc(row.due_at)+dt.timedelta(days=LEGACY_FEE_GRACE_DAYS),
+            (utc(row.subscription_due_at) or utc(row.due_at)) if row.subscription_amount>0 else utc(row.due_at),
+            row,
+        ) for row in rows if row.due_at is not None]
     if subscription_owed:
         sub_grace_deadline = explicit_grace or (sub_due + dt.timedelta(days=sub_grace_days))
         obligations.append((sub_grace_deadline, sub_due, None))
@@ -174,6 +185,15 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         )
         .scalar_subquery()
     )
+    from .acceptance_trial_policy import ACCEPTANCE_TRIAL_ACTION
+    strict_policy_sq=db.query(SuperAdminAuditLog.id).filter(
+        SuperAdminAuditLog.restaurante_id==restaurant_id,
+        SuperAdminAuditLog.action==ACCEPTANCE_TRIAL_ACTION,
+    ).exists()
+    min_contractual_due_sq=db.query(func.min(func.coalesce(DirectPixFeeInvoice.subscription_due_at,DirectPixFeeInvoice.due_at))).filter(
+        DirectPixFeeInvoice.restaurante_id==restaurant_id,DirectPixFeeInvoice.status=="open",
+        DirectPixFeeInvoice.subscription_amount>0,
+    ).scalar_subquery()
     row = (
         db.query(
             SaaSSubscription.grace_days,
@@ -192,6 +212,8 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             SaaSSubscription.current_period_end,
             SaaSSubscription.trial_ends_at,
             asaas_refund_sales_restriction_filter(restaurant_id, now).label("refund_restricted"),
+            strict_policy_sq,
+            min_contractual_due_sq,
         )
         .select_from(Restaurante)
         .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
@@ -237,13 +259,14 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         ).scalar()
         return not refund_restricted
 
+    strict_grace=bool(row and row[16])
     effective_grace_days = (
-        max(0, int(sub_grace_info[0]))
+        5 if strict_grace else max(0, int(sub_grace_info[0]))
         if sub_grace_info is not None and sub_grace_info[0] is not None
         else SUBSCRIPTION_GRACE_DAYS
     )
     explicit_release_active = bool(
-        sub_grace_info is not None
+        not strict_grace and sub_grace_info is not None
         and str(sub_grace_info[3] or "").lower() == "subscription"
         and str(sub_grace_info[2] or "").lower() == "past_due"
         and sub_grace_info[1] is not None
@@ -251,7 +274,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     )
     subscription_cutoff = now - dt.timedelta(days=effective_grace_days)
     legacy_fee_overdue = bool(row[10]) if row is not None else False
-    min_open_sub_due_at = row[11] if row is not None else None
+    min_open_sub_due_at = (row[17] if strict_grace else row[11]) if row is not None else None
     sub_fee_overdue = (
         not explicit_release_active
         and min_open_sub_due_at is not None
@@ -260,7 +283,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     if legacy_fee_overdue or sub_fee_overdue:
         return False
     if (
-        sub_grace_info is not None
+        not strict_grace and sub_grace_info is not None
         and str(sub_grace_info[3] or "").lower() == "subscription"
         and str(sub_grace_info[2] or "").lower() == "past_due"
         and sub_grace_info[1] is not None

@@ -468,13 +468,19 @@ def _apply_overdue_grace_rule(
     *,
     due_at: dt.datetime | None,
     now: dt.datetime | None = None,
+    db: Session | None = None,
+    contractual_due_at: dt.datetime | None = None,
 ) -> None:
-    """Atualiza status para past_due preservando grace_days e delinquency_block_enabled."""
+    """Preserve legacy grace; prospective acceptance-origin uses contractual due+5."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
     if not bool(getattr(subscription, "delinquency_block_enabled", True)):
         subscription.grace_until = None
     elif due_at is not None:
-        raw_grace_days = getattr(subscription, "grace_days", None)
+        from .acceptance_trial_policy import has_acceptance_anchored_calendar
+        strict=bool(db is not None and has_acceptance_anchored_calendar(db,subscription))
+        if strict:
+            due_at=contractual_due_at or utc(subscription.current_period_end) or due_at
+        raw_grace_days = 5 if strict else getattr(subscription, "grace_days", None)
         effective_grace_days = (
             max(0, int(raw_grace_days))
             if raw_grace_days is not None
@@ -482,7 +488,7 @@ def _apply_overdue_grace_rule(
         )
         computed_grace_until = due_at + dt.timedelta(days=effective_grace_days)
         existing_grace_until = utc(getattr(subscription, "grace_until", None))
-        if existing_grace_until is None or existing_grace_until < computed_grace_until:
+        if strict or existing_grace_until is None or existing_grace_until < computed_grace_until:
             subscription.grace_until = computed_grace_until
     if subscription.status in {"trialing", "active"}:
         subscription.status = "past_due"
@@ -2145,7 +2151,7 @@ def recover_missed_asaas_events(
                     _apply_overdue_grace_rule(
                         subscription,
                         due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
-                        now=now,
+                        now=now,db=db,contractual_due_at=utc(inv.subscription_due_at),
                     )
                 recovered_orphans += 1
 
@@ -2227,7 +2233,7 @@ def recover_missed_asaas_events(
                         _apply_overdue_grace_rule(
                             subscription,
                             due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
-                            now=now,
+                            now=now,db=db,contractual_due_at=utc(inv.subscription_due_at),
                         )
                         recovered_subscription_payments += 1
 
@@ -2645,7 +2651,7 @@ def reconcile_asaas_payment_event(
 
         if clean_event_type == "PAYMENT_OVERDUE":
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
-            _apply_overdue_grace_rule(subscription, due_at=due_at)
+            _apply_overdue_grace_rule(subscription,due_at=due_at,db=db,contractual_due_at=utc(invoice.subscription_due_at))
             _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 

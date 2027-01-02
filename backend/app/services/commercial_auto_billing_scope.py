@@ -66,7 +66,20 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
         return "trial_evidence_incomplete"
     trial = db.execute(select(restaurant_trials).where(
         restaurant_trials.c.restaurante_id == restaurant.id)).mappings().one_or_none()
-    if (trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end
+    from .acceptance_trial_policy import acceptance_anchored_calendar_started, uses_acceptance_trial_terms
+    if acceptance_anchored_calendar_started(db,subscription):
+        # This prospective policy proves the contractual start independently
+        # of setup completion, including a materialized already-ended trial.
+        if (trial and _utc(trial["trial_started_at"])==start and _utc(trial["trial_ends_at"])==end
+                and trial["trial_status"] in ("active","ended","converted")):
+            return None
+        return "trial_evidence_incomplete"
+    if uses_acceptance_trial_terms(terms):
+        # A new re-acceptance cannot manufacture a new trial or reclassify an
+        # established historic cycle. Continue to accept actual settlement
+        # evidence below, not a bare earlier administrative ledger.
+        pass
+    elif (trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end
             and trial["trial_status"] in ("active","converted") and accepted <= start):
         onboarding_at = _utc(subscription.onboarding_completed_at)
         if onboarding_at is not None and accepted <= onboarding_at <= start:
@@ -135,15 +148,21 @@ def maybe_start_ready_trial(db, tenant_id, *, actor):
     if db.execute(select(restaurant_trials.c.restaurante_id).where(
         restaurant_trials.c.restaurante_id == tenant_id)).first():
         return "historical_trial_requires_review"
-    snapshot = _build_onboarding_status(db)
-    if not (snapshot.get("readiness") or {}).get("configurationComplete"):
-        return "configuration_incomplete"
+    from .acceptance_trial_policy import uses_acceptance_trial_terms
+    terms=tenant_commercial_terms(db,tenant_id)
+    if not uses_acceptance_trial_terms(terms):
+        snapshot = _build_onboarding_status(db)
+        if not (snapshot.get("readiness") or {}).get("configurationComplete"):
+            return "configuration_incomplete"
     result = ensure_trial_started_after_onboarding(db, restaurante_id=tenant_id, actor=actor)
     return "trial_started" if result and result.get("trial_started_at") else "trial_not_started"
 
 
 def fixed_due_calendar_started(db, subscription) -> bool:
     """Recognize immutable policy provenance for newly started monthly trials."""
+    from .acceptance_trial_policy import acceptance_anchored_calendar_started
+    if acceptance_anchored_calendar_started(db,subscription):
+        return True
     start = _utc(subscription.trial_started_at)
     if start is None:
         return False

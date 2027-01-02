@@ -1285,13 +1285,20 @@ def accept_contract_invite(
                 status=str(subscription_status),
                 db=db,
             )
+            from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial
+            acceptance_anchored = uses_acceptance_trial_version(payload.legal_version)
+            if acceptance_anchored:
+                db.flush()
+                materialize_acceptance_trial(db, tenant_id, actor=f"contract_invite:{invite.id}", anchor_only=True)
             db.commit()
             clear_operational_qa_cache(db, tenant_id)
 
             auto_released = False
             trial_started = False
             release_pending_reason: str | None = None
-            if bool(getattr(invite, "auto_release_on_accept", False)):
+            trial_result=None
+            if (bool(getattr(invite, "auto_release_on_accept", False)) or acceptance_anchored) and not (
+                    acceptance_anchored and settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED):
                 from ..services.onboarding_trial import ensure_trial_started_after_onboarding
                 from .onboarding import _build_onboarding_status
 
@@ -1299,7 +1306,7 @@ def accept_contract_invite(
                 configuration_complete = bool(
                     (status_snapshot.get("readiness") or {}).get("configurationComplete")
                 )
-                if not configuration_complete:
+                if not configuration_complete and not acceptance_anchored:
                     release_pending_reason = "configuration_incomplete"
                 else:
                     trial_result = ensure_trial_started_after_onboarding(
@@ -1309,8 +1316,10 @@ def accept_contract_invite(
                     )
                     if trial_result is not None and trial_result.get("trial_started_at") is not None:
                         subscription_status = str(trial_result.get("status") or "trialing")
-                        auto_released = True
+                        auto_released = configuration_complete if acceptance_anchored else True
                         trial_started = True
+                        if acceptance_anchored and not configuration_complete:
+                            release_pending_reason="configuration_incomplete"
                         try:
                             from ..services.signup_notifications import enqueue_trial_started
                             from ..models import Usuario
@@ -1362,6 +1371,9 @@ def accept_contract_invite(
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
+                **({"trialPolicy":"acceptance_anchored_v1","trialStartedAt":trial_result["trial_started_at"],
+                    "trialEndsAt":trial_result["trial_ends_at"]}
+                    if trial_started and trial_result and trial_result.get("trial_policy") == "acceptance_anchored_v1" else {}),
                 "releasePendingReason": release_pending_reason,
                 "autoCharge": auto_charge_result,
                 "receipt": receipt,
@@ -1554,6 +1566,11 @@ def accept_contract_self_service_for_preparation_tenant(
             status=str(subscription_status),
             db=db,
         )
+        from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial
+        acceptance_anchored = uses_acceptance_trial_version(payload.legal_version)
+        if acceptance_anchored:
+            db.flush()
+            materialize_acceptance_trial(db, tenant_id, actor=f"self_accept:{current_user.id}", anchor_only=True)
         db.commit()
         clear_operational_qa_cache(db, tenant_id)
 
@@ -1566,13 +1583,14 @@ def accept_contract_self_service_for_preparation_tenant(
         release_pending_reason: str | None = None
         response_status = "awaiting_release"
 
+        trial_result=None
         should_auto_start_trial = (
             target_subscription.trial_started_at is None
             and str(target_subscription.status or "").lower() == "onboarding"
         )
         if not should_auto_start_trial:
             response_status = "ready" if str(target_subscription.status or "").lower() in {"trialing", "active"} else "awaiting_release"
-        elif not configuration_complete:
+        elif not configuration_complete and not acceptance_anchored:
             release_pending_reason = "configuration_incomplete"
             response_status = "awaiting_release"
         elif settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
@@ -1595,9 +1613,11 @@ def accept_contract_self_service_for_preparation_tenant(
             )
             if trial_result is not None and trial_result.get("trial_started_at") is not None:
                 subscription_status = str(trial_result.get("status") or "trialing")
-                auto_released = True
+                auto_released = configuration_complete if acceptance_anchored else True
                 trial_started = True
-                response_status = "ready"
+                response_status = "ready" if auto_released else "awaiting_release"
+                if acceptance_anchored and not configuration_complete:
+                    release_pending_reason="configuration_incomplete"
                 try:
                     enqueue_trial_started(
                         db,
@@ -1637,6 +1657,9 @@ def accept_contract_self_service_for_preparation_tenant(
             "qaEnded": qa_ended,
             "autoReleased": auto_released,
             "trialStarted": trial_started,
+            **({"trialPolicy":"acceptance_anchored_v1","trialStartedAt":trial_result["trial_started_at"],
+                "trialEndsAt":trial_result["trial_ends_at"]}
+                if trial_started and trial_result and trial_result.get("trial_policy") == "acceptance_anchored_v1" else {}),
             "releasePendingReason": release_pending_reason,
             "paymentRequired": str(subscription_status or "").lower() == "past_due",
             "payerSynced": bool(provider_customer_id) and not asaas_sync_pending,
@@ -1646,7 +1669,7 @@ def accept_contract_self_service_for_preparation_tenant(
             "receipt": receipt,
             "message": (
                 "Contrato vinculado e seus 7 dias grátis já começaram. Seu restaurante está liberado para vendas."
-                if trial_started
+                if trial_started and auto_released
                 else "Contrato vinculado ao restaurante preparado. Seus dados e cardápio foram preservados."
             ),
         }
