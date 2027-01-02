@@ -2,6 +2,8 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {authFetchJson} from '../../../utils/authRequest';
 
 type Notice = {
+  correction?:boolean;
+  correction_expired?:boolean;
   publication_id:string;
   approval_id:string;
   message:string;
@@ -195,14 +197,14 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
   </section>;
   const content=<>
     <div ref={bannerRef}>
-      <h3 className="text-sm font-bold text-koma-foreground">Atualização do vencimento da assinatura</h3>
+      <h3 className="text-sm font-bold text-koma-foreground">{notice.correction?'Retificação da tolerância da mensalidade':'Atualização do vencimento da assinatura'}</h3>
       <p ref={textRef} className="mt-1 text-sm leading-snug text-koma-foreground whitespace-pre-line break-words">{notice.message}</p>
     </div>
     <p className="mt-2 text-xs text-koma-secondary" role="status">
       Publicado em {dateLabel(notice.published_at)}.
       {notice.displayed_at ? ` Exibição registrada em ${dateLabel(notice.displayed_at)}.` : ' Aguardando registro da exibição.'}
       {notice.acknowledged_at ? ` Lido em ${dateLabel(notice.acknowledged_at)}.` : ''}
-      {notice.activated_at ? ' Calendário atualizado.' : ' Atualização do calendário ainda não ativada.'}
+      {notice.correction ? (notice.activated_at?' Carência corrigida.':notice.correction_expired?' Retificação não aplicada a tempo. O prazo original foi mantido.':' A carência original continua vigente.'):notice.activated_at ? ' Calendário atualizado.' : ' Atualização do calendário ainda não ativada.'}
       {notice.grace_until ? ` Tolerância até ${dateLabel(notice.grace_until)}.` : ''}
     </p>
     {recordError&&!notice.displayed_at&&<p className="mt-1 text-xs text-koma-secondary" role="status">Ainda não foi possível confirmar a exibição. O prazo depende do registro do servidor.</p>}

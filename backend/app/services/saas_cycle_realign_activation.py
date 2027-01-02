@@ -259,6 +259,10 @@ def publish_notice(restaurant_id,approval_id,*,revision,confirm_explicit,actor,r
 def pending_publication(restaurant_id, *, user_id=None):
     """Pure read; GET never counts as a display or starts grace."""
     with SessionLocal(restaurante_id=restaurant_id) as db:
+        from .saas_cycle_grace_correction import publication_view
+        corrected=publication_view(db,restaurant_id,user_id=user_id)
+        if corrected:
+            return corrected
         row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id).order_by(
             SaaSCycleRealignmentPublication.published_at.desc()).first()
         if not row:
@@ -307,6 +311,11 @@ def read_notice_history(restaurant_id, *, user_id):
             result.append({"publication_id": row.id, "message": row.message,
                            "published_at": _utc(row.published_at).isoformat(),
                            "acknowledged_at": _utc(acknowledged_at).isoformat()})
+        from .saas_cycle_grace_correction import publication_view
+        corrected=publication_view(db,restaurant_id,user_id=user_id)
+        if corrected and corrected["acknowledged_at"]:
+            result.append({key:corrected[key] for key in ("publication_id","message","published_at","acknowledged_at")})
+            result.sort(key=lambda item:item["published_at"],reverse=True)
         return result
 
 
@@ -317,6 +326,11 @@ def acknowledge_published_notice(restaurant_id,publication_id,*,user_id,revision
         raise CycleRealignmentConflict("Confirme a ciência do aviso.")
     with SessionLocal(restaurante_id=restaurant_id) as db:
         db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().one_or_none()
+        from .saas_cycle_grace_correction import acknowledge
+        corrected=acknowledge(db,restaurant_id,publication_id,user_id=user_id,revision=revision,now=now)
+        if corrected:
+            db.commit()
+            return corrected
         row=db.query(SaaSCycleRealignmentPublication).filter_by(restaurante_id=restaurant_id,id=publication_id,
             revision=revision).one_or_none()
         user=db.query(Usuario).filter_by(restaurante_id=restaurant_id,id=user_id,cargo="admin",status="ativo").one_or_none()

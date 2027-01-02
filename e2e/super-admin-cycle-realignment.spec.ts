@@ -9,10 +9,11 @@ const proposal={tenant_id:rid,historical_invoice_id:'inv-cycle-qa',historical_st
 const notice={approval_id:approval.id,message:'Correção do calendário da mensalidade: pagamento preservado. Nenhuma nova cobrança foi emitida por este aviso.',revision:'b'.repeat(64),sent:false};
 const activation={approval_id:approval.id,notice_at:shown,first_due:due,grace_deadline:grace,first_competence:'2027-01',commercial_period:'2026-12',amount:'79.90',revision:'c'.repeat(64)};
 
-async function fixture(page:Page,permissions:string[]){
+async function fixture(page:Page,permissions:string[],graceCorrection=false){
   await page.addInitScript(()=>sessionStorage.setItem('koma_super_admin_token','qa-token'));
   await page.route('**/health/live',route=>route.fulfill({json:{status:'ok'}}));
-  let state:any={approval:null};
+  const correction={approval_id:approval.id,revision:'e'.repeat(64),message:'Retificação do aviso anterior: cinco dias após o vencimento, até 04/01/2027 às 00:00.',first_due:due,original_grace_until:grace,corrected_grace_until:'2027-01-04T03:00:00Z',publication_id:null,published_at:null,displayed_at:null,applied_at:null};
+  let state:any=graceCorrection?{approval,publication:{id:'publication-qa',published_at:'2027-01-01T20:00:00Z'},display:{at:shown,evidence_type:'displayed'},activation:{at:'2027-01-01T22:00:00Z',grace_until:grace},release:{at:'2027-01-01T22:01:00Z',manual_only:false},correction}:{approval:null};
   const calls:{route:string;method:string;body:any}[]=[];
   let invalidPreview=false, rejectPublish=false;
   const buildDetail = () => ({
@@ -71,6 +72,18 @@ async function fixture(page:Page,permissions:string[]){
       calls.push({route:suffix,method:m,body});
       expect(route.request().headers()['authorization']).toBe('Bearer qa-token');
       if(suffix==='/status')return route.fulfill({json:state});
+      if(suffix==='/grace-correction-preview')return route.fulfill({json:state.correction});
+      if(suffix==='/grace-correction-publish'){
+        expect(body).toEqual({revision:correction.revision,confirm_explicit:true,reason:'Retificação sintética'});
+        state={...state,correction:{...correction,publication_id:'correction-pub',published_at:'2027-01-02T06:00:00Z'}};
+        return route.fulfill({json:state.correction});
+      }
+      if(suffix==='/grace-correction-apply'){
+        expect(body).toEqual({revision:correction.revision,confirm_explicit:true,reason:'Aplicação sintética'});
+        expect(state.correction.displayed_at).toBeTruthy();
+        state={...state,correction:{...state.correction,applied_at:'2027-01-02T06:05:00Z'}};
+        return route.fulfill({json:state.correction});
+      }
       if(suffix==='/preview')return route.fulfill({json:invalidPreview?{...proposal,tenant_id:rid+1}:proposal});
       if(suffix==='/approve'){
         expect(body).toEqual({invoice_id:'inv-cycle-qa',first_due_date:'2026-12-30',revision:proposal.revision,confirm_explicit:true,reason:'Aprovação sintética'});
@@ -112,7 +125,7 @@ async function fixture(page:Page,permissions:string[]){
   await billing.getByRole('button',{name:'Gerenciar assinatura'}).last().click();
   const panel=page.getByTestId('superadmin-cycle-realignment');
   await panel.getByText('Realinhar calendário da mensalidade',{exact:true}).click();
-  return {panel,calls,markDisplayed:()=>{state={...state,display:{at:shown,evidence_type:'displayed'}};},invalid:()=>{invalidPreview=true;},denyPublication:()=>{rejectPublish=true;},allowPublication:()=>{rejectPublish=false;}};
+  return {panel,calls,markCorrectionDisplayed:()=>{state={...state,correction:{...state.correction,displayed_at:'2027-01-02T06:01:00Z'}}},markDisplayed:()=>{state={...state,display:{at:shown,evidence_type:'displayed'}};},invalid:()=>{invalidPreview=true;},denyPublication:()=>{rejectPublish=true;},allowPublication:()=>{rejectPublish=false;}};
 }
 
 test('realinhamento exige prévias, confirmação distinta e exibição registrada sem emissão',async({page},info)=>{
@@ -196,4 +209,30 @@ test('realinhamento leitura apenas e prévia divergente falha fechada',async({pa
   await expect(panel.getByRole('alert')).toContainText('Prévia inconsistente');
   await expect(panel.getByRole('button',{name:'Aprovar calendário'})).toHaveCount(0);
   expect(calls.filter(c=>c.method==='POST').map(c=>c.route)).toEqual(['/preview','/preview']);
+});
+
+
+test('retificação da carência preserva emissão e exige exibição antes de aplicar',async({page},info)=>{
+  await page.clock.setFixedTime(new Date('2027-01-02T06:00:00Z'));
+  const {panel,calls,markCorrectionDisplayed}=await fixture(page,['billing:read','billing:manage'],true);
+  await expect(panel.getByText('Retificar carência excepcional',{exact:true})).toBeVisible();
+  await expect(panel).toContainText('04/01/2027');
+  await expect(panel.getByText(/Emissão automática autorizada/)).toBeVisible();
+  await panel.getByRole('button',{name:'Conferir prévia da retificação'}).click();
+  await panel.getByLabel('Motivo auditável',{exact:true}).fill('Retificação sintética');
+  await panel.getByRole('checkbox').check();
+  await panel.getByRole('button',{name:'Publicar aviso corretivo'}).click();
+  await expect(panel).toContainText('Aguardando exibição do aviso corretivo');
+  await expect(panel.getByRole('button',{name:'Aplicar retificação'})).toHaveCount(0);
+  markCorrectionDisplayed();
+  await panel.getByRole('button',{name:'Conferir estado do realinhamento'}).click();
+  await panel.getByRole('button',{name:'Conferir prévia da retificação'}).click();
+  await panel.getByLabel('Motivo auditável',{exact:true}).fill('Aplicação sintética');
+  await panel.getByRole('checkbox').check();
+  await panel.getByRole('button',{name:'Aplicar retificação'}).click();
+  await expect(panel).toContainText('Retificação aplicada em');
+  await expect(panel.getByText(/Emissão automática autorizada/)).toBeVisible();
+  expect(calls.filter(c=>c.method==='POST').map(c=>c.route)).toEqual(['/grace-correction-publish','/grace-correction-apply']);
+  await panel.getByText('Retificar carência excepcional',{exact:true}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath('retificacao-aplicada.png')});
 });
