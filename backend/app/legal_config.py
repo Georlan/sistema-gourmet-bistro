@@ -18,8 +18,8 @@ _PF_BUNDLE_V38 = (
 )
 _PF_BUNDLE_V381 = (
     "3.8.1",
-    "6cb40b57118aa9cf20fd7a5084e50ce18f25eb88",
-    "8b80bd6aa905983aaa844ba7d0329e4dd0964fa6",
+    "203f789e6c1eea3a1893bd1e7482ae0274877525",
+    "bf1a0b2a6dfc56417b359e5c0f7b9d97e4855cd4",
 )
 
 def select_pf_legal_bundle(prospective: bool) -> tuple[str, str, str]:
@@ -32,7 +32,7 @@ LEGAL_VERSION, LEGAL_SOURCE_COMMIT, LEGAL_SOURCE_BLOB_SHA = _PF_BUNDLE
 # A futura publicação jurídica deve apontar para o pacote efetivamente
 # aprovado para PJ. Alterar apenas variáveis de ambiente não habilita a PJ.
 PJ_APPROVED_LEGAL_BUNDLE: tuple[str, str, str] | None = None
-PF_381_DOCUMENT_HASHES = {'terms': 'a209c18037590b9cce2b343858bdf3ec23508eaac6f0a20c0699f8e676d776cd', 'commercial': 'fb1a4fa1ab81ca904c59587036d10d5ea6cc236ddd7412ded3043c66918c80bb', 'dpa': '9a247899fdd3d7cdb6d2c6db229b0af6479a6f7008564d54d428df1a7e459a3f', 'privacy': '53fadac32032d681666a177d9b46905b102e2a7dca8972acd2713b0abecf74d8'}
+PF_381_DOCUMENT_HASHES = {'terms': 'a209c18037590b9cce2b343858bdf3ec23508eaac6f0a20c0699f8e676d776cd', 'commercial': '316891a1939b733cac55a29e720107ce08dd280b6fabf11329c8be720986af81', 'dpa': '9a247899fdd3d7cdb6d2c6db229b0af6479a6f7008564d54d428df1a7e459a3f', 'privacy': '53fadac32032d681666a177d9b46905b102e2a7dca8972acd2713b0abecf74d8'}
 _PJ_PREFIX = "KOMA_LEGAL_PROVIDER_PJ_"
 
 
