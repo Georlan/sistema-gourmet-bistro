@@ -11,11 +11,12 @@ type Notice = {
   evidence_type:string|null;
   activated_at:string|null;
   grace_until:string|null;
+  acknowledged_at?:string|null;
 };
 
 const isoDate = (value:unknown):value is string => typeof value==='string' && Number.isFinite(Date.parse(value));
 const nullableDate = (value:unknown):boolean => value===null || isoDate(value);
-const dateLabel = (date:string) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Fortaleza',dateStyle:'short',timeStyle:'short'});
+const dateLabel = (date:string) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const endpoint = '/api/subscription/cycle-realignment/notice';
 
 function validNotice(value:unknown):value is Notice {
@@ -25,7 +26,7 @@ function validNotice(value:unknown):value is Notice {
     typeof n.approval_id==='string' && n.approval_id.length>0 &&
     typeof n.message==='string' && n.message.length>0 && n.message.length<=4000 &&
     typeof n.revision==='string' && /^[a-f0-9]{64}$/.test(n.revision) &&
-    isoDate(n.published_at) && nullableDate(n.displayed_at) && nullableDate(n.activated_at) && nullableDate(n.grace_until);
+    isoDate(n.published_at) && nullableDate(n.displayed_at) && nullableDate(n.activated_at) && nullableDate(n.grace_until) && (n.acknowledged_at===undefined || nullableDate(n.acknowledged_at));
 }
 
 // Intersection + document visibility + a painted, unobstructed message.
@@ -54,7 +55,9 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
   const [notice,setNotice]=useState<Notice|null>(null);
   const [recordError,setRecordError]=useState(false);
   const [loading,setLoading]=useState(false);
-  const bannerRef=useRef<HTMLElement>(null);
+  const [marking,setMarking]=useState(false);
+  const [markError,setMarkError]=useState('');
+  const bannerRef=useRef<HTMLDivElement>(null);
   const textRef=useRef<HTMLParagraphElement>(null);
   const readRef=useRef<AbortController|null>(null);
   const attemptRef=useRef<{key:string;controller:AbortController}|null>(null);
@@ -72,8 +75,9 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
       const incoming=response.ok&&validNotice(body?.notice)?body.notice:null;
       // A stale GET issued before the POST response must not erase the first
       // display timestamp already confirmed in this instance.
-      setNotice(current=>incoming&&current&&incoming.publication_id===current.publication_id&&incoming.revision===current.revision&&
-        current.displayed_at&&!incoming.displayed_at?{...incoming,displayed_at:current.displayed_at}:incoming);
+      setNotice(current=>incoming&&current&&incoming.publication_id===current.publication_id&&incoming.revision===current.revision?
+        {...incoming,displayed_at:incoming.displayed_at||current.displayed_at,
+          acknowledged_at:incoming.acknowledged_at||current.acknowledged_at}:incoming);
     }catch{if(!ctrl.signal.aborted)setNotice(null);}
     finally{if(!ctrl.signal.aborted)setLoading(false);}
   },[apiBaseUrl,authorization]);
@@ -135,16 +139,46 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
       document.removeEventListener('visibilitychange',schedule);};
   },[publicationId,revision,displayedAt,loading,apiBaseUrl,authorization]);
 
+  const markRead=async()=>{
+    if(!notice || !notice.displayed_at || marking)return;
+    setMarking(true);setMarkError('');
+    try {
+      const {response,data}=await authFetchJson(apiBaseUrl+endpoint+'/'+encodeURIComponent(notice.publication_id)+'/acknowledged',{
+        method:'POST',headers:{Authorization:authorization,'Content-Type':'application/json'},
+        body:JSON.stringify({revision:notice.revision,acknowledged:true}),
+      });
+      const receipt=data as {acknowledged?:unknown;acknowledged_at?:unknown}|null;
+      if(!response.ok||receipt?.acknowledged!==true||!isoDate(receipt.acknowledged_at))throw new Error();
+      setNotice(current=>current?.publication_id===notice.publication_id&&current.revision===notice.revision?
+        {...current,acknowledged_at:receipt.acknowledged_at as string}:current);
+    } catch {setMarkError('Não foi possível registrar a leitura. Tente novamente.');}
+    finally {setMarking(false);}
+  };
+
   if(!notice)return null;
-  return <section ref={bannerRef} data-testid="koma-cycle-realignment-notice"
-    aria-label="Aviso de atualização do vencimento"
-    className="min-w-0 shrink-0 border-b border-koma-border bg-koma-panel px-4 py-2.5 sm:px-6">
-    <div className="max-w-4xl space-y-1">
-      <h2 className="text-sm font-bold text-koma-foreground">Atualização do vencimento da assinatura</h2>
-      <p ref={textRef} className="text-sm leading-snug text-koma-foreground whitespace-pre-line break-words">{notice.message}</p>
-      {notice.displayed_at?
-        <p className="text-xs text-koma-secondary" role="status">Exibição registrada em {dateLabel(notice.displayed_at)}.{notice.grace_until?' Prazo confirmado até '+dateLabel(notice.grace_until)+'.':''}</p>
-        :recordError&&<p className="text-xs text-koma-secondary" role="status">Ainda não foi possível confirmar a exibição. O prazo depende do registro do servidor.</p>}
+  const content=<>
+    <div ref={bannerRef}>
+      <h3 className="text-sm font-bold text-koma-foreground">Atualização do vencimento da assinatura</h3>
+      <p ref={textRef} className="mt-1 text-sm leading-snug text-koma-foreground whitespace-pre-line break-words">{notice.message}</p>
     </div>
+    <p className="mt-2 text-xs text-koma-secondary" role="status">
+      Publicado em {dateLabel(notice.published_at)}.
+      {notice.displayed_at ? ` Exibição registrada em ${dateLabel(notice.displayed_at)}.` : ' Aguardando registro da exibição.'}
+      {notice.acknowledged_at ? ` Lido em ${dateLabel(notice.acknowledged_at)}.` : ''}
+      {notice.activated_at ? ' Calendário atualizado.' : ' Atualização do calendário ainda não ativada.'}
+      {notice.grace_until ? ` Tolerância até ${dateLabel(notice.grace_until)}.` : ''}
+    </p>
+    {recordError&&!notice.displayed_at&&<p className="mt-1 text-xs text-koma-secondary" role="status">Ainda não foi possível confirmar a exibição. O prazo depende do registro do servidor.</p>}
+    {markError&&<p className="mt-1 text-xs text-koma-secondary" role="alert">{markError}</p>}
+    {!notice.acknowledged_at&&<button type="button" onClick={()=>void markRead()} disabled={!notice.displayed_at||marking}
+      className="mt-2 min-h-11 rounded-lg border border-koma-border bg-koma-raised px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-card disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">
+      {marking?'Registrando…':'Marcar como lido'}
+    </button>}
+  </>;
+  return <section aria-label="Novidades e avisos" className="mb-4 min-w-0 border-b border-koma-border pb-3">
+    <h2 className="mb-2 text-base font-bold text-koma-foreground">Novidades e avisos</h2>
+    {notice.acknowledged_at ? <details data-testid="koma-cycle-realignment-history" className="rounded-lg border border-koma-border bg-koma-panel p-3">
+      <summary className="min-h-11 cursor-pointer text-sm font-semibold text-koma-foreground">Histórico de avisos</summary>{content}
+    </details> : <article data-testid="koma-cycle-realignment-notice" className="rounded-lg border border-koma-border bg-koma-panel p-3">{content}</article>}
   </section>;
 }

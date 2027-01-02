@@ -1090,14 +1090,6 @@ export function CaixaPanel({
             </React.Suspense>
           </FeatureErrorBoundary>
 
-          {canSeeCycleNotice && (
-            <FeatureErrorBoundary label="Atualização do vencimento">
-              <React.Suspense fallback={null}>
-                <CycleRealignmentNotice key={billingIdentity} apiBaseUrl={apiBaseUrl} authorization={authHeaders.Authorization!} />
-              </React.Suspense>
-            </FeatureErrorBoundary>
-          )}
-
           {restauranteConfig?.cardapio_teste_disponivel === true && (
             <FeatureErrorBoundary label="Cardápio de teste">
               <React.Suspense fallback={<div className="min-h-11" role="status" aria-label="Carregando acesso de teste" />}>
@@ -1181,6 +1173,13 @@ export function CaixaPanel({
                 key={billingIdentity}
                 viewState={todayViewRef.current.value}
                 billingNoticeRef={setStartBillingSlot}
+                operationalNotices={canSeeCycleNotice ? (
+                  <FeatureErrorBoundary label="Avisos">
+                    <React.Suspense fallback={null}>
+                      <CycleRealignmentNotice key={billingIdentity} apiBaseUrl={apiBaseUrl} authorization={authHeaders.Authorization!} />
+                    </React.Suspense>
+                  </FeatureErrorBoundary>
+                ) : null}
                 apiBaseUrl={apiBaseUrl}
                 authorization={authHeaders.Authorization || ''}
                 hasAdvancedReports={hasAdvancedReports}

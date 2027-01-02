@@ -60,6 +60,14 @@ type Subscription = {
   priceConflict?: string | null;
   paymentState?: string | null;
   currentInvoice?: CurrentInvoice | null;
+  cycleRealignment?: {
+    commercialPeriod: string;
+    dueAt: string;
+    graceUntil: string | null;
+    nextCycleDueAt: string;
+    amount: string;
+    status: 'pending_emission' | 'open' | 'paid' | 'review';
+  } | null;
 };
 
 type PendingContractOffer = PendingContractOfferData;
@@ -104,6 +112,10 @@ const brl = (raw?: string | null) => {
 const brtDate = (raw?: string | null) =>
   raw ? new Date(raw).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' }) : '';
 
+const brtDateTime = (raw: string) => new Date(raw).toLocaleString('pt-BR', {
+  timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
 const brtIsoDay = (day?: string | null) => {
   if (!day) return '';
   const [y, m, d] = day.split('-');
@@ -130,10 +142,16 @@ export type SubscriptionPrimaryAction =
   | { kind: 'next_billing_info'; nextDateLabel: string };
 
 export function resolveSubscriptionPrimaryAction(
-  subscription: Pick<Subscription, 'status' | 'paymentState' | 'currentInvoice' | 'nextDueAt' | 'paidUntil'> | null | undefined,
+  subscription: Pick<Subscription, 'status' | 'paymentState' | 'currentInvoice' | 'nextDueAt' | 'paidUntil' | 'cycleRealignment'> | null | undefined,
   charge: Pick<ChargePayload, 'status' | 'hostedInvoiceUrl' | 'ticketUrl'> | null | undefined,
   isRestricted = false,
 ): SubscriptionPrimaryAction {
+  if (subscription?.cycleRealignment?.status === 'pending_emission') {
+    return { kind: 'next_billing_info', nextDateLabel: 'Cobrança ainda não emitida' };
+  }
+  if (subscription?.cycleRealignment?.status === 'review') {
+    return { kind: 'next_billing_info', nextDateLabel: 'Situação da mensalidade exige conferência' };
+  }
   const invoiceStatus = subscription?.currentInvoice?.status ?? null;
   const paymentState = subscription?.paymentState ?? null;
   const hasOpenOrOverdueInvoice =
@@ -362,6 +380,37 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       window.removeEventListener('koma:billing-updated', handleBillingUpdated);
     };
   }, [loadSubscription]);
+
+  // Activation is performed by an administrator in another session. Poll only
+  // while a published notice is still waiting, without counting a display.
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    let timer: number | undefined;
+    let current: AbortController | null = null;
+    const check = async () => {
+      if (!active) return;
+      if (document.hidden) { timer = window.setTimeout(check, 30000); return; }
+      current = new AbortController();
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/subscription/cycle-realignment/notice`, {
+          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: current.signal,
+        });
+        if (!active || !response.ok) return;
+        const body = await response.json() as { notice?: {activated_at?: string | null} | null };
+        if (!active || !body.notice) return;
+        if (body.notice.activated_at) {
+          await loadSubscription({ background: true });
+        } else {
+          timer = window.setTimeout(check, 30000);
+        }
+      } catch {
+        if (active && !current?.signal.aborted) timer = window.setTimeout(check, 30000);
+      }
+    };
+    void check();
+    return () => { active = false; current?.abort(); window.clearTimeout(timer); };
+  }, [token, loadSubscription]);
 
   const requiresAcceptance = pendingOffer?.required === true;
   const shouldPollPending = Boolean(token && (requiresAcceptance || shouldPollPendingBilling(subscription, charge)));
@@ -594,6 +643,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
   const reviewing = offerOpen && pendingOffer?.required && pendingOffer.canAccept;
   const currentInv = subscription?.currentInvoice;
+  const realignment = subscription?.cycleRealignment;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
   const primaryAction = resolveSubscriptionPrimaryAction(subscription, charge, isRestricted);
   const isVerifyingCharge = Boolean(
@@ -729,9 +779,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               : setupPending
                 ? 'Período grátis ainda não iniciado (aguardando implantação).'
                 : subscription.paidUntil
-                  ? `Período vigente até ${brtDate(subscription.paidUntil)}.`
+                  ? realignment ? '' : `Período vigente até ${brtDate(subscription.paidUntil)}.`
                   : ''}
-            {subscription.graceUntil && subscription.status === 'past_due'
+            {!realignment && subscription.graceUntil && subscription.status === 'past_due'
               ? ` Tolerância até ${brtDate(subscription.graceUntil)}.`
               : ''}
           </p>
@@ -788,6 +838,17 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         ))}
       </div>
 
+      {realignment && realignment.status !== 'paid' && (
+        <section data-testid="subscription-realignment-open" className="rounded-lg border border-koma-border bg-koma-panel p-3 text-sm" aria-label="Mensalidade em aberto">
+          <strong>{realignment.status === 'review' ? 'Situação da mensalidade exige conferência' : `Mensalidade ${realignment.commercialPeriod} em aberto`} · {brl(realignment.amount)}</strong>
+          <p className="mt-1 text-koma-secondary">Vencimento {brtDate(realignment.dueAt)}.
+            {realignment.graceUntil ? ` Tolerância até ${brtDateTime(realignment.graceUntil)}.` : ''}
+            {` Próximo ciclo em ${brtDate(realignment.nextCycleDueAt)}.`}
+          </p>
+          {realignment.status === 'pending_emission' && <p className="mt-1 text-xs text-koma-secondary">Cobrança ainda não emitida. O histórico de pagamento anterior permanece preservado.</p>}
+        </section>
+      )}
+
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs tabular-nums">
         <div>
           <span className="block text-koma-muted">Período grátis</span>
@@ -802,7 +863,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           </strong>
         </div>
         <div>
-          <span className="block text-koma-muted">1ª cobrança elegível</span>
+          <span className="block text-koma-muted">Cobrança elegível a partir de</span>
           <strong>
             {subscription.firstChargeEligibleAt
               ? brtDate(subscription.firstChargeEligibleAt)
@@ -812,8 +873,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           </strong>
         </div>
         <div>
-          <span className="block text-koma-muted">Próximo vencimento</span>
-          <strong>{subscription.nextDueAt ? brtDate(subscription.nextDueAt) : subscription.paidUntil ? brtDate(subscription.paidUntil) : '—'}</strong>
+          <span className="block text-koma-muted">{realignment ? 'Próximo ciclo' : 'Próximo vencimento'}</span>
+          <strong>{realignment ? brtDate(realignment.nextCycleDueAt) : subscription.nextDueAt ? brtDate(subscription.nextDueAt) : subscription.paidUntil ? brtDate(subscription.paidUntil) : '—'}</strong>
         </div>
         <div>
           <span className="block text-koma-muted">Forma e tolerância</span>
@@ -849,7 +910,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       )}
 
-      {currentInv && currentInv.status === 'open' && !charge && (
+      {currentInv && currentInv.status === 'open' && !charge && !realignment && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
           <span>
             <strong className="uppercase mr-1.5">{currentInv.operatorStatus || 'pendente'}</strong>
@@ -887,7 +948,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <span className="uppercase">{currentInv.operatorStatus || 'pago'}</span>
-            {' · '}Fatura {currentInv.commercialPeriod || currentInv.period} quitada ({brl(currentInv.amount)})
+            {' · '}{currentInv.commercialPeriod ? `Referência comercial ${currentInv.commercialPeriod}` : 'Pagamento registrado'} quitada ({brl(currentInv.amount)})
             {currentInv.paidAt ? ` em ${brtDate(currentInv.paidAt)}` : ''}.
             {currentInv.operatorNextStep ? ` ${currentInv.operatorNextStep}` : ''}
           </span>
