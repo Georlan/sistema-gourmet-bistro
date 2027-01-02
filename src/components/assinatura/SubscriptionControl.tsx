@@ -817,9 +817,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               <span
                 role="status"
                 data-testid="subscription-next-billing-info"
-                className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                className={`min-h-11 inline-flex items-center gap-1.5 rounded-xl border px-4 text-xs font-semibold ${realignment && realignment.status !== 'paid' ? 'border-koma-border bg-koma-raised text-koma-foreground' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}
               >
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {(!realignment || realignment.status === 'paid') && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
                 {primaryAction.nextDateLabel}
               </span>
             )}
