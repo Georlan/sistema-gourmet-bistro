@@ -35,7 +35,7 @@ test('Pix mensal gera novo QR a cada vencimento e Pix anual quita 12 meses', () 
   assert.match(pix.previewDescription, /plano anual, um único Pix do total anual quita os próximos 12 meses/);
 
   assert.match(subscriptionControl, /billingCycle\?: 'monthly' \| 'annual' \| 'mensal' \| 'anual'/);
-  assert.match(subscriptionControl, /No plano anual, um único Pix do valor anual é gerado depois dos 7 dias grátis e quita os próximos 12 meses/);
+  assert.match(subscriptionControl, /No plano anual, um único Pix no vencimento do valor anual quita os próximos 12 meses/);
   assert.match(subscriptionControl, /No plano mensal, cada vencimento gera um novo QR Code\/Pix Copia e Cola/);
   assert.match(subscriptionControl, /Pix da \{pixPeriodLabel\}/);
 });

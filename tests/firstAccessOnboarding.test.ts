@@ -180,7 +180,9 @@ test('onboarding route is composed once into the existing root router', () => {
 test('progressive onboarding answers the 3 core questions and allows safe cart simulation in preparation mode', () => {
   const cardapioPage = source('../src/cardapio/CardapioPage.tsx');
   assert.match(onboarding, /Já consigo entrar e configurar\?/);
-  assert.match(onboarding, /Já posso iniciar legitimamente meus sete dias\?/);
+  assert.match(onboarding, /Quando a operação e o período gratuito são liberados\?/);
+  assert.match(onboarding, /7 dias grátis completos contam do aceite comercial/);
+  assert.match(onboarding, /implantação não reinicia a contagem/);
   assert.match(onboarding, /O que posso completar mais tarde\?/);
   assert.match(onboarding, /provisionalPreparation/);
   assert.match(cardapioPage, /availabilitySource === "provisional_preparation"/);
