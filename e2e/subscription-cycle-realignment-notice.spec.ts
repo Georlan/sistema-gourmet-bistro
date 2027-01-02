@@ -257,3 +257,29 @@ test('sem identificador da cobrança não consulta fatura histórica',async({pag
   expect(queries).toBe(0);
   await expect(panel).not.toContainText('Pagamento confirmado');
 });
+
+test('retentativa do Meu Plano termina quando a tela é desmontada',async({page})=>{
+  await mockCashierBackend(page);await seedAdmin(page);
+  let noticeReads=0;
+  await page.route('**/payments/direct-pix/billing-status',route=>route.fulfill({json:{
+    status:'overdue',open_total:'79.90',due_at:'2026-12-30T03:00:00Z',new_sales_allowed:true,
+    can_manage_billing:true,plan_label:'KÔMA Founders',expected_amount:'79.90',payment_provider:'asaas',payment_state:'pending'
+  }}));
+  await page.route('**/api/subscription',route=>route.fulfill({json:{contractAccepted:true,subscription:{
+    status:'active',provider:'asaas',billingCycle:'monthly',paymentMethodType:'pix',paidUntil:'2027-01-30T03:00:00Z',
+    trialEndsAt:'2026-12-01T03:00:00Z',trialStartsAfterSetup:false,canCancel:true,nextDueAt:'2027-01-30T03:00:00Z',
+    planLabel:'KÔMA Founders',expectedAmount:'79.90',hasPayerTaxId:true
+  }}}));
+  await page.route('**/api/subscription/access-policy',route=>route.fulfill({json:{delinquency:{restricted:false}}}));
+  await page.route('**/api/subscription/cycle-realignment/notice',route=>{noticeReads++;return route.fulfill({status:503,json:{}})});
+  await page.goto('/?view=caixa');
+  await page.clock.install();
+  await page.getByTestId('koma-billing-trigger').click();
+  await page.getByTestId('koma-billing-details').getByRole('button',{name:'Ver pagamento'}).click();
+  await expect(page.getByTestId('subscription-control-panel')).toBeVisible();
+  await expect.poll(()=>noticeReads).toBeGreaterThan(0);
+  await page.goto('/?view=caixa');
+  const afterUnmount=noticeReads;
+  await page.clock.fastForward(120001);
+  expect(noticeReads).toBe(afterUnmount);
+});
