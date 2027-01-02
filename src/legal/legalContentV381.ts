@@ -34,7 +34,7 @@ const plansTrial: LegalSection = {
     'Salvo oferta individual diferente, na primeira contratação comercial elegível de Pocket, Pro ou Premium o prazo gratuito do componente fixo inicia-se na data e hora do aceite eletrônico registrado. São 7 dias completos, independentemente da data de implantação, liberação ou primeiro acesso.',
     'O prazo concedido não é reiniciado por novo aceite, troca de plano, renovação, login ou conclusão de configuração. O primeiro vencimento ocorre após o fim do prazo gratuito. A data contratual de cada vencimento não é deslocada pela data de emissão, pagamento em atraso ou envio de aviso. Esta versão não altera retroativamente condições ou calendário de contratos anteriores.',
     'Durante o teste, a comissão KÔMA sobre pedidos online é 0% nos três planos. Tarifas de terceiros permanecem separadas e são pagas pelo estabelecimento diretamente ao provedor conectado.',
-    'O cancelamento da recorrência antes do fim do trial impede a primeira cobrança fixa quando houver componente fixo recorrente.',
+    'O cancelamento solicitado antes do fim do período gratuito impede a primeira cobrança do componente fixo. Na primeira contratação, o titular pode cancelar pela inscrição privada antes da ativação da conta; após a ativação, em Meu Plano. Se houver cobrança já emitida ou o período gratuito tiver terminado, aplicam-se as regras de cancelamento, pagamento e estorno do contrato.',
   ],
 };
 const plansLate: LegalSection = {
