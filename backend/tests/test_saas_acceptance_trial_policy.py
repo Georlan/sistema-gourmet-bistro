@@ -50,6 +50,13 @@ def test_new_acceptance_starts_without_configuration_and_reaccept_never_resets(m
         from app.services.restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
         assert is_prepared_tenant_awaiting_commercial_release(db,rid)
         assert not new_sales_allowed(db,rid,now=now)
+        preview=preview_or_apply_subscription_config(db,rid,{"reason":"Revisão sintética","onboarding_completed_date":now.date().isoformat()},actor="synthetic",apply=False,now=now)
+        assert not preview["canApply"]
+        # Even a raw field drift without the setup proof cannot unlock sales.
+        sub.onboarding_completed_at=now;db.commit()
+        assert not new_sales_allowed(db,rid,now=now)
+        assert is_prepared_tenant_awaiting_commercial_release(db,rid)
+        sub.onboarding_completed_at=None;db.commit()
         assert process_auto_billing_for_tenant(db,rid,now=end-dt.timedelta(seconds=1),dry_run=True,asaas_service=fake.service())["reason"]=="before_due_at"
         assert process_auto_billing_for_tenant(db,rid,now=end,dry_run=True,asaas_service=fake.service())["action"]=="would_emit"
         assert not fake.calls

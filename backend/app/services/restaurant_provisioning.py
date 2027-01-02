@@ -792,10 +792,10 @@ def _load_provisioning_audit_snapshot(
         db_info.setdefault("_koma_qa_record_by_rid", {})[rid] = active_data
         db_info.setdefault("_koma_qa_active_by_rid", {})[rid] = active_data is not None
         db_info.setdefault("_koma_onboard_after_data_by_rid", {})[rid] = onboard_after_data
-        # Preserve a stricter state from the existing sales query if present.
-        db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {}).setdefault(
-            rid, latest_acceptance_setup_action == "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE",
-        )
+        # Either canonical field or audit proof can keep operation blocked.
+        setup_bucket=db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {})
+        setup_bucket[rid]=bool(setup_bucket.get(rid) or
+            latest_acceptance_setup_action == "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE")
     return active_data, onboard_after_data
 
 

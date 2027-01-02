@@ -694,7 +694,8 @@ def preview_or_apply_subscription_config(
     strict_acceptance=has_acceptance_anchored_calendar(db,sub)
     if strict_acceptance and not mapping:
         if (trial_started_at!=utc(sub.trial_started_at) or trial_ends_at!=utc(sub.trial_ends_at)
-                or first_charge_eligible_at!=utc(sub.first_charge_eligible_at) or grace_days!=5):
+                or first_charge_eligible_at!=utc(sub.first_charge_eligible_at)
+                or onboarding_completed_at!=utc(sub.onboarding_completed_at) or grace_days!=5):
             divergences.append("Primeiro período gratuito e carência da contratação não podem ser reescritos pelo editor.")
         strict_deadline=next_due_at+dt.timedelta(days=5) if target_status=="past_due" and next_due_at else None
         if payload.get("grace_until_date") and grace_until!=strict_deadline:

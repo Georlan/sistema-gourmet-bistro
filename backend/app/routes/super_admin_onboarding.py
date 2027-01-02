@@ -656,9 +656,9 @@ def release_commercial_operation(
                 if result is None:
                     raise HTTPException(status_code=409, detail="Assinatura indisponível para iniciar o trial.")
                 trial_ends_at = result["trial_ends_at"]
-            from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, record_acceptance_setup_completed
+            from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed, record_acceptance_setup_completed
             sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id_int).one_or_none()
-            if sub is not None and sub.onboarding_completed_at is None and has_acceptance_anchored_calendar(db,sub):
+            if sub is not None and has_acceptance_anchored_calendar(db,sub) and not has_acceptance_setup_completed(db,sub):
                 if not preview["readiness"].get("configurationComplete"):
                     raise HTTPException(status_code=409,detail="Conclua as quatro configurações essenciais antes de liberar operação.")
                 record_acceptance_setup_completed(db,tenant_id_int,configuration_complete=True,actor=f"superadmin:{admin.get('user') or 'unknown'}")

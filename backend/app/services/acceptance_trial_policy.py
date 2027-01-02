@@ -19,6 +19,7 @@ from .universal_provisioning import restaurant_trials
 LEGAL_ACCEPTANCE_TRIAL_VERSION = "3.8.1"
 ACCEPTANCE_TRIAL_ANCHOR_ACTION = "SAAS_TRIAL_FIRST_COMMERCIAL_ACCEPTANCE"
 ACCEPTANCE_TRIAL_ACTION = "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE"
+ACCEPTANCE_SETUP_COMPLETED_ACTION = "SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED"
 ACCEPTANCE_TRIAL_POLICY = "acceptance_anchored_v1"
 FORTALEZA = ZoneInfo("America/Fortaleza")
 
@@ -214,6 +215,14 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
     return {"status":sub.status,"trial_started_at":start,"trial_ends_at":end,"trial_policy":ACCEPTANCE_TRIAL_POLICY}
 
 
+def has_acceptance_setup_completed(db, subscription):
+    if not subscription or subscription.onboarding_completed_at is None:
+        return False
+    return db.query(SuperAdminAuditLog.id).filter_by(
+        restaurante_id=subscription.restaurante_id,action=ACCEPTANCE_SETUP_COMPLETED_ACTION
+    ).first() is not None
+
+
 def record_acceptance_setup_completed(db, tenant_id, *, configuration_complete, actor):
     """Persist verified operational readiness without moving the billing clock."""
     if not configuration_complete:
@@ -221,12 +230,12 @@ def record_acceptance_setup_completed(db, tenant_id, *, configuration_complete, 
     sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).with_for_update().populate_existing().one_or_none()
     if not sub or not acceptance_anchored_calendar_started(db,sub):
         return False
-    if sub.onboarding_completed_at is not None:
+    if has_acceptance_setup_completed(db,sub):
         return True
     now=dt.datetime.now(dt.timezone.utc)
     sub.onboarding_completed_at=now
     db.add(SuperAdminAuditLog(restaurante_id=tenant_id,actor=actor,
-        action="SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
+        action=ACCEPTANCE_SETUP_COMPLETED_ACTION,
         reason="Implantação operacional concluída sem alterar o início do período grátis.",
         after_data={"onboarding_completed_at":now.isoformat(),"calendar_policy":ACCEPTANCE_TRIAL_POLICY}))
     db.commit()

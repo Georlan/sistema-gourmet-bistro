@@ -153,8 +153,8 @@ def maybe_start_ready_trial(db, tenant_id, *, actor):
     if reason:
         return reason
     if sub.status != "onboarding" or sub.trial_started_at is not None:
-        from .acceptance_trial_policy import has_acceptance_anchored_calendar, record_acceptance_setup_completed
-        if sub.onboarding_completed_at is None and has_acceptance_anchored_calendar(db,sub):
+        from .acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed, record_acceptance_setup_completed
+        if has_acceptance_anchored_calendar(db,sub) and not has_acceptance_setup_completed(db,sub):
             snapshot=_build_onboarding_status(db)
             if record_acceptance_setup_completed(db,tenant_id,
                     configuration_complete=bool((snapshot.get("readiness") or {}).get("configurationComplete")),actor=actor):

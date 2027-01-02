@@ -79,7 +79,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         and sub.status in {'active','trialing','past_due'} and sub_due)
     # The obligation that reaches restriction first controls the notice. The
     # earliest due date alone is insufficient when grace periods differ.
-    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed
     strict_grace=has_acceptance_anchored_calendar(db,sub)
     sub_grace_days = (
         5 if strict_grace else max(0, int(sub.grace_days))
@@ -143,7 +143,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
     last_trial_day = bool(subscription_owed and sub.status == 'trialing' and sub.trial_started_at
         and trial_end and now < trial_end
         and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
-    return {'status': state, 'new_sales_allowed': state != 'restricted' and not (strict_grace and sub.onboarding_completed_at is None),
+    return {'status': state, 'new_sales_allowed': state != 'restricted' and not (strict_grace and not has_acceptance_setup_completed(db,sub)),
         'restriction_reason': 'asaas_paid_period_refunded' if refunded_paid_cycle else None,
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
@@ -185,7 +185,10 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         )
         .scalar_subquery()
     )
-    from .acceptance_trial_policy import ACCEPTANCE_TRIAL_ACTION
+    from .acceptance_trial_policy import ACCEPTANCE_TRIAL_ACTION, ACCEPTANCE_SETUP_COMPLETED_ACTION
+    setup_proof_sq=db.query(SuperAdminAuditLog.id).filter_by(
+        restaurante_id=restaurant_id,action=ACCEPTANCE_SETUP_COMPLETED_ACTION
+    ).exists()
     strict_policy_sq=db.query(SuperAdminAuditLog.id).filter(
         SuperAdminAuditLog.restaurante_id==restaurant_id,
         SuperAdminAuditLog.action==ACCEPTANCE_TRIAL_ACTION,
@@ -215,6 +218,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             strict_policy_sq,
             min_contractual_due_sq,
             SaaSSubscription.onboarding_completed_at,
+            setup_proof_sq,
         )
         .select_from(Restaurante)
         .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
@@ -227,7 +231,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     if isinstance(db_info, dict):
         db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = sub_exists
         db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {})[restaurant_id] = bool(
-            row is not None and row[16] and row[18] is None
+            row is not None and row[16] and (row[18] is None or not row[19])
         )
         if row is not None:
             db_info.setdefault("_koma_restaurant_snapshot_by_rid", {})[restaurant_id] = {
@@ -235,7 +239,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
                 "nome": row[7],
                 "print_destination_routing": row[8],
             }
-    if row is not None and row[16] and row[18] is None:
+    if row is not None and row[16] and (row[18] is None or not row[19]):
         return False
     if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
         from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release

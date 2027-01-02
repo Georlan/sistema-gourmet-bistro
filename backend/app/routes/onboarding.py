@@ -346,10 +346,10 @@ def _build_onboarding_status(
         .one_or_none()
     )
     subscription_status = str(getattr(subscription, "status", "") or "").strip().lower()
-    from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar
+    from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed
     anchor_setup_pending = bool(
-        subscription and subscription.onboarding_completed_at is None
-        and has_acceptance_anchored_calendar(db,subscription)
+        subscription and has_acceptance_anchored_calendar(db,subscription)
+        and not has_acceptance_setup_completed(db,subscription)
     )
     commercial_setup_pending = bool(
         anchor_setup_pending or (subscription
@@ -836,10 +836,9 @@ def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario
         return
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
     if sub is not None and sub.trial_started_at is not None:
-        if sub.onboarding_completed_at is None:
-            from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, record_acceptance_setup_completed
-            if has_acceptance_anchored_calendar(db,sub):
-                record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"onboarding_complete:{current_user.id}")
+        from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, has_acceptance_setup_completed, record_acceptance_setup_completed
+        if has_acceptance_anchored_calendar(db,sub) and not has_acceptance_setup_completed(db,sub):
+            record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"onboarding_complete:{current_user.id}")
         return
     if sub is None or str(sub.status or "").lower() != "onboarding":
         return
