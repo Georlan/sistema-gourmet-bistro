@@ -33,6 +33,10 @@ type AcceptedResult = {
   qaEnded?: boolean;
   autoReleased?: boolean;
   trialStarted?: boolean;
+  trialPolicy?: 'acceptance_anchored_v1';
+  trialStartedAt?: string;
+  trialEndsAt?: string;
+  trialMaterializationPending?: boolean;
   paymentRequired?: boolean;
   releasePendingReason?: string | null;
   subscriptionStatus?: string | null;
@@ -212,6 +216,11 @@ export function ContractInviteAcceptPage({ token }: { token: string | null }) {
               {accepted.paymentRequired ? (
                 <p className="text-amber-300">
                   <strong>Mensalidade pendente:</strong> acesse Meu Plano no painel para gerar o Pix e regularizar sua assinatura.
+                </p>
+              ) : accepted.trialPolicy === 'acceptance_anchored_v1' && accepted.trialEndsAt ? (
+                <p className="text-emerald-300">
+                  <strong>Período grátis:</strong> sete dias desde o primeiro aceite, até {new Date(accepted.trialEndsAt).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.
+                  {accepted.trialMaterializationPending ? ' Aguardando liberação operacional; a data não muda.' : accepted.releasePendingReason === 'configuration_incomplete' ? ' Finalize a configuração para operar.' : ''}
                 </p>
               ) : accepted.autoReleased && accepted.trialStarted ? (
                 <p className="text-emerald-300">

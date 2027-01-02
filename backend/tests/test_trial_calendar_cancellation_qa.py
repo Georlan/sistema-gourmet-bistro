@@ -182,6 +182,7 @@ def _seed_contract_and_sub(
             billing_amount=billing_amount,
             marketplace_rate=Decimal("0.000000"),
             legal_version=legal_version,
+            accepted_at=dt.datetime.fromisoformat(accepted_at) if accepted_at else dt.datetime.now(dt.timezone.utc),
             terms_hash="a" * 64,
             commercial_hash="b" * 64,
             dpa_hash="c" * 64,

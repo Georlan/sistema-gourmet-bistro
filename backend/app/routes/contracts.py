@@ -1196,7 +1196,12 @@ def accept_contract_invite(
                     linked_at=now,
                 )
             )
+            from ..services.acceptance_trial_policy import uses_acceptance_trial_version
             invite_payment_method = getattr(invite, "payment_method_type", None)
+            # The prospective contract offers Pix billing only; no automatic
+            # debit is created. Legacy invite defaults remain unchanged.
+            if uses_acceptance_trial_version(payload.legal_version) and invite_payment_method is None:
+                invite_payment_method = "pix"
             sync_result = _sync_contract_subscription_and_asaas(
                 db,
                 tenant_id=tenant_id,
@@ -1285,11 +1290,15 @@ def accept_contract_invite(
                 status=str(subscription_status),
                 db=db,
             )
-            from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial
-            acceptance_anchored = uses_acceptance_trial_version(payload.legal_version)
+            from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial, acceptance_policy_applies
+            from ..services.billing_service import tenant_commercial_terms
+            db.flush()
+            acceptance_anchored = uses_acceptance_trial_version(payload.legal_version) and acceptance_policy_applies(
+                db, tenant_id, tenant_commercial_terms(db,tenant_id)
+            )
+            trial_anchor = None
             if acceptance_anchored:
-                db.flush()
-                materialize_acceptance_trial(db, tenant_id, actor=f"contract_invite:{invite.id}", anchor_only=True)
+                trial_anchor = materialize_acceptance_trial(db, tenant_id, actor=f"contract_invite:{invite.id}", anchor_only=True)
             db.commit()
             clear_operational_qa_cache(db, tenant_id)
 
@@ -1297,6 +1306,8 @@ def accept_contract_invite(
             trial_started = False
             release_pending_reason: str | None = None
             trial_result=None
+            if acceptance_anchored and settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
+                release_pending_reason = "manual_release_required"
             if (bool(getattr(invite, "auto_release_on_accept", False)) or acceptance_anchored) and not (
                     acceptance_anchored and settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED):
                 from ..services.onboarding_trial import ensure_trial_started_after_onboarding
@@ -1317,6 +1328,9 @@ def accept_contract_invite(
                     if trial_result is not None and trial_result.get("trial_started_at") is not None:
                         subscription_status = str(trial_result.get("status") or "trialing")
                         auto_released = configuration_complete if acceptance_anchored else True
+                        if acceptance_anchored and configuration_complete:
+                            from ..services.acceptance_trial_policy import record_acceptance_setup_completed
+                            auto_released = record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"contract_invite:{invite.id}")
                         trial_started = True
                         if acceptance_anchored and not configuration_complete:
                             release_pending_reason="configuration_incomplete"
@@ -1371,9 +1385,10 @@ def accept_contract_invite(
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
-                **({"trialPolicy":"acceptance_anchored_v1","trialStartedAt":trial_result["trial_started_at"],
-                    "trialEndsAt":trial_result["trial_ends_at"]}
-                    if trial_started and trial_result and trial_result.get("trial_policy") == "acceptance_anchored_v1" else {}),
+                **({"trialPolicy":"acceptance_anchored_v1",
+                    "trialStartedAt":trial_anchor["trial_started_at"],"trialEndsAt":trial_anchor["trial_ends_at"],
+                    "trialMaterializationPending": not trial_started}
+                    if trial_anchor and trial_anchor.get("trial_policy") == "acceptance_anchored_v1" else {}),
                 "releasePendingReason": release_pending_reason,
                 "autoCharge": auto_charge_result,
                 "receipt": receipt,
@@ -1566,11 +1581,15 @@ def accept_contract_self_service_for_preparation_tenant(
             status=str(subscription_status),
             db=db,
         )
-        from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial
-        acceptance_anchored = uses_acceptance_trial_version(payload.legal_version)
+        from ..services.acceptance_trial_policy import uses_acceptance_trial_version, materialize_acceptance_trial, acceptance_policy_applies
+        from ..services.billing_service import tenant_commercial_terms
+        db.flush()
+        acceptance_anchored = uses_acceptance_trial_version(payload.legal_version) and acceptance_policy_applies(
+            db, tenant_id, tenant_commercial_terms(db,tenant_id)
+        )
+        trial_anchor = None
         if acceptance_anchored:
-            db.flush()
-            materialize_acceptance_trial(db, tenant_id, actor=f"self_accept:{current_user.id}", anchor_only=True)
+            trial_anchor = materialize_acceptance_trial(db, tenant_id, actor=f"self_accept:{current_user.id}", anchor_only=True)
         db.commit()
         clear_operational_qa_cache(db, tenant_id)
 
@@ -1614,6 +1633,9 @@ def accept_contract_self_service_for_preparation_tenant(
             if trial_result is not None and trial_result.get("trial_started_at") is not None:
                 subscription_status = str(trial_result.get("status") or "trialing")
                 auto_released = configuration_complete if acceptance_anchored else True
+                if acceptance_anchored and configuration_complete:
+                    from ..services.acceptance_trial_policy import record_acceptance_setup_completed
+                    auto_released = record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"self_accept:{current_user.id}")
                 trial_started = True
                 response_status = "ready" if auto_released else "awaiting_release"
                 if acceptance_anchored and not configuration_complete:
@@ -1657,9 +1679,10 @@ def accept_contract_self_service_for_preparation_tenant(
             "qaEnded": qa_ended,
             "autoReleased": auto_released,
             "trialStarted": trial_started,
-            **({"trialPolicy":"acceptance_anchored_v1","trialStartedAt":trial_result["trial_started_at"],
-                "trialEndsAt":trial_result["trial_ends_at"]}
-                if trial_started and trial_result and trial_result.get("trial_policy") == "acceptance_anchored_v1" else {}),
+            **({"trialPolicy":"acceptance_anchored_v1",
+                "trialStartedAt":trial_anchor["trial_started_at"],"trialEndsAt":trial_anchor["trial_ends_at"],
+                "trialMaterializationPending": not trial_started}
+                if trial_anchor and trial_anchor.get("trial_policy") == "acceptance_anchored_v1" else {}),
             "releasePendingReason": release_pending_reason,
             "paymentRequired": str(subscription_status or "").lower() == "past_due",
             "payerSynced": bool(provider_customer_id) and not asaas_sync_pending,

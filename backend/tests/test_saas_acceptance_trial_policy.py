@@ -9,7 +9,7 @@ from app.models import Restaurante, DirectPixFeeInvoice, SuperAdminAuditLog
 from app.saas_billing_models import SaaSSubscription
 from app.services.acceptance_trial_policy import (
     ACCEPTANCE_TRIAL_ACTION, acceptance_anchored_calendar_started,
-    materialize_acceptance_trial, utc,
+    materialize_acceptance_trial, utc, first_contract_policy, pending_acceptance_trial_preview,
 )
 from app.services.commercial_auto_billing_scope import maybe_start_ready_trial, commercial_block_reason
 from app.services.saas_asaas_billing import process_auto_billing_for_tenant, _apply_overdue_grace_rule
@@ -47,9 +47,16 @@ def test_new_acceptance_starts_without_configuration_and_reaccept_never_resets(m
         assert utc(sub.first_charge_eligible_at)==end and utc(sub.next_emission_at)==end
         assert sub.onboarding_completed_at is None
         assert sub.status=="trialing" and acceptance_anchored_calendar_started(db,sub)
+        from app.services.restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
+        assert is_prepared_tenant_awaiting_commercial_release(db,rid)
+        assert not new_sales_allowed(db,rid,now=now)
         assert process_auto_billing_for_tenant(db,rid,now=end-dt.timedelta(seconds=1),dry_run=True,asaas_service=fake.service())["reason"]=="before_due_at"
         assert process_auto_billing_for_tenant(db,rid,now=end,dry_run=True,asaas_service=fake.service())["action"]=="would_emit"
         assert not fake.calls
+        monkeypatch.setattr(onboarding,"_build_onboarding_status",lambda db:{"readiness":{"configurationComplete":True}})
+        assert maybe_start_ready_trial(db,rid,actor="worker:synthetic")=="setup_completed"
+        assert not is_prepared_tenant_awaiting_commercial_release(db,rid)
+        assert new_sales_allowed(db,rid,now=now)
         _seed_contract_and_sub(db,rid,status="onboarding",accepted_at=now.isoformat(),legal_version="3.8.1",reuse_subscription=True)
         repeated=materialize_acceptance_trial(db,rid,actor="self_accept:synthetic",now=now)
         assert utc(repeated["trial_started_at"])==accepted and utc(repeated["trial_ends_at"])==end
@@ -73,10 +80,12 @@ def test_legacy_38_and_test_tenant_do_not_adopt_new_policy(monkeypatch):
             assert utc(legacy.trial_started_at)>accepted+dt.timedelta(days=1)
             assert not acceptance_anchored_calendar_started(db,legacy)
             old_start=utc(legacy.trial_started_at)
-            _seed_contract_and_sub(db,QA_TENANT_1,status="onboarding",accepted_at=now.isoformat(),legal_version="3.8.1",reuse_subscription=True)
+            _seed_contract_and_sub(db,QA_TENANT_1,status="onboarding",accepted_at=dt.datetime.now(dt.timezone.utc).isoformat(),legal_version="3.8.1",reuse_subscription=True)
             repeated=materialize_acceptance_trial(db,QA_TENANT_1,actor="self_accept:synthetic",now=now)
             assert utc(repeated["trial_started_at"])==old_start
             assert not acceptance_anchored_calendar_started(db,legacy)
+            result=process_auto_billing_for_tenant(db,QA_TENANT_1,now=utc(legacy.trial_ends_at),dry_run=True,asaas_service=FakeAsaasBackend().service())
+            assert result["action"]=="would_emit", result
         with tenant_session_scope(db,QA_TENANT_2):
             rest=db.query(Restaurante).filter_by(id=QA_TENANT_2).one()
             rest.account_type="test";db.commit()
@@ -98,6 +107,8 @@ def test_delayed_materialization_and_grace_are_due_based_not_notice_or_pix_issue
         db.refresh(sub)
         assert utc(sub.current_period_end)==due and utc(sub.grace_until)==deadline
         assert commercial_block_reason(db,db.query(Restaurante).filter_by(id=rid).one(),sub) is None
+        from app.services.acceptance_trial_policy import record_acceptance_setup_completed
+        assert record_acceptance_setup_completed(db,rid,configuration_complete=True,actor="qa:synthetic")
         invoice=DirectPixFeeInvoice(restaurante_id=rid,period=due.strftime("%Y-%m"),subscription_amount=Decimal("129.90"),
             fees=Decimal("0"),subscription_due_at=due,due_at=now,provider="asaas",status="open")
         db.add(invoice);db.commit()
@@ -130,6 +141,8 @@ def test_manual_hold_then_recovery_preserves_acceptance_and_missing_identity_blo
         _seed_contract_and_sub(db,rid,status="onboarding",accepted_at=now.isoformat(),legal_version="3.8.1",reuse_subscription=True)
         assert maybe_start_ready_trial(db,rid,actor="worker:synthetic")=="manual_release_required"
         db.refresh(sub);assert sub.trial_started_at is None
+        preview=pending_acceptance_trial_preview(db,sub)
+        assert preview["trialAnchorAt"]==accepted and preview["trialAnchorEndsAt"]==accepted+dt.timedelta(days=7)
         monkeypatch.setattr(settings,"KOMA_SAAS_MANUAL_RELEASE_REQUIRED",False)
         assert maybe_start_ready_trial(db,rid,actor="worker:synthetic")=="trial_started"
         db.refresh(sub)
@@ -141,3 +154,37 @@ def test_manual_hold_then_recovery_preserves_acceptance_and_missing_identity_blo
         result=process_auto_billing_for_tenant(db,rid,now=now,asaas_service=fake.service())
         assert result["reason"]=="missing_customer_or_fiscal_identity" and not fake.calls
         assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).count()==0
+
+
+def test_prior_pending_legacy_acceptance_remains_setup_anchored_and_metadata_is_tenant_scoped(monkeypatch):
+    now=dt.datetime.now(dt.timezone.utc)
+    accepted=now-dt.timedelta(days=2)
+    with SessionLocal() as db:
+        with tenant_session_scope(db,QA_TENANT_1):
+            sub=seed(db,QA_TENANT_1,accepted,"3.8")
+            first=first_contract_policy(db,QA_TENANT_1)
+            assert first["legal_version"]=="3.8" and utc(first["accepted_at"])==accepted
+            _seed_contract_and_sub(db,QA_TENANT_1,status="onboarding",accepted_at=now.isoformat(),legal_version="3.8.1",reuse_subscription=True)
+            monkeypatch.setattr(onboarding,"_build_onboarding_status",lambda db:{"readiness":{"configurationComplete":False}})
+            assert maybe_start_ready_trial(db,QA_TENANT_1,actor="worker:synthetic")=="configuration_incomplete"
+            db.refresh(sub);assert sub.trial_started_at is None
+            monkeypatch.setattr(onboarding,"_build_onboarding_status",lambda db:{"readiness":{"configurationComplete":True}})
+            assert maybe_start_ready_trial(db,QA_TENANT_1,actor="worker:synthetic")=="trial_started"
+            db.refresh(sub)
+            assert utc(sub.trial_started_at)>accepted+dt.timedelta(days=1)
+            assert not acceptance_anchored_calendar_started(db,sub)
+        with tenant_session_scope(db,QA_TENANT_2):
+            seed(db,QA_TENANT_2,now-dt.timedelta(days=1))
+            other=first_contract_policy(db,QA_TENANT_2)
+            assert other["legal_version"]=="3.8.1" and other["protocol"]!=first["protocol"]
+            if db.get_bind().dialect.name=="postgresql":
+                from sqlalchemy import text
+                # No tenant parameter in SQL: caller cannot query tenant 1
+                # while scoped to tenant 2. No global evidence-table SELECT.
+                assert first_contract_policy(db,QA_TENANT_1) is None
+                assert db.execute(text("SELECT has_table_privilege(current_user, 'public.contract_acceptances', 'SELECT')")).scalar() is False
+                assert db.execute(text("SELECT NOT EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a WHERE p.oid='koma_internal.first_contract_policy()'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')")).scalar() is True
+        if db.get_bind().dialect.name=="postgresql":
+            from sqlalchemy import text
+            assert first_contract_policy(db,QA_TENANT_1) is None
+            assert db.execute(text("SELECT * FROM koma_internal.first_contract_policy()")).first() is None

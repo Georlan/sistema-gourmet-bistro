@@ -829,7 +829,13 @@ def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario
     if tenant_commercial_terms(db, tenant_id) is None:
         return
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
-    if sub is None or str(sub.status or "").lower() != "onboarding" or sub.trial_started_at is not None:
+    if sub is not None and sub.trial_started_at is not None:
+        if sub.onboarding_completed_at is None:
+            from ..services.acceptance_trial_policy import has_acceptance_anchored_calendar, record_acceptance_setup_completed
+            if has_acceptance_anchored_calendar(db,sub):
+                record_acceptance_setup_completed(db,tenant_id,configuration_complete=True,actor=f"onboarding_complete:{current_user.id}")
+        return
+    if sub is None or str(sub.status or "").lower() != "onboarding":
         return
     result = ensure_trial_started_after_onboarding(
         db,

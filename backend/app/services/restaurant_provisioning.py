@@ -944,6 +944,10 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
 
 def is_prepared_tenant_awaiting_commercial_release(db: Session, restaurante_id: int) -> bool:
     """Mantém pedidos públicos fechados se o aceite já encerrou o QA, mas o trial aguarda liberação."""
+    from .acceptance_trial_policy import has_acceptance_anchored_calendar
+    prospective_sub=db.query(SaaSSubscription).filter_by(restaurante_id=restaurante_id).one_or_none()
+    if prospective_sub and prospective_sub.onboarding_completed_at is None and has_acceptance_anchored_calendar(db,prospective_sub):
+        return True
     _, provision = _load_provisioning_audit_snapshot(db, restaurante_id)
     if not provision or provision.get("trial_status") != "pending_setup":
         return False

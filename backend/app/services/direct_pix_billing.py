@@ -143,7 +143,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
     last_trial_day = bool(subscription_owed and sub.status == 'trialing' and sub.trial_started_at
         and trial_end and now < trial_end
         and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
-    return {'status': state, 'new_sales_allowed': state != 'restricted',
+    return {'status': state, 'new_sales_allowed': state != 'restricted' and not (strict_grace and sub.onboarding_completed_at is None),
         'restriction_reason': 'asaas_paid_period_refunded' if refunded_paid_cycle else None,
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
@@ -214,6 +214,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             asaas_refund_sales_restriction_filter(restaurant_id, now).label("refund_restricted"),
             strict_policy_sq,
             min_contractual_due_sq,
+            SaaSSubscription.onboarding_completed_at,
         )
         .select_from(Restaurante)
         .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
@@ -231,6 +232,8 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
                 "nome": row[7],
                 "print_destination_routing": row[8],
             }
+    if row is not None and row[16] and row[18] is None:
+        return False
     if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
         from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
 

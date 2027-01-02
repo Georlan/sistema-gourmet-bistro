@@ -377,7 +377,7 @@ jobs:
           commercial = ET.parse('/tmp/koma-commercial-auto-pg.xml').findall('.//testcase')
           assert len(commercial) == 10 and all(c.find('skipped') is None for c in commercial), 'Commercial auto billing must exercise all scenarios'
           prospective = ET.parse('/tmp/koma-acceptance-policy-pg.xml').findall('.//testcase')
-          assert len(prospective) == 4 and all(c.find('skipped') is None for c in prospective), 'Prospective acceptance policy must exercise all scenarios'
+          assert len(prospective) == 5 and all(c.find('skipped') is None for c in prospective), 'Prospective acceptance policy must exercise all scenarios'
           PY
 
       - name: Verify Asaas incident tenant isolation and capped visibility

@@ -52,6 +52,10 @@ type Subscription = {
   nextCycleStartAt?: string | null;
   graceUntil?: string | null;
   trialStartsAfterSetup?: boolean;
+  trialPolicy?: 'acceptance_anchored_v1';
+  trialAnchorAt?: string;
+  trialAnchorEndsAt?: string;
+  trialMaterializationPending?: boolean;
   canCancel: boolean;
   planLabel?: string | null;
   expectedAmount?: string | null;
@@ -660,6 +664,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   }
 
   const setupPending = Boolean(subscription?.trialStartsAfterSetup);
+  const acceptanceTrialPending = Boolean(subscription?.trialMaterializationPending && subscription?.trialAnchorEndsAt);
   const isAnnual = ['annual', 'anual'].includes(String(subscription?.billingCycle || pendingOffer?.billingCycle || '').toLowerCase());
   const isPix = (subscription?.paymentMethodType || 'pix') === 'pix';
   const isAnnualPix = isPix && isAnnual;
@@ -802,7 +807,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             {isCanceled
               ? 'Renovação cancelada.'
               : setupPending
-                ? 'Período grátis ainda não iniciado (aguardando implantação).'
+                ? acceptanceTrialPending ? `Período grátis contado desde o aceite, até ${brtDateTime(subscription.trialAnchorEndsAt)}. Aguardando liberação operacional.` : 'Período grátis ainda não iniciado (aguardando implantação).'
                 : subscription.paidUntil
                   ? realignment ? '' : `Período vigente até ${brtDate(subscription.paidUntil)}.`
                   : ''}
@@ -880,7 +885,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <span className="block text-koma-muted">{realignment ? "Período grátis (histórico)" : "Período grátis"}</span>
           <strong>
             {setupPending
-              ? 'Aguardando implantação'
+              ? acceptanceTrialPending ? `Até ${brtDateTime(subscription.trialAnchorEndsAt)}` : 'Aguardando implantação'
               : subscription.lastFreeDay
                 ? realignment && subscription.trialStartedAt ? `${brtDate(subscription.trialStartedAt)} a ${brtIsoDay(subscription.lastFreeDay)}` : `Até ${brtIsoDay(subscription.lastFreeDay)}`
                 : subscription.trialEndsAt
@@ -895,7 +900,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               ? brtDate(subscription.firstChargeEligibleAt)
               : subscription.trialEndsAt
                 ? brtDate(subscription.trialEndsAt)
-                : 'Após dias grátis'}
+                : acceptanceTrialPending ? brtDateTime(subscription.trialAnchorEndsAt) : 'Após dias grátis'}
           </strong>
         </div>
         <div>
@@ -1088,7 +1093,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <p>
             Confirme para interromper as próximas cobranças.
             {setupPending
-              ? ' Como o trial ainda não começou, nenhum dia grátis será perdido.'
+              ? acceptanceTrialPending ? ' O período grátis já é contado desde o aceite.' : ' Como o trial ainda não começou, nenhum dia grátis será perdido.'
               : ' O acesso permanece até o fim do período vigente.'}
           </p>
           <div className="flex flex-wrap gap-2">

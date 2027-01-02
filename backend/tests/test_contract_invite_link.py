@@ -554,3 +554,61 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
         db.query(Produto).filter(Produto.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
         db.query(Categoria).filter(Categoria.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
         db.commit()
+
+
+def test_prospective_invite_anchor_at_acceptance_without_four_steps(monkeypatch):
+    # Simulate future approved bundle in this process alone; the real configured
+    # LEGAL_VERSION and published bundle remain untouched.
+    from app.routes import contracts
+    from app.config import settings
+    from app.services.acceptance_trial_policy import ACCEPTANCE_TRIAL_ANCHOR_ACTION, utc
+    monkeypatch.setattr(contracts, "LEGAL_VERSION", "3.8.1")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    monkeypatch.setattr(settings, "KOMA_SAAS_MANUAL_RELEASE_REQUIRED", False)
+    from app.services.saas_asaas import NormalizedProviderCustomer, default_saas_asaas_service
+    monkeypatch.setattr(default_saas_asaas_service, "is_configured", lambda: True)
+    monkeypatch.setattr(default_saas_asaas_service, "ensure_customer", lambda **kwargs: NormalizedProviderCustomer(
+        provider="asaas",customer_id="cus_prospective_synthetic",external_reference=f"KOMA-TENANT-{kwargs.get('tenant_id')}",
+        raw={"id":"cus_prospective_synthetic"}))
+    client = TestClient(app)
+    headers = _superadmin_headers()
+    provision = client.post("/api/super-admin/restaurantes/provisionar", headers=headers, json={
+        "restaurant_id": TEST_TENANT_ID, "name": "Prospecto sintético",
+        "subdomain": "prospecto-sintetico-9877", "plan": "pocket",
+        "operation_profile": "generic", "admin_name": "Admin Sintetico",
+        "admin_email": "admin.prospectivo@koma.test",
+        "temporary_password": "SenhaForteConvite123!", "defer_trial": True,
+    })
+    assert provision.status_code == 201, provision.text
+    with SessionLocal() as db:
+        rest=db.query(Restaurante).filter_by(id=TEST_TENANT_ID).one()
+        rest.account_type="real"
+        db.commit()
+    invite=client.post("/api/super-admin/contracts/invite",headers=headers,json={
+        "restaurant_id": TEST_TENANT_ID, "billing_cycle":"mensal",
+        "expires_hours":1,
+    })
+    assert invite.status_code==201,invite.text
+    docs=_documents()
+    for doc in docs.values():
+        doc["version"]="3.8.1"
+    accept = client.post("/api/contracts/invite/accept", json={
+        "request_id":str(uuid.uuid4()),"token":invite.json()["token"],
+        "contracting_party_name":"Prospecto Ltda","contracting_party_tax_id":VALID_CNPJ,
+        "restaurant_name":"Prospecto sintético","representative_name":"Pessoa Teste",
+        "representative_tax_id":VALID_CPF,"representative_role":"Sócio",
+        "email":"convite@jelanches.com.br","phone":"85988887777",
+        "powers_declared":True,"legal_version":"3.8.1",
+        "legal_source_commit":LEGAL_SOURCE_COMMIT,"legal_source_blob_sha":LEGAL_SOURCE_BLOB_SHA,
+        "documents":docs,
+    }, headers={"cf-connecting-ip":"203.0.113.50", "user-agent":"KomaTest/1.0"})
+    assert accept.status_code==201,accept.text
+    result=accept.json()
+    assert result["trialStarted"] is True and result["autoReleased"] is False,result
+    assert result["trialPolicy"]=="acceptance_anchored_v1"
+    with SessionLocal() as db:
+        sub=db.query(SaaSSubscription).filter_by(restaurante_id=TEST_TENANT_ID).one()
+        assert utc(sub.trial_started_at)==datetime.datetime.fromisoformat(result["acceptedAt"].replace("Z","+00:00"))
+        assert utc(sub.trial_ends_at)-utc(sub.trial_started_at)==datetime.timedelta(days=7)
+        assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=TEST_TENANT_ID,action=ACCEPTANCE_TRIAL_ANCHOR_ACTION).count()==1

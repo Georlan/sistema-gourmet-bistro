@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
 from ..saas_billing_models import SaaSSubscription
@@ -35,6 +35,29 @@ def uses_acceptance_trial_version(version) -> bool:
 
 def uses_acceptance_trial_terms(terms) -> bool:
     return terms is not None and uses_acceptance_trial_version(terms.legal_version)
+
+
+def first_contract_policy(db, tenant_id):
+    """Read only first linked acceptance metadata, never global PII or raw receipt."""
+    if db.get_bind().dialect.name == "postgresql":
+        from ..database import current_restaurante_id
+        if current_restaurante_id.get() != tenant_id:
+            return None
+        return db.execute(text("SELECT * FROM koma_internal.first_contract_policy()")).mappings().one_or_none()
+    from ..contract_models import RestaurantContractAcceptance, ContractAcceptance
+    return db.execute(select(ContractAcceptance.protocol, ContractAcceptance.legal_version,
+                             ContractAcceptance.accepted_at).join(
+        RestaurantContractAcceptance, RestaurantContractAcceptance.acceptance_id == ContractAcceptance.id
+    ).where(RestaurantContractAcceptance.restaurante_id == tenant_id).order_by(
+        ContractAcceptance.accepted_at, RestaurantContractAcceptance.linked_at, RestaurantContractAcceptance.id
+    ).limit(1)).mappings().one_or_none()
+
+
+def acceptance_policy_applies(db, tenant_id, terms):
+    if not uses_acceptance_trial_terms(terms):
+        return False
+    first = first_contract_policy(db, tenant_id)
+    return bool(first and uses_acceptance_trial_version(first["legal_version"]))
 
 
 def accepted_trial_start(terms, *, now):
@@ -103,7 +126,13 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
         return None
     terms=tenant_commercial_terms(db,tenant_id)
     start=accepted_trial_start(terms,now=now)
-    if start is None:
+    first=first_contract_policy(db,tenant_id)
+    if start is None or not first or not uses_acceptance_trial_version(first["legal_version"]):
+        return None
+    original_start=utc(first["accepted_at"])
+    if not original_start or original_start > start:
+        return None
+    if first["protocol"] == terms.protocol and original_start != start:
         return None
     if db.execute(select(restaurant_trials.c.restaurante_id).where(
         restaurant_trials.c.restaurante_id==tenant_id)).first():
@@ -140,16 +169,14 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
             return None
         if (data.get("calendar_policy") != ACCEPTANCE_TRIAL_POLICY or
                 data.get("legal_version") != LEGAL_ACCEPTANCE_TRIAL_VERSION or
-                not data.get("contract_protocol") or first_start.tzinfo is None or
-                first_start > start):
+                data.get("contract_protocol") != first["protocol"] or first_start.tzinfo is None or
+                first_start != original_start):
             return None
         start = utc(first_start)
         anchor_protocol = str(data["contract_protocol"])
     else:
-        from ..contract_models import RestaurantContractAcceptance
-        if db.query(RestaurantContractAcceptance.id).filter_by(restaurante_id=tenant_id).count() != 1:
-            return None
-        anchor_protocol = terms.protocol
+        start = original_start
+        anchor_protocol = first["protocol"]
         db.add(SuperAdminAuditLog(
             restaurante_id=tenant_id, actor=actor, action=ACCEPTANCE_TRIAL_ANCHOR_ACTION,
             reason="Primeiro aceite comercial verificado; preserva a data mesmo sob espera de materialização.",
@@ -184,3 +211,41 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
     notify_saas_billing_realtime(tenant_id,event_type="trial_started",status=sub.status,db=db)
     db.commit()
     return {"status":sub.status,"trial_started_at":start,"trial_ends_at":end,"trial_policy":ACCEPTANCE_TRIAL_POLICY}
+
+
+def record_acceptance_setup_completed(db, tenant_id, *, configuration_complete, actor):
+    """Persist verified operational readiness without moving the billing clock."""
+    if not configuration_complete:
+        return False
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).with_for_update().populate_existing().one_or_none()
+    if not sub or not acceptance_anchored_calendar_started(db,sub):
+        return False
+    if sub.onboarding_completed_at is not None:
+        return True
+    now=dt.datetime.now(dt.timezone.utc)
+    sub.onboarding_completed_at=now
+    db.add(SuperAdminAuditLog(restaurante_id=tenant_id,actor=actor,
+        action="SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
+        reason="Implantação operacional concluída sem alterar o início do período grátis.",
+        after_data={"onboarding_completed_at":now.isoformat(),"calendar_policy":ACCEPTANCE_TRIAL_POLICY}))
+    db.commit()
+    return True
+
+
+def pending_acceptance_trial_preview(db, subscription):
+    """Read-only anchor dates while materialization is held; not a charge grant."""
+    if not subscription or subscription.trial_started_at is not None or subscription.status != "onboarding":
+        return None
+    anchor = db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=subscription.restaurante_id, action=ACCEPTANCE_TRIAL_ANCHOR_ACTION
+    ).order_by(SuperAdminAuditLog.id).first()
+    if anchor is None:
+        return None
+    data=anchor.after_data if isinstance(anchor.after_data,dict) else {}
+    first=first_contract_policy(db,subscription.restaurante_id)
+    if (not first or not uses_acceptance_trial_version(first["legal_version"]) or
+            data.get("calendar_policy")!=ACCEPTANCE_TRIAL_POLICY or data.get("contract_protocol")!=first["protocol"]):
+        return None
+    start=utc(first["accepted_at"])
+    return {"trialPolicy":ACCEPTANCE_TRIAL_POLICY,"trialAnchorAt":start,
+            "trialAnchorEndsAt":start+dt.timedelta(days=7),"trialMaterializationPending":True}
