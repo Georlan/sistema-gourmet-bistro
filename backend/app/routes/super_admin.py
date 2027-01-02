@@ -845,8 +845,13 @@ def confirm_invoice_manual_pix(
                 if mapping and (invoice.subscription_due_at is None or
                         subscription_competence(db, restaurant_id, due) != invoice.period):
                     raise HTTPException(409, "Competência realinhada diverge da fatura confirmada.")
+                from ..services.acceptance_trial_policy import acceptance_anchored_calendar_started, has_acceptance_anchored_calendar
+                prospective=acceptance_anchored_calendar_started(db,sub)
+                if has_acceptance_anchored_calendar(db,sub) and (not prospective or invoice.subscription_due_at is None):
+                    raise HTTPException(409,"Calendário da contratação exige vencimento contratual auditado.")
                 advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time,
-                    preserve_due_cycle=mapping is not None)
+                    preserve_due_cycle=mapping is not None or prospective,
+                    preserve_annual_cycle=prospective)
 
             invoice.status = "paid"
             invoice.paid_at = payment_time
