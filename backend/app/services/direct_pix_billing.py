@@ -226,6 +226,9 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     db_info = getattr(db, "info", None)
     if isinstance(db_info, dict):
         db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = sub_exists
+        db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {})[restaurant_id] = bool(
+            row is not None and row[16] and row[18] is None
+        )
         if row is not None:
             db_info.setdefault("_koma_restaurant_snapshot_by_rid", {})[restaurant_id] = {
                 "plano": row[6],

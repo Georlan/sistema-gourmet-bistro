@@ -210,6 +210,7 @@ def materialize_acceptance_trial(db, tenant_id, *, actor, now=None, anchor_only=
     from .saas_asaas_billing import notify_saas_billing_realtime
     notify_saas_billing_realtime(tenant_id,event_type="trial_started",status=sub.status,db=db)
     db.commit()
+    db.info.setdefault("_koma_acceptance_setup_pending_by_rid", {})[tenant_id] = True
     return {"status":sub.status,"trial_started_at":start,"trial_ends_at":end,"trial_policy":ACCEPTANCE_TRIAL_POLICY}
 
 
@@ -229,6 +230,7 @@ def record_acceptance_setup_completed(db, tenant_id, *, configuration_complete, 
         reason="Implantação operacional concluída sem alterar o início do período grátis.",
         after_data={"onboarding_completed_at":now.isoformat(),"calendar_policy":ACCEPTANCE_TRIAL_POLICY}))
     db.commit()
+    db.info.setdefault("_koma_acceptance_setup_pending_by_rid", {})[tenant_id] = False
     return True
 
 

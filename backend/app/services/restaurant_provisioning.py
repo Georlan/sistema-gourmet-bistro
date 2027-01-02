@@ -616,6 +616,7 @@ def clear_operational_qa_cache(db: Session, restaurante_id: int) -> None:
         "_koma_qa_active_by_rid",
         "_koma_base_provisional_by_rid",
         "_koma_provisional_by_rid",
+        "_koma_acceptance_setup_pending_by_rid",
     ):
         bucket = db_info.get(key)
         if isinstance(bucket, dict):
@@ -718,11 +719,14 @@ def _load_provisioning_audit_snapshot(
     db_info = getattr(db, "info", None)
     qa_cache = db_info.get("_koma_qa_record_by_rid") if isinstance(db_info, dict) else None
     onboard_cache = db_info.get("_koma_onboard_after_data_by_rid") if isinstance(db_info, dict) else None
+    setup_cache = db_info.get("_koma_acceptance_setup_pending_by_rid") if isinstance(db_info, dict) else None
     if (
         isinstance(qa_cache, dict)
         and rid in qa_cache
         and isinstance(onboard_cache, dict)
         and rid in onboard_cache
+        and isinstance(setup_cache, dict)
+        and rid in setup_cache
     ):
         return qa_cache[rid], onboard_cache[rid]
 
@@ -739,6 +743,8 @@ def _load_provisioning_audit_snapshot(
                     "UNIVERSAL_TENANT_PROVISION",
                     QA_OPERATION_START,
                     QA_OPERATION_END,
+                    "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE",
+                    "SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
                 )
             ),
         )
@@ -749,6 +755,7 @@ def _load_provisioning_audit_snapshot(
     latest_qa_action: str | None = None
     latest_qa_data: Any = None
     onboard_after_data: dict[str, Any] | None = None
+    latest_acceptance_setup_action: str | None = None
 
     for action, after_data in rows:
         if latest_qa_action is None and action in (QA_OPERATION_START, QA_OPERATION_END):
@@ -759,8 +766,10 @@ def _load_provisioning_audit_snapshot(
             "UNIVERSAL_TENANT_PROVISION",
         ):
             onboard_after_data = dict(after_data) if isinstance(after_data, dict) else None
-        if latest_qa_action is not None and onboard_after_data is not None:
-            break
+        if latest_acceptance_setup_action is None and action in (
+            "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE", "SAAS_ACCEPTANCE_TRIAL_SETUP_COMPLETED",
+        ):
+            latest_acceptance_setup_action = action
 
     active_data: dict[str, Any] | None = None
     if latest_qa_action == QA_OPERATION_START and isinstance(latest_qa_data, dict):
@@ -783,6 +792,10 @@ def _load_provisioning_audit_snapshot(
         db_info.setdefault("_koma_qa_record_by_rid", {})[rid] = active_data
         db_info.setdefault("_koma_qa_active_by_rid", {})[rid] = active_data is not None
         db_info.setdefault("_koma_onboard_after_data_by_rid", {})[rid] = onboard_after_data
+        # Preserve a stricter state from the existing sales query if present.
+        db_info.setdefault("_koma_acceptance_setup_pending_by_rid", {}).setdefault(
+            rid, latest_acceptance_setup_action == "SAAS_TRIAL_START_AFTER_COMMERCIAL_ACCEPTANCE",
+        )
     return active_data, onboard_after_data
 
 
@@ -944,11 +957,12 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
 
 def is_prepared_tenant_awaiting_commercial_release(db: Session, restaurante_id: int) -> bool:
     """Mantém pedidos públicos fechados se o aceite já encerrou o QA, mas o trial aguarda liberação."""
-    from .acceptance_trial_policy import has_acceptance_anchored_calendar
-    prospective_sub=db.query(SaaSSubscription).filter_by(restaurante_id=restaurante_id).one_or_none()
-    if prospective_sub and prospective_sub.onboarding_completed_at is None and has_acceptance_anchored_calendar(db,prospective_sub):
+    rid=int(restaurante_id)
+    _, provision = _load_provisioning_audit_snapshot(db, rid)
+    db_info=getattr(db,"info",None)
+    setup_cache=db_info.get("_koma_acceptance_setup_pending_by_rid") if isinstance(db_info,dict) else None
+    if isinstance(setup_cache,dict) and setup_cache.get(rid):
         return True
-    _, provision = _load_provisioning_audit_snapshot(db, restaurante_id)
     if not provision or provision.get("trial_status") != "pending_setup":
         return False
     return db.query(SaaSSubscription.restaurante_id).filter(
