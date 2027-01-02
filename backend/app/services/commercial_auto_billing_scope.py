@@ -66,7 +66,7 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
         return "trial_evidence_incomplete"
     trial = db.execute(select(restaurant_trials).where(
         restaurant_trials.c.restaurante_id == restaurant.id)).mappings().one_or_none()
-    from .acceptance_trial_policy import acceptance_anchored_calendar_started, uses_acceptance_trial_terms, first_contract_policy
+    from .acceptance_trial_policy import acceptance_anchored_calendar_started, uses_acceptance_trial_terms, first_contract_policy, has_acceptance_anchored_calendar
     if acceptance_anchored_calendar_started(db,subscription):
         # This prospective policy proves the contractual start independently
         # of setup completion, including a materialized already-ended trial.
@@ -74,6 +74,14 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
                 and trial["trial_status"] in ("active","ended","converted")):
             return None
         return "trial_evidence_incomplete"
+    if has_acceptance_anchored_calendar(db,subscription):
+        return "trial_evidence_incomplete"
+    if uses_acceptance_trial_terms(terms):
+        first=first_contract_policy(db,restaurant.id)
+        if not first or first["legal_version"] == "3.8.1":
+            # A prospective first acceptance can never borrow evidence from
+            # the old readiness-based trial or an unproven paid cycle.
+            return "trial_evidence_incomplete"
     if (trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end
             and trial["trial_status"] in ("active","converted")):
         onboarding_at = _utc(subscription.onboarding_completed_at)

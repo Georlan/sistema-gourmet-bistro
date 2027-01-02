@@ -62,6 +62,16 @@ def test_new_acceptance_starts_without_configuration_and_reaccept_never_resets(m
         assert utc(repeated["trial_started_at"])==accepted and utc(repeated["trial_ends_at"])==end
         assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=rid,action=ACCEPTANCE_TRIAL_ACTION).count()==1
         assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).count()==0
+        # Drift invalidates the strict recorded dates even if a fabricated
+        # legacy setup ledger now matches them.
+        from app.services.universal_provisioning import restaurant_trials
+        drift=accepted+dt.timedelta(days=1)
+        sub.trial_started_at=drift;sub.trial_ends_at=drift+dt.timedelta(days=7)
+        sub.onboarding_completed_at=drift
+        db.execute(restaurant_trials.update().where(restaurant_trials.c.restaurante_id==rid).values(
+            trial_started_at=drift,trial_ends_at=drift+dt.timedelta(days=7)))
+        db.commit()
+        assert commercial_block_reason(db,db.query(Restaurante).filter_by(id=rid).one(),sub)=="trial_evidence_incomplete"
 
 
 def test_legacy_38_and_test_tenant_do_not_adopt_new_policy(monkeypatch):
