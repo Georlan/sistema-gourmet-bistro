@@ -905,37 +905,31 @@ def _ensure_asaas_invoice_charge_locked(
 
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
-    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled, commercial_block_reason
+    from .commercial_auto_billing_scope import enabled as commercial_scope_enabled
     general_scope = automatic and commercial_scope_enabled()
 
-    def validate_commercial_scope_locked(rest, sub):
+    def validate_commercial_scope_locked(sub):
         if not commercial_scope_enabled() or not is_auto_billing_enabled():
             raise HTTPException(409, "Emissão comercial automática foi desativada.")
-        scope_reason = commercial_block_reason(db, rest, sub)
-        if scope_reason:
-            raise HTTPException(409, "Assinatura fora do escopo comercial automático autorizado.")
-        if (sub.provider != "asaas" or sub.payment_method_type != "pix" or sub.provider_subscription_id
-                or sub.status not in ("trialing","active","past_due")):
-            raise HTTPException(409, "Forma ou estado da assinatura mudou antes da emissão.")
-        if (utc(sub.current_period_end) or utc(sub.trial_ends_at)) != due_at:
-            raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
-        try:
-            fresh_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=sub)
-        except (ValueError, RuntimeError, FounderPriceConflictError) as exc:
-            raise HTTPException(409, "Condição comercial mudou antes da emissão.") from None
+        # The same pure preflight used by the scheduler is evaluated against
+        # the refreshed rows after every lock acquisition. In particular a
+        # new first eligibility/extended free period/postponed emission date
+        # can invalidate this attempt without changing the contractual due.
+        eligible, reason, meta = is_subscription_eligible_for_auto_billing(db, sub, now=now)
+        if not eligible:
+            message = _REALIGNED_EMISSION_BLOCK_MESSAGES.get(reason)
+            if reason in {"before_due_at", "before_first_charge_eligible_at", "before_next_emission_at"}:
+                message = "A data de emissão foi adiada; aguarde o calendário autorizado."
+            raise HTTPException(409, message or "Assinatura fora do escopo comercial automático autorizado.")
+        if meta["dueAt"] != due_at or meta["method"] != "pix" or clean_billing_type != "PIX":
+            raise HTTPException(409, "A competência ou forma de pagamento mudou durante a emissão.")
+        fresh_price = meta["resolvedPrice"]
         if (fresh_price.amount != resolved_price.amount or fresh_price.contract_protocol != resolved_price.contract_protocol
                 or fresh_price.billing_cycle != resolved_price.billing_cycle):
             raise HTTPException(409, "Condição comercial mudou antes da emissão.")
-        try:
-            reason = realigned_emission_block_reason(db,restaurant_id,sub,due_at,fresh_price,
-                now=now,automatic=True,billing_type=clean_billing_type)
-        except CycleRealignmentConflict:
-            raise HTTPException(409, "Calendário mudou antes da emissão.") from None
-        if reason:
-            raise HTTPException(409, _REALIGNED_EMISSION_BLOCK_MESSAGES[reason])
 
     if general_scope:
-        validate_commercial_scope_locked(restaurant,subscription)
+        validate_commercial_scope_locked(subscription)
     if expected_due_at is not None and utc(expected_due_at) != due_at:
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
     try:
@@ -994,7 +988,9 @@ def _ensure_asaas_invoice_charge_locked(
     if expected_due_at is not None and (utc(subscription.current_period_end) or utc(subscription.trial_ends_at)) != utc(expected_due_at):
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
     if general_scope:
-        validate_commercial_scope_locked(restaurant,subscription)
+        validate_commercial_scope_locked(subscription)
+        if invoice.provider_customer_id and invoice.provider_customer_id != subscription.provider_customer_id:
+            raise HTTPException(409, "Pagador da assinatura mudou; concilie a fatura antes de emitir.")
     if invoice.status == "refunded":
         raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
     if _get_payment_conflict(invoice) is not None:
@@ -1228,8 +1224,9 @@ def _ensure_asaas_invoice_charge_locked(
         if not current_attempt or current_attempt.get("attemptId") != attempt_record["attemptId"]:
             raise HTTPException(409, "Tentativa de cobrança mudou; concilie antes de emitir.")
         try:
-            validate_commercial_scope_locked(restaurant,subscription)
+            validate_commercial_scope_locked(subscription)
             if (invoice.status != "open" or invoice.provider_payment_id or invoice.provider_customer_id != customer_id
+                    or subscription.provider_customer_id != customer_id
                     or invoice.external_reference != reference or utc(invoice.subscription_due_at) != due_at
                     or Decimal(str(invoice.subscription_amount or 0)) != resolved_price.amount):
                 raise HTTPException(409, "Fatura mudou durante a emissão; concilie antes de emitir.")

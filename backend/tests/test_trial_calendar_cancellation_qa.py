@@ -1585,6 +1585,8 @@ def test_general_commercial_scope_excludes_test_and_requires_real_receipt_and_tr
             commits=0
             def reclassify(_session):
                 nonlocal commits
+                if _session.in_nested_transaction():
+                    return
                 commits+=1
                 if commits==2:
                     with SessionLocal(restaurante_id=QA_TENANT_2) as other:
@@ -1721,3 +1723,107 @@ def test_general_commercial_worker_rotates_bounded_discovery(monkeypatch):
     assert trials==all_ids and issued==all_ids[50:]
     direct_pix_billing_worker.sweep()
     assert issued==all_ids[50:]+all_ids[:50]
+
+
+@pytest.mark.parametrize("field", ["first_charge_eligible_at","trial_ends_at","next_emission_at"])
+@pytest.mark.parametrize("commit_gap", [1,2])
+def test_general_commercial_scope_timing_changes_during_attempt(monkeypatch,field,commit_gap):
+    """A date deferral during either committed gap must prevent the provider POST."""
+    from sqlalchemy import event
+    from app.database import tenant_session_scope
+    from app.services.universal_provisioning import restaurant_trials
+    now=dt.datetime.now(dt.timezone.utc)
+    start=now-dt.timedelta(days=7)
+    postponed=now+dt.timedelta(days=1)
+    rid=QA_TENANT_1
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_REAL_TENANTS_ENABLED","true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS","")
+    fake=FakeAsaasBackend()
+    with SessionLocal() as db, tenant_session_scope(db,rid):
+        rest=db.query(Restaurante).filter_by(id=rid).one()
+        rest.account_type="real";db.commit()
+        sub,_=_seed_contract_and_sub(db,rid,status="trialing",trial_started_at=start,trial_ends_at=now,
+            current_period_start=start,current_period_end=now,accepted_at=start.isoformat())
+        sub.onboarding_completed_at=start
+        sub.first_charge_eligible_at=now
+        sub.next_emission_at=now
+        db.execute(restaurant_trials.insert().values(restaurante_id=rid,trial_started_at=start,
+            trial_ends_at=now,trial_status="active",created_at=start,updated_at=start))
+        db.commit()
+        assert process_auto_billing_for_tenant(db,rid,now=now,dry_run=True)["action"]=="would_emit"
+        commits=0
+        def postpone(_session):
+            nonlocal commits
+            if _session.in_nested_transaction():
+                return
+            commits+=1
+            if commits==commit_gap:
+                with SessionLocal(restaurante_id=rid) as other:
+                    fresh=other.query(SaaSSubscription).filter_by(restaurante_id=rid).one()
+                    setattr(fresh,field,postponed)
+                    if field=="trial_ends_at":
+                        # An authorized trial extension updates its ledger too.
+                        other.execute(restaurant_trials.update().where(
+                            restaurant_trials.c.restaurante_id==rid).values(trial_ends_at=postponed))
+                    other.commit()
+        event.listen(db,"after_commit",postpone)
+        try:
+            result=process_auto_billing_for_tenant(db,rid,now=now,asaas_service=fake.service())
+        finally:
+            event.remove(db,"after_commit",postpone)
+        assert result["action"]=="failed",result
+        assert "data de emissão foi adiada" in result["reason"]
+        assert fake.calls.count(("POST","/payments"))==0
+        db.refresh(sub)
+        assert sub.current_period_end==now and getattr(sub,field)==postponed
+        inv=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).one()
+        assert not inv.provider_payment_id and inv.provider_status is None
+        assert not (inv.payment_payload or {}).get("asaas_charge_attempt")
+        assert process_auto_billing_for_tenant(db,rid,now=now,dry_run=True)["action"]=="skipped"
+
+
+def test_general_commercial_scope_customer_binding_changes_before_post(monkeypatch):
+    """An attempt prepared for a previously linked payer may never issue to it."""
+    from sqlalchemy import event
+    from app.database import tenant_session_scope
+    from app.services.universal_provisioning import restaurant_trials
+    now=dt.datetime.now(dt.timezone.utc)
+    start=now-dt.timedelta(days=7)
+    rid=QA_TENANT_1
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_REAL_TENANTS_ENABLED","true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS","")
+    fake=FakeAsaasBackend()
+    with SessionLocal() as db, tenant_session_scope(db,rid):
+        rest=db.query(Restaurante).filter_by(id=rid).one()
+        rest.account_type="real";db.commit()
+        sub,_=_seed_contract_and_sub(db,rid,status="trialing",trial_started_at=start,trial_ends_at=now,
+            current_period_start=start,current_period_end=now,accepted_at=start.isoformat())
+        sub.onboarding_completed_at=start
+        db.execute(restaurant_trials.insert().values(restaurante_id=rid,trial_started_at=start,
+            trial_ends_at=now,trial_status="active",created_at=start,updated_at=start))
+        db.commit()
+        commits=0
+        def relink(_session):
+            nonlocal commits
+            if _session.in_nested_transaction():
+                return
+            commits+=1
+            if commits==2:
+                with SessionLocal(restaurante_id=rid) as other:
+                    other.query(SaaSSubscription).filter_by(restaurante_id=rid).one().provider_customer_id="cus_relinked_synthetic"
+                    other.commit()
+        event.listen(db,"after_commit",relink)
+        try:
+            result=process_auto_billing_for_tenant(db,rid,now=now,asaas_service=fake.service())
+        finally:
+            event.remove(db,"after_commit",relink)
+        assert result["action"]=="failed",result
+        assert fake.calls.count(("POST","/payments"))==0
+        db.refresh(sub)
+        assert sub.provider_customer_id=="cus_relinked_synthetic"
+        inv=db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).one()
+        assert not inv.provider_payment_id and inv.provider_status is None
+        assert not (inv.payment_payload or {}).get("asaas_charge_attempt")
+        # Reentry cannot silently reuse the stale prior customer reference.
+        assert process_auto_billing_for_tenant(db,rid,now=now,asaas_service=fake.service())["action"]=="failed"
+        assert fake.calls.count(("POST","/payments"))==0
