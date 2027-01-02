@@ -340,6 +340,9 @@ def first_trial_offer_available(db, tenant_id):
     sub=db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one_or_none()
     if not rest or rest.account_type!="real":
         return False
+    from ..contract_models import RestaurantContractAcceptance
+    if db.query(RestaurantContractAcceptance.id).filter_by(restaurante_id=tenant_id).first():
+        return False
     if sub and (sub.status!="onboarding" or any(getattr(sub,key,None) is not None for key in
         ("trial_started_at","trial_ends_at","current_period_start","current_period_end","first_charge_eligible_at","next_emission_at"))):
         return False

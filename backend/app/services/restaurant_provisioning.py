@@ -583,6 +583,10 @@ def provision_restaurant_for_contract(
                         "admin_user_id": initial_admin.id,
                         "admin_email": admin_email,
                         "trial_ends_at": trial_result.get("trial_ends_at") if trial_result else None,
+                        "trial_materialization_pending": bool(
+                            uses_acceptance_trial_version(acceptance.get("legal_version")) and
+                            (not trial_result or trial_result.get("materialized") is False)
+                        ),
                         "trial_status": (
                             trial_result.get("status") if trial_result else
                             ONBOARDING_SUBSCRIPTION_STATUS if fixed_billing_required else "active"

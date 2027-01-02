@@ -88,6 +88,8 @@ def test_legacy_38_and_test_tenant_do_not_adopt_new_policy(monkeypatch):
     with SessionLocal() as db:
         with tenant_session_scope(db,QA_TENANT_1):
             legacy=seed(db,QA_TENANT_1,accepted,"3.8")
+            from app.services.acceptance_trial_policy import first_trial_offer_available
+            assert not first_trial_offer_available(db,QA_TENANT_1)
             assert maybe_start_ready_trial(db,QA_TENANT_1,actor="worker:synthetic")=="configuration_incomplete"
             assert materialize_acceptance_trial(db,QA_TENANT_1,actor="worker:synthetic",now=now) is None
             db.refresh(legacy);assert legacy.trial_started_at is None

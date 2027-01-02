@@ -345,7 +345,7 @@ def _select_contract_pix(db: Session, normalized_protocol: str):
         "trialEndsAt": None,
         "activationToken": provisioned.get("invitation_token"),
         "amountDueToday": 0,
-        **({**prospective_clock, "trialMaterializationPending": False} if prospective_clock else {}),
+        **({**prospective_clock, "trialMaterializationPending": bool(provisioned.get("trial_materialization_pending",True))} if prospective_clock else {}),
         "message": ("Pix selecionado. Nenhuma cobrança no aceite; prazo grátis contado desde o primeiro aceite." if prospective_clock else
             "Pix selecionado. O trial começa após a implantação essencial e nenhum QR de cobrança é criado antes do vencimento."),
     }
