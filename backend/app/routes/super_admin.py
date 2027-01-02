@@ -840,7 +840,13 @@ def confirm_invoice_manual_pix(
                 due = invoice.subscription_due_at or payment_time
                 if due.tzinfo is None:
                     due = due.replace(tzinfo=datetime.timezone.utc)
-                advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time)
+                from ..services.saas_cycle_competence import active_cycle_mapping, subscription_competence
+                mapping = active_cycle_mapping(db, restaurant_id)
+                if mapping and (invoice.subscription_due_at is None or
+                        subscription_competence(db, restaurant_id, due) != invoice.period):
+                    raise HTTPException(409, "Competência realinhada diverge da fatura confirmada.")
+                advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time,
+                    preserve_due_cycle=mapping is not None)
 
             invoice.status = "paid"
             invoice.paid_at = payment_time

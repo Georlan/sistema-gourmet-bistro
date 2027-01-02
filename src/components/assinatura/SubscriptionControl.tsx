@@ -283,7 +283,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const loadSubscription = useCallback(async (options?: { background?: boolean; silent?: boolean }) => {
     if (!token) {
       setInitialLoading(false);
-      return;
+      return false;
     }
     loadAbortRef.current?.abort();
     const controller = new AbortController();
@@ -304,10 +304,10 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         headers: { Authorization: `Bearer ${token}` },
         signal: controller.signal,
       });
-      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return false;
       if (response.ok) {
         const data = await response.json();
-        if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+        if (seq !== loadSeqRef.current || controller.signal.aborted) return false;
         const nextSub = (data?.subscription as Subscription | null) ?? null;
         setSubscription(nextSub);
         if (nextSub?.currentInvoice?.status === 'paid') {
@@ -332,14 +332,16 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setPendingOffer(offer);
         if (data?.contractAccepted === true) setContractAccepted(true);
         setLoadError('');
+        setErrorMsg(current => current === 'Não foi possível atualizar os dados agora. Mantendo último estado confirmado.' ? '' : current);
         hasLoadedRef.current = true;
+        return true;
       } else if (!hasLoadedRef.current) {
         setLoadError('Não foi possível consultar os dados da assinatura no momento.');
       } else if (!options?.silent) {
         setErrorMsg('Não foi possível atualizar os dados agora. Mantendo último estado confirmado.');
       }
     } catch {
-      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return false;
       if (!hasLoadedRef.current) {
         setLoadError('Não foi possível consultar os dados da assinatura no momento.');
       }
@@ -349,6 +351,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setRefreshing(false);
       }
     }
+    return false;
   }, [token, emitBillingUpdated, loadPolicy]);
 
   // Nunca criar cobrança automaticamente ao montar a aba.
@@ -410,7 +413,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         const body = await response.json() as { notice?: {activated_at?: string | null} | null };
         if (!active || !body.notice) return;
         if (body.notice.activated_at) {
-          await loadSubscription({ background: true });
+          if (!await loadSubscription({ background: true })) retry();
         } else {
           retryDelay = 30000;
           timer = window.setTimeout(check, 30000);
@@ -785,7 +788,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           </div>
           <p className="mt-1 text-xs text-koma-muted">
             {subscription.planLabel ? `${subscription.planLabel} · ` : ''}
-            {brl(subscription.expectedAmount) ? `${brl(subscription.expectedAmount)} / ${isAnnual ? 'ano' : 'mês'} · ` : ''}
+            {brl(subscription.expectedAmount) ? `${brl(subscription.expectedAmount)} / ${isAnnual ? 'ano' : 'mês'}${realignment && !isCanceled ? '' : ' · '}` : ''}
             {isCanceled
               ? 'Renovação cancelada.'
               : setupPending
@@ -863,19 +866,19 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs tabular-nums">
         <div>
-          <span className="block text-koma-muted">Período grátis</span>
+          <span className="block text-koma-muted">{realignment ? "Período grátis (histórico)" : "Período grátis"}</span>
           <strong>
             {setupPending
               ? 'Aguardando implantação'
               : subscription.lastFreeDay
-                ? `Até ${brtIsoDay(subscription.lastFreeDay)}`
+                ? realignment && subscription.trialStartedAt ? `${brtDate(subscription.trialStartedAt)} a ${brtIsoDay(subscription.lastFreeDay)}` : `Até ${brtIsoDay(subscription.lastFreeDay)}`
                 : subscription.trialEndsAt
                   ? `Até ${brtDate(subscription.trialEndsAt)}`
                   : 'Não aplicável'}
           </strong>
         </div>
         <div>
-          <span className="block text-koma-muted">Cobrança elegível a partir de</span>
+          <span className="block text-koma-muted">{realignment ? "Elegibilidade inicial (histórico)" : "Cobrança elegível a partir de"}</span>
           <strong>
             {subscription.firstChargeEligibleAt
               ? brtDate(subscription.firstChargeEligibleAt)
@@ -960,8 +963,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
             <span className="uppercase">{currentInv.operatorStatus || 'pago'}</span>
-            {' · '}{currentInv.commercialPeriod ? `Referência comercial ${currentInv.commercialPeriod}` : 'Pagamento registrado'} quitada ({brl(currentInv.amount)})
+            {' · '}{currentInv.commercialPeriod ? `Referência comercial ${currentInv.commercialPeriod} quitada` : 'Pagamento registrado'} ({brl(currentInv.amount)})
             {currentInv.paidAt ? ` em ${brtDate(currentInv.paidAt)}` : ''}.
+            {currentInv.commercialDueAt ? ` Vencimento de referência: ${brtDate(currentInv.commercialDueAt)}.` : ''}
             {currentInv.operatorNextStep ? ` ${currentInv.operatorNextStep}` : ''}
           </span>
           {currentInv.hostedInvoiceUrl && (
@@ -972,7 +976,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       )}
 
-      {!requiresAcceptance && subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && !subscription.hasPayerTaxId && (
+      {!requiresAcceptance && subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && !subscription.hasPayerTaxId && (!realignment || primaryAction.kind === 'pay_or_view') && (
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="block">
             <span className="block text-koma-muted mb-1">CPF ou CNPJ do pagador (caso seja a primeira cobrança no Asaas)</span>

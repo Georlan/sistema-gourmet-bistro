@@ -273,6 +273,7 @@ def _calculate_paid_period(
     *,
     due_at: dt.datetime | None,
     paid_at: dt.datetime,
+    preserve_due_cycle: bool = False,
 ) -> tuple[dt.datetime, dt.datetime]:
     """Calcula a cobertura contratada preservando âncora local e dias grátis restantes.
 
@@ -303,7 +304,9 @@ def _calculate_paid_period(
             microsecond=anchor_local.microsecond,
         ).astimezone(dt.timezone.utc)
 
-    if paid_utc <= due_utc:
+    if (preserve_due_cycle and months == 1) or paid_utc <= due_utc:
+        # A monthly receipt settles the billed month, however late it is.
+        # Later installments keep their own anchor and require separate payment.
         period_start = due_utc
         period_end = _add_months_anchored(due_utc.astimezone(BILLING_TIMEZONE))
     else:
@@ -320,19 +323,33 @@ def _calculate_paid_period(
 
 def advance_paid_period_preserving_anchor(
     subscription: SaaSSubscription, *, due_at: dt.datetime | None, paid_at: dt.datetime,
+    preserve_due_cycle: bool = False, now: dt.datetime | None = None,
 ) -> None:
-    period_start, period_end = _calculate_paid_period(subscription, due_at=due_at, paid_at=paid_at)
+    period_start, period_end = _calculate_paid_period(
+        subscription, due_at=due_at, paid_at=paid_at, preserve_due_cycle=preserve_due_cycle,
+    )
     current_end = utc(subscription.current_period_end)
+    monthly = str(subscription.billing_cycle or "").strip().lower() not in {"annual", "anual"}
+    if preserve_due_cycle and monthly and current_end is not None and period_end <= current_end:
+        # An older or replayed receipt cannot clear a newer delinquency.
+        return
     if current_end is None or period_end > current_end:
         subscription.current_period_start = period_start
         subscription.current_period_end = period_end
         term_days = max(0, int(getattr(subscription, "payment_term_days", 0) or 0))
         if term_days > 0 or subscription.next_emission_at is not None:
             subscription.next_emission_at = period_end - dt.timedelta(days=term_days)
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
     if subscription.status not in {"canceled", "suspended"}:
-        subscription.status = "active"
-    subscription.grace_until = None
-    subscription.updated_at = dt.datetime.now(dt.timezone.utc)
+        if preserve_due_cycle and monthly and period_end < now:
+            subscription.status = "past_due"
+            days = getattr(subscription, "grace_days", None)
+            days = SUBSCRIPTION_GRACE_DAYS if days is None else max(0, int(days))
+            subscription.grace_until = period_end + dt.timedelta(days=days)
+        else:
+            subscription.status = "active"
+            subscription.grace_until = None
+    subscription.updated_at = now
 
 
 def _check_no_active_mp_conflict(
@@ -619,6 +636,7 @@ def _apply_asaas_settlement(
     # Historical paid evidence is immutable; a new realigned cycle must
     # correspond to its service competence before access can advance.
     from .saas_cycle_competence import active_cycle_mapping, subscription_competence
+    mapping = None
     if invoice.status != "paid" and Decimal(str(invoice.subscription_amount or 0)) > 0:
         mapping = active_cycle_mapping(db, invoice.restaurante_id)
         if mapping is not None:
@@ -657,7 +675,8 @@ def _apply_asaas_settlement(
         if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
             previous_end = utc(subscription.current_period_end)
-            advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts)
+            advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts,
+                preserve_due_cycle=mapping is not None)
             payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
             cycle = None
             if utc(subscription.current_period_end) != previous_end:

@@ -34,6 +34,7 @@ test('aviso inicia registro somente após renderização visível e não bloquei
     reads++;
     return route.fulfill({json:{notice:{...notice,displayed_at:displayed?seenAt:null,evidence_type:displayed?'displayed':null,acknowledged_at:acknowledged?seenAt:null}}});
   });
+  await page.route('**/api/subscription/cycle-realignment/notices/read',route=>route.fulfill({json:{notices:acknowledged?[{publication_id:publicationId,message:notice.message,published_at:notice.published_at,acknowledged_at:seenAt}]:[]}}));
   await page.route('**/api/subscription/cycle-realignment/notice/*/displayed',route=>{
     expect(route.request().method()).toBe('POST');
     expect(route.request().url()).toContain(publicationId);
@@ -138,7 +139,7 @@ test('Meu Plano apresenta mensalidade comercial de dezembro, não chave interna 
 
 test('Meu Plano recupera consulta de ativação após falha transitória sem recriar cobrança',async({page})=>{
   await mockCashierBackend(page);await seedAdmin(page);
-  let noticeReads=0, subscriptions=0, charges=0;
+  let noticeReads=0, subscriptions=0, charges=0, failedRefresh=false;
   await page.route('**/payments/direct-pix/billing-status',route=>route.fulfill({json:{
     status:'overdue',open_total:'79.90',due_at:'2026-12-30T03:00:00Z',new_sales_allowed:true,
     can_manage_billing:true,plan_label:'KÔMA Founders',expected_amount:'79.90',payment_provider:'asaas',
@@ -146,6 +147,7 @@ test('Meu Plano recupera consulta de ativação após falha transitória sem rec
   }}));
   await page.route('**/api/subscription',route=>{
     subscriptions++;
+    if (noticeReads>=3 && !failedRefresh) { failedRefresh=true; return route.fulfill({status:503,json:{detail:"temporariamente indisponível"}}); }
     return route.fulfill({json:{contractAccepted:true,subscription:{
       status:'active',provider:'asaas',billingCycle:'monthly',paymentMethodType:'pix',paidUntil:'2027-01-30T03:00:00Z',
       trialEndsAt:'2026-12-01T03:00:00Z',trialStartsAfterSetup:false,canCancel:true,nextDueAt:'2027-01-30T03:00:00Z',
@@ -170,6 +172,9 @@ test('Meu Plano recupera consulta de ativação após falha transitória sem rec
   expect(subscriptions).toBeGreaterThanOrEqual(1);
   await page.clock.fastForward(30001);
   await expect.poll(()=>noticeReads).toBe(3);
+  await expect.poll(()=>failedRefresh).toBe(true);
+  await page.clock.fastForward(120001);
+  await expect.poll(()=>noticeReads).toBeGreaterThan(3);
   await expect(page.getByTestId('subscription-realignment-open')).toContainText('Mensalidade 2026-12 em aberto');
   expect(subscriptions).toBeGreaterThanOrEqual(2);
   expect(charges).toBe(0);

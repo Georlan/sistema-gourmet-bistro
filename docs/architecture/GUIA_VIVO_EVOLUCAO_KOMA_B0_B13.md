@@ -1168,6 +1168,16 @@ Fixar SHA de origin/main, confrontar PRs abertos/merges, scale-up-tracker, Produ
 
 ---
 
+## Assinatura e aviso de realinhamento (02/01/2027)
+
+A entrega ajusta a leitura do primeiro ciclo aprovado no servidor e transfere o aviso de realinhamento para Início. O GET continua sem registrar apresentação. O registro da primeira exibição permanece distinto da ciência opcional, que é persistida por administrador e consultável no histórico. A ativação continua sendo uma operação separada, com prévia, revisão e confirmação explícita. Sua execução não libera emissão nem chama o provedor.
+
+O plano mostra a competência comercial e o vencimento reconhecidos, o prazo de tolerância e o próximo ciclo. Uma obrigação sem fatura emitida recebe indicação específica. A fatura anterior conserva sua identificação técnica e é apresentada pela referência comercial, sem declarar quitada a obrigação seguinte. Estados incertos exigem conferência. A data técnica de elegibilidade e o trial histórico permanecem preservados. No calendário realinhado e ativado, a liquidação corresponde somente ao ciclo vencido, mesmo após o vencimento seguinte. A política de assinaturas legadas não realinhadas não foi alterada nesta entrega.
+
+A ativação em produção é uma operação separada do código, vinculada à revisão, ao administrador autenticado e à respectiva evidência de exibição. A carência de transição decorre do primeiro registro válido, nunca da atualização da tela ou do botão de leitura. Nenhuma liberação de emissão é implícita. Preservar comprovantes, registros financeiros e evidências operacionais em seus sistemas autorizados; não incluir dados financeiros individuais no Guia.
+
+Validação local: 33 testes no PostgreSQL 17 migrado, papel runtime sem superuser ou bypass RLS, sem skips; 46 testes SQLite de cobrança e mudança de plano (1 skip específico de concorrência PostgreSQL); 18 regressões de navegador com backend simulado, em 390 e 1366 px; e duas provas full-stack com FastAPI e PostgreSQL local descartável, sem emissão. TypeScript validado. O teste de navegador full-stack é opt-in e usa fixtures exclusivamente sintéticas. Candidata de código, não confundir com publicação e convergência: atualizar o estado após CI e deploy. Reverter o PR em caso de regressão, preservando auditoria e eventos financeiros, e reavaliar separadamente qualquer operação já efetivada.
+
 ## Confiabilidade de pedidos digitais e impressão (01/01/2027)
 
 Em validação de branch sobre 419a15278. Produção consultada em a0255d5a0. Sem migração, mudança de planos ou alteração no iFood B7. O teste de campo e a publicação permanecem pendentes.

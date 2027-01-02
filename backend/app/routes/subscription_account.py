@@ -509,6 +509,12 @@ def current_realign_notice(user=Depends(_realign_notice_admin)):
     return {"notice":pending_publication(int(user.restaurante_id), user_id=user.id)}
 
 
+@router.get("/cycle-realignment/notices/read")
+def read_realign_notice_history(user=Depends(_realign_notice_admin)):
+    from ..services.saas_cycle_realign_activation import read_notice_history
+    return {"notices": read_notice_history(int(user.restaurante_id), user_id=user.id)}
+
+
 @router.post("/cycle-realignment/notice/{publication_id}/displayed")
 def report_realign_notice_displayed(publication_id:str,payload:CycleRealignDisplayedPayload,
                                     user=Depends(_realign_notice_admin)):

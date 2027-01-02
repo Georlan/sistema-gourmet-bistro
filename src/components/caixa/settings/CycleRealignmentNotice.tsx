@@ -14,6 +14,8 @@ type Notice = {
   acknowledged_at?:string|null;
 };
 
+type ReadNotice = {publication_id:string;message:string;published_at:string;acknowledged_at:string};
+
 const isoDate = (value:unknown):value is string => typeof value==='string' && Number.isFinite(Date.parse(value));
 const nullableDate = (value:unknown):boolean => value===null || isoDate(value);
 const dateLabel = (date:string) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Fortaleza',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
@@ -58,6 +60,11 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
   const [loadError,setLoadError]=useState(false);
   const [marking,setMarking]=useState(false);
   const [markError,setMarkError]=useState('');
+  const [history,setHistory]=useState<ReadNotice[]|null>(null);
+  const [historyError,setHistoryError]=useState(false);
+  const [historyLoading,setHistoryLoading]=useState(false);
+  const historyRef=useRef<HTMLDetailsElement>(null);
+  const historyAbortRef=useRef<AbortController|null>(null);
   const bannerRef=useRef<HTMLDivElement>(null);
   const textRef=useRef<HTMLParagraphElement>(null);
   const readRef=useRef<AbortController|null>(null);
@@ -86,12 +93,32 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
     finally{if(!ctrl.signal.aborted)setLoading(false);}
   },[apiBaseUrl,authorization]);
 
+  const loadHistory=useCallback(async()=>{
+    historyAbortRef.current?.abort();
+    const ctrl=new AbortController();historyAbortRef.current=ctrl;setHistoryLoading(true);
+    try {
+      const {response,data}=await authFetchJson(apiBaseUrl+'/api/subscription/cycle-realignment/notices/read',{
+        headers:{Authorization:authorization},cache:'no-store',signal:ctrl.signal,
+      });
+      if(ctrl.signal.aborted)return;
+      const rows=(data as {notices?:unknown}|null)?.notices;
+      if(!response.ok||!Array.isArray(rows)||!rows.every((n:unknown)=>{
+        if(!n||typeof n!=='object')return false;
+        const value=n as Partial<ReadNotice>;
+        return typeof value.publication_id==='string'&&typeof value.message==='string'&&
+          isoDate(value.published_at)&&isoDate(value.acknowledged_at);
+      }))throw new Error();
+      setHistory(rows as ReadNotice[]);setHistoryError(false);
+    } catch {if(!ctrl.signal.aborted)setHistoryError(true);}
+    finally {if(!ctrl.signal.aborted)setHistoryLoading(false);}
+  },[apiBaseUrl,authorization]);
+
   useEffect(()=>{
     void load();
     const refresh=()=>{if(document.visibilityState==='visible')void load();};
     document.addEventListener('visibilitychange',refresh);
     window.addEventListener('koma:billing-updated',refresh);
-    return()=>{readRef.current?.abort();attemptRef.current?.controller.abort();
+    return()=>{readRef.current?.abort();attemptRef.current?.controller.abort();historyAbortRef.current?.abort();
       document.removeEventListener('visibilitychange',refresh);
       window.removeEventListener('koma:billing-updated',refresh);};
   },[load]);
@@ -155,6 +182,7 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
       if(!response.ok||receipt?.acknowledged!==true||!isoDate(receipt.acknowledged_at))throw new Error();
       setNotice(current=>current?.publication_id===notice.publication_id&&current.revision===notice.revision?
         {...current,acknowledged_at:receipt.acknowledged_at as string}:current);
+      if(historyRef.current?.open)void loadHistory();else setHistory(null);
     } catch {setMarkError('Não foi possível registrar a leitura. Tente novamente.');}
     finally {setMarking(false);}
   };
@@ -187,8 +215,18 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
   </>;
   return <section aria-label="Novidades e avisos" className="mb-4 min-w-0 border-b border-koma-border pb-3">
     <h2 className="mb-2 text-base font-bold text-koma-foreground">Novidades e avisos</h2>
-    {notice.acknowledged_at ? <details data-testid="koma-cycle-realignment-history" className="rounded-lg border border-koma-border bg-koma-panel p-3">
-      <summary className="min-h-11 cursor-pointer text-sm font-semibold text-koma-foreground">Histórico de avisos</summary>{content}
-    </details> : <article data-testid="koma-cycle-realignment-notice" className="rounded-lg border border-koma-border bg-koma-panel p-3">{content}</article>}
+    {!notice.acknowledged_at && <article data-testid="koma-cycle-realignment-notice" className="rounded-lg border border-koma-border bg-koma-panel p-3">{content}</article>}
+    <details ref={historyRef} data-testid="koma-cycle-realignment-history" className="mt-2 rounded-lg border border-koma-border bg-koma-panel p-3"
+      onToggle={event=>{if(event.currentTarget.open)void loadHistory();}}>
+      <summary className="min-h-11 cursor-pointer text-sm font-semibold text-koma-foreground">Histórico de avisos</summary>
+      {historyLoading&&<p role="status" className="text-sm text-koma-secondary">Carregando histórico…</p>}
+      {historyError&&<div role="alert" className="text-sm text-koma-foreground">Não foi possível consultar o histórico. <button type="button" onClick={()=>void loadHistory()} className="min-h-11 px-2 font-semibold underline">Tentar novamente</button></div>}
+      {!historyLoading&&history?.length===0&&!historyError&&<p className="text-sm text-koma-secondary">Nenhum aviso lido.</p>}
+      {history?.map(item=><article key={item.publication_id} className="border-t border-koma-border py-3" data-testid="koma-read-notice">
+        <h3 className="text-sm font-semibold text-koma-foreground">Atualização do vencimento da assinatura</h3>
+        <p className="mt-1 whitespace-pre-line break-words text-sm text-koma-foreground">{item.message}</p>
+        <p className="mt-2 text-xs text-koma-secondary">Publicado em {dateLabel(item.published_at)}. Lido em {dateLabel(item.acknowledged_at)}.</p>
+      </article>)}
+    </details>
   </section>;
 }

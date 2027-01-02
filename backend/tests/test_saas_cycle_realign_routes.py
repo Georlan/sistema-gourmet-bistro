@@ -90,6 +90,17 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
         assert peer_notice["acknowledged_at"] is None
         assert peer_notice["displayed_at"]==first.json()["seen_at"]
         assert client.get(tenant,headers=other_headers).json()["notice"] is None
+        hist = "/api/subscription/cycle-realignment/notices/read"
+        assert client.get(hist).status_code in {401,403}
+        assert client.get(hist,headers=waiter_headers).status_code==403
+        assert client.get(hist,headers=peer_headers).json()["notices"]==[]
+        assert client.get(hist,headers=other_headers).json()["notices"]==[]
+        history=client.get(hist,headers=tenant_headers)
+        assert history.status_code==200,history.text
+        assert history.json()["notices"] == [{
+            "publication_id":pid,"message":read["message"],
+            "published_at":read["published_at"],"acknowledged_at":ack.json()["acknowledged_at"],
+        }]
         ap=client.get(f"{base}/{aid}/activation-preview");assert ap.status_code==200,ap.text
         assert client.post(f"{base}/{aid}/activate",json={**confirm,"revision":"0"*64}).status_code==409
         ac=client.post(f"{base}/{aid}/activate",json={**confirm,"revision":ap.json()["revision"]})
@@ -129,6 +140,12 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
                 status="open", subscription_amount=Decimal("79.90"),fees=Decimal("0"))
             db.add(inv);db.flush()
             assert first_cycle_view(db,rid,sub)["status"]=="open"
+            original_due=inv.subscription_due_at
+            inv.subscription_due_at=original_due+__import__("datetime").timedelta(days=1);db.flush()
+            assert first_cycle_view(db,rid,sub)["status"]=="review"
+            from app.services.saas_cycle_competence import invoice_commercial_reference
+            assert invoice_commercial_reference(db,rid,inv)=={}
+            inv.subscription_due_at=original_due
             inv.status="paid";db.flush()
             assert first_cycle_view(db,rid,sub)["status"]=="paid"
             for ambiguous in ("refunded", "canceled", "unknown"):
@@ -137,7 +154,8 @@ def test_admin_publish_tenant_display_activate_release_http(seeded):
             from app.services.saas_asaas_billing import advance_paid_period_preserving_anchor
             import datetime as dt
             advance_paid_period_preserving_anchor(sub, due_at=sub.current_period_end,
-                paid_at=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc))
+                paid_at=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc),
+                preserve_due_cycle=True, now=dt.datetime(2027,1,16,3,tzinfo=dt.timezone.utc))
             assert sub.current_period_end.isoformat().startswith("2027-01-30")
             assert first_cycle_view(db,rid,sub) is None
             db.rollback()

@@ -277,6 +277,34 @@ def pending_publication(restaurant_id, *, user_id=None):
                 "grace_until":_utc(activation.transition_grace_until).isoformat() if activation else None}
 
 
+def read_notice_history(restaurant_id, *, user_id):
+    """Publications explicitly read by this tenant administrator. No writes."""
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        rows = db.query(SaaSCycleRealignmentPublication, SuperAdminAuditLog.created_at).join(
+            SuperAdminAuditLog,
+            (SuperAdminAuditLog.restaurante_id == SaaSCycleRealignmentPublication.restaurante_id)
+            & (SuperAdminAuditLog.after_data["publication_id"].as_string() == SaaSCycleRealignmentPublication.id),
+        ).filter(
+            SaaSCycleRealignmentPublication.restaurante_id == restaurant_id,
+            SuperAdminAuditLog.restaurante_id == restaurant_id,
+            SuperAdminAuditLog.actor == str(user_id),
+            SuperAdminAuditLog.action == "SAAS_CYCLE_NOTICE_ACK_OPTIONAL",
+        ).order_by(SaaSCycleRealignmentPublication.published_at.desc(),
+                   SaaSCycleRealignmentPublication.id.desc(),
+                   SuperAdminAuditLog.created_at.asc()).all()
+        # Defensive deduplication if legacy audit data contains repeated reads.
+        seen = set()
+        result = []
+        for row, acknowledged_at in rows:
+            if row.id in seen:
+                continue
+            seen.add(row.id)
+            result.append({"publication_id": row.id, "message": row.message,
+                           "published_at": _utc(row.published_at).isoformat(),
+                           "acknowledged_at": _utc(acknowledged_at).isoformat()})
+        return result
+
+
 def acknowledge_published_notice(restaurant_id,publication_id,*,user_id,revision,confirm_ack,now=None):
     """Optional explicit ACK; never resets the original presentation timestamp."""
     now=_utc(now or dt.datetime.now(dt.timezone.utc))
