@@ -675,8 +675,9 @@ def _apply_asaas_settlement(
         if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
             previous_end = utc(subscription.current_period_end)
+            from .commercial_auto_billing_scope import fixed_due_calendar_started
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts,
-                preserve_due_cycle=mapping is not None)
+                preserve_due_cycle=mapping is not None or fixed_due_calendar_started(db, subscription))
             payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
             cycle = None
             if utc(subscription.current_period_end) != previous_end:
@@ -905,10 +906,36 @@ def _ensure_asaas_invoice_charge_locked(
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
     from .commercial_auto_billing_scope import enabled as commercial_scope_enabled, commercial_block_reason
-    if automatic and commercial_scope_enabled():
-        scope_reason = commercial_block_reason(db, restaurant, subscription)
+    general_scope = automatic and commercial_scope_enabled()
+
+    def validate_commercial_scope_locked(rest, sub):
+        if not commercial_scope_enabled() or not is_auto_billing_enabled():
+            raise HTTPException(409, "Emissão comercial automática foi desativada.")
+        scope_reason = commercial_block_reason(db, rest, sub)
         if scope_reason:
             raise HTTPException(409, "Assinatura fora do escopo comercial automático autorizado.")
+        if (sub.provider != "asaas" or sub.payment_method_type != "pix" or sub.provider_subscription_id
+                or sub.status not in ("trialing","active","past_due")):
+            raise HTTPException(409, "Forma ou estado da assinatura mudou antes da emissão.")
+        if (utc(sub.current_period_end) or utc(sub.trial_ends_at)) != due_at:
+            raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
+        try:
+            fresh_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=sub)
+        except (ValueError, RuntimeError, FounderPriceConflictError) as exc:
+            raise HTTPException(409, "Condição comercial mudou antes da emissão.") from None
+        if (fresh_price.amount != resolved_price.amount or fresh_price.contract_protocol != resolved_price.contract_protocol
+                or fresh_price.billing_cycle != resolved_price.billing_cycle):
+            raise HTTPException(409, "Condição comercial mudou antes da emissão.")
+        try:
+            reason = realigned_emission_block_reason(db,restaurant_id,sub,due_at,fresh_price,
+                now=now,automatic=True,billing_type=clean_billing_type)
+        except CycleRealignmentConflict:
+            raise HTTPException(409, "Calendário mudou antes da emissão.") from None
+        if reason:
+            raise HTTPException(409, _REALIGNED_EMISSION_BLOCK_MESSAGES[reason])
+
+    if general_scope:
+        validate_commercial_scope_locked(restaurant,subscription)
     if expected_due_at is not None and utc(expected_due_at) != due_at:
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
     try:
@@ -939,16 +966,20 @@ def _ensure_asaas_invoice_charge_locked(
         # Persistir a fatura e sua referência antes da chamada externa para sobreviver a timeouts.
         db.commit()
 
+    if general_scope:
+        restaurant = db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().populate_existing().one()
     subscription = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .with_for_update()
+        .populate_existing()
         .one()
     )
     invoice = (
         db.query(DirectPixFeeInvoice)
         .filter(DirectPixFeeInvoice.id == invoice.id)
         .with_for_update()
+        .populate_existing()
         .one()
     )
 
@@ -962,6 +993,8 @@ def _ensure_asaas_invoice_charge_locked(
 
     if expected_due_at is not None and (utc(subscription.current_period_end) or utc(subscription.trial_ends_at)) != utc(expected_due_at):
         raise HTTPException(409, "A competência mudou durante a emissão; consulte o calendário novamente.")
+    if general_scope:
+        validate_commercial_scope_locked(restaurant,subscription)
     if invoice.status == "refunded":
         raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
     if _get_payment_conflict(invoice) is not None:
@@ -1185,6 +1218,30 @@ def _ensure_asaas_invoice_charge_locked(
     invoice_id = str(invoice.id)
     db.commit()
 
+    if general_scope:
+        # The persisted attempt is recovery evidence, not permanent consent.
+        # Re-lock in canonical order and validate again before the external POST.
+        restaurant = db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().populate_existing().one()
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=restaurant_id).with_for_update().populate_existing().one()
+        invoice = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id,restaurante_id=restaurant_id).with_for_update().populate_existing().one()
+        current_attempt = _get_uncertain_charge_attempt(invoice)
+        if not current_attempt or current_attempt.get("attemptId") != attempt_record["attemptId"]:
+            raise HTTPException(409, "Tentativa de cobrança mudou; concilie antes de emitir.")
+        try:
+            validate_commercial_scope_locked(restaurant,subscription)
+            if (invoice.status != "open" or invoice.provider_payment_id or invoice.provider_customer_id != customer_id
+                    or invoice.external_reference != reference or utc(invoice.subscription_due_at) != due_at
+                    or Decimal(str(invoice.subscription_amount or 0)) != resolved_price.amount):
+                raise HTTPException(409, "Fatura mudou durante a emissão; concilie antes de emitir.")
+        except HTTPException:
+            # No POST was sent from this attempt. Release only our own marker;
+            # never discard evidence from a different attempt or provider receipt.
+            if invoice.status == "open" and not invoice.provider_payment_id:
+                _clear_uncertain_charge_attempt(invoice)
+                if invoice.provider_status == "CREATING":
+                    invoice.provider_status = None
+                db.commit()
+            raise
     try:
         created = asaas.create_payment(
             customer_id=customer_id,

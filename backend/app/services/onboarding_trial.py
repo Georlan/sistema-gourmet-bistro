@@ -211,6 +211,7 @@ def ensure_trial_started_after_onboarding(
                 "trial_started_at": _as_utc(now).isoformat(),
                 "trial_ends_at": _as_utc(trial_ends_at).isoformat(),
                 "trial_days": DEFAULT_TRIAL_DAYS,
+                "calendar_policy": "fixed_due_v1",
                 "payment_method_type": subscription.payment_method_type,
                 "provider_recurring": is_recurring_trial_payment_method(subscription.payment_method_type),
             },

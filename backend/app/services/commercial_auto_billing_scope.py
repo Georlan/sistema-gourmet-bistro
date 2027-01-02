@@ -6,7 +6,7 @@ import os
 
 from sqlalchemy import select, text
 
-from ..models import DirectPixFeeInvoice, Restaurante
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import tenant_commercial_terms
 from .universal_provisioning import restaurant_trials
@@ -41,6 +41,10 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
         return "restaurant_not_active"
     if subscription is None:
         return "missing_subscription"
+    from .restaurant_provisioning import clear_operational_qa_cache, is_superadmin_operational_qa_active
+    clear_operational_qa_cache(db, int(restaurant.id))
+    if is_superadmin_operational_qa_active(db, int(restaurant.id)):
+        return "operational_qa_active"
     try:
         terms = tenant_commercial_terms(db, int(restaurant.id))
     except (ValueError, RuntimeError):
@@ -62,8 +66,26 @@ def commercial_block_reason(db, restaurant, subscription, *, require_trial=True)
         return "trial_evidence_incomplete"
     trial = db.execute(select(restaurant_trials).where(
         restaurant_trials.c.restaurante_id == restaurant.id)).mappings().one_or_none()
-    if trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end:
-        return None
+    if (trial and _utc(trial["trial_started_at"]) == start and _utc(trial["trial_ends_at"]) == end
+            and trial["trial_status"] in ("active","converted") and accepted <= start):
+        onboarding_at = _utc(subscription.onboarding_completed_at)
+        if onboarding_at is not None and accepted <= onboarding_at <= start:
+            return None
+        # Can recognize older commercial trial starts where the audit contains
+        # the exact start/end before the canonical onboarding field existed.
+        audits = db.query(SuperAdminAuditLog).filter(
+            SuperAdminAuditLog.restaurante_id == restaurant.id,
+            SuperAdminAuditLog.action == "SAAS_TRIAL_START_AFTER_ONBOARDING",
+        ).order_by(SuperAdminAuditLog.id.desc()).limit(10).all()
+        for audit in audits:
+            data = audit.after_data if isinstance(audit.after_data,dict) else {}
+            try:
+                audit_start = dt.datetime.fromisoformat(str(data.get("trial_started_at","")))
+                audit_end = dt.datetime.fromisoformat(str(data.get("trial_ends_at","")))
+            except ValueError:
+                continue
+            if audit_start.tzinfo is not None and audit_end.tzinfo is not None and audit_start == start and audit_end == end:
+                return None
     # Explicit prior provider settlement is historical proof that this is not a
     # legacy administrative/QA trial. Require actual accepted contract above.
     paid = db.query(DirectPixFeeInvoice.id).filter(
@@ -118,3 +140,25 @@ def maybe_start_ready_trial(db, tenant_id, *, actor):
         return "configuration_incomplete"
     result = ensure_trial_started_after_onboarding(db, restaurante_id=tenant_id, actor=actor)
     return "trial_started" if result and result.get("trial_started_at") else "trial_not_started"
+
+
+def fixed_due_calendar_started(db, subscription) -> bool:
+    """Recognize immutable policy provenance for newly started monthly trials."""
+    start = _utc(subscription.trial_started_at)
+    if start is None:
+        return False
+    rows = db.query(SuperAdminAuditLog).filter(
+        SuperAdminAuditLog.restaurante_id == subscription.restaurante_id,
+        SuperAdminAuditLog.action == "SAAS_TRIAL_START_AFTER_ONBOARDING",
+    ).order_by(SuperAdminAuditLog.id.desc()).limit(10).all()
+    for row in rows:
+        data = row.after_data if isinstance(row.after_data,dict) else {}
+        if data.get("calendar_policy") != "fixed_due_v1":
+            continue
+        try:
+            recorded = dt.datetime.fromisoformat(str(data.get("trial_started_at","")))
+        except ValueError:
+            continue
+        if recorded.tzinfo is not None and recorded == start:
+            return True
+    return False
