@@ -55,6 +55,7 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
   const [notice,setNotice]=useState<Notice|null>(null);
   const [recordError,setRecordError]=useState(false);
   const [loading,setLoading]=useState(false);
+  const [loadError,setLoadError]=useState(false);
   const [marking,setMarking]=useState(false);
   const [markError,setMarkError]=useState('');
   const bannerRef=useRef<HTMLDivElement>(null);
@@ -71,14 +72,17 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
     try{
       const {response,data}=await authFetchJson(apiBaseUrl+endpoint,{headers:{Authorization:authorization},cache:'no-store',signal:ctrl.signal});
       if(ctrl.signal.aborted)return;
+      if (!response.ok) {setLoadError(true);return;}
       const body=data as {notice?:unknown}|null;
-      const incoming=response.ok&&validNotice(body?.notice)?body.notice:null;
+      if (body?.notice != null && !validNotice(body.notice)) {setLoadError(true);return;}
+      const incoming=validNotice(body?.notice)?body.notice:null;
+      setLoadError(false);
       // A stale GET issued before the POST response must not erase the first
       // display timestamp already confirmed in this instance.
       setNotice(current=>incoming&&current&&incoming.publication_id===current.publication_id&&incoming.revision===current.revision?
         {...incoming,displayed_at:incoming.displayed_at||current.displayed_at,
           acknowledged_at:incoming.acknowledged_at||current.acknowledged_at}:incoming);
-    }catch{if(!ctrl.signal.aborted)setNotice(null);}
+    }catch{if(!ctrl.signal.aborted)setLoadError(true);}
     finally{if(!ctrl.signal.aborted)setLoading(false);}
   },[apiBaseUrl,authorization]);
 
@@ -155,7 +159,12 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
     finally {setMarking(false);}
   };
 
-  if(!notice)return null;
+  if(!notice&&!loadError)return null;
+  if(!notice)return <section aria-label="Novidades e avisos" className="mb-4 border-b border-koma-border pb-3">
+    <h2 className="mb-2 text-base font-bold text-koma-foreground">Novidades e avisos</h2>
+    <p role="alert" className="text-sm text-koma-foreground">Não foi possível consultar os avisos.</p>
+    <button type="button" onClick={()=>void load()} disabled={loading} className="mt-2 min-h-11 rounded-lg border border-koma-border bg-koma-raised px-3 text-sm font-semibold text-koma-foreground disabled:opacity-50">Tentar novamente</button>
+  </section>;
   const content=<>
     <div ref={bannerRef}>
       <h3 className="text-sm font-bold text-koma-foreground">Atualização do vencimento da assinatura</h3>
@@ -169,6 +178,7 @@ export function CycleRealignmentNotice({apiBaseUrl,authorization}: {apiBaseUrl:s
       {notice.grace_until ? ` Tolerância até ${dateLabel(notice.grace_until)}.` : ''}
     </p>
     {recordError&&!notice.displayed_at&&<p className="mt-1 text-xs text-koma-secondary" role="status">Ainda não foi possível confirmar a exibição. O prazo depende do registro do servidor.</p>}
+    {loadError&&<div role="alert" className="mt-2 text-xs text-koma-secondary">Não foi possível atualizar os avisos. Exibindo o último estado consultado. <button type="button" onClick={()=>void load()} disabled={loading} className="min-h-11 px-2 font-semibold underline disabled:opacity-50">Tentar novamente</button></div>}
     {markError&&<p className="mt-1 text-xs text-koma-secondary" role="alert">{markError}</p>}
     {!notice.acknowledged_at&&<button type="button" onClick={()=>void markRead()} disabled={!notice.displayed_at||marking}
       className="mt-2 min-h-11 rounded-lg border border-koma-border bg-koma-raised px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-card disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">

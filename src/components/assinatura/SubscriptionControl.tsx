@@ -312,7 +312,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setSubscription(nextSub);
         if (nextSub?.currentInvoice?.status === 'paid') {
           setCharge(prev => (
-            prev && prev.status !== 'approved'
+            prev && prev.status !== 'approved' && prev.invoiceId && nextSub.currentInvoice?.id === prev.invoiceId
               ? {
                   ...prev,
                   status: 'approved',
@@ -388,6 +388,12 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     let active = true;
     let timer: number | undefined;
     let current: AbortController | null = null;
+    let retryDelay = 30000;
+    const retry = () => {
+      if (!active) return;
+      timer = window.setTimeout(check, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 120000);
+    };
     const check = async () => {
       if (!active) return;
       if (document.hidden) { timer = window.setTimeout(check, 30000); return; }
@@ -396,16 +402,21 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         const response = await fetch(`${API_BASE_URL}/api/subscription/cycle-realignment/notice`, {
           headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: current.signal,
         });
-        if (!active || !response.ok) return;
+        if (!active) return;
+        if (!response.ok) {
+          if (response.status !== 401 && response.status !== 403) retry();
+          return;
+        }
         const body = await response.json() as { notice?: {activated_at?: string | null} | null };
         if (!active || !body.notice) return;
         if (body.notice.activated_at) {
           await loadSubscription({ background: true });
         } else {
+          retryDelay = 30000;
           timer = window.setTimeout(check, 30000);
         }
       } catch {
-        if (active && !current?.signal.aborted) timer = window.setTimeout(check, 30000);
+        if (active && !current?.signal.aborted) retry();
       }
     };
     void check();
@@ -431,7 +442,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           await loadSubscription({ background: true, silent: true });
           return;
         }
-        const invoiceParam = charge?.invoiceId || subscription?.currentInvoice?.id;
+        const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.id;
         const shouldCheckAsaasStatus = Boolean(
           invoiceParam && (subscription?.provider === 'asaas' || subscription?.currentInvoice?.provider === 'asaas' || charge?.invoiceId),
         );
@@ -539,7 +550,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     setStatusBusy(true);
     setErrorMsg('');
     try {
-      const invoiceParam = charge?.invoiceId || subscription?.currentInvoice?.id;
+      const invoiceParam = charge ? charge.invoiceId : subscription?.currentInvoice?.id;
+      if (charge && !invoiceParam) throw new Error('Não foi possível identificar esta cobrança. Atualize os dados antes de conferir.');
       const query = invoiceParam ? `?invoice_id=${encodeURIComponent(invoiceParam)}` : '';
       const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
         headers: { Authorization: `Bearer ${token}` },
